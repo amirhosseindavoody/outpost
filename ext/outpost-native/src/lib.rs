@@ -2,12 +2,18 @@
 
 use nsh_core::prelude::*;
 use outpost::{Client, Target};
-use outpost_protocol::Entry;
+use outpost_protocol::{Entry, Request, Response, TerminalSize};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 static TARGET: OnceLock<Target> = OnceLock::new();
-static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
+
+struct Session {
+    client: Client,
+    terminal_utf8: HashMap<u32, Vec<u8>>,
+}
 
 /// Used by the portable host, which receives launch arguments directly.
 pub fn set_target(target: Target) {
@@ -26,16 +32,50 @@ struct Workspace {
     entries: Vec<Entry>,
 }
 
-fn connection() -> Result<MutexGuard<'static, Option<Client>>, String> {
+fn connection() -> Result<MutexGuard<'static, Option<Session>>, String> {
     CLIENT
         .lock()
         .map_err(|_| "Workspace connection lock failed".into())
 }
 
 fn with_client<T>(operation: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+    with_session(|session| operation(&mut session.client))
+}
+
+fn with_session<T>(operation: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
     let mut connection = connection()?;
-    let client = connection.as_mut().ok_or("Open a workspace first")?;
-    operation(client)
+    operation(connection.as_mut().ok_or("Open a workspace first")?)
+}
+
+fn terminal_text(pending: &mut Vec<u8>, data: Vec<u8>, flush: bool) -> String {
+    pending.extend(data);
+    let mut text = String::new();
+    let mut read = 0;
+    while read < pending.len() {
+        match std::str::from_utf8(&pending[read..]) {
+            Ok(tail) => {
+                text.push_str(tail);
+                read = pending.len();
+            }
+            Err(error) => {
+                let end = read + error.valid_up_to();
+                text.push_str(std::str::from_utf8(&pending[read..end]).unwrap());
+                read = end;
+                if let Some(length) = error.error_len() {
+                    text.push('\u{fffd}');
+                    read += length;
+                } else {
+                    if flush {
+                        text.push('\u{fffd}');
+                        read = pending.len();
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    pending.drain(..read);
+    text
 }
 
 /// Lists and reads files in the connected workspace.
@@ -65,7 +105,10 @@ impl WorkspaceHost {
                 entries: client.list(".").map_err(|error| format!("{error:#}"))?,
             };
             let snapshot = serde_json::to_string(&workspace).map_err(|error| error.to_string())?;
-            *connection = Some(client);
+            *connection = Some(Session {
+                client,
+                terminal_utf8: HashMap::new(),
+            });
             Ok(snapshot)
         })
         .await
@@ -91,5 +134,114 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// Create a PTY in the open workspace.
+    pub async fn terminal_spawn(rows: u16, cols: u16) -> Result<String, String> {
+        blocking(move || {
+            with_client(
+                |client| match client.request(Request::TerminalSpawn { rows, cols }) {
+                    Ok(Response::TerminalSpawned { id, shell }) => {
+                        Ok(serde_json::json!({"id": id, "shell": shell}).to_string())
+                    }
+                    Ok(_) => Err("Unexpected terminal spawn response".into()),
+                    Err(error) => Err(format!("{error:#}")),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Exchange keystrokes, dimensions, and pending terminal output in one request.
+    pub async fn terminal_exchange(
+        id: u32,
+        input: String,
+        rows: u16,
+        cols: u16,
+    ) -> Result<String, String> {
+        blocking(move || {
+            with_session(|session| {
+                let response = session
+                    .client
+                    .request(Request::TerminalExchange {
+                        id,
+                        data: input.into_bytes(),
+                        size: (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
+                    })
+                    .map_err(|error| format!("{error:#}"))?;
+                let Response::TerminalUpdate {
+                    data,
+                    dropped,
+                    eof,
+                    cwd,
+                } = response
+                else {
+                    return Err("Unexpected terminal output response".into());
+                };
+                let pending = session.terminal_utf8.entry(id).or_default();
+                if dropped > 0 {
+                    pending.clear();
+                }
+                let text = terminal_text(pending, data, eof);
+                Ok(
+                    serde_json::json!({"text": text, "dropped": dropped, "eof": eof, "cwd": cwd})
+                        .to_string(),
+                )
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Close the PTY belonging to a removed tab.
+    pub async fn terminal_close(id: u32) -> Result<(), String> {
+        blocking(move || {
+            with_session(|session| {
+                session.terminal_utf8.remove(&id);
+                match session.client.request(Request::TerminalClose { id }) {
+                    Ok(Response::Ok) => Ok(()),
+                    Ok(_) => Err("Unexpected terminal close response".into()),
+                    Err(error) => Err(format!("{error:#}")),
+                }
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Resolve a terminal path on the daemon, relative to the shell when applicable.
+    pub async fn terminal_resolve(id: u32, path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client(
+                |client| match client.request(Request::TerminalResolve { id, path }) {
+                    Ok(Response::TerminalResolved { path }) => Ok(path),
+                    Ok(_) => Err("Unexpected terminal path response".into()),
+                    Err(error) => Err(format!("{error:#}")),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::terminal_text;
+
+    #[test]
+    fn preserves_utf8_and_controls_across_output_frames() {
+        let mut pending = Vec::new();
+        assert_eq!(
+            terminal_text(&mut pending, vec![b'\x1b', b'[', 0xe2, 0x82], false),
+            "\x1b["
+        );
+        assert_eq!(
+            terminal_text(&mut pending, vec![0xac, 0xff, 0xc3], false),
+            "€�"
+        );
+        assert_eq!(terminal_text(&mut pending, vec![], true), "�");
+        assert!(pending.is_empty());
     }
 }

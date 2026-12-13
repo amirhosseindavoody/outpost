@@ -161,6 +161,43 @@ impl Session {
                 Response::Ok
             }
             Request::TerminalRead { id } => self.shell(id)?.read()?,
+            Request::TerminalExchange { id, data, size } => {
+                ensure!(data.len() <= 65536, "terminal input must fit in 64 KiB");
+                let shell = self.shell(id)?;
+                if let Some(size) = size {
+                    shell.resize(size.rows, size.cols)?;
+                }
+                if !data.is_empty() {
+                    shell.write(&data)?;
+                }
+                let Response::TerminalOutput { data, dropped, eof } = shell.read()? else {
+                    unreachable!("shell read always returns terminal output")
+                };
+                Response::TerminalUpdate {
+                    data,
+                    dropped,
+                    eof,
+                    cwd: shell
+                        .cwd()?
+                        .to_str()
+                        .context("terminal cwd must be UTF-8")?
+                        .to_owned(),
+                }
+            }
+            Request::TerminalCwd { id } => Response::TerminalCwd {
+                path: self
+                    .shell(id)?
+                    .cwd()?
+                    .to_str()
+                    .context("terminal cwd must be UTF-8")?
+                    .to_owned(),
+            },
+            Request::TerminalResolve { id, path } => {
+                let cwd = self.shell(id)?.cwd()?.to_owned();
+                Response::TerminalResolved {
+                    path: self.workspace()?.resolve_terminal_path(&cwd, &path)?,
+                }
+            }
             Request::TerminalResize { id, rows, cols } => {
                 self.shell(id)?.resize(rows, cols)?;
                 Response::Ok

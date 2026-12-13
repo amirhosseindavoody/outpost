@@ -60,6 +60,7 @@ pub struct Shell {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     output: Arc<Mutex<Output>>,
+    cwd: PathBuf,
 }
 
 #[derive(Default)]
@@ -115,6 +116,7 @@ impl Shell {
             master: pair.master,
             writer,
             output,
+            cwd: workspace.path().to_owned(),
         };
         thread::Builder::new()
             .name("outpost-pty".into())
@@ -147,7 +149,7 @@ impl Shell {
 
     pub fn read(&mut self) -> Result<Response> {
         // Reap an exited shell even when its terminal remains open.
-        let _ = self.child.try_wait()?;
+        self.update_cwd()?;
         let mut output = self.output.lock().unwrap();
         let count = output.bytes.len().min(READ_LIMIT);
         let data = output.bytes.drain(..count).collect();
@@ -160,6 +162,23 @@ impl Shell {
 
     pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
         self.master.resize(size(rows, cols)?)
+    }
+
+    pub fn cwd(&mut self) -> Result<&std::path::Path> {
+        self.update_cwd()?;
+        Ok(&self.cwd)
+    }
+
+    fn update_cwd(&mut self) -> Result<()> {
+        if self.child.try_wait()?.is_none() {
+            #[cfg(target_os = "linux")]
+            if let Some(pid) = self.child.process_id()
+                && let Ok(path) = fs::read_link(format!("/proc/{pid}/cwd"))
+            {
+                self.cwd = path;
+            }
+        }
+        Ok(())
     }
 }
 

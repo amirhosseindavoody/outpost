@@ -29,11 +29,11 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | --- | --- | --- | --- | --- |
 | Workspace PTY spawn, byte I/O, resize, and close | shipped (#90, #109) | M0 | done | Bounded polling and daemon integration tests, including the child shell's cwd and dimensions. |
 | Configurable default shell and arguments | shipped (#109) | M0 | done | Daemon user config accepts names and absolute paths for fish, zsh, bash, pwsh, and other executables. |
-| Native terminal pane and interactive shell keys | shipped (#90, #109, #114) | M1 | planned | Wire Native Shell Terminal to daemon PTYs, with visible cursor and responsive input. |
-| TUI rendering, mouse reporting, resize, and scrolling | partial (#105, #126, #134, #137, #139) | M1 | planned | Exercise fish/zsh, Textual, and alternate-screen redraw at different scale factors. |
-| Clipboard, copy on selection, word or path selection | shipped (#128, #131) | M1 | planned | Include copy feedback, paste, and Ctrl+C interrupt when there is no selection. |
-| Ctrl+click file paths, including line and column | shipped (#117, #128, #131) | M1 | planned | Resolve on the daemon, also from logs and Markdown. |
-| Terminal tabs, split placement, and active working directory | shipped (#46, #90, #102, #122) | M1 | planned | New terminal should open in its originating split. |
+| Native terminal pane and interactive shell keys | shipped (#90, #109, #114) | M1 | done | Native Shell VT display with cursor, keyboard input, and per-tab PTY exchange. Tested in GTK and headless. |
+| TUI rendering, mouse reporting, resize, and scrolling | partial (#105, #126, #134, #137, #139) | M1 | in progress | Alternate screen, ANSI styles, scrollback, and PTY resize work. Tested with `top` on GTK. Native Shell 0.9 Terminal does not report application mouse events. Textual and other scale factors remain unverified. |
+| Clipboard, copy on selection, word or path selection | shipped (#128, #131) | M1 | done | Native selection copies on release. Ctrl+Shift+V pastes, including bracketed mode. Ctrl+C interrupts with terminal focus. Verified on GTK. |
+| Ctrl+click file paths, including line and column | shipped (#117, #128, #131) | M1 | in progress | Ctrl+click resolves paths on the current PTY screen and opens at line/column. Native Shell 0.9 does not expose Terminal scroll offsets or hit-testing in scrollback. Select a path there and use Open selected path. |
+| Terminal tabs, split placement, and active working directory | shipped (#46, #90, #102, #122) | M1 | in progress | Multiple independent PTYs, tab switching, and last-used tab selection on close. Split placement remains planned. |
 | OSC title, clipboard, and working directory integration | shipped (#109, #137) | M2 | planned | Use OSC 7 or tracked cwd for the last selected terminal. |
 | Scrollback search, keyboard capture, restart, and persistence | open issue #164 | M2 | planned | Include send selection, scroll policy, and retained bounded scrollback. |
 
@@ -61,7 +61,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | Daemon-backed file and folder browse | shipped | M0 | done | Folder navigation, parent, refresh, and open in viewer. |
-| Follow the last-selected terminal's cwd | shipped (#105, #131, #137) | M1 | planned | Track cwd across editor focus, restore previous terminal on close, share with Source Control. |
+| Follow the last-selected terminal's cwd | shipped (#105, #131, #137) | M1 | done | Tracks Linux shell cwd via /proc and follows within the workspace. Editor focus preserves the last selected terminal. Tested with two PTYs and across tab changes. |
 | First-level live filtering, hide .git, and file type icons | shipped (#62, #83, #105, #107) | M1 | planned | Filter the visible folder, maintain tree state, and distinguish file types. |
 | Rename, multi-select, copy paths, and batch delete | shipped (#56, #57, #107, #110) | M1 | planned | Operate on daemon paths and support keyboard range selection. |
 | Ignore rules, preview tabs, cut/paste, and keyboard reveal | open issue #165 | M2 | planned | Separate hidden and ignored files and handle move conflicts. |

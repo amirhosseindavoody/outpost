@@ -38,6 +38,26 @@ impl Workspace {
         &self.path
     }
 
+    pub fn resolve_terminal_path(&self, cwd: &Path, path: &str) -> Result<String> {
+        ensure!(!path.is_empty(), "terminal path cannot be empty");
+        let path = Path::new(path);
+        let candidate = if path.is_absolute() {
+            path.to_owned()
+        } else {
+            cwd.join(path)
+        };
+        let resolved = fs::canonicalize(&candidate)
+            .with_context(|| format!("resolve {}", candidate.display()))?;
+        let relative = resolved
+            .strip_prefix(&self.path)
+            .context("terminal path is outside the workspace")?;
+        ensure!(resolved.is_file(), "terminal path is not a regular file");
+        Ok(relative
+            .to_str()
+            .context("terminal path must be UTF-8")?
+            .to_owned())
+    }
+
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
         let path = file_path(path)?;
         let mut entries = Vec::new();

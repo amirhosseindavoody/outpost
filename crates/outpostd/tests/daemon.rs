@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
-use outpost_protocol::{EntryKind, Request, Response, VERSION, read_frame, write_frame};
+use outpost_protocol::{
+    EntryKind, Request, Response, TerminalSize, VERSION, read_frame, write_frame,
+};
 use std::fs;
 use std::io::{self, BufReader};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -239,6 +241,91 @@ fn stdio_runs_the_configured_shell_and_relays_pty_io_and_resize() {
     assert!(output.contains("OUTPOST_PTY_OK"), "{output:?}");
     assert!(output.contains("31 97"), "{output:?}");
     assert!(output.contains(root.to_str().unwrap()), "{output:?}");
+    assert_eq!(client.request(Request::TerminalClose { id }), Response::Ok);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn terminal_tracks_cwd_and_resolves_workspace_file_links() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("nested/file.rs"), "fn main() {}\n").unwrap();
+    fs::write(root.join("top.txt"), "top\n").unwrap();
+    fs::write(daemon.temp.path().join("outside"), "outside\n").unwrap();
+    symlink(daemon.temp.path().join("outside"), root.join("nested/link")).unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let Response::TerminalSpawned { id, .. } =
+        client.request(Request::TerminalSpawn { rows: 24, cols: 80 })
+    else {
+        panic!("expected a terminal");
+    };
+    assert!(matches!(
+        client.request(Request::TerminalExchange {
+            id,
+            data: b"cd nested; stty size; printf OUTPOST_EXCHANGE\\n\n".to_vec(),
+            size: Some(TerminalSize { rows: 31, cols: 97 }),
+        }),
+        Response::TerminalUpdate { .. }
+    ));
+    let nested = root.join("nested").to_str().unwrap().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut output = Vec::new();
+    loop {
+        let Response::TerminalUpdate {
+            data,
+            cwd,
+            dropped,
+            eof,
+        } = client.request(Request::TerminalExchange {
+            id,
+            data: Vec::new(),
+            size: None,
+        })
+        else {
+            panic!("expected a terminal update");
+        };
+        assert_eq!(dropped, 0);
+        assert!(!eof);
+        output.extend(data);
+        if cwd == nested && String::from_utf8_lossy(&output).contains("31 97") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "terminal exchange did not complete"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        client.request(Request::TerminalCwd { id }),
+        Response::TerminalCwd { path: nested }
+    );
+    for (path, expected) in [
+        ("file.rs".to_owned(), "nested/file.rs"),
+        ("../top.txt".to_owned(), "top.txt"),
+        (root.join("top.txt").to_str().unwrap().to_owned(), "top.txt"),
+    ] {
+        assert_eq!(
+            client.request(Request::TerminalResolve { id, path }),
+            Response::TerminalResolved {
+                path: expected.into()
+            }
+        );
+    }
+    for path in ["link", "../../outside", "/etc/passwd", "missing", "."] {
+        assert!(
+            matches!(
+                client.request(Request::TerminalResolve {
+                    id,
+                    path: path.into()
+                }),
+                Response::Error { .. }
+            ),
+            "resolved invalid path {path}"
+        );
+    }
     assert_eq!(client.request(Request::TerminalClose { id }), Response::Ok);
 }
 

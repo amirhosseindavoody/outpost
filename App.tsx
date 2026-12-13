@@ -1,7 +1,8 @@
-import { mount, Scroll, signal, Text, View } from "nsh";
-import { Button, Editor } from "nsh/base";
+import { batch, mount, Scroll, signal, Text, View } from "nsh";
+import { Button, Editor, type EditorRef } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
+import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -26,6 +27,12 @@ function App() {
   const file = signal<File | null>(null);
   const error = signal("");
   const busy = signal(false);
+  let navigation = 0;
+  let editor: EditorRef | undefined;
+
+  function reportError(failure: unknown) {
+    error.set(failure instanceof Error ? failure.message : String(failure));
+  }
 
   async function run(action: () => Promise<void>) {
     if (busy()) return;
@@ -34,7 +41,7 @@ function App() {
     try {
       await action();
     } catch (failure) {
-      error.set(failure instanceof Error ? failure.message : String(failure));
+      reportError(failure);
     } finally {
       busy.set(false);
     }
@@ -51,17 +58,44 @@ function App() {
   }
 
   function navigate(path: string) {
-    return run(async () => {
-      const listed: Entry[] = JSON.parse(await WorkspaceHost.list(path || "."));
+    return run(() => listFolder(path));
+  }
+
+  async function listFolder(path: string) {
+    const request = ++navigation;
+    const listed: Entry[] = JSON.parse(await WorkspaceHost.list(path || "."));
+    if (request === navigation) batch(() => {
       entries.set(listed);
       folder.set(path);
     });
   }
 
-  function openFile(path: string, name: string) {
+  function followDirectory(cwd: string) {
+    const root = workspace()?.root;
+    if (!root) return;
+    const prefix = root.endsWith("/") ? root : root + "/";
+    const relative = cwd === root ? "" : cwd.startsWith(prefix) ? cwd.slice(prefix.length) : undefined;
+    if (relative === undefined || relative === folder()) {
+      navigation++;
+      return;
+    }
+    void listFolder(relative).catch(reportError);
+  }
+
+  function openFile(path: string, name: string, location?: FileLocation) {
     return run(async () => {
       const text = await WorkspaceHost.read(path);
       file.set({ path, name, text });
+      if (location?.line !== undefined) {
+        const line = location.line - 1;
+        const position = { line, column: (location.column ?? 1) - 1 };
+        // The native component applies its new value in the next layout pass.
+        setTimeout(() => {
+          if (file()?.path !== path) return;
+          editor?.setSelections([{ anchor: position, head: position }]);
+          editor?.revealPosition(position, true);
+        }, 30);
+      }
     });
   }
 
@@ -142,6 +176,7 @@ function App() {
             </Scroll>
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+            <View style={{ flex: 1, minHeight: 0 }}>
             <If when={file()} else={
               <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
                 <Text style={{ color: color.muted, fontSize: 14 }}>Select a file to view its contents</Text>
@@ -156,8 +191,11 @@ function App() {
                 </Text>
                 <Text style={{ color: color.muted, fontSize: 12 }}>Read only</Text>
               </View>
-              <Editor testID="file-view" value={file()?.text ?? ""} language={file()?.name} readOnly class="flex-1" />
+              <Editor testID="file-view" ref={(ref) => { editor = ref; }} value={file()?.text ?? ""} language={file()?.name} readOnly class="flex-1" />
             </If>
+            </View>
+            <TerminalPane onDirectory={followDirectory} onError={reportError}
+              onFile={(location) => openFile(location.path, location.path.split("/").pop() ?? location.path, location)} />
           </View>
         </View>
       </If>

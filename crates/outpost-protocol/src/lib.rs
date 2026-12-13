@@ -6,21 +6,61 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    Hello { version: u32 },
-    Open { path: String },
-    List { path: String },
-    Read { path: String },
-    TerminalSpawn { rows: u16, cols: u16 },
-    TerminalWrite { id: u32, data: Vec<u8> },
-    TerminalRead { id: u32 },
-    TerminalResize { id: u32, rows: u16, cols: u16 },
-    TerminalClose { id: u32 },
+    Hello {
+        version: u32,
+    },
+    Open {
+        path: String,
+    },
+    List {
+        path: String,
+    },
+    Read {
+        path: String,
+    },
+    TerminalSpawn {
+        rows: u16,
+        cols: u16,
+    },
+    TerminalWrite {
+        id: u32,
+        data: Vec<u8>,
+    },
+    TerminalRead {
+        id: u32,
+    },
+    TerminalExchange {
+        id: u32,
+        data: Vec<u8>,
+        size: Option<TerminalSize>,
+    },
+    TerminalCwd {
+        id: u32,
+    },
+    TerminalResolve {
+        id: u32,
+        path: String,
+    },
+    TerminalResize {
+        id: u32,
+        rows: u16,
+        cols: u16,
+    },
+    TerminalClose {
+        id: u32,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalSize {
+    pub rows: u16,
+    pub cols: u16,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +100,18 @@ pub enum Response {
         data: Vec<u8>,
         dropped: u64,
         eof: bool,
+    },
+    TerminalUpdate {
+        data: Vec<u8>,
+        dropped: u64,
+        eof: bool,
+        cwd: String,
+    },
+    TerminalCwd {
+        path: String,
+    },
+    TerminalResolved {
+        path: String,
     },
     Ok,
     Error {
