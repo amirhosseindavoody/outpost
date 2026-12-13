@@ -1093,7 +1093,7 @@ export function FileEditor(props: {
           panels={editor.files().map((file) => ({ id: file.path, closable: true, zoomable: false }))}
           onLayoutChange={(event) => editor.applyDockLayout(event.layout)}
           style={{ flex: 1, minHeight: 0 }}
-          tabBarStyle={{ height: layout.tabBarHeight, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: 2 }}
+          tabBarStyle={{ flexDirection: "row", alignItems: "center", height: 32, flexShrink: 0, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: 2 }}
           handleStyle={{ backgroundColor: colors.border }}
           dropIndicatorStyle={{ backgroundColor: colors.primary, opacity: 0.25, borderWidth: 1, borderColor: colors.primary }}
           renderTab={(tab) => {
