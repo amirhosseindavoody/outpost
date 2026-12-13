@@ -87,6 +87,7 @@ export function SettingsView(props: {
   const localEditorFontSize = signal("");
   const localTerminalFontSize = signal("");
   const localWordWrap = signal(false);
+  const localFormatOnSave = signal(false);
   const localHiddenPatterns = signal("");
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
@@ -102,6 +103,7 @@ export function SettingsView(props: {
 
   // Workspace settings state
   const workspaceWordWrap = signal<"inherit" | "on" | "off">("inherit");
+  const workspaceFormatOnSave = signal<"inherit" | "on" | "off">("inherit");
   const workspaceEditorFontSize = signal("");
   const workspaceTerminalFontSize = signal("");
   const workspaceHiddenPatterns = signal("");
@@ -113,6 +115,7 @@ export function SettingsView(props: {
     localEditorFontSize.set(typeof ed.fontSize === "number" ? String(ed.fontSize) : "");
     localTerminalFontSize.set(typeof term.fontSize === "number" ? String(term.fontSize) : "");
     localWordWrap.set(ed.wordWrap === true);
+    localFormatOnSave.set(ed.formatOnSave === true);
     localHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
       ? formatPatterns(exp.hiddenPatterns.filter((x): x is string => typeof x === "string"))
       : "");
@@ -136,6 +139,7 @@ export function SettingsView(props: {
     const term = isPlainObject(doc.terminal) ? doc.terminal : {};
     const exp = isPlainObject(doc.explorer) ? doc.explorer : {};
     workspaceWordWrap.set(ed.wordWrap === true ? "on" : ed.wordWrap === false ? "off" : "inherit");
+    workspaceFormatOnSave.set(ed.formatOnSave === true ? "on" : ed.formatOnSave === false ? "off" : "inherit");
     workspaceEditorFontSize.set(typeof ed.fontSize === "number" ? String(ed.fontSize) : "");
     workspaceTerminalFontSize.set(typeof term.fontSize === "number" ? String(term.fontSize) : "");
     workspaceHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
@@ -179,6 +183,8 @@ export function SettingsView(props: {
       setOrDelete(editor, "fontSize", parseOptionalFontSize(localEditorFontSize(), "Editor font size"));
       if (localWordWrap()) editor.wordWrap = true;
       else if ("wordWrap" in editor) editor.wordWrap = false;
+      if (localFormatOnSave()) editor.formatOnSave = true;
+      else if ("formatOnSave" in editor) editor.formatOnSave = false;
       pruneEmptySection(doc, "editor");
 
       const terminal = ensureNestedObject(doc, "terminal");
@@ -219,6 +225,8 @@ export function SettingsView(props: {
     setOrDelete(editor, "fontSize", parseOptionalFontSize(workspaceEditorFontSize(), "Editor font size"));
     const wrap = workspaceWordWrap();
     setOrDelete(editor, "wordWrap", wrap === "inherit" ? undefined : wrap === "on");
+    const format = workspaceFormatOnSave();
+    setOrDelete(editor, "formatOnSave", format === "inherit" ? undefined : format === "on");
     pruneEmptySection(doc, "editor");
 
     const terminal = ensureNestedObject(doc, "terminal");
@@ -448,6 +456,16 @@ export function SettingsView(props: {
                     </Text>
                   </Button>
                 </View>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Text style={{ color: color.text, fontSize: 13 }}>Format on save</Text>
+                  <Button testID="settings-local-format-on-save" selected={localFormatOnSave()}
+                    onPress={() => localFormatOnSave.set(!localFormatOnSave())}
+                    style={chip} selectedStyle={{ backgroundColor: color.selected }}>
+                    <Text style={{ color: localFormatOnSave() ? color.accent : color.text, fontSize: 12 }}>
+                      {localFormatOnSave() ? "On" : "Off"}
+                    </Text>
+                  </Button>
+                </View>
               </View>
 
               <View style={sectionStyle}>
@@ -625,6 +643,22 @@ export function SettingsView(props: {
                           onPress={() => workspaceWordWrap.set(mode())}
                           style={chip} selectedStyle={{ backgroundColor: color.selected }}>
                           <Text style={{ color: workspaceWordWrap() === mode() ? color.accent : color.text, fontSize: 12 }}>
+                            {mode() === "inherit" ? "Inherit" : mode() === "on" ? "On" : "Off"}
+                          </Text>
+                        </Button>
+                      )}
+                    </Each>
+                  </View>
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Text style={{ color: color.text, fontSize: 13 }}>Format on save</Text>
+                  <View style={{ flexDirection: "row", gap: 4 }}>
+                    <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => mode}>
+                      {(mode) => (
+                        <Button testID={"settings-workspace-format-on-save-" + mode()} selected={workspaceFormatOnSave() === mode()}
+                          onPress={() => workspaceFormatOnSave.set(mode())}
+                          style={chip} selectedStyle={{ backgroundColor: color.selected }}>
+                          <Text style={{ color: workspaceFormatOnSave() === mode() ? color.accent : color.text, fontSize: 12 }}>
                             {mode() === "inherit" ? "Inherit" : mode() === "on" ? "On" : "Off"}
                           </Text>
                         </Button>

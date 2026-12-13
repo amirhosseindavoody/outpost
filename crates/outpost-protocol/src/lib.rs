@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +97,7 @@ pub enum Request {
     LspResolve {
         uri: String,
     },
+    LspWorkspaceDiagnostics,
     TerminalSpawn {
         rows: u16,
         cols: u16,
@@ -183,6 +184,14 @@ pub enum LspFeature {
 pub struct LspPosition {
     pub line: u32,
     pub character: u32,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspDiagnosticReport {
+    pub path: String,
+    pub server: String,
+    pub revision: Option<u64>,
+    pub items: serde_json::Value,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +298,9 @@ pub enum Response {
     LspResolved {
         path: String,
     },
+    LspWorkspaceDiagnostics {
+        reports: Vec<LspDiagnosticReport>,
+    },
     LspResult {
         revision: u64,
         servers: Vec<LspServerResult>,
@@ -378,6 +390,7 @@ mod tests {
             Request::Open {
                 path: "café project".into(),
             },
+            Request::LspWorkspaceDiagnostics,
             Request::TerminalWrite {
                 id: 42,
                 data: vec![0, 27, 255],
@@ -451,6 +464,14 @@ mod tests {
             Response::WorkspaceConfig {
                 path: "/home/dev/project/.outpost/settings.json".into(),
                 json: "{}".into(),
+            },
+            Response::LspWorkspaceDiagnostics {
+                reports: vec![LspDiagnosticReport {
+                    path: "src/main.rs".into(),
+                    server: "fake".into(),
+                    revision: Some(2),
+                    items: serde_json::json!([{"message": "unused"}]),
+                }],
             },
         ] {
             bytes.clear();

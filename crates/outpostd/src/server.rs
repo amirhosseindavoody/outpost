@@ -326,6 +326,10 @@ impl Session {
             Request::WorkspaceSearch { query, limit } => {
                 crate::search::workspace_search(self.workspace()?, &query, limit)?
             }
+            Request::LspWorkspaceDiagnostics => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                self.lsp.workspace_diagnostics(workspace)?
+            }
             Request::LspResolve { uri } => Response::LspResolved {
                 path: crate::lsp::resolve_uri(self.workspace()?, &uri)?,
             },

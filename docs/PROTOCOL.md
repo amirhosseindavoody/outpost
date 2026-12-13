@@ -1,10 +1,10 @@
-# Protocol v10
+# Protocol v11
 
 The CLI and desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the daemon's private socket. It also accepts a matching daemon on the remote PATH. The launcher probes and installs or upgrades the executable before opening the protocol stream. SSH does not allocate its own terminal. The remote workspace path is sent in a frame. The gateway uses stdout for frames and stderr for errors.
 
 A frame is a four-byte unsigned big-endian length followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":10}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":11}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ The client sends one request at a time and receives one reply before sending the
 | `buffer_refresh` | `path`, `action`, optional `revision` | `buffer` |
 | `buffer_drafts` | | `buffer_drafts` with `paths` |
 | `lsp_request` | `path`, `language`, `revision`, `feature`, optional `position` | `lsp_result` with `revision` and per-server `servers` |
+| `lsp_workspace_diagnostics` | | `lsp_workspace_diagnostics` with `reports` (workspace-relative `path`, `server`, optional `revision`, and `items`) |
 | `lsp_resolve` | `uri` | `lsp_resolved` with a workspace-relative `path` |
 | `terminal_spawn` | `rows`, `cols` | `terminal_spawned` with `id` and `shell` |
 | `terminal_write` | `id`, `data` | `ok` |

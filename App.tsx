@@ -90,6 +90,7 @@ function App() {
   let terminalActions:
     | { spawn: () => Promise<void>; splitRight: () => Promise<void>; splitDown: () => Promise<void> }
     | undefined;
+  let editorToolActions: { toggleProblems: () => void } | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
   let selectionAnchor = "";
   let selectionCursor = "";
@@ -114,6 +115,9 @@ function App() {
   });
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
+  effect(() => {
+    editor.setFormatOnSave(effective().formatOnSave);
+  });
   const focusContext = (): KeybindingContext =>
     terminalFocused() ? "terminal" : editorFocused() ? "editor" : "global";
 
@@ -732,6 +736,9 @@ function App() {
       case "saveAll":
         void editor.saveAll().catch(reportError);
         break;
+      case "format":
+        void editor.format().catch(reportError);
+        break;
       case "explorer":
         switchSidebar("explorer");
         break;
@@ -775,6 +782,8 @@ function App() {
     { id: "daemon-reload", label: "Reload daemon config", run: reloadDaemonConfig },
     { id: "save", label: "Save file", shortcut: shortcut("save"), run: () => editor.save() },
     { id: "save-all", label: "Save all files", shortcut: shortcut("saveAll"), run: editor.saveAll },
+    { id: "format", label: "Format document", shortcut: shortcut("format"), run: () => editor.format() },
+    { id: "problems", label: "Toggle Problems", run: () => editorToolActions?.toggleProblems() },
     { id: "wrap", label: "Toggle word wrap", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
     { id: "markdown-preview", label: "Toggle Markdown preview", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
     { id: "markdown-split", label: "Toggle Markdown split preview", run: () => editor.toggleMarkdownPreview("split") },
@@ -1047,7 +1056,9 @@ function App() {
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
             <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || activeDiff() ? "none" : "flex" }}>
               <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
-                onFocusChange={(focused) => editorFocused.set(focused)} onError={reportError} />
+                onFocusChange={(focused) => editorFocused.set(focused)}
+                onToolsReady={(actions) => { editorToolActions = actions; }}
+                onError={reportError} />
             </View>
             <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => scope}>
               {(scope) => (

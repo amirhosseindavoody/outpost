@@ -8,6 +8,7 @@ export type KeyAction =
   | "settings"
   | "save"
   | "saveAll"
+  | "format"
   | "explorer"
   | "sourceControl"
   | "toggleWrap"
@@ -25,6 +26,7 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "settings", label: "Open settings" },
   { id: "save", label: "Save file" },
   { id: "saveAll", label: "Save all files" },
+  { id: "format", label: "Format document" },
   { id: "explorer", label: "Show Explorer" },
   { id: "sourceControl", label: "Show Source Control" },
   { id: "toggleWrap", label: "Toggle word wrap" },
@@ -51,6 +53,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+g", action: "sourceControl", context: "global" },
   { key: "mod+shift+m", action: "toggleMarkdownPreview", context: "global" },
   { key: "alt+z", action: "toggleWrap", context: "editor" },
+  { key: "alt+shift+f", action: "format", context: "editor" },
   { key: "ctrl+shift+t", action: "newTerminal", context: "terminal" },
 ];
 

@@ -1,6 +1,6 @@
 import { Overlay, Scroll, Text, View, cleanup, signal } from "nsh";
-import { Button, type EditorCompletionItem, type EditorCompletionRequest, type EditorDefinitionRequest,
-  type EditorDiagnostic, type EditorEdit, type EditorHoverEvent, type EditorPosition, type EditorRange } from "nsh/base";
+import { Button, Input, type EditorCompletionItem, type EditorCompletionRequest, type EditorDefinitionRequest,
+  type EditorDiagnostic, type EditorHoverEvent, type EditorPosition, type EditorRange } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileEditorState } from "./FileEditor";
 import { isDisconnectError } from "./session";
@@ -12,17 +12,28 @@ type Reply = { revision: number; servers: Server[] };
 type Position = { line: number; character: number };
 type Range = { start: Position; end: Position };
 type Markup = { value: string };
-type Diagnostic = { range: Range; message: string; source?: string; severity?: number; code?: string | number };
+type RelatedInfo = { location?: { uri?: string; range?: Range }; message?: string };
+type Diagnostic = {
+  range: Range;
+  message: string;
+  source?: string;
+  severity?: number;
+  code?: string | number;
+  relatedInformation?: RelatedInfo[];
+};
 type TextEdit = { range?: Range; replace?: Range; newText: string };
 type Completion = { label: string; detail?: string; documentation?: string | Markup; insertText?: string;
   filterText?: string; sortText?: string; textEdit?: TextEdit; insertTextFormat?: number; additionalTextEdits?: TextEdit[] };
 type Definition = { uri?: string; range?: Range; targetUri?: string; targetSelectionRange?: Range };
+export type WorkspaceProblemRelated = { uri: string; pathLabel: string; line: number; column: number; message: string };
+export type WorkspaceProblem = { path: string; item: EditorDiagnostic; related: WorkspaceProblemRelated[] };
+export type ProblemsScope = "workspace" | "file";
 
 const aliases: Record<string, string> = { py: "python", pyi: "python", rs: "rust", js: "javascript", jsx: "javascriptreact", ts: "typescript", tsx: "typescriptreact", md: "markdown", yml: "yaml", sh: "shellscript", cs: "csharp", cpp: "cpp", hpp: "cpp" };
 const severities = ["error", "warning", "info", "hint"] as const;
 const linkStyle = { color: "#8be0c2", fontSize: 12 };
 
-function language(path: string) {
+export function language(path: string) {
   const ext = path.split("/").pop()?.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase();
   return ext ? aliases[ext] ?? ext : null;
 }
@@ -39,10 +50,57 @@ function docText(value: unknown): string {
   return "";
 }
 
+function parseRelated(items: RelatedInfo[] | undefined): WorkspaceProblemRelated[] {
+  if (!Array.isArray(items)) return [];
+  const parsed: WorkspaceProblemRelated[] = [];
+  for (const rel of items.slice(0, 10)) {
+    const uri = rel?.location?.uri;
+    const locRange = range(rel?.location?.range);
+    if (!uri || !locRange || typeof rel.message !== "string") continue;
+    const pathLabel = uri.startsWith("file://")
+      ? decodeURIComponent(uri.replace(/^file:\/\/(?:localhost)?/, "")).split("/").slice(-2).join("/")
+      : uri;
+    parsed.push({
+      uri,
+      pathLabel,
+      line: locRange.start.line,
+      column: locRange.start.column,
+      message: rel.message,
+    });
+  }
+  return parsed;
+}
+
+function convertDiagnostic(raw: Diagnostic, fallbackSource: string): { item: EditorDiagnostic; related: WorkspaceProblemRelated[] } | undefined {
+  const location = range(raw.range);
+  if (!location || typeof raw.message !== "string") return;
+  const related = parseRelated(raw.relatedInformation);
+  const item: EditorDiagnostic = {
+    range: location,
+    message: raw.message,
+    source: raw.source ?? fallbackSource,
+    code: raw.code === undefined ? null : String(raw.code),
+    severity: severities[(raw.severity ?? 1) - 1] ?? "error",
+    relatedInformation: related.length
+      ? related.map((entry) => ({
+          location: {
+            uri: entry.uri,
+            range: { start: { line: entry.line, column: entry.column }, end: { line: entry.line, column: entry.column } },
+          },
+          message: entry.message,
+        }))
+      : undefined,
+  };
+  return { item, related };
+}
+
 export function createLanguageTools(editor: FileEditorState, onError: (failure: unknown) => void) {
   const problems = signal(false);
   const errorsOnly = signal(false);
-  const diagnostics = signal<{ path: string; revision: number; items: EditorDiagnostic[]; errors: string[] } | null>(null);
+  const scope = signal<ProblemsScope>("workspace");
+  const filterText = signal("");
+  const diagnostics = signal<{ path: string; revision: number; problems: WorkspaceProblem[]; errors: string[] } | null>(null);
+  const workspaceReports = signal<Array<{ path: string; revision: number | null; problems: WorkspaceProblem[] }>>([]);
   const hoverCard = signal<{ path: string; text: string; bounds: Bounds } | null>(null);
   let tooltipSequence = 0;
   let completionSequence = 0;
@@ -66,33 +124,78 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     if (!disposed && current?.path === path && current.revision === response.revision && current.value === file.value) return response;
   }
 
-  function items(path: string) {
+  function items(path: string): EditorDiagnostic[] {
     const output = diagnostics();
     const file = editor.active();
-    return output?.path === path && file?.revision === output.revision && file.value === file.text ? output.items : [];
+    return output?.path === path && file?.revision === output.revision && file.value === file.text
+      ? output.problems.map((entry) => entry.item)
+      : [];
+  }
+
+  function allProblems(): WorkspaceProblem[] {
+    const reports = workspaceReports();
+    const active = editor.selected();
+    if (scope() === "file") {
+      if (!active) return [];
+      const activeOutput = diagnostics();
+      if (activeOutput?.path === active) {
+        const file = editor.active();
+        if (file && file.revision === activeOutput.revision && file.value === file.text) {
+          return activeOutput.problems;
+        }
+      }
+      return reports.filter((report) => report.path === active).flatMap((report) => report.problems);
+    }
+    const merged = reports.flatMap((report) => report.problems);
+    if (active && !reports.some((report) => report.path === active)) {
+      const activeOutput = diagnostics();
+      const file = editor.active();
+      if (activeOutput?.path === active && file && file.revision === activeOutput.revision && file.value === file.text) {
+        merged.push(...activeOutput.problems);
+      }
+    }
+    return merged;
   }
 
   async function collect() {
     if (!editor.connected()) return;
     const file = editor.active();
-    if (!file || !language(file.path) || file.value !== file.text || file.stale) return;
-    const result = await call(file.path, "diagnostics");
-    if (!result) return;
-    const items: EditorDiagnostic[] = [];
-    const errors: string[] = [];
-    for (const server of result.servers) {
-      if (server.error) errors.push(`${server.name}: ${server.error}`);
-      if (!Array.isArray(server.result)) continue;
-      for (const diagnostic of (server.result as Diagnostic[]).slice(0, 200)) {
-        const location = range(diagnostic.range);
-        if (location && typeof diagnostic.message === "string") items.push({
-          range: location, message: diagnostic.message, source: diagnostic.source ?? server.name,
-          code: diagnostic.code === undefined ? null : String(diagnostic.code), severity: severities[(diagnostic.severity ?? 1) - 1] ?? "error",
-        });
+    if (file && language(file.path) && file.value === file.text && !file.stale) {
+      const result = await call(file.path, "diagnostics");
+      if (result) {
+        const list: WorkspaceProblem[] = [];
+        const errors: string[] = [];
+        for (const server of result.servers) {
+          if (server.error) errors.push(`${server.name}: ${server.error}`);
+          if (!Array.isArray(server.result)) continue;
+          for (const raw of (server.result as Diagnostic[]).slice(0, 200)) {
+            const converted = convertDiagnostic(raw, server.name);
+            if (converted) list.push({ path: file.path, ...converted });
+          }
+        }
+        const next = { path: file.path, revision: result.revision, problems: list, errors };
+        if (JSON.stringify(diagnostics()) !== JSON.stringify(next)) diagnostics.set(next);
       }
     }
-    const next = { path: file.path, revision: result.revision, items, errors };
-    if (JSON.stringify(diagnostics()) !== JSON.stringify(next)) diagnostics.set(next);
+    const workspace: { reports: Array<{ path: string; server: string; revision: number | null; items: Diagnostic[] }> } =
+      JSON.parse(await WorkspaceHost.lspWorkspaceDiagnostics());
+    if (disposed) return;
+    const nextReports = workspace.reports.flatMap((report) => {
+      const current = editor.files().find((entry) => entry.path === report.path);
+      if (current && (current.stale || current.value !== current.text || (report.revision !== null && current.revision !== report.revision))) {
+        return [];
+      }
+      const list = (Array.isArray(report.items) ? report.items : [])
+        .slice(0, 200)
+        .flatMap((raw) => {
+          const converted = convertDiagnostic(raw, report.server);
+          return converted ? [{ path: report.path, ...converted }] : [];
+        });
+      return [{ path: report.path, revision: report.revision, problems: list }];
+    });
+    if (JSON.stringify(workspaceReports()) !== JSON.stringify(nextReports)) {
+      workspaceReports.set(nextReports);
+    }
   }
 
   function poll() {
@@ -105,7 +208,7 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
           return;
         }
         const file = editor.active();
-        if (file && !String(failure).includes("stale")) diagnostics.set({ path: file.path, revision: file.revision, items: [], errors: [String(failure)] });
+        if (file && !String(failure).includes("stale")) diagnostics.set({ path: file.path, revision: file.revision, problems: [], errors: [String(failure)] });
       }
       finally { poll(); }
     }, 900);
@@ -176,51 +279,107 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     }
   }
 
-  async function format() {
-    const path = editor.selected();
-    if (!path) return;
-    try {
-      const reply = await call(path, "formatting");
-      if (!reply) return;
-      const formatter = reply.servers.find((server) => Array.isArray(server.result));
-      if (!formatter) throw new Error(reply.servers.find((server) => server.error)?.error ?? "No formatter configured for this file");
-      const edits: EditorEdit[] = [];
-      for (const edit of formatter.result as TextEdit[]) {
-        const location = range(edit.range);
-        if (location && typeof edit.newText === "string") edits.push({ range: location, text: edit.newText });
-      }
-      if (edits.length) editor.refs.get(path)?.edit(edits);
-    } catch (failure) { onError(failure); }
-  }
-
-  return { items, hover, hoverCard, clearHover, completion, definition, problems, errorsOnly, diagnostics, format };
+  return {
+    items,
+    allProblems,
+    hover,
+    hoverCard,
+    clearHover,
+    completion,
+    definition,
+    problems,
+    errorsOnly,
+    scope,
+    filterText,
+    diagnostics,
+    workspaceReports,
+    onError,
+  };
 }
 
 export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageTools>; editor: FileEditorState }) {
   const { tools, editor } = props;
-  const rows = () => tools.items(editor.selected() ?? "").filter((item) => !tools.errorsOnly() || item.severity === "error");
+  const rows = () => {
+    const q = tools.filterText().trim().toLowerCase();
+    return tools.allProblems().filter(({ path, item, related }) => {
+      if (tools.errorsOnly() && item.severity !== "error") return false;
+      if (!q) return true;
+      return (
+        path.toLowerCase().includes(q)
+        || item.message.toLowerCase().includes(q)
+        || (item.source ?? "").toLowerCase().includes(q)
+        || (item.code ?? "").toLowerCase().includes(q)
+        || related.some((rel) => rel.message.toLowerCase().includes(q) || rel.pathLabel.toLowerCase().includes(q))
+      );
+    });
+  };
   const errors = () => tools.diagnostics()?.path === editor.selected() ? tools.diagnostics()?.errors ?? [] : [];
   const hover = () => tools.hoverCard()?.path === editor.selected() ? tools.hoverCard() : null;
+
+  async function jumpRelated(rel: WorkspaceProblemRelated) {
+    try {
+      const target = rel.uri.startsWith("file://") ? await WorkspaceHost.lspResolve(rel.uri) : rel.uri;
+      await editor.open(target, { path: target, line: rel.line + 1, column: rel.column + 1 });
+    } catch (failure) {
+      tools.onError(failure);
+    }
+  }
+
   return (
     <>
       <If when={tools.problems()}>
-        <View testID="problems-panel" style={{ maxHeight: 160, borderTopWidth: 1, borderColor: "#2e3947", backgroundColor: "#191f28" }}>
-          <View style={{ flexDirection: "row", alignItems: "center", padding: 6, gap: 10 }}>
-            <Text style={{ color: "#eaf0f6", fontWeight: 700, fontSize: 12, flex: 1 }}>Problems</Text>
-            <Button testID="filter-problems" onPress={() => tools.errorsOnly.set(!tools.errorsOnly())}><Text style={linkStyle}>{tools.errorsOnly() ? "Errors only" : "All severities"}</Text></Button>
+        <View testID="problems-panel" style={{ maxHeight: 195, borderTopWidth: 1, borderColor: "#2e3947", backgroundColor: "#191f28" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", padding: 6, gap: 8 }}>
+            <Text style={{ color: "#eaf0f6", fontWeight: 700, fontSize: 12 }}>
+              Problems{rows().length ? ` (${rows().length})` : ""}
+            </Text>
+            <Input
+              testID="problems-filter"
+              value={tools.filterText()}
+              placeholder="Filter problems…"
+              autoCorrect={false}
+              autoCapitalize="none"
+              onChange={({ value }) => tools.filterText.set(value)}
+              style={{ flex: 1, minWidth: 100, color: "#eaf0f6", fontSize: 12, paddingHorizontal: 7, paddingVertical: 3, backgroundColor: "#11151b", borderRadius: 4, borderWidth: 1, borderColor: "#2e3947" }}
+            />
+            <Button testID="problems-scope" onPress={() => tools.scope.set(tools.scope() === "workspace" ? "file" : "workspace")}>
+              <Text style={linkStyle}>{tools.scope() === "workspace" ? "All files" : "Current file"}</Text>
+            </Button>
+            <Button testID="filter-problems" onPress={() => tools.errorsOnly.set(!tools.errorsOnly())}>
+              <Text style={linkStyle}>{tools.errorsOnly() ? "Errors only" : "All severities"}</Text>
+            </Button>
+            <Button testID="close-problems" accessibilityLabel="Close problems" onPress={() => tools.problems.set(false)}>
+              <Text style={{ color: "#a4b3c4", fontSize: 12 }}>×</Text>
+            </Button>
           </View>
           <Scroll style={{ minHeight: 0 }}>
-            <If when={!rows().length && !errors().length}><Text style={{ color: "#a4b3c4", fontSize: 12, padding: 7 }}>No problems reported for this file</Text></If>
+            <If when={!rows().length && !errors().length}>
+              <Text style={{ color: "#a4b3c4", fontSize: 12, padding: 7 }}>No problems reported</Text>
+            </If>
             <Each of={errors()}>{(error) => <Text style={{ color: "#ffb9a8", fontSize: 12, padding: 5 }}>{error()}</Text>}</Each>
             <Each of={rows()}>
-              {(item) => <Button onPress={() => {
-                const path = editor.selected();
-                if (path) editor.select(path, { path, line: item().range.start.line + 1, column: item().range.start.column + 1 });
-              }} style={{ padding: 5 }}>
-                <Text style={{ color: item().severity === "error" ? "#ffb9a8" : "#eaf0f6", fontSize: 12 }}>
-                  {item().range.start.line + 1}:{item().range.start.column + 1} {item().message} · {item().source}
-                </Text>
-              </Button>}
+              {(entry) => (
+                <View style={{ paddingHorizontal: 5, paddingVertical: 2 }}>
+                  <Button onPress={() => {
+                    const { path, item } = entry();
+                    void editor.open(path, { path, line: item.range.start.line + 1, column: item.range.start.column + 1 }).catch(tools.onError);
+                  }} style={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 3 }}>
+                    <Text style={{ color: "#8be0c2", fontSize: 12 }}>{entry().path}</Text>
+                    <Text style={{ color: entry().item.severity === "error" ? "#ffb9a8" : "#eaf0f6", fontSize: 12, flex: 1 }}>
+                      {entry().item.range.start.line + 1}:{entry().item.range.start.column + 1} {entry().item.message} · {entry().item.source}
+                    </Text>
+                  </Button>
+                  <Each of={entry().related}>
+                    {(rel) => (
+                      <Button onPress={() => { void jumpRelated(rel()); }} style={{ paddingLeft: 18, paddingVertical: 2 }}>
+                        <Text style={{ color: "#a4b3c4", fontSize: 11 }}>
+                          ↳ {rel().pathLabel}:{rel().line + 1}:{rel().column + 1} {rel().message}
+                        </Text>
+                      </Button>
+                    )}
+                  </Each>
+                </View>
+              )}
             </Each>
           </Scroll>
         </View>

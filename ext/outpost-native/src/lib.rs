@@ -364,6 +364,12 @@ fn validate_client_config(json: &str) -> Result<(), String> {
         {
             return Err("editor.wordWrap must be a boolean".into());
         }
+        if let Some(format) = editor.get("formatOnSave")
+            && !format.is_null()
+            && !format.is_boolean()
+        {
+            return Err("editor.formatOnSave must be a boolean".into());
+        }
     }
     if let Some(terminal) = obj.get("terminal") {
         let terminal = terminal
@@ -756,6 +762,7 @@ async fn background_request(
         };
         match response {
             Response::LspResult { .. }
+            | Response::LspWorkspaceDiagnostics { .. }
             | Response::QuickOpenResults { .. }
             | Response::WorkspaceSearchResults { .. }
             | Response::GitStatus { .. }
@@ -1107,6 +1114,11 @@ impl WorkspaceHost {
             },
         )
         .await
+    }
+
+    /// Read diagnostics reported across workspace files.
+    pub async fn lsp_workspace_diagnostics() -> Result<String, String> {
+        background_request(&LANGUAGE_CLIENT, Request::LspWorkspaceDiagnostics).await
     }
 
     /// Resolve a language-server file URI to a file in the open workspace.

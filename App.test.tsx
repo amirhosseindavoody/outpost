@@ -28,6 +28,8 @@ function modules() {
       "WorkspaceHost.bufferOpen": getBuffer,
       "WorkspaceHost.bufferRefresh": getBuffer,
       "WorkspaceHost.lspRequest": (_path: string, _language: string, revision: number) => JSON.stringify({ revision, servers: [] }),
+      "WorkspaceHost.lspWorkspaceDiagnostics": () => JSON.stringify({ reports: [] }),
+      "WorkspaceHost.lspResolve": (uri: string) => uri.replace(/^file:\/\/(?:localhost)?\/home\/dev\/project\//, ""),
       "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: "{}" }),
       "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" }),
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
@@ -449,6 +451,26 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   const stubs = modules();
   const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 9 } };
   let newText = "";
+  let savedRevision = -1;
+  let savedText = "";
+  let clientJson = "{}";
+  const serverTexts = new Map<string, string>([
+    ["README.md", "# Outpost"],
+    ["src/main.rs", "fn main() {}"],
+  ]);
+  const serverRevisions = new Map<string, number>([
+    ["README.md", 0],
+    ["src/main.rs", 0],
+  ]);
+  const dirtyFiles = new Set<string>();
+  const getSnapshot = (path: string) => JSON.stringify({
+    path,
+    text: serverTexts.get(path) ?? "",
+    revision: serverRevisions.get(path) ?? 0,
+    dirty: dirtyFiles.has(path),
+    conflict: false,
+    exists: true,
+  });
   const app = await open("./App.tsx", {
     width: 1050,
     height: 700,
@@ -456,14 +478,54 @@ test("shows language diagnostics, filters them, and applies formatting", async (
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.lspRequest": (_path: string, _language: string, revision: number, feature: string) => JSON.stringify({
-          revision, servers: [{ name: "fixture", error: null, result: feature === "formatting" ? [{ range, newText: "# Formatted" }] : [
-            { range, severity: 1, message: "Error from fixture" }, { range, severity: 2, message: "Warning from fixture" },
-          ] }],
+        "WorkspaceHost.bufferOpen": getSnapshot,
+        "WorkspaceHost.bufferRefresh": getSnapshot,
+        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+          clientJson = json;
+          return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
+        },
+        "WorkspaceHost.lspRequest": (path: string, _language: string, revision: number, feature: string) => JSON.stringify({
+          revision,
+          servers: [{
+            name: "fixture",
+            error: null,
+            result: feature === "formatting"
+              ? (path === "README.md" ? [{
+                  range: { start: { line: 0, character: 0 }, end: { line: 0, character: (serverTexts.get(path) ?? "").length } },
+                  newText: "# Formatted",
+                }] : [])
+              : (path === "README.md" ? [
+                  { range, severity: 1, message: "Error from fixture" },
+                  { range, severity: 2, message: "Warning from fixture" },
+                ] : []),
+          }],
+        }),
+        "WorkspaceHost.lspWorkspaceDiagnostics": () => JSON.stringify({
+          reports: [{
+            path: "src/main.rs",
+            server: "rust",
+            revision: null,
+            items: [{
+              range,
+              severity: 1,
+              message: "Other file issue",
+              relatedInformation: [{ location: { uri: "file:///home/dev/project/README.md", range }, message: "related note" }],
+            }],
+          }],
         }),
         "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
           newText = text;
+          serverTexts.set(path, text);
+          serverRevisions.set(path, revision + 1);
+          dirtyFiles.add(path);
           return JSON.stringify({ path, revision: revision + 1, text, dirty: true, conflict: false, exists: true });
+        },
+        "WorkspaceHost.bufferSave": (path: string, revision: number) => {
+          savedRevision = revision;
+          savedText = serverTexts.get(path) ?? "";
+          dirtyFiles.delete(path);
+          return JSON.stringify({ path, revision, text: savedText, dirty: false, conflict: false, exists: true });
         },
       },
     },
@@ -473,12 +535,54 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   await app.waitFor("id:file-view");
   await app.press("id:lsp-problems");
   await app.waitFor("text:1:1 Warning from fixture · fixture");
+  await app.waitFor("text:1:1 Other file issue · rust");
+  await app.waitFor("text:↳ project/README.md:1:1 related note");
+
+  // Severity, scope, and text filters.
   await app.press("id:filter-problems");
   expect(app.texts()).toContain("1:1 Error from fixture · fixture");
+  expect(app.texts()).toContain("1:1 Other file issue · rust");
   expect(app.texts()).not.toContain("1:1 Warning from fixture · fixture");
+  await app.press("id:problems-scope");
+  expect(app.texts()).not.toContain("1:1 Other file issue · rust");
+  await app.press("id:problems-scope");
+  await app.type("id:problems-filter", "Other");
+  expect(app.texts()).toContain("1:1 Other file issue · rust");
+  expect(app.texts()).not.toContain("1:1 Error from fixture · fixture");
+  await app.clear("id:problems-filter");
+  await app.press("id:filter-problems");
+
+  // Jump across files via diagnostic and related location.
+  await app.press("text:1:1 Other file issue · rust");
+  await app.waitUntil(() => app.value("id:file-view") === "fn main() {}");
+  await app.press("text:↳ project/README.md:1:1 related note");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+
+  // Explicit Format command via toolbar and Format on save via Settings.
   await app.press("id:lsp-format");
   await app.waitUntil(() => newText === "# Formatted");
-  expect(app.value("id:file-view")).toBe("# Formatted");
+  await app.waitUntil(() => app.value("id:file-view") === "# Formatted");
+
+  await app.press("id:open-settings");
+  await app.waitFor("id:settings-local-format-on-save");
+  await app.press("id:settings-local-format-on-save");
+  await app.press("id:settings-save");
+  await app.waitUntil(() => JSON.parse(clientJson).editor?.formatOnSave === true);
+  await app.press("id:settings-close");
+  await app.waitFor("id:file-view");
+
+  await app.type("id:file-view", "dirty ");
+  await app.press("id:save-file");
+  await app.waitUntil(() => savedRevision > 0);
+  expect(savedText).toBe("# Formatted");
+  await app.waitUntil(() => app.value("id:file-view") === "# Formatted");
+
+  // Also verify Format document from Command Palette.
+  await app.type("id:file-view", "again ");
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-format");
+  await app.press("id:palette-format");
+  await app.waitUntil(() => app.value("id:file-view") === "# Formatted");
 });
 
 test("opens a fuzzy path and runs a project search from the command palette", async () => {

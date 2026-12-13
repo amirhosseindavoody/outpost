@@ -2,7 +2,7 @@ import { Scroll, Storage, Text, View, cleanup, signal } from "nsh";
 import { Button, Editor, Input, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
-import { createLanguageTools, LanguagePanels } from "./LanguageTools";
+import { createLanguageTools, LanguagePanels, language } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
 
@@ -33,6 +33,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const find = (path: string | null) => files().find((file) => file.path === path);
   const active = () => find(selected());
   let disposed = false;
+  let formatOnSave = false;
   let refreshTimer: number | undefined;
 
   cleanup(() => {
@@ -164,6 +165,85 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }, 150));
   }
 
+  function applyFormattingEdits(
+    source: string,
+    edits: Array<{ range?: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }>,
+  ) {
+    const lines = source.split("\n");
+    function offset(position: { line: number; character: number }) {
+      if (position.line < 0 || position.line >= lines.length || position.character < 0 || position.character > lines[position.line].length) {
+        throw new Error("Formatter returned an invalid range");
+      }
+      let result = position.character;
+      for (let index = 0; index < position.line; index++) result += lines[index].length + 1;
+      return result;
+    }
+    const ordered = edits
+      .map((entry) => {
+        if (!entry.range) throw new Error("Formatter returned an edit without a range");
+        return {
+          start: offset(entry.range.start),
+          end: offset(entry.range.end),
+          text: entry.newText,
+          range: {
+            start: { line: entry.range.start.line, column: entry.range.start.character },
+            end: { line: entry.range.end.line, column: entry.range.end.character },
+          },
+        };
+      })
+      .sort((a, b) => b.start - a.start);
+    let value = source;
+    let previous = value.length;
+    for (const entry of ordered) {
+      if (entry.start > entry.end || entry.end > previous || typeof entry.text !== "string") {
+        throw new Error("Formatter returned overlapping or invalid edits");
+      }
+      value = value.slice(0, entry.start) + entry.text + value.slice(entry.end);
+      previous = entry.start;
+    }
+    return { value, ordered };
+  }
+
+  async function formatNow(path: string, optional: boolean) {
+    const file = find(path);
+    const id = language(path);
+    if (!file || !id) return;
+    if (file.stale || file.value !== file.text) {
+      if (optional) return;
+      throw new Error("Resolve the newer daemon version before formatting");
+    }
+    const response: { revision: number; servers: Array<{ result: unknown; error: string | null }> } = JSON.parse(
+      await WorkspaceHost.lspRequest(path, id, file.revision, "formatting", null, null),
+    );
+    const formatter = response.servers.find((server) => Array.isArray(server.result));
+    if (!formatter) {
+      if (optional && !response.servers.some((server) => server.error)) return;
+      throw new Error(response.servers.find((server) => server.error)?.error ?? "No formatter configured for this file");
+    }
+    const current = find(path);
+    if (!current || current.revision !== response.revision || current.value !== file.value) {
+      throw new Error("File changed during formatting");
+    }
+    const { value, ordered } = applyFormattingEdits(
+      file.value,
+      formatter.result as Array<{ range?: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }>,
+    );
+    if (value !== file.value) {
+      refs.get(path)?.edit(ordered.map(({ range, text }) => ({ range, text })));
+      edit(path, value);
+      clearTimeout(timers.get(path));
+      timers.delete(path);
+      await flush(path);
+    }
+  }
+
+  function format(path = selected()) {
+    return path ? enqueue(path, async () => {
+      await flush(path);
+      await formatNow(path, false);
+    }) : Promise.resolve();
+  }
+
   async function saveNow(path: string) {
     clearTimeout(timers.get(path));
     timers.delete(path);
@@ -172,14 +252,17 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     if (!file) return;
     if (file.stale) throw new Error("Resolve the newer daemon version before saving");
     if (!dirty(file)) return;
+    if (formatOnSave) await formatNow(path, true);
+    const current = find(path);
+    if (!current || current.stale || !dirty(current)) return;
     try {
-      const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferSave(path, file.revision));
-      merge(snapshot, file.value, true);
+      const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferSave(path, current.revision));
+      merge(snapshot, current.value, true);
       onSaved(path);
     } catch (failure) {
-      const latest = await refresh(file, "check");
-      const current = find(path);
-      if (current) store({ ...latest, value: current.value, stale: latest.revision !== file.revision });
+      const latest = await refresh(current, "check");
+      const updated = find(path);
+      if (updated) store({ ...latest, value: updated.value, stale: latest.revision !== current.revision });
       throw failure;
     }
   }
@@ -337,7 +420,8 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   return {
-    active, files, selected, select, open, edit, save, saveAll, saveAs, close,
+    active, files, selected, select, open, edit, save, saveAll, saveAs, close, format,
+    setFormatOnSave: (value: boolean) => { formatOnSave = value; },
     closeDraft, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
     markdownMode, setMarkdownMode, toggleMarkdownPreview,
     synchronize, syncExternal, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
@@ -351,10 +435,12 @@ export function FileEditor(props: {
   folder: string;
   fontSize?: () => number;
   onFocusChange?: (focused: boolean) => void;
+  onToolsReady?: (actions: { toggleProblems: () => void }) => void;
   onError: (failure: unknown) => void;
 }) {
   const { editor } = props;
   const tools = createLanguageTools(editor, props.onError);
+  props.onToolsReady?.({ toggleProblems: () => tools.problems.set(!tools.problems()) });
   const form = signal<"new" | "save-as" | null>(null);
   const pathText = signal("");
   const drafts = signal<string[] | null>(null);
@@ -404,6 +490,9 @@ export function FileEditor(props: {
         </Scroll>
         <Button testID="new-file" onPress={() => showForm("new")} style={button}><Text style={accent}>New file</Text></Button>
         <Button testID="recovered-drafts" onPress={() => perform(showDrafts())} style={button}><Text style={accent}>Drafts</Text></Button>
+        <Button testID="lsp-problems" onPress={() => tools.problems.set(!tools.problems())} style={button}>
+          <Text style={accent}>Problems{tools.allProblems().length ? ` (${tools.allProblems().length})` : ""}</Text>
+        </Button>
         <If when={editor.active()}>
           <Button testID="save-file" onPress={() => perform(editor.save())} style={button}><Text style={accent}>Save</Text></Button>
           <Button testID="save-file-as" onPress={() => showForm("save-as")} style={button}><Text style={accent}>Save As</Text></Button>
@@ -459,10 +548,7 @@ export function FileEditor(props: {
               </Button>
             </View>
           </If>
-          <Button testID="lsp-problems" onPress={() => tools.problems.set(!tools.problems())} style={button}>
-            <Text style={accent}>Problems{tools.items(editor.selected() ?? "").length ? ` (${tools.items(editor.selected() ?? "").length})` : ""}</Text>
-          </Button>
-          <Button testID="lsp-format" onPress={tools.format} style={button}><Text style={accent}>Format</Text></Button>
+          <Button testID="lsp-format" onPress={() => perform(editor.format())} style={button}><Text style={accent}>Format</Text></Button>
         </View>
         <If when={editor.active()?.stale || editor.active()?.conflict}>
           <View style={{ flexDirection: "row", alignItems: "center", padding: 6, backgroundColor: "#3b2a2a" }}>
@@ -507,8 +593,8 @@ export function FileEditor(props: {
             }}
           </Each>
         </View>
-        <LanguagePanels tools={tools} editor={editor} />
       </If>
+      <LanguagePanels tools={tools} editor={editor} />
     </View>
   );
 }

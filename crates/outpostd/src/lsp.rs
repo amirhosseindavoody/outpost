@@ -2,7 +2,9 @@
 
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
-use outpost_protocol::{LspFeature, LspPosition, LspServerResult, Response};
+use outpost_protocol::{
+    LspDiagnosticReport, LspFeature, LspPosition, LspServerResult, Response,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -124,6 +126,7 @@ struct Server {
     next_id: u64,
     documents: HashMap<String, Document>,
     diagnostics: HashMap<String, Value>,
+    diagnostic_versions: HashMap<String, i64>,
     incremental: bool,
     pull_diagnostics: bool,
 }
@@ -136,6 +139,39 @@ impl Drop for Server {
 }
 
 impl Servers {
+    pub fn workspace_diagnostics(&mut self, workspace: &Workspace) -> Result<Response> {
+        let mut crashed = Vec::new();
+        let mut reports = Vec::new();
+        let mut size = 0;
+        for (name, server) in &mut self.servers {
+            if server.drain().is_err() {
+                crashed.push(name.clone());
+                continue;
+            }
+            for (uri, items) in &server.diagnostics {
+                let Ok(path) = resolve_uri(workspace, uri) else {
+                    continue;
+                };
+                let bytes = serde_json::to_vec(items)?.len();
+                if reports.len() >= DOCUMENT_LIMIT || size + bytes > RESULT_LIMIT {
+                    break;
+                }
+                size += bytes;
+                reports.push(LspDiagnosticReport {
+                    path,
+                    server: name.clone(),
+                    revision: server.documents.get(uri).map(|document| document.revision),
+                    items: items.clone(),
+                });
+            }
+        }
+        for name in crashed {
+            self.servers.remove(&name);
+        }
+        reports.sort_by(|a, b| (&a.path, &a.server).cmp(&(&b.path, &b.server)));
+        Ok(Response::LspWorkspaceDiagnostics { reports })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn request(
         &mut self,
@@ -263,6 +299,7 @@ impl Server {
             next_id: 1,
             documents: HashMap::new(),
             diagnostics: HashMap::new(),
+            diagnostic_versions: HashMap::new(),
             incremental: false,
             pull_diagnostics: false,
         };
@@ -356,11 +393,32 @@ impl Server {
             let Some(uri) = message.pointer("/params/uri").and_then(Value::as_str) else {
                 return Ok(());
             };
-            let Some(document) = self.documents.get(uri) else {
+            if uri.len() > 8192
+                || message
+                    .pointer("/params/diagnostics")
+                    .is_none_or(|items| {
+                        serde_json::to_vec(items).map_or(true, |encoded| encoded.len() > RESULT_LIMIT)
+                    })
+            {
                 return Ok(());
-            };
+            }
             let version = message.pointer("/params/version").and_then(Value::as_i64);
-            if version.is_none_or(|version| version == document.lsp_version) {
+            let valid = match self.documents.get(uri) {
+                Some(document) => version.is_none_or(|version| version == document.lsp_version),
+                None => version.is_none_or(|version| {
+                    self.diagnostic_versions
+                        .get(uri)
+                        .is_none_or(|previous| version >= *previous)
+                }),
+            };
+            if valid
+                && (self.diagnostics.len() < DOCUMENT_LIMIT || self.diagnostics.contains_key(uri))
+            {
+                if let Some(version) = version {
+                    self.diagnostic_versions.insert(uri.into(), version);
+                } else {
+                    self.diagnostic_versions.remove(uri);
+                }
                 self.diagnostics.insert(
                     uri.into(),
                     message
@@ -441,6 +499,7 @@ impl Server {
             );
         }
         self.diagnostics.remove(uri);
+        self.diagnostic_versions.remove(uri);
         Ok(())
     }
     fn feature(
@@ -456,7 +515,9 @@ impl Server {
                     "textDocument/diagnostic",
                     json!({"textDocument": {"uri": uri}}),
                 )?;
-                return Ok(report.get("items").cloned().unwrap_or_else(|| json!([])));
+                let items = report.get("items").cloned().unwrap_or_else(|| json!([]));
+                self.diagnostics.insert(uri.into(), items.clone());
+                return Ok(items);
             }
             return Ok(self
                 .diagnostics

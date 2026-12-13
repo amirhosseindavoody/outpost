@@ -72,7 +72,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | Configurable servers with user-specified commands and args | shipped (#113) | M1 | done | Tombi for TOML and Ruff plus ty for Python. Daemon config sets paths, args, languages, and routing. Tested with fake and actual servers. |
-| Problems, diagnostic filters, and formatting | shipped (#113, #152) | M1 | in progress | Active-file diagnostic marks, Problems filter and location jumps, and document formatting. Related locations, quick fixes, range formatting, and format on save remain planned. |
+| Problems, diagnostic filters, and formatting | shipped (#113, #152) | M1 | done | Problems panel lists workspace push and opened-file pull diagnostics with `All files`/`Current file` scope, `Errors only`/`All severities`, and text filtering, clickable related locations, and cross-file jumps; `Format document` command (`Alt+Shift+F`) and configurable `editor.formatOnSave`. |
 | Completion, hover, and signature help | partial (#145) | M2 | in progress | Revision-checked hover and single-edit completions. Signature help, snippets, and additional completion edits remain planned. |
 | Definitions, references, implementations, and symbols | shipped (#146) | M2 | in progress | Ctrl+click and F12 open definitions inside the workspace. References, implementations, symbols, and navigation history remain planned. |
 | Rename, code actions, and workspace edits | partial (#147) | M2 | planned | Preview and revision-check open-file and disk changes, with rollback on failure. |

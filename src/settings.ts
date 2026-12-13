@@ -35,6 +35,7 @@ export type EffectiveSettings = {
   editorFontSize: number;
   terminalFontSize: number;
   wordWrap: boolean;
+  formatOnSave: boolean;
   hiddenPatterns: string[];
   keybindings: KeybindingRule[];
 };
@@ -151,6 +152,11 @@ export function resolveEffectiveSettings(
       : typeof storageSoftWrap === "boolean"
         ? storageSoftWrap
         : false;
+  const formatOnSave = typeof workspaceEditor.formatOnSave === "boolean"
+    ? workspaceEditor.formatOnSave
+    : typeof clientEditor.formatOnSave === "boolean"
+      ? clientEditor.formatOnSave
+      : false;
   const hiddenPatterns = validStringList(workspaceExplorer.hiddenPatterns)
     ?? validStringList(clientExplorer.hiddenPatterns)
     ?? DEFAULT_HIDDEN_PATTERNS;
@@ -159,6 +165,7 @@ export function resolveEffectiveSettings(
     editorFontSize,
     terminalFontSize,
     wordWrap,
+    formatOnSave,
     hiddenPatterns,
     keybindings: parseKeybindings(client.keybindings),
   };

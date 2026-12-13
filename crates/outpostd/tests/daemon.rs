@@ -900,6 +900,10 @@ while True:
         doc = params['textDocument']
         version, uri, text = doc['version'], doc['uri'], doc['text']
         send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'version':version,'diagnostics':[{'message':text}]}})
+        other = uri.rsplit('/', 1)[0] + '/other.py'
+        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':other,'version':2,'diagnostics':[{'message':'other finding'}]}})
+        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':other,'version':1,'diagnostics':[{'message':'stale other'}]}})
+        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':'file:///etc/passwd','diagnostics':[{'message':'outside'}]}})
     elif method == 'textDocument/didChange':
         version = params['textDocument']['version']
         text = params['contentChanges'][0]['text']
@@ -914,6 +918,7 @@ while True:
     let daemon = Daemon::start_with_config(temp, config);
     let workspace = daemon.workspace();
     fs::write(workspace.join("space #.py"), "original").unwrap();
+    fs::write(workspace.join("other.py"), "other").unwrap();
     let mut client = daemon.stdio();
     client.open(&workspace);
     let request = |revision, feature| Request::LspRequest {
@@ -945,6 +950,19 @@ while True:
         panic!("LSP result expected")
     };
     assert_eq!(revision, 1);
+    let Response::LspWorkspaceDiagnostics { reports } =
+        client.request(Request::LspWorkspaceDiagnostics)
+    else {
+        panic!("workspace diagnostics expected")
+    };
+    assert!(reports.iter().any(|report| {
+        report.path == "other.py"
+            && report.revision.is_none()
+            && report.items.as_array().map(|a| a.len()) == Some(1)
+            && report.items[0]["message"] == "other finding"
+    }));
+    assert!(!reports.iter().any(|report| report.items[0]["message"] == "outside"));
+    assert!(!reports.iter().any(|report| report.items[0]["message"] == "stale other"));
     assert_eq!(servers.len(), 1);
     let result = servers[0].result.as_ref().unwrap();
     assert_eq!(result["method"], "textDocument/hover");

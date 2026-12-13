@@ -36,7 +36,7 @@ The daemon starts `tombi lsp` for TOML, `ruff server` for Python diagnostics and
 }
 ```
 
-The Problems panel shows active-file diagnostics, filters errors, and jumps to findings. Use Format for document formatting and F12 or Ctrl+click for definitions. The daemon supports both push and pull diagnostics. Push notifications without a document version are associated with the server's current document.
+The Problems panel shows workspace push diagnostics and diagnostics for opened files from pull servers, supports scope (`All files`/`Current file`), severity, and text filters, renders related diagnostic locations, and jumps to findings across files. Use **Format** (or the **Format document** command / `Alt+Shift+F`) for document formatting, enable **Format on save** in **Settings** (`editor.formatOnSave` in local or workspace settings), and use **F12** or **Ctrl+click** for definitions. The daemon supports both push and pull diagnostics. Push notifications without a document version are associated with the server's current document.
 
 ## Settings and keybindings
 

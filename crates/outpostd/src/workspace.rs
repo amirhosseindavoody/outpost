@@ -534,6 +534,14 @@ fn validate_workspace_config(json: &str) -> Result<()> {
                 "editor wordWrap must be a boolean"
             );
         }
+        if let Some(format) = editor.get("formatOnSave")
+            && !format.is_null()
+        {
+            ensure!(
+                format.is_boolean(),
+                "editor formatOnSave must be a boolean"
+            );
+        }
     }
     if let Some(explorer) = obj.get("explorer") {
         let explorer = explorer
