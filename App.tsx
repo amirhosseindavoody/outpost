@@ -71,7 +71,9 @@ function App() {
   const folder = signal("");
   const entries = signal<Entry[]>([]);
   const explorerFilter = signal("");
+  const explorerSelectMode = signal(false);
   const explorerSelection = signal<string[]>([]);
+  const multiSelecting = () => explorerSelectMode() || explorerSelection().length > 0;
   const renameName = signal("");
   const renaming = signal(false);
   const gitStatus = signal<GitStatusSnapshot | null>(null);
@@ -556,7 +558,10 @@ function App() {
         savedTerminals.set(null);
         terminalFocused.set(false);
         editorFocused.set(false);
+        explorerSelectMode.set(false);
         explorerSelection.set([]);
+        selectionAnchor = "";
+        selectionCursor = "";
         renaming.set(false);
         workspaceGeneration.set(workspaceGeneration() + 1);
         sidebar.set("explorer");
@@ -654,7 +659,14 @@ function App() {
     if (request === navigation) batch(() => {
       entries.set(listed);
       folder.set(path);
-      if (changedFolder) { explorerFilter.set(""); explorerSelection.set([]); renaming.set(false); }
+      if (changedFolder) {
+        explorerFilter.set("");
+        explorerSelectMode.set(false);
+        explorerSelection.set([]);
+        selectionAnchor = "";
+        selectionCursor = "";
+        renaming.set(false);
+      }
     });
   }
 
@@ -667,12 +679,40 @@ function App() {
     return unhiddenEntries().filter((entry) => !query || entry.name.toLowerCase().includes(query));
   };
 
+  function toggleExplorerSelectMode() {
+    if (multiSelecting()) {
+      explorerSelectMode.set(false);
+      explorerSelection.set([]);
+      selectionAnchor = "";
+      selectionCursor = "";
+      renaming.set(false);
+    } else {
+      explorerSelectMode.set(true);
+    }
+  }
+
   function toggleExplorerSelection(path: string) {
     explorerSelection.set(explorerSelection().includes(path)
       ? explorerSelection().filter((item) => item !== path)
       : [...explorerSelection(), path]);
     selectionAnchor = path;
     selectionCursor = path;
+    renaming.set(false);
+  }
+
+  function selectExplorerRange(path: string) {
+    const paths = visibleEntries().map((entry) => folder() ? `${folder()}/${entry.name}` : entry.name);
+    const target = paths.indexOf(path);
+    if (target < 0) return;
+    const anchor = selectionAnchor ? paths.indexOf(selectionAnchor) : -1;
+    if (anchor < 0) {
+      selectionAnchor = path;
+      selectionCursor = path;
+      explorerSelection.set([path]);
+    } else {
+      selectionCursor = path;
+      explorerSelection.set(paths.slice(Math.min(anchor, target), Math.max(anchor, target) + 1));
+    }
     renaming.set(false);
   }
 
@@ -1445,7 +1485,19 @@ function App() {
                 borderColor: colors.border,
               }}>
                 <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>EXPLORER</Text>
-                <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => navigate(folder())} />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+                  <IconButton
+                    testID="explorer-select-toggle"
+                    icon="list-checks"
+                    label="Select"
+                    tooltip={multiSelecting() ? "Done selecting" : "Select entries"}
+                    selected={multiSelecting()}
+                    size={layout.controlXs}
+                    iconSize={layout.iconSm}
+                    onPress={toggleExplorerSelectMode}
+                  />
+                  <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => navigate(folder())} />
+                </View>
               </View>
               <View style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
                 <Text testID="folder-path" class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label }}>
@@ -1501,28 +1553,67 @@ function App() {
                         if (isFolder() && isMutedDirectory(entry().name)) return colors.subtle;
                         return entry().kind === "other" ? colors.muted : colors.foreground;
                       };
+                      const isEntrySelected = () => explorerSelection().includes(path());
+                      const isRowHighlighted = () => editor.selected() === path() || isEntrySelected();
                       return (
                         <View style={{ flexDirection: "row", alignItems: "center", height: layout.treeRowHeight }}>
-                          <Button
-                            testID={"select-entry-" + entry().name}
-                            accessibilityLabel={"Select " + entry().name}
-                            selected={explorerSelection().includes(path())}
-                            onPress={() => toggleExplorerSelection(path())}
-                            hoverStyle={{ backgroundColor: colors.accent }}
-                            style={{ width: 20, height: layout.treeRowHeight, alignItems: "center", justifyContent: "center", borderRadius: radius.sm }}
-                          >
-                            <Text style={{ color: explorerSelection().includes(path()) ? colors.primary : colors.subtle, fontSize: fontSize.sm }}>
-                              {explorerSelection().includes(path()) ? "☑" : "☐"}
-                            </Text>
-                          </Button>
-                          <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
+                          <If when={multiSelecting()}>
+                            <View
+                              testID={"select-entry-" + entry().name}
+                              role="checkbox"
+                              focusable
+                              accessibilityLabel={"Select " + entry().name}
+                              accessibilityState={{ checked: isEntrySelected(), selected: isEntrySelected() }}
+                              onPress={(event) => {
+                                if (event.modifiers.shift) selectExplorerRange(path());
+                                else toggleExplorerSelection(path());
+                              }}
+                              hoverStyle={{ backgroundColor: colors.accent }}
+                              style={{ width: 20, height: layout.treeRowHeight, alignItems: "center", justifyContent: "center", borderRadius: radius.sm }}
+                            >
+                              <View style={{
+                                width: 14,
+                                height: 14,
+                                borderRadius: 3,
+                                borderWidth: 1,
+                                borderColor: isEntrySelected() ? colors.primary : colors.subtle,
+                                backgroundColor: isEntrySelected() ? colors.primary : "transparent",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}>
+                                <If when={isEntrySelected()}>
+                                  <Icon name="check" size={10} color={colors.foreground} />
+                                </If>
+                              </View>
+                            </View>
+                          </If>
+                          <View
+                            testID={"entry-" + entry().name}
+                            role="button"
+                            focusable={!busy() && entry().kind !== "other"}
                             disabled={busy() || entry().kind === "other"}
-                            onPress={() => isFolder() ? navigate(path()) : openFile(path())}
+                            accessibilityState={{ selected: isRowHighlighted() }}
+                            onPress={(event) => {
+                              if (event.modifiers.control || event.modifiers.platform) {
+                                toggleExplorerSelection(path());
+                                return;
+                              }
+                              if (event.modifiers.shift) {
+                                selectExplorerRange(path());
+                                return;
+                              }
+                              selectionAnchor = path();
+                              selectionCursor = path();
+                              if (isFolder()) void navigate(path());
+                              else void openFile(path());
+                            }}
                             style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.snug, borderRadius: radius.base }}
-                            hoverStyle={{ backgroundColor: colors.accent }} selectedStyle={{ backgroundColor: colors.selected }}>
+                            hoverStyle={{ backgroundColor: colors.accent }}
+                            selectedStyle={{ backgroundColor: colors.selected }}
+                          >
                             <FileIcon testID={"entry-icon-" + entry().name} name={entry().name} kind={entry().kind} size={layout.icon} />
                             <Text class="truncate" style={{ flex: 1, color: nameColor(), fontSize: fontSize.base }}>{entry().name}</Text>
-                          </Button>
+                          </View>
                         </View>
                       );
                     }}

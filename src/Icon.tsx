@@ -32,6 +32,7 @@ import gitCommitHorizontal from "../assets/icons/git-commit-horizontal.svg";
 import history from "../assets/icons/history.svg";
 import info from "../assets/icons/info.svg";
 import laptop from "../assets/icons/laptop.svg";
+import listChecks from "../assets/icons/list-checks.svg";
 import minus from "../assets/icons/minus.svg";
 import panelLeft from "../assets/icons/panel-left.svg";
 import pencil from "../assets/icons/pencil.svg";
@@ -86,6 +87,7 @@ export const ICONS = {
   history,
   info,
   laptop,
+  "list-checks": listChecks,
   minus,
   "panel-left": panelLeft,
   pencil,

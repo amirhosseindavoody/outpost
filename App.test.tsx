@@ -1698,16 +1698,18 @@ test("selects explorer entries, copies paths, renames, and confirms batch deleti
   let entries = [
     { name: "a.txt", kind: "file" },
     { name: "b.txt", kind: "file" },
+    { name: "c.txt", kind: "file" },
   ];
   const removed: string[] = [];
   const renamed: string[] = [];
   let dialogReply = "Cancel";
   const app = await open("./App.tsx", {
-    width: 1050, height: 700,
+    width: 1050, height: 700, platform: "linux",
     modules: { "outpost-native": {
       ...stubs["outpost-native"],
       "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: null, entries }),
       "WorkspaceHost.list": () => JSON.stringify(entries),
+      "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({ path, text: path, revision: 0, dirty: false, conflict: false, exists: true }),
       "WorkspaceHost.explorerRename": (from: string, to: string) => {
         renamed.push(`${from}:${to}`);
         entries = entries.map((entry) => entry.name === from ? { ...entry, name: to } : entry);
@@ -1719,6 +1721,34 @@ test("selects explorer entries, copies paths, renames, and confirms batch deleti
     } },
   });
   app.onDialog(() => dialogReply);
+
+  // Checkboxes stay hidden until multi-select is active; only file icons show by default.
+  await app.waitFor("id:entry-a.txt");
+  expect(app.shows("id:entry-icon-a.txt")).toBe(true);
+  expect(app.shows("id:select-entry-a.txt")).toBe(false);
+
+  // Ctrl/Cmd+click enters multi-select mode without opening the file and reveals checkboxes.
+  await app.keyboard.down("mod");
+  await app.press("id:entry-a.txt");
+  await app.keyboard.up("mod");
+  await app.waitFor("id:select-entry-a.txt");
+  expect(app.shows("id:file-view")).toBe(false);
+  expect(app.texts()).toContain("1 selected");
+
+  // Shift+click selects a contiguous range.
+  await app.keyboard.down("shift");
+  await app.press("id:entry-c.txt");
+  await app.keyboard.up("shift");
+  expect(app.texts()).toContain("3 selected");
+  await app.press("id:explorer-copy-relative");
+  await app.waitUntil(() => app.clipboard() === "a.txt\nb.txt\nc.txt");
+
+  // Toggling Select exits multi-select and hides checkboxes again.
+  await app.press("label:Select");
+  await app.waitUntil(() => !app.shows("id:select-entry-a.txt"));
+
+  // Re-entering via Select toggle shows checkboxes and supports copy, rename, Shift+Down, and delete.
+  await app.press("label:Select");
   await app.waitFor("id:select-entry-a.txt");
   await app.press("id:select-entry-a.txt");
   await app.press("id:explorer-copy-path");
