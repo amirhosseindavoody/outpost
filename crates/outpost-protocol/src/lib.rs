@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +156,16 @@ pub enum Request {
     },
     LspWorkspaceEditCancel {
         proposal_id: String,
+    },
+    LspServerStatus,
+    LspServerLogs {
+        server: String,
+        #[serde(default)]
+        tail: Option<usize>,
+    },
+    LspServerControl {
+        server: String,
+        action: LspServerAction,
     },
     TerminalSpawn {
         rows: u16,
@@ -310,6 +320,46 @@ pub struct LspServerResult {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LspServerState {
+    Stopped,
+    Running,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LspServerAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspServerInfo {
+    pub name: String,
+    pub command: String,
+    pub languages: Vec<String>,
+    pub features: Vec<LspFeature>,
+    pub state: LspServerState,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub progress: Option<String>,
+    pub log_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspLogEntry {
+    pub timestamp_secs: u64,
+    pub source: String,
+    pub level: String,
+    pub message: String,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
@@ -422,6 +472,13 @@ pub enum Response {
     LspResult {
         revision: u64,
         servers: Vec<LspServerResult>,
+    },
+    LspServerStatuses {
+        servers: Vec<LspServerInfo>,
+    },
+    LspServerLogEntries {
+        server: String,
+        entries: Vec<LspLogEntry>,
     },
     LspPrepareRenameResult {
         can_rename: bool,
@@ -616,6 +673,15 @@ mod tests {
             Request::LspWorkspaceEditCancel {
                 proposal_id: "edit-1".into(),
             },
+            Request::LspServerStatus,
+            Request::LspServerLogs {
+                server: "ty".into(),
+                tail: Some(50),
+            },
+            Request::LspServerControl {
+                server: "ty".into(),
+                action: LspServerAction::Restart,
+            },
             Request::TerminalWrite {
                 id: 42,
                 data: vec![0, 27, 255],
@@ -769,6 +835,28 @@ mod tests {
                     conflict: false,
                     exists: false,
                     deleted: true,
+                }],
+            },
+            Response::LspServerStatuses {
+                servers: vec![LspServerInfo {
+                    name: "ty".into(),
+                    command: "ty".into(),
+                    languages: vec!["python".into()],
+                    features: vec![LspFeature::Diagnostics, LspFeature::Hover],
+                    state: LspServerState::Running,
+                    pid: Some(4321),
+                    last_error: None,
+                    progress: Some("Indexing workspace".into()),
+                    log_count: 2,
+                }],
+            },
+            Response::LspServerLogEntries {
+                server: "ty".into(),
+                entries: vec![LspLogEntry {
+                    timestamp_secs: 1_700_000_000,
+                    source: "stderr".into(),
+                    level: "info".into(),
+                    message: "ready".into(),
                 }],
             },
         ] {

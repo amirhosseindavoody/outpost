@@ -1,8 +1,9 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, EntryKind, LspFeature, LspPosition, Request, Response,
-    TerminalSize, VERSION, WorkspaceEditKind, read_frame, write_frame,
+    BufferRefreshAction, BufferRevision, EntryKind, LspFeature, LspPosition, LspServerAction,
+    LspServerState, Request, Response, TerminalSize, VERSION, WorkspaceEditKind, read_frame,
+    write_frame,
 };
 use std::fs;
 use std::io::{self, BufReader};
@@ -1572,6 +1573,216 @@ while True:
     };
     assert_eq!(final_rev, 3);
     assert!(final_text.starts_with("# organized\ndef hello():"));
+}
+
+#[test]
+fn language_server_status_logs_and_lifecycle_controls() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("fake-lsp-lifecycle.py");
+    let events = temp.path().join("events.log");
+    fs::write(
+        &script,
+        r#"import json, os, sys
+events_path = sys.argv[1]
+def log_event(text):
+    with open(events_path, 'a', encoding='utf-8') as f:
+        f.write(text + '\n')
+def send(msg):
+    body = json.dumps(msg).encode('utf-8')
+    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode('ascii') + body)
+    sys.stdout.buffer.flush()
+def read():
+    headers = b''
+    while not headers.endswith(b'\r\n\r\n'):
+        b = sys.stdin.buffer.read(1)
+        if not b:
+            return None
+        headers += b
+    length = 0
+    for line in headers.decode('ascii').split('\r\n'):
+        if line.lower().startswith('content-length:'):
+            length = int(line.split(':', 1)[1].strip())
+    return json.loads(sys.stdin.buffer.read(length))
+log_event(f'start:{os.getpid()}')
+print('fake-lsp stderr boot line', file=sys.stderr, flush=True)
+while True:
+    msg = read()
+    if msg is None:
+        break
+    method = msg.get('method')
+    if method == 'initialize':
+        assert msg['params']['capabilities']['window']['workDoneProgress'] is True
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'capabilities': {'positionEncoding': 'utf-16', 'textDocumentSync': 1}}})
+        send({'jsonrpc': '2.0', 'method': 'window/logMessage', 'params': {'type': 3, 'message': 'alpha initialized log'}})
+        send({'jsonrpc': '2.0', 'method': 'window/showMessage', 'params': {'type': 2, 'message': 'alpha advisory notice'}})
+    elif method == 'textDocument/didOpen':
+        uri = msg['params']['textDocument']['uri']
+        send({'jsonrpc': '2.0', 'method': 'textDocument/publishDiagnostics', 'params': {'uri': uri, 'version': 1, 'diagnostics': [{'message': 'active diagnostic'}]}})
+    elif method == 'textDocument/hover':
+        send({'jsonrpc': '2.0', 'id': 900, 'method': 'window/workDoneProgress/create', 'params': {'token': 'idx-1'}})
+        _ = read()
+        send({'jsonrpc': '2.0', 'method': '$/progress', 'params': {'token': 'idx-1', 'value': {'kind': 'begin', 'title': 'Indexing', 'message': 'scanning workspace'}}})
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'contents': 'hover info'}})
+    elif method == 'shutdown':
+        log_event(f'shutdown:{os.getpid()}')
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': None})
+    elif method == 'exit':
+        log_event(f'exit:{os.getpid()}')
+        break
+"#,
+    )
+    .unwrap();
+    let config = serde_json::json!({"lsp": {"servers": [
+        {"name": "alpha", "command": "python3", "args": [script, events], "languages": ["python"], "features": ["diagnostics", "hover"]},
+        {"name": "broken", "command": "/nonexistent-outpost-lsp-bin", "args": [], "languages": ["rust"], "features": ["diagnostics"]}
+    ]}});
+    let daemon = Daemon::start_with_config(temp, config);
+    let workspace = daemon.workspace();
+    fs::write(workspace.join("main.py"), "x = 1\n").unwrap();
+
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+
+    // Initially both configured servers are stopped.
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerStatus) else {
+        panic!("statuses expected");
+    };
+    assert_eq!(servers.len(), 2);
+    assert_eq!(servers[0].name, "alpha");
+    assert_eq!(servers[0].state, LspServerState::Stopped);
+    assert_eq!(servers[0].pid, None);
+    assert_eq!(servers[1].name, "broken");
+    assert_eq!(servers[1].state, LspServerState::Stopped);
+
+    // Explicit Start spawns alpha and retains stderr/logMessage/showMessage + progress.
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerControl {
+        server: "alpha".into(),
+        action: LspServerAction::Start,
+    }) else {
+        panic!("start status expected");
+    };
+    assert_eq!(servers[0].state, LspServerState::Running);
+    let pid1 = servers[0].pid.expect("pid expected");
+
+    assert!(matches!(
+        client.request(Request::BufferOpen { path: "main.py".into() }),
+        Response::Buffer { revision: 0, .. }
+    ));
+    let _ = client.request(Request::LspRequest {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 0,
+        feature: LspFeature::Hover,
+        position: Some(LspPosition { line: 0, character: 0 }),
+    });
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerStatus) else {
+        panic!("statuses expected");
+    };
+    assert_eq!(
+        servers[0].progress.as_deref(),
+        Some("Indexing: scanning workspace")
+    );
+
+    let Response::LspServerLogEntries { entries, .. } = client.request(Request::LspServerLogs {
+        server: "alpha".into(),
+        tail: Some(50),
+    }) else {
+        panic!("logs expected");
+    };
+    let joined: Vec<String> = entries
+        .iter()
+        .map(|e| format!("{}:{}:{}", e.source, e.level, e.message))
+        .collect();
+    assert!(joined.iter().any(|l| l.contains("stderr:stderr:fake-lsp stderr boot line")));
+    assert!(joined.iter().any(|l| l.contains("logMessage:info:alpha initialized log")));
+    assert!(joined.iter().any(|l| l.contains("showMessage:warning:alpha advisory notice")));
+
+    // Stopping alpha gracefully sends shutdown/exit, clears diagnostics, and prevents poller respawn.
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerControl {
+        server: "alpha".into(),
+        action: LspServerAction::Stop,
+    }) else {
+        panic!("stop status expected");
+    };
+    assert_eq!(servers[0].state, LspServerState::Stopped);
+    assert_eq!(servers[0].pid, None);
+
+    let Response::LspResult { servers: diag_servers, .. } = client.request(Request::LspRequest {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 0,
+        feature: LspFeature::Diagnostics,
+        position: None,
+    }) else {
+        panic!("diagnostics poll expected");
+    };
+    assert!(diag_servers.is_empty());
+    let Response::LspWorkspaceDiagnostics { reports } =
+        client.request(Request::LspWorkspaceDiagnostics)
+    else {
+        panic!("workspace diagnostics expected");
+    };
+    assert!(reports.is_empty());
+    let Response::LspResult { servers: hover_stopped, .. } = client.request(Request::LspRequest {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 0,
+        feature: LspFeature::Hover,
+        position: Some(LspPosition { line: 0, character: 0 }),
+    }) else {
+        panic!("hover result expected");
+    };
+    assert!(hover_stopped[0].error.as_deref().unwrap().contains("stopped"));
+
+    // Logs remain available after Stop, and Restart launches a fresh PID.
+    let Response::LspServerLogEntries { entries: stopped_logs, .. } =
+        client.request(Request::LspServerLogs {
+            server: "alpha".into(),
+            tail: None,
+        })
+    else {
+        panic!("logs after stop expected");
+    };
+    assert!(!stopped_logs.is_empty());
+
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerControl {
+        server: "alpha".into(),
+        action: LspServerAction::Restart,
+    }) else {
+        panic!("restart expected");
+    };
+    assert_eq!(servers[0].state, LspServerState::Running);
+    let pid2 = servers[0].pid.expect("new pid expected");
+    assert_ne!(pid1, pid2);
+
+    // Restart while already running spawns pid3 and gracefully shuts down pid2.
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerControl {
+        server: "alpha".into(),
+        action: LspServerAction::Restart,
+    }) else {
+        panic!("second restart expected");
+    };
+    let pid3 = servers[0].pid.expect("pid3 expected");
+    assert_ne!(pid2, pid3);
+
+    let recorded = fs::read_to_string(&events).unwrap();
+    assert!(recorded.contains(&format!("shutdown:{pid1}")));
+    assert!(recorded.contains(&format!("exit:{pid1}")));
+    assert!(recorded.contains(&format!("shutdown:{pid2}")));
+    assert!(recorded.contains(&format!("exit:{pid2}")));
+
+    // Starting broken server fails cleanly and persists Error state in LspServerStatus.
+    let failed_start = client.request(Request::LspServerControl {
+        server: "broken".into(),
+        action: LspServerAction::Start,
+    });
+    assert!(matches!(failed_start, Response::Error { .. }));
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerStatus) else {
+        panic!("statuses after broken start expected");
+    };
+    assert_eq!(servers[0].state, LspServerState::Running);
+    assert_eq!(servers[1].state, LspServerState::Error);
+    assert!(servers[1].last_error.is_some());
 }
 
 #[test]

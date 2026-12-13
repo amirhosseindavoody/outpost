@@ -63,6 +63,9 @@ function App() {
     problemsCount: 0,
     errorCount: 0,
     warningCount: 0,
+    lspRunningCount: 0,
+    lspTotalCount: 0,
+    lspErrorCount: 0,
   });
   const agentSessions = signal<PtySession[]>([]);
   const selectedAgent = signal<PtySession | null>(null);
@@ -111,6 +114,8 @@ function App() {
   let editorToolActions:
     | {
         toggleProblems: () => void;
+        toggleServers: () => void;
+        restartLanguageServers: () => Promise<void>;
         showSignatureHelp: () => Promise<void>;
         findReferences: () => Promise<void>;
         findImplementations: () => Promise<void>;
@@ -1064,6 +1069,8 @@ function App() {
       return editor.goForward();
     } },
     { id: "problems", label: "Toggle Problems", detail: "Diagnostics", icon: "circle-alert", run: () => editorToolActions?.toggleProblems() },
+    { id: "lsp-servers", label: "Language servers", detail: "LSP", icon: "server", run: () => editorToolActions?.toggleServers() },
+    { id: "lsp-restart", label: "Restart language server", detail: "LSP", icon: "refresh-cw", run: () => editorToolActions?.restartLanguageServers() },
     { id: "wrap", label: "Toggle word wrap", detail: "Editor", icon: "wrap-text", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
     { id: "markdown-preview", label: "Toggle Markdown preview", detail: "Markdown", icon: "eye", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
     { id: "markdown-split", label: "Toggle Markdown split preview", detail: "Markdown", icon: "columns-2", run: () => editor.toggleMarkdownPreview("split") },
@@ -1772,6 +1779,26 @@ function App() {
               />
               <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
                 {editorStatus().problemsCount} {editorStatus().problemsCount === 1 ? "problem" : "problems"}
+              </Text>
+            </Button>
+            <Button
+              testID="status-lsp"
+              accessibilityLabel="Language servers"
+              onPress={() => editorToolActions?.toggleServers()}
+              hoverStyle={{ backgroundColor: colors.accent }}
+              style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
+            >
+              <Icon
+                name="server"
+                size={layout.iconXs}
+                color={editorStatus().lspErrorCount > 0 ? colors.destructive : editorStatus().lspRunningCount > 0 ? colors.success : colors.muted}
+              />
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                {editorStatus().lspErrorCount > 0
+                  ? `LSP: ${editorStatus().lspErrorCount} error`
+                  : editorStatus().lspRunningCount > 0
+                    ? `LSP: ${editorStatus().lspRunningCount} running`
+                    : "LSP"}
               </Text>
             </Button>
           </View>

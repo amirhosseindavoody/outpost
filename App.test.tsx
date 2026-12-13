@@ -53,6 +53,9 @@ function modules() {
       "WorkspaceHost.lspWorkspaceEditPreview": () => JSON.stringify({ proposal_id: "edit-1", title: "Preview", files: [] }),
       "WorkspaceHost.lspWorkspaceEditApply": () => JSON.stringify({ proposal_id: "edit-1", applied_files: [], buffers: [] }),
       "WorkspaceHost.lspWorkspaceEditCancel": () => "",
+      "WorkspaceHost.lspServerStatus": () => JSON.stringify({ servers: [] }),
+      "WorkspaceHost.lspServerLogs": (server: string) => JSON.stringify({ server, entries: [] }),
+      "WorkspaceHost.lspServerControl": () => JSON.stringify({ servers: [] }),
       "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: "{}" }),
       "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" }),
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
@@ -2858,4 +2861,123 @@ test("renames symbols and applies code actions with diff preview across open and
   await app.press("id:lsp-edit-cancel");
   await app.waitUntil(() => !app.shows("id:lsp-workspace-edit-preview"));
   expect(app.value("id:file-view")).toBe(beforeFail);
+});
+
+test("inspects language server status, views logs, and controls start/stop/restart", async () => {
+  type SimServer = {
+    name: string;
+    command: string;
+    languages: string[];
+    features: string[];
+    state: "running" | "stopped" | "error";
+    pid: number | null;
+    last_error: string | null;
+    progress: string | null;
+    logs: Array<{ timestamp_secs: number; source: string; level: string; message: string }>;
+  };
+  let nextPid = 4200;
+  const servers: SimServer[] = [
+    {
+      name: "ty",
+      command: "ty",
+      languages: ["python"],
+      features: ["diagnostics", "hover", "rename"],
+      state: "running",
+      pid: 4100,
+      last_error: null,
+      progress: "Indexing python workspace",
+      logs: [
+        { timestamp_secs: 1, source: "lifecycle", level: "info", message: "started ty (pid 4100)" },
+        { timestamp_secs: 2, source: "logMessage", level: "info", message: "ty ready" },
+      ],
+    },
+    {
+      name: "ruff",
+      command: "ruff",
+      languages: ["python"],
+      features: ["diagnostics", "code_actions"],
+      state: "error",
+      pid: null,
+      last_error: "ruff exited with status 1",
+      progress: null,
+      logs: [
+        { timestamp_secs: 1, source: "stderr", level: "stderr", message: "ruff failed: bad config" },
+      ],
+    },
+  ];
+  const snapshotStatuses = () => JSON.stringify({
+    servers: servers.map((s) => ({
+      name: s.name,
+      command: s.command,
+      languages: s.languages,
+      features: s.features,
+      state: s.state,
+      pid: s.pid,
+      last_error: s.last_error,
+      progress: s.progress,
+      log_count: s.logs.length,
+    })),
+  });
+
+  const base = modules()["outpost-native"];
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...base,
+        "WorkspaceHost.lspServerStatus": snapshotStatuses,
+        "WorkspaceHost.lspServerLogs": (name: string) => {
+          const found = servers.find((s) => s.name === name);
+          return JSON.stringify({ server: name, entries: found ? found.logs : [] });
+        },
+        "WorkspaceHost.lspServerControl": (name: string, action: string) => {
+          const target = servers.find((s) => s.name === name);
+          if (!target) throw new Error(`unknown server ${name}`);
+          if (action === "stop") {
+            target.state = "stopped";
+            target.pid = null;
+            target.progress = null;
+            target.last_error = null;
+            target.logs.push({ timestamp_secs: 3, source: "lifecycle", level: "info", message: `stopped ${name}` });
+          } else if (action === "start" || action === "restart") {
+            target.state = "running";
+            target.pid = nextPid++;
+            target.last_error = null;
+            target.logs.push({ timestamp_secs: 4, source: "lifecycle", level: "info", message: `${action}ed ${name} (pid ${target.pid})` });
+          }
+          return snapshotStatuses();
+        },
+      },
+    },
+  });
+
+  // Open Language Servers panel from status bar trigger and inspect status + logs.
+  await app.waitFor("id:status-lsp");
+  await app.press("id:status-lsp");
+  await app.waitFor("id:lsp-servers-panel");
+  expect(app.shows("id:lsp-server-ty")).toBe(true);
+  expect(app.shows("id:lsp-server-ruff")).toBe(true);
+  await app.waitUntil(() => app.texts().join(" ").includes("Running · PID 4100"));
+  expect(app.texts()).toContain("Indexing python workspace");
+  expect(app.texts()).toContain("[logMessage/info] ty ready");
+
+  // Switch logs viewer to ruff and inspect its stderr error line.
+  await app.press("id:lsp-server-logs-ruff");
+  await app.waitUntil(() => app.texts().includes("[stderr/stderr] ruff failed: bad config"));
+  expect(app.texts()).toContain("ruff exited with status 1");
+
+  // Stop ty -> state transitions to Stopped with Start button enabled, logs retained.
+  await app.press("id:lsp-server-stop-ty");
+  await app.waitUntil(() => app.shows("id:lsp-server-start-ty"));
+  expect(app.texts()).toContain("[lifecycle/info] stopped ty");
+
+  // Start ty -> transitions to Running with new PID 4200, then Restart -> PID 4201.
+  await app.press("id:lsp-server-start-ty");
+  await app.waitUntil(() => app.texts().includes("Running · PID 4200"));
+  await app.press("id:lsp-server-restart-ty");
+  await app.waitUntil(() => app.texts().includes("Running · PID 4201"));
+
+  await app.press("id:close-servers");
+  await app.waitUntil(() => !app.shows("id:lsp-servers-panel"));
 });

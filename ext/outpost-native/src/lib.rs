@@ -7,8 +7,8 @@ use outpost::{
     restart_ssh_daemon, stop_local_daemon, stop_ssh_daemon,
 };
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, Entry, LspFeature, LspPosition, Request, Response,
-    TerminalSize,
+    BufferRefreshAction, BufferRevision, Entry, LspFeature, LspPosition, LspServerAction, Request,
+    Response, TerminalSize,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -768,6 +768,8 @@ async fn background_request(
             | Response::LspCommandExecuted { .. }
             | Response::LspWorkspaceEditPreviewed { .. }
             | Response::LspWorkspaceEditApplied { .. }
+            | Response::LspServerStatuses { .. }
+            | Response::LspServerLogEntries { .. }
             | Response::LspWorkspaceDiagnostics { .. }
             | Response::LspWorkspaceSymbolResults { .. }
             | Response::LspResolvedMany { .. }
@@ -1328,6 +1330,38 @@ impl WorkspaceHost {
         background_request(
             &LANGUAGE_CLIENT,
             Request::LspWorkspaceEditCancel { proposal_id },
+        )
+        .await
+    }
+
+    /// Inspect status of configured language servers for the open workspace.
+    pub async fn lsp_server_status() -> Result<String, String> {
+        background_request(&LANGUAGE_CLIENT, Request::LspServerStatus).await
+    }
+
+    /// Fetch bounded logs captured from a configured language server.
+    pub async fn lsp_server_logs(server: String, tail: Option<u32>) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspServerLogs {
+                server,
+                tail: tail.map(|value| value as usize),
+            },
+        )
+        .await
+    }
+
+    /// Start, stop, or restart an individual configured language server.
+    pub async fn lsp_server_control(server: String, action: String) -> Result<String, String> {
+        let action = match action.as_str() {
+            "start" => LspServerAction::Start,
+            "stop" => LspServerAction::Stop,
+            "restart" => LspServerAction::Restart,
+            _ => return Err("Unknown language server control action".into()),
+        };
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspServerControl { server, action },
         )
         .await
     }

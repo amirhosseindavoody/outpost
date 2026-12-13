@@ -76,7 +76,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the issue arch
 | Completion, hover, and signature help | partial (#145) | M2 | done | The editor shows revision-checked hover and completions with snippets and additional edits. Typing arguments or pressing `Mod+Shift+Space` shows signature help. |
 | Definitions, references, implementations, and symbols | shipped (#146) | M2 | done | The editor opens definitions, references, and implementations across workspace files. It searches document and workspace symbols and keeps per-workspace navigation history. |
 | Rename, code actions, and workspace edits | partial (#147) | M2 | done | Press F2 or Mod+. to prepare renames and code actions across open buffers and disk files. The daemon previews diffs, checks revisions and disk snapshots before apply, and rolls back on failure. |
-| Server status, logs, and lifecycle controls | shipped (#152) | M2 | planned | You can inspect, start, stop, and restart individual servers. |
+| Server status, logs, and lifecycle controls | shipped (#152) | M2 | done | Open the Language Servers panel to inspect server state, PID, progress, and retained logs. You can start, stop, or restart individual servers without restarting `outpostd`. |
 
 ## Agents/AI integration
 

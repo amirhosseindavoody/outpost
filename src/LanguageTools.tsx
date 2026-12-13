@@ -113,6 +113,25 @@ export type LocationEntry = {
 export type WorkspaceProblemRelated = { uri: string; pathLabel: string; line: number; column: number; message: string };
 export type WorkspaceProblem = { path: string; item: EditorDiagnostic; related: WorkspaceProblemRelated[]; raw?: Diagnostic };
 export type ProblemsScope = "workspace" | "file";
+export type LspServerState = "stopped" | "running" | "error";
+export type LspServerAction = "start" | "stop" | "restart";
+export type LspServerInfo = {
+  name: string;
+  command: string;
+  languages: string[];
+  features: string[];
+  state: LspServerState;
+  pid: number | null;
+  last_error?: string | null;
+  progress?: string | null;
+  log_count: number;
+};
+export type LspLogEntry = {
+  timestamp_secs: number;
+  source: string;
+  level: string;
+  message: string;
+};
 
 type LspCommand = { title?: string; command: string; arguments?: unknown[] };
 type LspCodeAction = {
@@ -435,6 +454,11 @@ export function createLanguageTools(
   const errorsOnly = signal(false);
   const scope = signal<ProblemsScope>("workspace");
   const filterText = signal("");
+  const serversOpen = signal(false);
+  const serverStatuses = signal<LspServerInfo[]>([]);
+  const selectedServerName = signal<string | null>(null);
+  const serverLogs = signal<Record<string, LspLogEntry[]>>({});
+  const serverBusy = signal<string | null>(null);
   const locationsPanel = signal<{ title: string; items: LocationEntry[]; emptyText: string } | null>(null);
   const locationsFilter = signal("");
   const diagnostics = signal<{ path: string; revision: number; problems: WorkspaceProblem[]; errors: string[] } | null>(null);
@@ -589,6 +613,92 @@ export function createLanguageTools(
     if (JSON.stringify(workspaceReports()) !== JSON.stringify(nextReports)) {
       workspaceReports.set(nextReports);
     }
+    try {
+      await refreshServers(serversOpen());
+    } catch (failure) {
+      if (isDisconnectError(failure)) throw failure;
+    }
+  }
+
+  async function refreshServers(includeLogs = serversOpen()) {
+    if (!editor.connected() || disposed) return;
+    const reply: { servers: LspServerInfo[] } = JSON.parse(await WorkspaceHost.lspServerStatus());
+    if (disposed) return;
+    if (JSON.stringify(serverStatuses()) !== JSON.stringify(reply.servers)) {
+      serverStatuses.set(reply.servers);
+    }
+    const currentSelected = selectedServerName();
+    const targetName = currentSelected && reply.servers.some((entry) => entry.name === currentSelected)
+      ? currentSelected
+      : reply.servers[0]?.name ?? null;
+    if (targetName !== currentSelected) selectedServerName.set(targetName);
+    if (includeLogs && targetName) {
+      await loadServerLogs(targetName);
+    }
+  }
+
+  async function loadServerLogs(serverName: string) {
+    if (!editor.connected() || disposed) return;
+    const reply: { server: string; entries: LspLogEntry[] } = JSON.parse(
+      await WorkspaceHost.lspServerLogs(serverName, 200),
+    );
+    if (disposed) return;
+    const existing = serverLogs()[serverName];
+    if (JSON.stringify(existing) !== JSON.stringify(reply.entries)) {
+      serverLogs.set({ ...serverLogs(), [serverName]: reply.entries });
+    }
+  }
+
+  function selectServer(serverName: string) {
+    selectedServerName.set(serverName);
+    void loadServerLogs(serverName).catch(onError);
+  }
+
+  async function toggleServers(openOverride?: boolean) {
+    const next = openOverride ?? !serversOpen();
+    serversOpen.set(next);
+    if (next) {
+      try {
+        await refreshServers(true);
+      } catch (failure) {
+        onError(failure);
+      }
+    }
+  }
+
+  async function controlServer(serverName: string, action: LspServerAction) {
+    if (serverBusy() === serverName || disposed) return;
+    serverBusy.set(serverName);
+    selectedServerName.set(serverName);
+    try {
+      const reply: { servers: LspServerInfo[] } = JSON.parse(
+        await WorkspaceHost.lspServerControl(serverName, action),
+      );
+      if (disposed) return;
+      serverStatuses.set(reply.servers);
+      await loadServerLogs(serverName);
+      if (action === "stop" || action === "restart") {
+        void collect().catch(() => {});
+      }
+    } catch (failure) {
+      onError(failure);
+      await refreshServers(true).catch(() => {});
+    } finally {
+      if (!disposed) serverBusy.set(null);
+    }
+  }
+
+  async function restartLanguageServers() {
+    serversOpen.set(true);
+    await refreshServers(true).catch(onError);
+    const active = editor.active();
+    const lang = active ? language(active.path) : null;
+    const list = serverStatuses();
+    const matching = lang
+      ? list.filter((entry) => entry.languages.includes(lang))
+      : list.filter((entry) => entry.state === "running");
+    const target = matching[0] ?? list[0];
+    if (target) await controlServer(target.name, "restart");
   }
 
   function poll() {
@@ -1457,6 +1567,17 @@ export function createLanguageTools(
     filterText,
     diagnostics,
     workspaceReports,
+    serversOpen,
+    serverStatuses,
+    selectedServerName,
+    serverLogs,
+    serverBusy,
+    refreshServers,
+    loadServerLogs,
+    selectServer,
+    toggleServers,
+    controlServer,
+    restartLanguageServers,
     onError,
   };
 }
@@ -1596,8 +1717,39 @@ export function WorkspaceEditPreviewPane(props: { tools: ReturnType<typeof creat
   );
 }
 
+function serverStateColor(state: LspServerState): string {
+  switch (state) {
+    case "running":
+      return colors.success;
+    case "error":
+      return colors.destructive;
+    default:
+      return colors.muted;
+  }
+}
+
+function serverStateLabel(state: LspServerState): string {
+  switch (state) {
+    case "running":
+      return "Running";
+    case "error":
+      return "Error";
+    default:
+      return "Stopped";
+  }
+}
 export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageTools>; editor: FileEditorState }) {
   const { tools, editor } = props;
+  const activeServerName = () => {
+    const selected = tools.selectedServerName();
+    const list = tools.serverStatuses();
+    if (selected && list.some((s) => s.name === selected)) return selected;
+    return list[0]?.name ?? null;
+  };
+  const activeLogs = () => {
+    const name = activeServerName();
+    return name ? tools.serverLogs()[name] ?? [] : [];
+  };
   const rows = () => {
     const q = tools.filterText().trim().toLowerCase();
     return tools.allProblems().filter(({ path, item, related }) => {
@@ -1730,6 +1882,109 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
             </Scroll>
           </View>
         </Overlay>
+      </If>
+      <If when={tools.serversOpen()}>
+        <View testID="lsp-servers-panel" style={{ maxHeight: 225, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+          <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.base, borderBottomWidth: 1, borderColor: colors.border }}>
+            <Icon name="server" size={layout.iconXs} color={colors.primary} />
+            <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm, flex: 1 }}>
+              Language Servers ({tools.serverStatuses().length})
+            </Text>
+            <IconButton testID="lsp-servers-refresh" icon="refresh-cw" label="Refresh server status" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void tools.refreshServers(true).catch(tools.onError); }} />
+            <IconButton testID="close-servers" icon="x" label="Close language servers" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.serversOpen.set(false)} />
+          </View>
+          <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+            <Scroll style={{ width: 320, minHeight: 0, borderRightWidth: 1, borderColor: colors.border }}>
+              <If when={!tools.serverStatuses().length}>
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>No language servers configured</Text>
+              </If>
+              <Each of={tools.serverStatuses()} key={(srv) => srv.name}>
+                {(srv) => {
+                  const busy = () => tools.serverBusy() === srv().name;
+                  const isSelected = () => activeServerName() === srv().name;
+                  return (
+                    <View
+                      testID={"lsp-server-" + srv().name}
+                      style={{
+                        paddingHorizontal: space.base,
+                        paddingVertical: space.cozy,
+                        gap: space.tight,
+                        borderBottomWidth: 1,
+                        borderColor: colors.border,
+                        backgroundColor: isSelected() ? colors.selected : "transparent",
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+                        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: serverStateColor(srv().state) }} />
+                        <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm, flex: 1 }}>
+                          {srv().name}
+                        </Text>
+                        <Text testID={"lsp-server-state-" + srv().name} style={{ color: serverStateColor(srv().state), fontSize: fontSize.label, fontWeight: 600 }}>
+                          {serverStateLabel(srv().state)}{srv().pid !== null ? ` · PID ${srv().pid}` : ""}
+                        </Text>
+                      </View>
+                      <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
+                        {srv().command} · {srv().languages.join(", ")}
+                      </Text>
+                      <If when={srv().progress}>
+                        <Text class="truncate" style={{ color: colors.primary, fontSize: fontSize.label }}>
+                          {srv().progress}
+                        </Text>
+                      </If>
+                      <If when={srv().last_error}>
+                        <Text class="truncate" style={{ color: colors.destructive, fontSize: fontSize.label }}>
+                          {srv().last_error}
+                        </Text>
+                      </If>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, marginTop: 2 }}>
+                        <If when={srv().state !== "running"}>
+                          <Button testID={"lsp-server-start-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "start"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
+                            <Text style={{ color: colors.primary, fontSize: fontSize.label }}>Start</Text>
+                          </Button>
+                        </If>
+                        <If when={srv().state === "running"}>
+                          <Button testID={"lsp-server-restart-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "restart"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
+                            <Text style={{ color: colors.primary, fontSize: fontSize.label }}>Restart</Text>
+                          </Button>
+                          <Button testID={"lsp-server-stop-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "stop"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
+                            <Text style={{ color: colors.destructive, fontSize: fontSize.label }}>Stop</Text>
+                          </Button>
+                        </If>
+                        <Button testID={"lsp-server-logs-" + srv().name} onPress={() => tools.selectServer(srv().name)} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm }}>
+                          <Text style={linkStyle}>Logs ({srv().log_count})</Text>
+                        </Button>
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
+            </Scroll>
+            <View testID="lsp-logs-view" style={{ flex: 1, minWidth: 0, minHeight: 0, padding: space.cozy, gap: space.tight }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
+                <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, flex: 1 }}>
+                  {activeServerName() ? `Logs: ${activeServerName()}` : "Server logs"}
+                </Text>
+                <If when={activeServerName()}>
+                  <Button testID="lsp-logs-refresh" onPress={() => { const name = activeServerName(); if (name) void tools.loadServerLogs(name).catch(tools.onError); }}>
+                    <Text style={linkStyle}>Refresh</Text>
+                  </Button>
+                </If>
+              </View>
+              <Scroll style={{ flex: 1, minHeight: 0, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border, padding: space.cozy }}>
+                <If when={!activeLogs().length}>
+                  <Text style={{ color: colors.muted, fontFamily: font.mono, fontSize: fontSize.label }}>No log output recorded</Text>
+                </If>
+                <Each of={activeLogs()} key={(entry) => `${entry.timestamp_secs}:${entry.source}:${entry.level}:${entry.message}`}>
+                  {(entry) => (
+                    <Text style={{ color: entry().level === "error" || entry().level === "stderr" ? colors.warning : colors.foreground, fontFamily: font.mono, fontSize: fontSize.label }}>
+                      [{entry().source}/{entry().level}] {entry().message}
+                    </Text>
+                  )}
+                </Each>
+              </Scroll>
+            </View>
+          </View>
+        </View>
       </If>
       <If when={tools.problems()}>
         <View testID="problems-panel" style={{ maxHeight: 195, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>

@@ -786,6 +786,9 @@ export type EditorStatusInfo = {
   problemsCount: number;
   errorCount: number;
   warningCount: number;
+  lspRunningCount: number;
+  lspTotalCount: number;
+  lspErrorCount: number;
 };
 
 export function pathBreadcrumbSegments(path: string): Array<{ label: string; folderPath: string | null }> {
@@ -805,6 +808,8 @@ export function FileEditor(props: {
   onFocusChange?: (focused: boolean) => void;
   onToolsReady?: (actions: {
     toggleProblems: () => void;
+    toggleServers: () => void;
+    restartLanguageServers: () => Promise<void>;
     showSignatureHelp: () => Promise<void>;
     findReferences: () => Promise<void>;
     findImplementations: () => Promise<void>;
@@ -824,6 +829,8 @@ export function FileEditor(props: {
   });
   props.onToolsReady?.({
     toggleProblems: () => tools.problems.set(!tools.problems()),
+    toggleServers: () => { void tools.toggleServers(); },
+    restartLanguageServers: () => tools.restartLanguageServers(),
     showSignatureHelp: () => tools.triggerSignatureHelp(),
     findReferences: () => tools.findLocations("references"),
     findImplementations: () => tools.findLocations("implementation"),
@@ -843,14 +850,27 @@ export function FileEditor(props: {
   effect(() => {
     const active = editor.active();
     const all = tools.allProblems();
+    const servers = tools.serverStatuses();
     let errorCount = 0;
     let warningCount = 0;
     for (const entry of all) {
       if (entry.item.severity === "error") errorCount++;
       else if (entry.item.severity === "warning") warningCount++;
     }
+    const lspRunningCount = servers.filter((srv) => srv.state === "running").length;
+    const lspErrorCount = servers.filter((srv) => srv.state === "error").length;
+    const lspTotalCount = servers.length;
     if (!active) {
-      props.onStatusChange?.({ cursor: null, language: null, problemsCount: all.length, errorCount, warningCount });
+      props.onStatusChange?.({
+        cursor: null,
+        language: null,
+        problemsCount: all.length,
+        errorCount,
+        warningCount,
+        lspRunningCount,
+        lspTotalCount,
+        lspErrorCount,
+      });
       return;
     }
     const cursor = editor.cursors()[active.path] ?? { line: 1, column: 1 };
@@ -860,6 +880,9 @@ export function FileEditor(props: {
       problemsCount: all.length,
       errorCount,
       warningCount,
+      lspRunningCount,
+      lspTotalCount,
+      lspErrorCount,
     });
   });
 
@@ -1012,6 +1035,7 @@ export function FileEditor(props: {
             <Text style={{ color: colors.warning, fontSize: fontSize.label, fontWeight: 600 }}>{tools.allProblems().length}</Text>
           </If>
         </Button>
+        <IconButton testID="lsp-servers" icon="server" label="Language servers" tooltip="Language servers" selected={tools.serversOpen()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void tools.toggleServers(); }} />
         <If when={editor.active()}>
           <IconButton testID="save-file" icon="save" label="Save" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.save())} />
           <IconButton testID="save-file-as" icon="copy" label="Save As" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("save-as")} />

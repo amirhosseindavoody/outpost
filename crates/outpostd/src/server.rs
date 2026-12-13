@@ -543,6 +543,28 @@ impl Session {
                 self.proposals.cancel(&proposal_id);
                 Response::Ok
             }
+            Request::LspServerStatus => {
+                let _ = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_config = read_lsp_config(config)?;
+                Response::LspServerStatuses {
+                    servers: self.lsp.statuses(&lsp_config)?,
+                }
+            }
+            Request::LspServerLogs { server, tail } => {
+                let _ = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_config = read_lsp_config(config)?;
+                Response::LspServerLogEntries {
+                    entries: self.lsp.logs(&lsp_config, &server, tail)?,
+                    server,
+                }
+            }
+            Request::LspServerControl { server, action } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_config = read_lsp_config(config)?;
+                Response::LspServerStatuses {
+                    servers: self.lsp.control(workspace, &lsp_config, &server, action)?,
+                }
+            }
             Request::BufferOpen { path } => buffers
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?
