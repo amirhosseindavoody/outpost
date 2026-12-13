@@ -92,8 +92,8 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| Source Control tree and per-file revert | shipped (#88, #92, #120, #139) | M1 | planned | Group staged/unstaged changes by directory. Confirm restores and untracked-file deletion. |
-| Stage, unstage, commit, pull, push | shipped (#88, #107) | M1 | planned | Run on the daemon in the active repository. |
+| Source Control tree and per-file revert | shipped (#88, #92, #120, #139) | M1 | done | Folder-grouped staged and unstaged changes with counts, refresh, diff vs HEAD, and confirmed restores or untracked-file deletion. |
+| Stage, unstage, commit, pull, push | shipped (#88, #107) | M1 | in progress | Stage, unstage, and commit run on the daemon in the active repository. Pull and push remain planned. |
 | Editable split diffs and persistent diff tabs | partial (#88, #135, #139) | M2 | planned | Keep scroll synchronized, highlight additions, and allow saving the working copy. |
 | Git history, live diffs, review and hunk navigation | open issue #160 | M2 | planned | Include per-hunk actions and revision-aware reviews. |
 | Merge-conflict navigation and resolution | open issue #161 | M2 | planned | Current, incoming, and base with per-conflict actions. |

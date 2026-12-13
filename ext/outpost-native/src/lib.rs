@@ -14,6 +14,7 @@ static TARGET: OnceLock<Target> = OnceLock::new();
 static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
 static LANGUAGE_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static SEARCH_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+static GIT_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
 
 struct Session {
@@ -123,10 +124,13 @@ async fn background_request(
         match response {
             Response::LspResult { .. }
             | Response::QuickOpenResults { .. }
-            | Response::WorkspaceSearchResults { .. } => {
+            | Response::WorkspaceSearchResults { .. }
+            | Response::GitStatus { .. }
+            | Response::GitDiff { .. } => {
                 serde_json::to_string(&response).map_err(|error| error.to_string())
             }
             Response::LspResolved { path } => Ok(path),
+            Response::Ok => Ok(String::new()),
             _ => Err("Unexpected background response".into()),
         }
     })
@@ -193,6 +197,9 @@ impl WorkspaceHost {
             *SEARCH_CLIENT
                 .lock()
                 .map_err(|_| "Search connection lock failed")? = None;
+            *GIT_CLIENT
+                .lock()
+                .map_err(|_| "Git connection lock failed")? = None;
             Ok(snapshot)
         })
         .await
@@ -311,6 +318,51 @@ impl WorkspaceHost {
     /// Search bounded workspace file contents on the daemon host.
     pub async fn workspace_search(query: String, limit: u16) -> Result<String, String> {
         background_request(&SEARCH_CLIENT, Request::WorkspaceSearch { query, limit }).await
+    }
+
+    /// Inspect Git repository status in the open workspace.
+    pub async fn git_status() -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitStatus).await
+    }
+
+    /// Compare a workspace file against HEAD on the daemon host.
+    pub async fn git_diff(path: String) -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitDiff { path }).await
+    }
+
+    /// Stage unstaged or untracked changes for a workspace file.
+    pub async fn git_stage(path: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitStage { path })
+            .await
+            .map(|_| ())
+    }
+
+    /// Unstage staged changes for a workspace file.
+    pub async fn git_unstage(path: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitUnstage { path })
+            .await
+            .map(|_| ())
+    }
+
+    /// Restore a tracked file (including staged changes) to HEAD.
+    pub async fn git_revert(path: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitRevert { path })
+            .await
+            .map(|_| ())
+    }
+
+    /// Delete an untracked file from the workspace.
+    pub async fn git_remove_untracked(path: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitRemoveUntracked { path })
+            .await
+            .map(|_| ())
+    }
+
+    /// Commit staged changes in the repository root.
+    pub async fn git_commit(message: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitCommit { message })
+            .await
+            .map(|_| ())
     }
 
     /// Create a PTY in the open workspace.

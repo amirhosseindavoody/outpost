@@ -263,7 +263,26 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
   poll();
 
-  return { active, files, selected, select, open, edit, save, saveAll, saveAs, close, closeDraft, closing, resolve, refs, wrap, toggleWrap, synchronize };
+  async function syncExternal(paths: string[]) {
+    for (const path of paths) {
+      if (!find(path)) continue;
+      await enqueue(path, async () => {
+        const current = find(path);
+        if (!current) return;
+        const next = await refresh(current, "check");
+        const latest = find(path);
+        if (!latest) return;
+        if (!dirty(latest)) {
+          if (!next.exists) remove(path);
+          else merge(next, latest.value, false);
+        } else if (next.revision !== latest.revision || next.conflict !== latest.conflict || next.exists !== latest.exists) {
+          store({ ...next, value: latest.value, stale: next.revision !== latest.revision });
+        }
+      });
+    }
+  }
+
+  return { active, files, selected, select, open, edit, save, saveAll, saveAs, close, closeDraft, closing, resolve, refs, wrap, toggleWrap, synchronize, syncExternal };
 }
 
 export type FileEditorState = ReturnType<typeof createFileEditor>;

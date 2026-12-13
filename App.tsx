@@ -1,11 +1,14 @@
 import { batch, keymap, mount, Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { AlertDialog, Button, Input, Tab, Tabs } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 import { createFileEditor, FileEditor } from "./src/FileEditor";
 import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPalette";
 import { entryGlyph } from "./src/fileGlyphs";
+import { SourceControl } from "./src/SourceControl";
+import { DiffPane } from "./src/DiffPane";
+import type { GitDiffSnapshot, GitEntry, GitStatusSnapshot } from "./src/gitTree";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -25,9 +28,13 @@ const color = {
 
 function App() {
   const workspace = signal<Workspace | null>(null);
+  const sidebar = signal<"explorer" | "git">("explorer");
   const folder = signal("");
   const entries = signal<Entry[]>([]);
   const explorerFilter = signal("");
+  const gitStatus = signal<GitStatusSnapshot | null>(null);
+  const gitLoading = signal(false);
+  const activeDiff = signal<GitDiffSnapshot | null>(null);
   const error = signal("");
   const busy = signal(false);
   const upgrade = signal<RemoteUpgrade | null>(null);
@@ -38,6 +45,7 @@ function App() {
   const editor = createFileEditor(reportError, (path) => {
     const parent = path.split("/").slice(0, -1).join("/");
     if (folder() === parent) void listFolder(parent).catch(reportError);
+    if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
   });
 
   function reportError(failure: unknown) {
@@ -57,6 +65,37 @@ function App() {
     }
   }
 
+  async function runGit(action: () => Promise<void>) {
+    if (gitLoading()) return;
+    gitLoading.set(true);
+    error.set("");
+    try {
+      await action();
+    } catch (failure) {
+      reportError(failure);
+    } finally {
+      gitLoading.set(false);
+    }
+  }
+
+  async function loadGitStatus() {
+    const next: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus());
+    gitStatus.set(next);
+    const diff = activeDiff();
+    if (diff) {
+      if (!next.repo || !next.entries.some((entry) => entry.path === diff.path)) {
+        activeDiff.set(null);
+      } else {
+        activeDiff.set(JSON.parse(await WorkspaceHost.gitDiff(diff.path)));
+      }
+    }
+  }
+
+  function switchSidebar(tab: "explorer" | "git") {
+    sidebar.set(tab);
+    if (tab === "git") void runGit(loadGitStatus);
+  }
+
   function connect(approveUpgrade = false) {
     return run(async () => {
       upgrade.set(null);
@@ -65,10 +104,15 @@ function App() {
         upgrade.set(opened.upgrade);
         return;
       }
-      workspace.set(opened);
-      entries.set(opened.entries);
-      folder.set("");
-      explorerFilter.set("");
+      batch(() => {
+        workspace.set(opened);
+        entries.set(opened.entries);
+        folder.set("");
+        explorerFilter.set("");
+        gitStatus.set(null);
+        activeDiff.set(null);
+      });
+      if (sidebar() === "git") void runGit(loadGitStatus);
     });
   }
 
@@ -106,7 +150,81 @@ function App() {
   }
 
   function openFile(path: string, location?: FileLocation) {
-    return run(() => editor.open(path, location));
+    return run(async () => {
+      await editor.open(path, location);
+      activeDiff.set(null);
+    });
+  }
+
+  function openDiff(path: string) {
+    return runGit(async () => {
+      const diff: GitDiffSnapshot = JSON.parse(await WorkspaceHost.gitDiff(path));
+      activeDiff.set(diff);
+    });
+  }
+
+  function stageEntry(path: string) {
+    return runGit(async () => {
+      await WorkspaceHost.gitStage(path);
+      await loadGitStatus();
+    });
+  }
+
+  function unstageEntry(path: string) {
+    return runGit(async () => {
+      await WorkspaceHost.gitUnstage(path);
+      await loadGitStatus();
+    });
+  }
+
+  async function revertEntry(entry: GitEntry) {
+    const hasStaged = entry.staged !== " " && entry.staged !== "?";
+    const result = await AlertDialog.show({
+      title: `Revert ${entry.path}?`,
+      description: hasStaged
+        ? "Restore from HEAD? Both staged and working tree changes will be discarded."
+        : "Restore from HEAD? Working tree changes will be discarded.",
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "confirm", label: "Revert", role: "destructive" },
+      ],
+    });
+    if (result.action !== "confirm") return;
+    await runGit(async () => {
+      await WorkspaceHost.gitRevert(entry.path);
+      const syncPaths = entry.original_path ? [entry.path, entry.original_path] : [entry.path];
+      await editor.syncExternal(syncPaths);
+      await listFolder(folder());
+      await loadGitStatus();
+    });
+  }
+
+  async function removeUntrackedEntry(entry: GitEntry) {
+    const result = await AlertDialog.show({
+      title: `Delete ${entry.path}?`,
+      description: "Delete this untracked file from disk? This cannot be undone.",
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "confirm", label: "Delete", role: "destructive" },
+      ],
+    });
+    if (result.action !== "confirm") return;
+    await runGit(async () => {
+      await WorkspaceHost.gitRemoveUntracked(entry.path);
+      await editor.syncExternal([entry.path]);
+      await listFolder(folder());
+      await loadGitStatus();
+    });
+  }
+
+  async function commitChanges(message: string) {
+    let committed = false;
+    await runGit(async () => {
+      await WorkspaceHost.gitCommit(message);
+      committed = true;
+      await loadGitStatus();
+    });
+    return committed;
   }
 
   function showPalette(mode: PaletteMode) {
@@ -121,7 +239,10 @@ function App() {
     { id: "wrap", label: "Toggle word wrap", run: editor.toggleWrap },
     { id: "terminal", label: "New terminal", run: () => startTerminal?.() },
     { id: "refresh", label: "Refresh explorer", run: () => navigate(folder()) },
-    { id: "filter-explorer", label: "Filter explorer", run: () => { setTimeout(() => explorerFilterInput?.focus(), 0); } },
+    { id: "filter-explorer", label: "Filter explorer", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
+    { id: "explorer", label: "Show Explorer", run: () => switchSidebar("explorer") },
+    { id: "source-control", label: "Show Source Control", run: () => switchSidebar("git") },
+    { id: "git-refresh", label: "Refresh Source Control", run: () => runGit(loadGitStatus) },
   ];
   keymap.bind("mod+p", () => showPalette("files"));
   keymap.bind("mod+shift+p", () => showPalette("commands"), { when: "always" });
@@ -185,65 +306,93 @@ function App() {
       }>
         <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
           <View style={{ width: 248, minHeight: 0, backgroundColor: color.sidebar, borderRightWidth: 1, borderColor: color.border }}>
-            <View style={{ padding: 13, gap: 7, borderBottomWidth: 1, borderColor: color.border }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <Text style={{ color: color.text, fontSize: 13, fontWeight: 700 }}>Explorer</Text>
-                <Button testID="refresh-explorer" onPress={() => navigate(folder())} disabled={busy()} style={{ padding: 4 }}>
-                  <Text style={{ color: color.accent, fontSize: 12 }}>Refresh</Text>
-                </Button>
-              </View>
-              <Text testID="folder-path" class="truncate" style={{ color: color.muted, fontSize: 12 }}>
-                {folder() || "Workspace root"}
-              </Text>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
-                  value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
-                  onChange={({ value }) => explorerFilter.set(value)}
-                  style={{ flex: 1, color: color.text, fontSize: 12, paddingHorizontal: 7, paddingVertical: 5, backgroundColor: color.canvas, borderRadius: 4 }} />
-                <If when={explorerFilter()}>
-                  <Button testID="clear-explorer-filter" onPress={() => explorerFilter.set("")} style={{ padding: 4 }}>
-                    <Text style={{ color: color.muted, fontSize: 12 }}>×</Text>
-                  </Button>
-                </If>
-              </View>
-            </View>
-            <Scroll style={{ flex: 1, minHeight: 0 }}>
-              <View style={{ padding: 7, gap: 2 }}>
-                <If when={folder()}>
-                  <Button testID="parent-folder" onPress={() => navigate(folder().split("/").slice(0, -1).join("/"))}
-                    disabled={busy()} style={{ padding: 8, borderRadius: 4 }} hoverStyle={{ backgroundColor: color.bar }}>
-                    <Text style={{ color: color.accent, fontSize: 13 }}>↑ Parent folder</Text>
-                  </Button>
-                </If>
-                <Each of={visibleEntries()} key={(entry) => entry.name}>
-                  {(entry) => {
-                    const path = () => folder() ? folder() + "/" + entry().name : entry().name;
-                    const isFolder = () => entry().kind === "directory";
-                    const glyph = () => entryGlyph(entry().name, entry().kind);
-                    return (
-                      <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
-                        disabled={busy() || entry().kind === "other"}
-                        onPress={() => isFolder() ? navigate(path()) : openFile(path())}
-                        style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 4 }}
-                        hoverStyle={{ backgroundColor: color.bar }} selectedStyle={{ backgroundColor: color.selected }}>
-                        <Text testID={"entry-glyph-" + entry().name} style={{ width: 22, color: glyph().color, fontSize: 12, fontWeight: 700, fontFamily: "monospace" }}>
-                          {glyph().glyph}
-                        </Text>
-                        <Text class="truncate" style={{ flex: 1, color: color.text, fontSize: 13 }}>{entry().name}</Text>
-                      </Button>
-                    );
-                  }}
-                </Each>
-                <If when={!visibleEntries().length}>
-                  <Text style={{ color: color.muted, padding: 8, fontSize: 13 }}>
-                    {nonGitEntries().length ? "No matching files or folders" : "This folder is empty"}
+            <Tabs orientation="horizontal" accessibilityLabel="Sidebar views"
+              style={{ flexDirection: "row", padding: 6, gap: 4, borderBottomWidth: 1, borderColor: color.border }}>
+              <Tab testID="tab-explorer" selected={sidebar() === "explorer"} onPress={() => switchSidebar("explorer")}
+                selectedStyle={{ backgroundColor: color.selected }}
+                style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: 4, alignItems: "center" }}>
+                <Text style={{ color: sidebar() === "explorer" ? color.accent : color.text, fontSize: 12, fontWeight: 700 }}>Explorer</Text>
+              </Tab>
+              <Tab testID="tab-source-control" selected={sidebar() === "git"} onPress={() => switchSidebar("git")}
+                selectedStyle={{ backgroundColor: color.selected }}
+                style={{ flex: 1, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 4, alignItems: "center" }}>
+                <Text class="truncate" style={{ color: sidebar() === "git" ? color.accent : color.text, fontSize: 12, fontWeight: 700 }}>
+                  {gitStatus()?.entries.length ? `Source Control (${gitStatus()!.entries.length})` : "Source Control"}
+                </Text>
+              </Tab>
+            </Tabs>
+            <View style={{ flex: 1, minHeight: 0, display: sidebar() === "explorer" ? "flex" : "none" }}>
+              <View style={{ padding: 13, gap: 7, borderBottomWidth: 1, borderColor: color.border }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Text testID="folder-path" class="truncate" style={{ flex: 1, color: color.muted, fontSize: 12 }}>
+                    {folder() || "Workspace root"}
                   </Text>
-                </If>
+                  <Button testID="refresh-explorer" onPress={() => navigate(folder())} disabled={busy()} style={{ padding: 4 }}>
+                    <Text style={{ color: color.accent, fontSize: 12 }}>Refresh</Text>
+                  </Button>
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
+                    value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
+                    onChange={({ value }) => explorerFilter.set(value)}
+                    style={{ flex: 1, color: color.text, fontSize: 12, paddingHorizontal: 7, paddingVertical: 5, backgroundColor: color.canvas, borderRadius: 4 }} />
+                  <If when={explorerFilter()}>
+                    <Button testID="clear-explorer-filter" onPress={() => explorerFilter.set("")} style={{ padding: 4 }}>
+                      <Text style={{ color: color.muted, fontSize: 12 }}>×</Text>
+                    </Button>
+                  </If>
+                </View>
               </View>
-            </Scroll>
+              <Scroll style={{ flex: 1, minHeight: 0 }}>
+                <View style={{ padding: 7, gap: 2 }}>
+                  <If when={folder()}>
+                    <Button testID="parent-folder" onPress={() => navigate(folder().split("/").slice(0, -1).join("/"))}
+                      disabled={busy()} style={{ padding: 8, borderRadius: 4 }} hoverStyle={{ backgroundColor: color.bar }}>
+                      <Text style={{ color: color.accent, fontSize: 13 }}>↑ Parent folder</Text>
+                    </Button>
+                  </If>
+                  <Each of={visibleEntries()} key={(entry) => entry.name}>
+                    {(entry) => {
+                      const path = () => folder() ? folder() + "/" + entry().name : entry().name;
+                      const isFolder = () => entry().kind === "directory";
+                      const glyph = () => entryGlyph(entry().name, entry().kind);
+                      return (
+                        <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
+                          disabled={busy() || entry().kind === "other"}
+                          onPress={() => isFolder() ? navigate(path()) : openFile(path())}
+                          style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 4 }}
+                          hoverStyle={{ backgroundColor: color.bar }} selectedStyle={{ backgroundColor: color.selected }}>
+                          <Text testID={"entry-glyph-" + entry().name} style={{ width: 22, color: glyph().color, fontSize: 12, fontWeight: 700, fontFamily: "monospace" }}>
+                            {glyph().glyph}
+                          </Text>
+                          <Text class="truncate" style={{ flex: 1, color: color.text, fontSize: 13 }}>{entry().name}</Text>
+                        </Button>
+                      );
+                    }}
+                  </Each>
+                  <If when={!visibleEntries().length}>
+                    <Text style={{ color: color.muted, padding: 8, fontSize: 13 }}>
+                      {nonGitEntries().length ? "No matching files or folders" : "This folder is empty"}
+                    </Text>
+                  </If>
+                </View>
+              </Scroll>
+            </View>
+            <View style={{ flex: 1, minHeight: 0, display: sidebar() === "git" ? "flex" : "none" }}>
+              <SourceControl status={gitStatus()} loading={gitLoading()} selectedDiffPath={activeDiff()?.path ?? null}
+                onRefresh={() => runGit(loadGitStatus)} onSelectDiff={openDiff}
+                onStage={stageEntry} onUnstage={unstageEntry}
+                onRevert={revertEntry} onRemoveUntracked={removeUntrackedEntry}
+                onCommit={commitChanges} />
+            </View>
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            <FileEditor editor={editor} folder={folder()} onError={reportError} />
+            <View style={{ flex: 1, minHeight: 0, display: activeDiff() ? "none" : "flex" }}>
+              <FileEditor editor={editor} folder={folder()} onError={reportError} />
+            </View>
+            <Each of={activeDiff() ? [activeDiff()!] : []} key={(diff) => diff.path}>
+              {(diff) => <DiffPane diff={diff()} onOpenFile={(path) => openFile(path)} onClose={() => activeDiff.set(null)} />}
+            </Each>
             <TerminalPane onDirectory={followDirectory} onError={reportError} onSpawnReady={(spawn) => { startTerminal = spawn; }}
               onFile={(location) => openFile(location.path, location)} />
           </View>

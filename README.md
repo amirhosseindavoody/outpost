@@ -23,7 +23,7 @@ Edit files and save with Ctrl+S. The daemon checkpoints unsaved edits. Open **Dr
 
 Language tools run on the daemon host. Install `tombi`, `ruff`, and `ty` there, or set their commands and paths in [daemon settings](docs/DESIGN.md#language-servers).
 
-Use Ctrl+P for **Quick open**, Ctrl+Shift+P for **Commands**, and Ctrl+Shift+F to search file contents.
+Use Ctrl+P for **Quick open**, Ctrl+Shift+P for **Commands**, and Ctrl+Shift+F to search file contents. Filter the active folder in **Explorer**, or switch to **Source Control** to inspect diffs against `HEAD`, stage, unstage, commit, and revert or delete changed files.
 
 Use **+ Terminal** to start a shell. Drag to copy terminal text, paste with Ctrl+Shift+V, or Ctrl+click a workspace file path such as `src/main.rs:12:4`. The explorer follows the selected shell inside the workspace.
 

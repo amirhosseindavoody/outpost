@@ -314,3 +314,151 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   expect(app.shows("id:entry-main.rs >> text:rs")).toBe(true);
   expect(app.shows("id:entry-lib.rs")).toBe(true);
 });
+
+test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, and stages/commits", async () => {
+  const stubs = modules();
+  let repo = true;
+  let diskMain = "fn main() { println!(\"changed\"); }\n";
+  let entries = [
+    { path: "src/main.rs", staged: " ", unstaged: "M", original_path: null as string | null },
+    { path: "src/extra.rs", staged: "?", unstaged: "?", original_path: null as string | null },
+    { path: "docs/moved.md", staged: "R", unstaged: " ", original_path: "docs/old.md" as string | null },
+  ];
+  const calls: string[] = [];
+  let rootFiles = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
+  let dialogReply = "Cancel";
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? [
+          { name: "main.rs", kind: "file" },
+          ...(entries.some((e) => e.path === "src/extra.rs") ? [{ name: "extra.rs", kind: "file" }] : []),
+        ] : rootFiles),
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+          path,
+          text: path === "src/main.rs" ? diskMain : "# Outpost",
+          revision: 0,
+          dirty: false,
+          conflict: false,
+          exists: true,
+        }),
+        "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({
+          path,
+          text: path === "src/main.rs" ? diskMain : "# Outpost",
+          revision: 1,
+          dirty: false,
+          conflict: false,
+          exists: true,
+        }),
+        "WorkspaceHost.gitStatus": () => JSON.stringify({ repo, branch: "main", entries }),
+        "WorkspaceHost.gitDiff": (path: string) => JSON.stringify({
+          path,
+          old_text: path === "src/main.rs" ? "fn main() {}\n" : "",
+          new_text: path === "src/main.rs" ? diskMain : "// extra\n",
+          old_exists: path !== "src/extra.rs",
+          new_exists: true,
+          binary: false,
+          truncated: false,
+        }),
+        "WorkspaceHost.gitStage": (path: string) => {
+          calls.push(`stage:${path}`);
+          entries = entries.map((e) => e.path === path ? { ...e, staged: e.staged === "?" ? "A" : "M", unstaged: " " } : e);
+        },
+        "WorkspaceHost.gitUnstage": (path: string) => {
+          calls.push(`unstage:${path}`);
+          entries = entries.map((e) => e.path === path ? { ...e, staged: " ", unstaged: "M" } : e);
+        },
+        "WorkspaceHost.gitRevert": (path: string) => {
+          calls.push(`revert:${path}`);
+          if (path === "src/main.rs") diskMain = "fn main() {}\n";
+          entries = entries.filter((e) => e.path !== path);
+        },
+        "WorkspaceHost.gitRemoveUntracked": (path: string) => {
+          calls.push(`remove:${path}`);
+          entries = entries.filter((e) => e.path !== path);
+        },
+        "WorkspaceHost.gitCommit": (message: string) => {
+          calls.push(`commit:${message}`);
+          entries = entries.filter((e) => e.staged === " " || e.staged === "?");
+        },
+      },
+    },
+  });
+  app.onDialog(() => dialogReply);
+
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.waitFor("id:file-view");
+  expect(app.value("id:file-view")).toBe(diskMain);
+
+  await app.press("id:tab-source-control");
+  await app.waitFor("id:sc-branch");
+  expect(app.texts()).toContain("main");
+  expect(app.shows("id:sc-dir-changes:dir:src")).toBe(true);
+  expect(app.shows("id:sc-dir-changes:dir:src >> text:2")).toBe(true);
+  expect(app.shows("id:sc-dir-staged:dir:docs >> text:1")).toBe(true);
+  expect(app.shows("id:sc-open-staged:file:docs/moved.md >> text:← docs/old.md")).toBe(true);
+
+  await app.press("id:sc-dir-changes:dir:src");
+  expect(app.shows("id:sc-open-changes:file:src/main.rs")).toBe(false);
+  await app.press("id:sc-dir-changes:dir:src");
+  await app.waitFor("id:sc-open-changes:file:src/main.rs");
+
+  await app.press("id:sc-open-changes:file:src/main.rs");
+  await app.waitFor("id:diff-pane");
+  expect(app.shows("id:diff-view")).toBe(true);
+  expect(app.shows("id:file-view")).toBe(false);
+  await app.press("id:diff-layout");
+  await app.waitFor("text:Unified");
+
+  await app.press("id:diff-open-file");
+  await app.waitFor("id:file-view");
+  expect(app.shows("id:diff-pane")).toBe(false);
+
+  await app.press("id:sc-open-changes:file:src/main.rs");
+  await app.waitFor("id:diff-pane");
+
+  dialogReply = "Cancel";
+  await app.press("id:sc-revert-src/main.rs");
+  expect(app.dialogs()[0]).toMatchObject({ title: "Revert src/main.rs?" });
+  expect(calls).toEqual([]);
+  expect(app.shows("id:diff-pane")).toBe(true);
+
+  dialogReply = "Revert";
+  await app.press("id:sc-revert-src/main.rs");
+  await app.waitUntil(() => calls.includes("revert:src/main.rs"));
+  await app.waitUntil(() => !app.shows("id:diff-pane"));
+  expect(app.value("id:file-view")).toBe("fn main() {}\n");
+
+  dialogReply = "Cancel";
+  await app.press("id:sc-revert-src/extra.rs");
+  expect(app.dialogs()[2]).toMatchObject({ title: "Delete src/extra.rs?" });
+  expect(calls).toEqual(["revert:src/main.rs"]);
+
+  dialogReply = "Delete";
+  await app.press("id:sc-revert-src/extra.rs");
+  await app.waitUntil(() => calls.includes("remove:src/extra.rs"));
+  expect(app.shows("id:sc-open-changes:file:src/extra.rs")).toBe(false);
+
+  await app.press("id:sc-unstage-docs/moved.md");
+  await app.waitFor("id:sc-open-changes:file:docs/moved.md");
+  await app.press("id:sc-stage-docs/moved.md");
+  await app.waitFor("id:sc-open-staged:file:docs/moved.md");
+
+  await app.type("id:sc-commit-message", "ship it");
+  await app.press("id:sc-commit");
+  await app.waitFor("id:sc-clean");
+  expect(calls).toContain("commit:ship it");
+  expect(app.value("id:sc-commit-message")).toBe("");
+
+  repo = false;
+  entries = [];
+  await app.press("id:sc-refresh");
+  await app.waitFor("id:sc-not-repo");
+});
