@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    BufferRefreshAction, EntryKind, Request, Response, TerminalSize, VERSION, read_frame,
-    write_frame,
+    BufferRefreshAction, EntryKind, LspFeature, LspPosition, Request, Response, TerminalSize,
+    VERSION, read_frame, write_frame,
 };
 use std::fs;
 use std::io::{self, BufReader};
@@ -29,6 +29,10 @@ impl Daemon {
             }
             None => serde_json::json!({}),
         };
+        Self::start_with_config(temp, config)
+    }
+
+    fn start_with_config(temp: TempDir, config: serde_json::Value) -> Self {
         fs::write(temp.path().join("config.json"), config.to_string()).unwrap();
         let process = Self::command(temp.path()).arg("--socket").spawn().unwrap();
         let daemon = Self { temp, process };
@@ -787,4 +791,146 @@ fn draft_discovery_is_scoped_to_workspace_and_choices_check_revision() {
             paths: vec!["second.txt".into()]
         }
     );
+}
+
+#[test]
+fn language_servers_route_requests_and_synchronize_revisions() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("fake server.py");
+    let starts = temp.path().join("starts");
+    fs::write(&script, r#"
+import json, sys
+
+with open(sys.argv[1], 'a') as f:
+    f.write('start\n')
+
+def send(data):
+    data = json.dumps(data).encode()
+    sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(data) + data)
+    sys.stdout.buffer.flush()
+
+version = None
+uri = None
+text = None
+while True:
+    headers = {}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            sys.exit()
+        if line in (b'\r\n', b'\n'):
+            break
+        key, value = line.decode().split(':', 1)
+        headers[key.lower()] = value.strip()
+    msg = json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
+    method = msg.get('method')
+    params = msg.get('params', {})
+    if method == 'initialize':
+        assert params['capabilities']['general']['positionEncodings'] == ['utf-16']
+        send({'jsonrpc':'2.0','id':msg['id'],'result':{'capabilities':{'positionEncoding':'utf-16','textDocumentSync':1}}})
+    elif method == 'textDocument/didOpen':
+        doc = params['textDocument']
+        version, uri, text = doc['version'], doc['uri'], doc['text']
+        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'version':version,'diagnostics':[{'message':text}]}})
+    elif method == 'textDocument/didChange':
+        version = params['textDocument']['version']
+        text = params['contentChanges'][0]['text']
+        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'version':version-1,'diagnostics':[{'message':'stale'}]}})
+        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'version':version,'diagnostics':[{'message':text}]}})
+    elif method in ('textDocument/hover','textDocument/completion','textDocument/definition','textDocument/formatting'):
+        send({'jsonrpc':'2.0','id':msg['id'],'result':{'method':method,'uri':uri,'version':version,'text':text,'position':params.get('position')}})
+"#).unwrap();
+    let config = serde_json::json!({"lsp":{"servers":[
+        {"name":"fake","command":"python3","args":[script,starts],"languages":["python"],"features":["diagnostics","hover","completion","definition","formatting"]}
+    ]}});
+    let daemon = Daemon::start_with_config(temp, config);
+    let workspace = daemon.workspace();
+    fs::write(workspace.join("space #.py"), "original").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let request = |revision, feature| Request::LspRequest {
+        path: "space #.py".into(),
+        language: "python".into(),
+        revision,
+        feature,
+        position: Some(LspPosition {
+            line: 2,
+            character: 4,
+        }),
+    };
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "space #.py".into()
+        }),
+        Response::Buffer { revision: 0, .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "space #.py".into(),
+            revision: 0,
+            text: "first".into()
+        }),
+        Response::Buffer { revision: 1, .. }
+    ));
+    let Response::LspResult { revision, servers } = client.request(request(1, LspFeature::Hover))
+    else {
+        panic!("LSP result expected")
+    };
+    assert_eq!(revision, 1);
+    assert_eq!(servers.len(), 1);
+    let result = servers[0].result.as_ref().unwrap();
+    assert_eq!(result["method"], "textDocument/hover");
+    assert_eq!(result["text"], "first");
+    assert_eq!(result["position"]["character"], 4);
+    assert!(result["uri"].as_str().unwrap().ends_with("/space%20%23.py"));
+    let uri = result["uri"].as_str().unwrap().to_owned();
+    assert_eq!(
+        client.request(Request::LspResolve { uri }),
+        Response::LspResolved {
+            path: "space #.py".into()
+        }
+    );
+    for uri in [
+        "https://example.com/test.py",
+        "file://remote/etc/passwd",
+        "file:///etc/passwd",
+        "file:///tmp/%ZZ",
+        "file:///tmp/%00",
+    ] {
+        assert!(matches!(
+            client.request(Request::LspResolve { uri: uri.into() }),
+            Response::Error { .. }
+        ));
+    }
+
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "space #.py".into(),
+            revision: 1,
+            text: "second".into()
+        }),
+        Response::Buffer { revision: 2, .. }
+    ));
+    let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::Completion))
+    else {
+        panic!("LSP result expected")
+    };
+    assert_eq!(servers[0].result.as_ref().unwrap()["version"], 2);
+    let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::Diagnostics))
+    else {
+        panic!("LSP result expected")
+    };
+    assert_eq!(servers[0].result.as_ref().unwrap()[0]["message"], "second");
+    assert_eq!(fs::read_to_string(starts).unwrap(), "start\n");
+    assert!(
+        matches!(client.request(request(1, LspFeature::Definition)), Response::Error { message } if message.contains("stale"))
+    );
+    let response = client.request(Request::LspRequest {
+        path: "../outside.py".into(),
+        language: "python".into(),
+        revision: 0,
+        feature: LspFeature::Diagnostics,
+        position: None,
+    });
+    assert!(matches!(response, Response::Error { .. }));
 }

@@ -19,6 +19,7 @@ function modules() {
       ] : root),
       "WorkspaceHost.bufferOpen": getBuffer,
       "WorkspaceHost.bufferRefresh": getBuffer,
+      "WorkspaceHost.lspRequest": (_path: string, _language: string, revision: number) => JSON.stringify({ revision, servers: [] }),
     },
   };
 }
@@ -179,4 +180,39 @@ test("checkpoints editor input, saves it, and reloads a clean external change", 
   expect(app.value("id:file-view")).toContain("draft ");
   await app.press("id:reload-file");
   await app.waitUntil(() => app.value("id:file-view") === disk);
+});
+
+test("shows language diagnostics, filters them, and applies formatting", async () => {
+  const stubs = modules();
+  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 9 } };
+  let newText = "";
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.lspRequest": (_path: string, _language: string, revision: number, feature: string) => JSON.stringify({
+          revision, servers: [{ name: "fixture", error: null, result: feature === "formatting" ? [{ range, newText: "# Formatted" }] : [
+            { range, severity: 1, message: "Error from fixture" }, { range, severity: 2, message: "Warning from fixture" },
+          ] }],
+        }),
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          newText = text;
+          return JSON.stringify({ path, revision: revision + 1, text, dirty: true, conflict: false, exists: true });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+  await app.press("id:lsp-problems");
+  await app.waitFor("text:1:1 Warning from fixture · fixture");
+  await app.press("id:filter-problems");
+  expect(app.texts()).toContain("1:1 Error from fixture · fixture");
+  expect(app.texts()).not.toContain("1:1 Warning from fixture · fixture");
+  await app.press("id:lsp-format");
+  await app.waitUntil(() => newText === "# Formatted");
+  expect(app.value("id:file-view")).toBe("# Formatted");
 });

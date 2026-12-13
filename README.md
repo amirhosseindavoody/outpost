@@ -15,11 +15,13 @@ cargo build --locked
 ./target/debug/outpost ssh user@host:/path/to/project
 ```
 
-SSH uses your OpenSSH keys and host keys. The client installs a matching `outpostd` under `~/.local/share/outpost/bin` on Linux x86-64 or ARM64 and asks before replacing a running daemon. Installation uses Perl on the server. If you cross-build, point `OUTPOST_DAEMON_ARTIFACT` at the Linux binary or place it in the client cache at `~/.cache/outpost/outpostd-0.3.0-linux-<x86_64|aarch64>`. Either command accepts `--list` before the target to print the root directory without opening a window.
+SSH uses your OpenSSH keys and host keys. The client installs a matching `outpostd` under `~/.local/share/outpost/bin` on Linux x86-64 or ARM64 and asks before replacing a running daemon. Installation uses Perl on the server. If you cross-build, point `OUTPOST_DAEMON_ARTIFACT` at the Linux binary or place it in the client cache at `~/.cache/outpost/outpostd-<version>-linux-<x86_64|aarch64>`. Either command accepts `--list` before the target to print the root directory without opening a window.
 
 Save named SSH targets in the client’s `~/.config/outpost/remotes.json`, for example `{"lab":"dev@host:~/project"}`. Use `outpost ssh lab` to connect or `outpost remotes` to list them.
 
 Edit files and save with Ctrl+S. The daemon checkpoints unsaved edits. Open **Drafts** to recover them.
+
+Language tools run on the daemon host. Install `tombi`, `ruff`, and `ty` there, or set their commands and paths in [daemon settings](docs/DESIGN.md#language-servers).
 
 Use **+ Terminal** to start a shell. Drag to copy terminal text, paste with Ctrl+Shift+V, or Ctrl+click a workspace file path such as `src/main.rs:12:4`. The explorer follows the selected shell inside the workspace.
 

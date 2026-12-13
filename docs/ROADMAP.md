@@ -71,10 +71,10 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| Configurable servers with user-specified commands and args | shipped (#113) | M1 | planned | Daemon-host Tombi for TOML and Ruff plus ty for Python, with per-server feature routing. |
-| Problems, diagnostic filters, and formatting | shipped (#113, #152) | M1 | planned | Include related locations, quick fixes, range formatting, and format on save. |
-| Completion, hover, and signature help | partial (#145) | M2 | planned | Discard stale replies and apply completion edits and imports atomically. |
-| Definitions, references, implementations, and symbols | shipped (#146) | M2 | planned | Include declarations, type definitions, workspace symbols, and back/forward history. |
+| Configurable servers with user-specified commands and args | shipped (#113) | M1 | done | Tombi for TOML and Ruff plus ty for Python. Daemon config sets paths, args, languages, and routing. Tested with fake and actual servers. |
+| Problems, diagnostic filters, and formatting | shipped (#113, #152) | M1 | in progress | Active-file diagnostic marks, Problems filter and location jumps, and document formatting. Related locations, quick fixes, range formatting, and format on save remain planned. |
+| Completion, hover, and signature help | partial (#145) | M2 | in progress | Revision-checked hover and single-edit completions. Signature help, snippets, and additional completion edits remain planned. |
+| Definitions, references, implementations, and symbols | shipped (#146) | M2 | in progress | Ctrl+click and F12 open definitions inside the workspace. References, implementations, symbols, and navigation history remain planned. |
 | Rename, code actions, and workspace edits | partial (#147) | M2 | planned | Preview and revision-check open-file and disk changes, with rollback on failure. |
 | Server status, logs, and lifecycle controls | shipped (#152) | M2 | planned | Inspect, start, stop, and restart individual servers. |
 

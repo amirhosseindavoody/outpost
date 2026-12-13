@@ -113,6 +113,7 @@ struct Session {
     workspace: Option<Workspace>,
     shells: HashMap<u32, Shell>,
     next_id: u32,
+    lsp: crate::lsp::Servers,
 }
 
 impl Session {
@@ -145,6 +146,7 @@ impl Session {
                     .to_str()
                     .context("workspace path must be UTF-8")?
                     .to_owned();
+                self.lsp = crate::lsp::Servers::default();
                 self.workspace = Some(workspace);
                 Response::Opened { root }
             }
@@ -154,6 +156,42 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
+            Request::LspResolve { uri } => Response::LspResolved {
+                path: crate::lsp::resolve_uri(self.workspace()?, &uri)?,
+            },
+            Request::LspRequest {
+                path,
+                language,
+                revision,
+                feature,
+                position,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let snapshot = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?
+                    .open(workspace, &path)?;
+                let Response::Buffer {
+                    path,
+                    text,
+                    revision: current,
+                    ..
+                } = snapshot
+                else {
+                    unreachable!("buffer open always returns a snapshot")
+                };
+                ensure!(current == revision, "stale language request revision");
+                self.lsp.request(
+                    workspace,
+                    &config.lsp,
+                    path,
+                    language,
+                    text,
+                    revision,
+                    feature,
+                    position,
+                )?
+            }
             Request::BufferOpen { path } => buffers
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?

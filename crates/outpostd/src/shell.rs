@@ -16,6 +16,8 @@ const READ_LIMIT: usize = 64 * 1024;
 pub struct Config {
     #[serde(default)]
     terminal: TerminalConfig,
+    #[serde(default)]
+    pub lsp: crate::lsp::Config,
 }
 
 #[derive(Default, Deserialize)]

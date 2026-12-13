@@ -3,17 +3,21 @@
 use nsh_core::prelude::*;
 use outpost::remote::{self, Preparation, RunningDaemon};
 use outpost::{Client, Target};
-use outpost_protocol::{BufferRefreshAction, Entry, Request, Response, TerminalSize};
+use outpost_protocol::{
+    BufferRefreshAction, Entry, LspFeature, LspPosition, Request, Response, TerminalSize,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 static TARGET: OnceLock<Target> = OnceLock::new();
 static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
+static LANGUAGE_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
 
 struct Session {
     client: Client,
+    target: Target,
     terminal_utf8: HashMap<u32, Vec<u8>>,
 }
 
@@ -98,6 +102,32 @@ async fn buffer_request(request: Request) -> Result<String, String> {
     .map_err(|error| error.to_string())?
 }
 
+async fn language_request(request: Request) -> Result<String, String> {
+    blocking(move || {
+        let target = with_session(|session| Ok(session.target.clone()))?;
+        let mut connection = LANGUAGE_CLIENT
+            .lock()
+            .map_err(|_| "Language connection lock failed")?;
+        if connection.is_none() {
+            *connection = Some(Client::connect(target).map_err(|error| format!("{error:#}"))?);
+        }
+        let response = connection
+            .as_mut()
+            .expect("language connection is open")
+            .request(request)
+            .map_err(|error| format!("{error:#}"))?;
+        match response {
+            Response::LspResult { .. } => {
+                serde_json::to_string(&response).map_err(|error| error.to_string())
+            }
+            Response::LspResolved { path } => Ok(path),
+            _ => Err("Unexpected language server response".into()),
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Lists and reads files in the connected workspace.
 #[module]
 pub struct WorkspaceHost;
@@ -138,7 +168,8 @@ impl WorkspaceHost {
                 }
             }
             let mut connection = connection()?;
-            let mut client = Client::connect(target).map_err(|error| format!("{error:#}"))?;
+            let mut client =
+                Client::connect(target.clone()).map_err(|error| format!("{error:#}"))?;
             let workspace = Workspace {
                 root: client.root().to_owned(),
                 host,
@@ -147,8 +178,12 @@ impl WorkspaceHost {
             let snapshot = serde_json::to_string(&workspace).map_err(|error| error.to_string())?;
             *connection = Some(Session {
                 client,
+                target,
                 terminal_utf8: HashMap::new(),
             });
+            *LANGUAGE_CLIENT
+                .lock()
+                .map_err(|_| "Language connection lock failed")? = None;
             Ok(snapshot)
         })
         .await
@@ -219,6 +254,41 @@ impl WorkspaceHost {
             revision,
         })
         .await
+    }
+
+    /// Request a feature from the daemon's language servers for a buffer revision.
+    pub async fn lsp_request(
+        path: String,
+        language: String,
+        revision: u64,
+        feature: String,
+        line: Option<u32>,
+        character: Option<u32>,
+    ) -> Result<String, String> {
+        let feature = match feature.as_str() {
+            "diagnostics" => LspFeature::Diagnostics,
+            "hover" => LspFeature::Hover,
+            "completion" => LspFeature::Completion,
+            "definition" => LspFeature::Definition,
+            "formatting" => LspFeature::Formatting,
+            _ => return Err("Unknown language server feature".into()),
+        };
+        let position = line
+            .zip(character)
+            .map(|(line, character)| LspPosition { line, character });
+        language_request(Request::LspRequest {
+            path,
+            language,
+            revision,
+            feature,
+            position,
+        })
+        .await
+    }
+
+    /// Resolve a language-server file URI to a file in the open workspace.
+    pub async fn lsp_resolve(uri: String) -> Result<String, String> {
+        language_request(Request::LspResolve { uri }).await
     }
 
     /// Create a PTY in the open workspace.

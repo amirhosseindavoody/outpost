@@ -2,6 +2,7 @@ import { Scroll, Storage, Text, View, cleanup, keymap, signal } from "nsh";
 import { Button, Editor, Input, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
+import { createLanguageTools, LanguagePanels } from "./LanguageTools";
 
 type Snapshot = { path: string; text: string; revision: number; dirty: boolean; conflict: boolean; exists: boolean };
 export type FileBuffer = Snapshot & { value: string; stale?: boolean };
@@ -157,6 +158,12 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     return path ? enqueue(path, () => saveNow(path)) : Promise.resolve();
   }
 
+  async function synchronize(path: string) {
+    await enqueue(path, () => flush(path));
+    const file = find(path);
+    return file && !file.stale && file.text === file.value ? file : undefined;
+  }
+
   async function saveAll() {
     for (const file of files()) if (dirty(file)) await save(file.path);
   }
@@ -256,13 +263,14 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
   poll();
 
-  return { active, files, selected, select, open, edit, save, saveAll, saveAs, close, closeDraft, closing, resolve, refs, wrap, toggleWrap };
+  return { active, files, selected, select, open, edit, save, saveAll, saveAs, close, closeDraft, closing, resolve, refs, wrap, toggleWrap, synchronize };
 }
 
 export type FileEditorState = ReturnType<typeof createFileEditor>;
 
 export function FileEditor(props: { editor: FileEditorState; folder: string; onError: (failure: unknown) => void }) {
   const { editor } = props;
+  const tools = createLanguageTools(editor, props.onError);
   const form = signal<"new" | "save-as" | null>(null);
   const pathText = signal("");
   const drafts = signal<string[] | null>(null);
@@ -351,6 +359,10 @@ export function FileEditor(props: { editor: FileEditorState; folder: string; onE
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderBottomWidth: 1, borderColor: "#2e3947" }}>
           <Text testID="file-path" class="truncate" style={{ color: "#eaf0f6", flex: 1, fontSize: 13 }}>{editor.active()?.path}</Text>
           <Text testID="file-state" style={muted}>{editor.active() && dirty(editor.active()!) ? "Unsaved" : "Saved"}</Text>
+          <Button testID="lsp-problems" onPress={() => tools.problems.set(!tools.problems())} style={button}>
+            <Text style={accent}>Problems{tools.items(editor.selected() ?? "").length ? ` (${tools.items(editor.selected() ?? "").length})` : ""}</Text>
+          </Button>
+          <Button testID="lsp-format" onPress={tools.format} style={button}><Text style={accent}>Format</Text></Button>
         </View>
         <If when={editor.active()?.stale || editor.active()?.conflict}>
           <View style={{ flexDirection: "row", alignItems: "center", padding: 6, backgroundColor: "#3b2a2a" }}>
@@ -366,11 +378,16 @@ export function FileEditor(props: { editor: FileEditorState; folder: string; onE
                 <Editor testID={editor.selected() === file().path ? "file-view" : "file-view-" + file().path}
                   ref={(ref) => { editor.refs.set(file().path, ref); }} value={file().value}
                   language={file().path.split("/").pop()} softWrap={editor.wrap(file().path)}
+                  diagnostics={tools.items(file().path)} completion completionTriggerCharacters={[".", ":"]}
+                  onHover={(event) => { void tools.hover(file().path, event); }} onHoverEnd={tools.clearHover}
+                  onCompletionRequest={(event) => tools.completion(file().path, event)}
+                  onDefinitionRequest={(event) => { void tools.definition(file().path, event); }}
                   onChange={({ value }) => editor.edit(file().path, value)} style={{ flex: 1, minHeight: 0 }} />
               </View>
             )}
           </Each>
         </View>
+        <LanguagePanels tools={tools} editor={editor} />
       </If>
     </View>
   );

@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +41,16 @@ pub enum Request {
         path: String,
         action: BufferRefreshAction,
         revision: Option<u64>,
+    },
+    LspRequest {
+        path: String,
+        language: String,
+        revision: u64,
+        feature: LspFeature,
+        position: Option<LspPosition>,
+    },
+    LspResolve {
+        uri: String,
     },
     TerminalSpawn {
         rows: u16,
@@ -89,6 +99,29 @@ pub struct TerminalSize {
     pub cols: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LspFeature {
+    Diagnostics,
+    Hover,
+    Completion,
+    Definition,
+    Formatting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspPosition {
+    pub line: u32,
+    pub character: u32,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspServerResult {
+    pub name: String,
+    pub result: Option<serde_json::Value>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
@@ -128,6 +161,13 @@ pub enum Response {
     },
     BufferDrafts {
         paths: Vec<String>,
+    },
+    LspResolved {
+        path: String,
+    },
+    LspResult {
+        revision: u64,
+        servers: Vec<LspServerResult>,
     },
     TerminalSpawned {
         id: u32,

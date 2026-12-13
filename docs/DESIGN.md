@@ -11,3 +11,25 @@ Use Native Shell's Rust-backed `Editor` in the TSX app. It loads daemon-owned bu
 The client applies input locally and sends bounded UTF-8 snapshots. The daemon shares revisions across clients, checkpoints dirty buffers and checks for conflicting disk changes before saving. Paged files and incremental protocol edits remain future work. Keep viewport highlighting in the client and evaluate tree-sitter for grammars the Native Shell highlighter lacks.
 
 A custom editor in the Rust extension would give direct control over rendering and the buffer API, with separate work for input, accessibility, and Windows integration. A WebView editor would add a browser runtime and a second UI stack. Native Shell's existing widget lets outpost start with a native editor and focus on the client–daemon buffer API.
+
+## Language servers
+
+The daemon starts `tombi lsp` for TOML, `ruff server` for Python diagnostics and formatting, and `ty server` for Python diagnostics, hover, completion, and definitions. It finds them on the daemon process's `PATH`. To specify another executable or argument list, set `lsp.servers` in the daemon's `config.json` and restart it. The list replaces the defaults. An empty list disables language servers.
+
+```json
+{
+  "lsp": {
+    "servers": [
+      {
+        "name": "ty",
+        "command": "/home/dev/.local/bin/ty",
+        "args": ["server"],
+        "languages": ["python"],
+        "features": ["diagnostics", "hover", "completion", "definition"]
+      }
+    ]
+  }
+}
+```
+
+The Problems panel shows active-file diagnostics, filters errors, and jumps to findings. Use Format for document formatting and F12 or Ctrl+click for definitions. The daemon supports both push and pull diagnostics. Push notifications without a document version are associated with the server's current document.
