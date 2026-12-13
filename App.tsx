@@ -27,14 +27,20 @@ import {
   type KeyAction,
 } from "./src/keybindings";
 import {
+  extractWorkspaceRail,
   extractWorkspaceState,
+  formatWorkspaceTarget,
+  normalizeTargetString,
+  type NamedWorkspace,
   type PersistedWorkspaceState,
   type TerminalLayout,
   formatServerStatus,
   isDisconnectError,
   reconnectDelayMs,
+  updateWorkspaceRailDoc,
   updateWorkspaceStateDoc,
   workspaceStateKey,
+  workspaceTargetString,
   type ConnectionState,
   type DaemonStatusPayload,
 } from "./src/session";
@@ -89,6 +95,14 @@ function App() {
   const restored = signal(false);
   const savedTerminals = signal<TerminalLayout | null>(null);
   const terminalLayout = signal<TerminalLayout | undefined>(undefined);
+  const workspaces = signal<NamedWorkspace[]>([]);
+  const workspaceForm = signal(false);
+  const workspaceName = signal("");
+  const workspaceTargetInput = signal("");
+  const editingWorkspace = signal<number | null>(null);
+  const workspaceGeneration = signal(0);
+  const switchingWorkspace = signal(false);
+  let pendingWorkspace: NamedWorkspace | null = null;
   let terminalActions:
     | { spawn: () => Promise<void>; splitRight: () => Promise<void>; splitDown: () => Promise<void> }
     | undefined;
@@ -171,11 +185,12 @@ function App() {
     });
   }
 
-  function persistWorkspaceState(ws: Workspace, state: PersistedWorkspaceState) {
+  function persistWorkspaceState(ws: Workspace, state: PersistedWorkspaceState, rail: NamedWorkspace[]) {
     const key = workspaceStateKey(ws.root, ws.host);
     stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
       if (disposed) return;
       cachedClientState = updateWorkspaceStateDoc(cachedClientState, key, state);
+      cachedClientState = updateWorkspaceRailDoc(cachedClientState, rail);
       await WorkspaceHost.clientStateUpdate(cachedClientState);
     }).catch(() => {});
   }
@@ -188,6 +203,7 @@ function App() {
       cachedClientState = "{}";
     }
     try {
+      workspaces.set(extractWorkspaceRail(cachedClientState, opened));
       const saved = extractWorkspaceState(cachedClientState, workspaceStateKey(opened.root, opened.host));
       savedTerminals.set(saved?.terminals ?? null);
       if (!saved) return;
@@ -222,8 +238,9 @@ function App() {
     const terminals = terminalLayout();
     const editorLayout: PersistedEditorLayout | undefined = editor.persistedLayout();
     const pinnedTabs = editor.pinned();
+    const rail = workspaces();
     if (!ws || restoring || !restored()) return;
-    persistWorkspaceState(ws, { tabs, activeFile, folder: currentFolder, sidebar: activeSidebar, terminals, editorLayout, pinnedTabs });
+    persistWorkspaceState(ws, { tabs, activeFile, folder: currentFolder, sidebar: activeSidebar, terminals, editorLayout, pinnedTabs }, rail);
   });
 
   function clearReconnectTimer() {
@@ -431,6 +448,103 @@ function App() {
     if (tab === "git") void runGit(loadGitStatus);
   }
 
+  function isActiveWorkspaceItem(item: NamedWorkspace, current = workspace()): boolean {
+    if (!current) return false;
+    return normalizeTargetString(workspaceTargetString(current.root, current.host)) === normalizeTargetString(item.target);
+  }
+
+  function editWorkspace(index: number | null) {
+    const item = index === null ? null : workspaces()[index];
+    workspaceName.set(item?.name ?? "");
+    workspaceTargetInput.set(item?.target ?? "");
+    editingWorkspace.set(index);
+    workspaceForm.set(true);
+  }
+
+  function removeWorkspace(index: number) {
+    const list = workspaces();
+    const item = list[index];
+    if (!item || isActiveWorkspaceItem(item)) return;
+    workspaces.set(list.filter((_, idx) => idx !== index));
+    if (editingWorkspace() === index) workspaceForm.set(false);
+  }
+
+  function saveWorkspaceForm() {
+    const name = workspaceName().trim();
+    const target = workspaceTargetInput().trim();
+    if (!name || !target) {
+      error.set("Enter a workspace name and target");
+      return;
+    }
+    const items = [...workspaces()];
+    const index = editingWorkspace();
+    const normalized = normalizeTargetString(target);
+    if (items.some((entry, idx) => idx !== index && normalizeTargetString(entry.target) === normalized)) {
+      error.set("A workspace with that target already exists");
+      return;
+    }
+    const previous = index === null ? null : items[index];
+    const updated: NamedWorkspace = { name, target };
+    const editedActiveRoot = Boolean(previous && isActiveWorkspaceItem(previous) && normalizeTargetString(previous.target) !== normalized);
+    if (index === null) items.push(updated);
+    else items[index] = updated;
+    error.set("");
+    workspaces.set(items);
+    workspaceForm.set(false);
+    if (editedActiveRoot) {
+      void switchWorkspace(updated);
+    }
+  }
+
+  async function switchWorkspace(item: NamedWorkspace, approveUpgrade = false) {
+    if (!approveUpgrade && isActiveWorkspaceItem(item)) return;
+    await run(async () => {
+      switchingWorkspace.set(true);
+      editor.setConnected(false);
+      try {
+        await editor.prepareWorkspaceSwitch();
+        await stateSaveChain;
+        const opened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.openTarget(item.target, approveUpgrade));
+        if ("upgrade" in opened) {
+          pendingWorkspace = item;
+          upgrade.set(opened.upgrade);
+          editor.setConnected(true);
+          return;
+        }
+        pendingWorkspace = null;
+        upgrade.set(null);
+        const canonical = workspaceTargetString(opened.root, opened.host);
+        if (normalizeTargetString(canonical) !== normalizeTargetString(item.target)) {
+          workspaces.set(workspaces().map((entry) => (
+            normalizeTargetString(entry.target) === normalizeTargetString(item.target)
+              ? { ...entry, target: canonical }
+              : entry
+          )));
+        }
+        restoring = true;
+        restored.set(false);
+        navigation++;
+        editor.clearWorkspace();
+        terminalLayout.set(undefined);
+        savedTerminals.set(null);
+        terminalFocused.set(false);
+        editorFocused.set(false);
+        explorerSelection.set([]);
+        renaming.set(false);
+        workspaceGeneration.set(workspaceGeneration() + 1);
+        sidebar.set("explorer");
+        settingsOpen.set(null);
+        await applyConnectedWorkspace(opened, false);
+        await restoreWorkspaceState(opened);
+      } catch (failure) {
+        editor.setConnected(true);
+        throw failure;
+      } finally {
+        switchingWorkspace.set(false);
+      }
+    });
+  }
+
   async function loadAgents() {
     const request = ++agentRequest;
     try {
@@ -483,6 +597,7 @@ function App() {
   }
 
   function connect(approveUpgrade = false) {
+    if (pendingWorkspace && approveUpgrade) return switchWorkspace(pendingWorkspace, true);
     if (workspace()) {
       return attemptReconnect(approveUpgrade, reconnectAttempt());
     }
@@ -931,7 +1046,7 @@ function App() {
           <Button testID="confirm-remote-upgrade" onPress={() => connect(true)} style={{ paddingHorizontal: 8, paddingVertical: 5, backgroundColor: color.selected, borderRadius: 4 }}>
             <Text style={{ color: color.accent, fontSize: 12 }}>Replace and connect</Text>
           </Button>
-          <Button testID="cancel-remote-upgrade" onPress={() => upgrade.set(null)} style={{ paddingHorizontal: 8, paddingVertical: 5, backgroundColor: color.bar, borderRadius: 4 }}>
+          <Button testID="cancel-remote-upgrade" onPress={() => { pendingWorkspace = null; upgrade.set(null); }} style={{ paddingHorizontal: 8, paddingVertical: 5, backgroundColor: color.bar, borderRadius: 4 }}>
             <Text style={{ color: color.text, fontSize: 12 }}>Cancel</Text>
           </Button>
         </View>
@@ -967,6 +1082,68 @@ function App() {
         </View>
       }>
         <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+          <View testID="workspace-rail" style={{ width: 158, minHeight: 0, backgroundColor: color.sidebar, borderRightWidth: 1, borderColor: color.border }}>
+            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 7, borderBottomWidth: 1, borderColor: color.border }}>
+              <Text style={{ color: color.text, flex: 1, fontSize: 12, fontWeight: 700 }}>Workspaces</Text>
+              <Button testID="workspace-add" accessibilityLabel="Add workspace" onPress={() => editWorkspace(null)} style={{ paddingHorizontal: 6, paddingVertical: 3, borderRadius: 4 }}>
+                <Text style={{ color: color.accent, fontSize: 13 }}>+</Text>
+              </Button>
+            </View>
+            <Scroll style={{ flex: 1, minHeight: 0 }}>
+              <View style={{ padding: 4, gap: 3 }}>
+                <Each of={workspaces()} key={(item) => item.target}>
+                  {(item) => {
+                    const activeItem = () => isActiveWorkspaceItem(item());
+                    return (
+                      <View style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        borderRadius: 4,
+                        backgroundColor: activeItem() ? color.selected : "transparent",
+                      }}>
+                        <Button testID={"workspace-select-" + item().name} selected={activeItem()} disabled={busy() || switchingWorkspace()}
+                          onPress={() => switchWorkspace(item())} style={{ paddingHorizontal: 7, paddingVertical: 6, flex: 1, minWidth: 0 }}>
+                          <Text class="truncate" style={{ color: activeItem() ? color.accent : color.text, fontSize: 12, fontWeight: activeItem() ? 700 : 400 }}>{item().name}</Text>
+                          <Text class="truncate" style={{ color: color.muted, fontSize: 10 }}>{formatWorkspaceTarget(item().target)}</Text>
+                        </Button>
+                        <Button testID={"workspace-edit-" + item().name} accessibilityLabel={"Edit " + item().name}
+                          onPress={() => editWorkspace(workspaces().indexOf(item()))} style={{ paddingHorizontal: 4, paddingVertical: 6 }}>
+                          <Text style={{ color: color.accent, fontSize: 11 }}>✎</Text>
+                        </Button>
+                        <If when={!activeItem()}>
+                          <Button testID={"workspace-remove-" + item().name} accessibilityLabel={"Remove " + item().name}
+                            onPress={() => removeWorkspace(workspaces().indexOf(item()))} style={{ paddingHorizontal: 4, paddingVertical: 6 }}>
+                            <Text style={{ color: color.muted, fontSize: 12 }}>×</Text>
+                          </Button>
+                        </If>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </Scroll>
+            <If when={workspaceForm()}>
+              <View style={{ padding: 7, gap: 6, borderTopWidth: 1, borderColor: color.border, backgroundColor: color.bar }}>
+                <Input testID="workspace-name" value={workspaceName()} placeholder="Name"
+                  onChange={({ value }) => workspaceName.set(value)}
+                  onSubmit={saveWorkspaceForm}
+                  style={{ color: color.text, backgroundColor: color.canvas, fontSize: 12, paddingHorizontal: 6, paddingVertical: 5, borderRadius: 4, borderWidth: 1, borderColor: color.border }} />
+                <Input testID="workspace-target" value={workspaceTargetInput()} placeholder="Path or user@host:path"
+                  autoCorrect={false} autoCapitalize="none"
+                  onChange={({ value }) => workspaceTargetInput.set(value)}
+                  onSubmit={saveWorkspaceForm}
+                  style={{ color: color.text, backgroundColor: color.canvas, fontSize: 12, paddingHorizontal: 6, paddingVertical: 5, borderRadius: 4, borderWidth: 1, borderColor: color.border }} />
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  <Button testID="workspace-save" onPress={saveWorkspaceForm} style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4, backgroundColor: color.selected }}>
+                    <Text style={{ color: color.accent, fontSize: 12 }}>Save</Text>
+                  </Button>
+                  <Button testID="workspace-cancel" onPress={() => workspaceForm.set(false)} style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4 }}>
+                    <Text style={{ color: color.muted, fontSize: 12 }}>Cancel</Text>
+                  </Button>
+                </View>
+              </View>
+            </If>
+          </View>
           <View style={{ width: 248, minHeight: 0, backgroundColor: color.sidebar, borderRightWidth: 1, borderColor: color.border }}>
             <Tabs orientation="horizontal" accessibilityLabel="Sidebar views"
               style={{ flexDirection: "row", padding: 6, gap: 4, borderBottomWidth: 1, borderColor: color.border }}>
@@ -1082,11 +1259,15 @@ function App() {
             </If>
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || activeDiff() ? "none" : "flex" }}>
-              <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
-                onFocusChange={(focused) => editorFocused.set(focused)}
-                onToolsReady={(actions) => { editorToolActions = actions; }}
-                onError={reportError} />
+            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || activeDiff() || switchingWorkspace() ? "none" : "flex" }}>
+              <Each of={[workspaceGeneration()]} key={(generation) => generation}>
+                {() => (
+                  <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
+                    onFocusChange={(focused) => editorFocused.set(focused)}
+                    onToolsReady={(actions) => { editorToolActions = actions; }}
+                    onError={reportError} />
+                )}
+              </Each>
             </View>
             <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => scope}>
               {(scope) => (
@@ -1108,13 +1289,17 @@ function App() {
             <Each of={settingsOpen() || !activeDiff() ? [] : [activeDiff()!]} key={(diff) => diff.path}>
               {(diff) => <DiffPane diff={diff()} onOpenFile={(path) => openFile(path)} onClose={() => activeDiff.set(null)} />}
             </Each>
-            <TerminalPane fontSize={() => effective().terminalFontSize}
-              connected={() => connectionState() === "connected"}
-              restored={restored} savedTerminals={savedTerminals} onLayout={terminalLayout.set}
-              agent={selectedAgent()} onHideAgent={() => selectedAgent.set(null)}
-              onFocusChange={(focused) => terminalFocused.set(focused)}
-              onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
-              onFile={(location) => openFile(location.path, location)} />
+            <Each of={[workspaceGeneration()]} key={(generation) => generation}>
+              {() => (
+                <TerminalPane fontSize={() => effective().terminalFontSize}
+                  connected={() => connectionState() === "connected"}
+                  restored={restored} savedTerminals={savedTerminals} onLayout={terminalLayout.set}
+                  agent={selectedAgent()} onHideAgent={() => selectedAgent.set(null)}
+                  onFocusChange={(focused) => terminalFocused.set(focused)}
+                  onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
+                  onFile={(location) => openFile(location.path, location)} />
+              )}
+            </Each>
           </View>
         </View>
       </If>

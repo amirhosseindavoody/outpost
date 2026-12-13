@@ -791,6 +791,20 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// Open an explicitly selected local path or SSH target (`host:path`).
+    pub async fn open_target(target: String, approve_upgrade: bool) -> Result<String, String> {
+        blocking(move || {
+            let trimmed = target.trim();
+            if trimmed.is_empty() {
+                return Err("Workspace target cannot be empty".into());
+            }
+            let target = Target::parse(trimmed).map_err(|error| format!("{error:#}"))?;
+            open_workspace_target(target, approve_upgrade, false)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Return current daemon connection state.
     pub async fn connection_status() -> Result<String, String> {
         blocking(move || {
@@ -1404,7 +1418,10 @@ impl WorkspaceHost {
 }
 
 fn open_workspace(approve_upgrade: bool, skip_remote_prepare: bool) -> Result<String, String> {
-    let target = active_target()?;
+    open_workspace_target(active_target()?, approve_upgrade, skip_remote_prepare)
+}
+
+fn open_workspace_target(target: Target, approve_upgrade: bool, skip_remote_prepare: bool) -> Result<String, String> {
     let host = match &target {
         Target::Local(_) => None,
         Target::Ssh { host, .. } => Some(host.clone()),

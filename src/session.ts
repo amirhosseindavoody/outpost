@@ -2,6 +2,8 @@ import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
 
 export type Sidebar = "explorer" | "git" | "agents";
 
+export type NamedWorkspace = { name: string; target: string };
+
 export type TerminalAxis = "row" | "column";
 
 export type TerminalLayout = {
@@ -45,6 +47,71 @@ export function isDisconnectError(failure: unknown): boolean {
 
 export function workspaceStateKey(root: string, host: string | null): string {
   return `${host ?? "local"}:${root}`;
+}
+
+export function workspaceTargetString(root: string, host: string | null): string {
+  return host ? `${host}:${root}` : root;
+}
+
+export function normalizeTargetString(target: string): string {
+  const trimmed = target.trim();
+  if (trimmed.length <= 1 || trimmed.endsWith(":/")) return trimmed;
+  return trimmed.replace(/\/+$/, "") || "/";
+}
+
+export function formatWorkspaceTarget(target: string): string {
+  const match = /^([^/\s]+):(.+)$/.exec(target);
+  if (match && !/^[A-Za-z]$/.test(match[1])) {
+    return `${match[1]} · ${match[2]}`;
+  }
+  return target;
+}
+
+export function extractWorkspaceRail(
+  json: string,
+  opened?: { root: string; host: string | null },
+): NamedWorkspace[] {
+  const rail: NamedWorkspace[] = [];
+  const seen = new Set<string>();
+  try {
+    const parsed: unknown = JSON.parse(json || "{}");
+    if (isRecord(parsed) && Array.isArray(parsed.workspaceRail)) {
+      for (const item of parsed.workspaceRail) {
+        if (!isRecord(item)) continue;
+        const name = typeof item.name === "string" ? item.name.trim() : "";
+        const target = typeof item.target === "string" ? item.target.trim() : "";
+        const key = normalizeTargetString(target);
+        if (!name || !target || seen.has(key)) continue;
+        seen.add(key);
+        rail.push({ name, target });
+      }
+    }
+  } catch {
+    // Ignore invalid JSON and start from empty rail.
+  }
+  if (opened) {
+    const canonical = workspaceTargetString(opened.root, opened.host);
+    const key = normalizeTargetString(canonical);
+    if (!seen.has(key)) {
+      rail.push({
+        name: opened.root.split("/").filter(Boolean).pop() || canonical,
+        target: canonical,
+      });
+    }
+  }
+  return rail;
+}
+
+export function updateWorkspaceRailDoc(baseJson: string, rail: NamedWorkspace[]): string {
+  let doc: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(baseJson || "{}");
+    if (isRecord(parsed)) doc = { ...parsed };
+  } catch {
+    doc = {};
+  }
+  doc.workspaceRail = rail;
+  return JSON.stringify(doc);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -22,6 +22,7 @@ function modules() {
   return {
     "outpost-native": {
       "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root }),
+      "WorkspaceHost.openTarget": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root }),
       "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? [
         { name: "main.rs", kind: "file" },
         { name: "binary", kind: "file" },
@@ -1702,4 +1703,98 @@ test("selects explorer entries, copies paths, renames, and confirms batch deleti
   await app.press("id:explorer-delete");
   await app.waitUntil(() => removed.length === 2);
   expect(removed).toEqual(["renamed.txt", "b.txt"]);
+});
+
+test("switches named workspaces, edits names and roots, and scopes state per target", async () => {
+  const stubs = modules();
+  let currentTarget = "/home/dev/project";
+  let stateJson = "{}";
+  const filesByTarget: Record<string, Record<string, string>> = {
+    "/home/dev/project": { "README.md": "project content", "src/main.rs": "fn project() {}" },
+    "/home/dev/other": { "README.md": "other content", "src/main.rs": "fn other() {}" },
+    "/home/dev/moved": { "README.md": "moved content", "src/main.rs": "fn moved() {}" },
+  };
+  const ptysByTarget: Record<string, Array<{ id: string; command: string; agent: string | null }>> = {
+    "/home/dev/project": [],
+    "/home/dev/other": [],
+    "/home/dev/moved": [],
+  };
+
+  const makeModules = () => ({
+    "outpost-native": {
+      ...stubs["outpost-native"],
+      "WorkspaceHost.open": () => JSON.stringify({ root: currentTarget, host: null, entries: root }),
+      "WorkspaceHost.openTarget": (next: string) => {
+        currentTarget = next;
+        return JSON.stringify({ root: currentTarget, host: null, entries: root });
+      },
+      "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+        path,
+        text: filesByTarget[currentTarget]?.[path] ?? "",
+        revision: 0,
+        dirty: false,
+        conflict: false,
+        exists: true,
+      }),
+      "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({
+        path,
+        text: filesByTarget[currentTarget]?.[path] ?? "",
+        revision: 0,
+        dirty: false,
+        conflict: false,
+        exists: true,
+      }),
+      "WorkspaceHost.clientState": () => stateJson,
+      "WorkspaceHost.clientStateUpdate": (json: string) => {
+        stateJson = json;
+        return stateJson;
+      },
+      "WorkspaceHost.ptyList": () => JSON.stringify(ptysByTarget[currentTarget] ?? []),
+    },
+  });
+
+  const app = await open("./App.tsx", { width: 1280, height: 720, platform: "linux", modules: makeModules() });
+  await app.waitFor("id:workspace-rail");
+  await app.waitFor("id:workspace-select-project");
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "project content");
+
+  // Add second named workspace and switch to it cleanly without carrying open tabs across roots.
+  await app.press("id:workspace-add");
+  await app.type("id:workspace-name", "Other");
+  await app.type("id:workspace-target", "/home/dev/other");
+  await app.press("id:workspace-save");
+  await app.waitFor("id:workspace-select-Other");
+  await app.press("id:workspace-select-Other");
+  await app.waitUntil(() => currentTarget === "/home/dev/other");
+  await app.waitFor("text:Select a file or create one");
+  await app.press("id:entry-README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "other content");
+
+  // Switching back restores previous workspace's open tab and content.
+  await app.press("id:workspace-select-project");
+  await app.waitUntil(() => currentTarget === "/home/dev/project" && app.value("id:file-view") === "project content");
+
+  // Editing active workspace's name updates rail label without reconnect; editing root triggers immediate switch.
+  await app.press("id:workspace-edit-project");
+  await app.clear("id:workspace-name");
+  await app.type("id:workspace-name", "Main");
+  await app.press("id:workspace-save");
+  await app.waitFor("id:workspace-select-Main");
+  expect(currentTarget).toBe("/home/dev/project");
+
+  await app.press("id:workspace-edit-Main");
+  await app.clear("id:workspace-target");
+  await app.type("id:workspace-target", "/home/dev/moved");
+  await app.press("id:workspace-save");
+  await app.waitUntil(() => currentTarget === "/home/dev/moved");
+  await app.waitFor("text:Select a file or create one");
+  await app.press("id:entry-README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "moved content");
+
+  // Removing a non-active workspace succeeds while active entry stays protected.
+  expect(app.shows("id:workspace-remove-Main")).toBe(false);
+  await app.press("id:workspace-remove-Other");
+  await app.waitUntil(() => !app.shows("id:workspace-select-Other"));
 });

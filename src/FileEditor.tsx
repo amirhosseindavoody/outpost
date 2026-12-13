@@ -634,6 +634,28 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }
   }
 
+  async function prepareWorkspaceSwitch() {
+    for (const file of [...files()]) {
+      const synchronized = await synchronize(file.path);
+      if (!synchronized) throw new Error("Resolve conflicting edits before switching workspaces");
+    }
+  }
+
+  function clearWorkspace() {
+    for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+    refs.clear();
+    closeQueue = [];
+    files.set([]);
+    selected.set(null);
+    pinned.set([]);
+    dockLayout.set(null);
+    closing.set(null);
+    savePathRequest.set(null);
+    wraps.set({});
+    markdownModes.set({});
+  }
+
   return {
     active, files, selected, select, open, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
@@ -641,7 +663,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
     closeDraft, cancelClose, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
     markdownMode, setMarkdownMode, toggleMarkdownPreview,
-    synchronize, syncExternal, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
+    synchronize, syncExternal, prepareWorkspaceSwitch, clearWorkspace, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
   };
 }
 
