@@ -6,7 +6,7 @@ The socket lives in a private user-owned directory. Remote connections inherit O
 
 ## Built-in editor
 
-The TSX application uses the Rust-backed `Editor` widget from Native Shell (see [Native Shell Editor](https://nsh.dev/elements/editor.md)). It loads daemon-owned buffers and uses revision checks for edits and saves. Its built-in highlighter uses the file name to infer the language. The widget provides desktop text input, IME, selections, and code display as the editor grows.
+The TSX application uses the Rust-backed `Editor` widget from Native Shell (see [Native Shell Editor](https://nsh.dev/elements/editor.md)). It loads daemon-owned buffers and uses revision checks for edits and saves. Its built-in highlighter uses the file name to infer the language. The widget provides desktop text input, IME, selections, and code display as the editor grows. It runs multi-cursor edits, comments, and line operations. A column selection uses Alt+Shift drag. On Linux, use Control+Alt drag.
 
 The client applies input locally and sends bounded UTF-8 snapshots. The daemon shares revisions across clients, checkpoints dirty buffers, and checks for conflicting disk changes before it saves. The daemon stores UTF-8, UTF-16, and Latin-1 text and writes the original line ending on save. Paged files and incremental protocol edits remain future work. Keep viewport highlights in the client, and evaluate tree-sitter for grammars that the Native Shell highlighter lacks.
 

@@ -1,7 +1,7 @@
 import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal } from "nsh";
 import type { Point } from "nsh";
 import { Menu } from "nsh/desktop";
-import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorRef, type EditorSearchResult } from "nsh/base";
+import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorRef, type EditorSearchResult } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import type { SymbolPaletteItem } from "./CommandPalette";
@@ -468,6 +468,11 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
       timers.delete(path);
       await flush(path);
     }
+  }
+
+  function runCommand(command: EditorCommand, path = selected()) {
+    if (!path) return;
+    refs.get(path)?.run(command);
   }
 
   function format(path = selected()) {
@@ -1067,7 +1072,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 
   return {
     active, files, selected, select, open, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
-    nav, cursors, recordCursor, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format,
+    nav, cursors, recordCursor, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format, runCommand,
     reloadAs, saveWithFormat,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
     setSavePolicy: (policy: { autoSave: boolean; trimTrailingWhitespace: boolean; insertFinalNewline: boolean }) => {
@@ -1366,6 +1371,11 @@ export function FileEditor(props: {
 
   function openEditorMenu(path: string, position: { line: number; column: number }, at: Point) {
     void Menu.popup([
+      { label: "Toggle Line Comment", onSelect: () => editor.runCommand("toggleComment", path) },
+      { label: "Add Cursor Above", onSelect: () => editor.runCommand("addCaretAbove", path) },
+      { label: "Add Cursor Below", onSelect: () => editor.runCommand("addCaretBelow", path) },
+      { label: "Select Next Occurrence", onSelect: () => editor.runCommand("selectNextOccurrence", path) },
+      { type: "separator" },
       { label: "Find in File...", onSelect: () => { void editor.openFind("find"); } },
       { label: "Replace in File...", onSelect: () => { void editor.openFind("replace"); } },
       { label: "Query Replace...", onSelect: () => { void editor.openFind("queryReplace"); } },

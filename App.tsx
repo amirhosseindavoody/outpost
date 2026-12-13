@@ -6,6 +6,7 @@ import { TerminalPane, type FileLocation, type PtySession } from "./src/Terminal
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import type { Sidebar } from "./src/session";
 import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
+import { editorActions } from "./src/editorCommands";
 import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem } from "./src/CommandPalette";
 import { FileIcon, isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton } from "./src/Icon";
@@ -1379,6 +1380,13 @@ function App() {
     { id: "save-all", label: "Save all files", detail: "File", icon: "save", shortcut: shortcut("saveAll"), run: editor.saveAll },
     { id: "new-untitled", label: "New untitled file", detail: "File", icon: "file-plus", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
     { id: "format", label: "Format document", detail: "Editor", icon: "sparkles", shortcut: shortcut("format"), run: () => editor.format() },
+    ...editorActions.map((action) => ({
+      id: action.id,
+      label: action.label,
+      detail: "Editor",
+      icon: "code" as const,
+      run: () => editor.runCommand(action.command),
+    })),
     { id: "editor-reload-utf8", label: "Reload as UTF-8", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-8").catch(reportError); } },
     { id: "editor-reload-utf16le", label: "Reload as UTF-16 LE", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-16le").catch(reportError); } },
     { id: "editor-reload-utf16be", label: "Reload as UTF-16 BE", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-16be").catch(reportError); } },

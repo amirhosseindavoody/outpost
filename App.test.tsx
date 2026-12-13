@@ -3727,3 +3727,39 @@ test("shows file encoding, reloads it, and auto-saves with the save policy", asy
   await app.clock!.fastForward(1200);
   await app.waitUntil(() => lastEdit === "xalpha\n");
 });
+
+test("runs editor caret and line commands from the palette", async () => {
+  let text = "fn main() {}\nsecond\n";
+  const snap = (path: string) => JSON.stringify({
+    path, text, revision: 1, dirty: false, conflict: false, exists: true,
+  });
+  const stubs = modules();
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.bufferOpen": (path: string) => path === "src/main.rs" ? snap(path) : stubs["outpost-native"]["WorkspaceHost.bufferOpen"](path),
+        "WorkspaceHost.bufferRefresh": (path: string) => path === "src/main.rs" ? snap(path) : stubs["outpost-native"]["WorkspaceHost.bufferRefresh"](path),
+        "WorkspaceHost.bufferEdit": (path: string, _revision: number, next: string) => {
+          text = next;
+          return snap(path);
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.waitFor("id:file-view");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Transform to uppercase");
+  await app.press("id:palette-editor-uppercase");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").startsWith("FN main()"));
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Toggle line comment");
+  await app.press("id:palette-editor-toggle-comment");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("//"));
+});
