@@ -8,6 +8,7 @@ export type KeyAction =
   | "settings"
   | "save"
   | "saveAll"
+  | "newUntitled"
   | "format"
   | "explorer"
   | "sourceControl"
@@ -33,6 +34,7 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "settings", label: "Open settings" },
   { id: "save", label: "Save file" },
   { id: "saveAll", label: "Save all files" },
+  { id: "newUntitled", label: "New untitled file" },
   { id: "format", label: "Format document" },
   { id: "explorer", label: "Show Explorer" },
   { id: "sourceControl", label: "Show Source Control" },
@@ -63,6 +65,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+,", action: "settings", context: "global" },
   { key: "mod+s", action: "save", context: "global" },
   { key: "mod+shift+s", action: "saveAll", context: "global" },
+  { key: "mod+n", action: "newUntitled", context: "global" },
   { key: "mod+b", action: "explorer", context: "global" },
   { key: "mod+shift+g", action: "sourceControl", context: "global" },
   { key: "mod+shift+m", action: "toggleMarkdownPreview", context: "global" },

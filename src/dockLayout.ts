@@ -191,6 +191,31 @@ export function selectPanelInLayout(layout: DockAreaLayout | null, path: string)
   return center === layout.center ? layout : { ...layout, center };
 }
 
+/** Swap a panel ID in-place (for example promoting an untitled buffer to a saved path). */
+export function replacePanelInLayout(
+  layout: DockAreaLayout | null,
+  oldPath: string,
+  newPath: string,
+): DockAreaLayout | null {
+  if (!layout || oldPath === newPath) return layout;
+  function visit(node: DockNode): DockNode {
+    if (node.type === "tabs") {
+      if (!node.panels.includes(oldPath)) return node;
+      const panels = node.panels.map((panel) => (panel === oldPath ? newPath : panel));
+      return { ...node, panels };
+    }
+    let changed = false;
+    const children = node.children.map((child) => {
+      const next = visit(child);
+      if (next !== child) changed = true;
+      return next;
+    });
+    return changed ? { ...node, children } : node;
+  }
+  const center = visit(layout.center);
+  return center === layout.center ? layout : { ...layout, center };
+}
+
 /** Find the tab group currently containing `path`. */
 export function findGroupForPanel(node: DockNode, path: string): { id?: number; panels: string[]; activeIndex: number } | null {
   if (node.type === "tabs") {

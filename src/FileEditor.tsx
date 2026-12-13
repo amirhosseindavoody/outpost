@@ -1,7 +1,7 @@
-import { Scroll, Storage, Text, View, cleanup, signal } from "nsh";
+import { Scroll, Storage, Text, View, cleanup, effect, signal } from "nsh";
 import type { Point } from "nsh";
 import { Menu } from "nsh/desktop";
-import { Button, DockArea, Editor, Input, type DockAreaLayout, type EditorRef } from "nsh/base";
+import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import { createLanguageTools, LanguagePanels, language } from "./LanguageTools";
@@ -13,6 +13,7 @@ import {
   diffActivatedPanel,
   findGroupForPanel,
   movePanelInGroup,
+  replacePanelInLayout,
   selectPanelInLayout,
   serializeDockLayout,
   splitPanelInLayout,
@@ -30,7 +31,23 @@ const iconBtn = { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 4 };
 const accent = { color: "#8be0c2", fontSize: 12 };
 const muted = { color: "#a4b3c4", fontSize: 12 };
 
+export function isUntitledPath(path: string | null | undefined): boolean {
+  return Boolean(path && /^untitled:[A-Za-z0-9_-]{1,64}$/.test(path));
+}
+
+export function bufferLabel(path: string): string {
+  const numeric = /^untitled:(\d+)$/.exec(path);
+  if (numeric) return `Untitled-${numeric[1]}`;
+  if (isUntitledPath(path)) return `Untitled (${path.slice("untitled:".length)})`;
+  return path;
+}
+
+export function tabLabel(path: string): string {
+  return isUntitledPath(path) ? bufferLabel(path) : path.split("/").pop() ?? path;
+}
+
 function dirty(file: FileBuffer) {
+  if (isUntitledPath(file.path)) return file.dirty || file.value.length > 0;
   return file.dirty || file.value !== file.text;
 }
 
@@ -48,6 +65,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const storageWrap = signal<boolean | null>(null);
   const wraps = signal<Record<string, boolean>>({});
   const markdownModes = signal<Record<string, MarkdownViewMode>>({});
+  const savePathRequest = signal<{ path: string; closeAfter: boolean } | null>(null);
   let wrapChanged = false;
   let formatOnSave = false;
   let closeQueue: string[] = [];
@@ -153,6 +171,23 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferOpen(path));
     if (!find(snapshot.path)) store({ ...snapshot, value: snapshot.text });
     select(snapshot.path, location);
+  }
+
+  async function newUntitled() {
+    const used = new Set(files().map((file) => file.path));
+    if (connected()) {
+      try {
+        const response: { paths: string[] } = JSON.parse(await WorkspaceHost.bufferDrafts());
+        for (const item of response.paths) {
+          if (isUntitledPath(item)) used.add(item);
+        }
+      } catch {
+        // Offline or unreachable drafts falls back to currently open untitled tabs.
+      }
+    }
+    let next = 1;
+    while (used.has(`untitled:${next}`)) next++;
+    await open(`untitled:${next}`);
   }
 
   function enqueue<T>(path: string, work: () => Promise<T>): Promise<T> {
@@ -291,6 +326,10 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     await flush(path);
     const file = find(path);
     if (!file) return;
+    if (isUntitledPath(path)) {
+      savePathRequest.set({ path, closeAfter: closing() === path });
+      return;
+    }
     if (file.stale) throw new Error("Resolve the newer daemon version before saving");
     if (!dirty(file)) return;
     if (formatOnSave) await formatNow(path, true);
@@ -319,18 +358,52 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   async function saveAll() {
-    for (const file of files()) if (dirty(file)) await save(file.path);
+    for (const file of files()) {
+      if (!isUntitledPath(file.path) && dirty(file)) await save(file.path);
+    }
+    const untitled = files().find((file) => isUntitledPath(file.path) && dirty(file));
+    if (untitled) savePathRequest.set({ path: untitled.path, closeAfter: false });
   }
 
-  async function saveAs(path: string) {
-    const source = active();
+  function replaceBufferPath(oldPath: string, nextFile: FileBuffer) {
+    clearTimeout(timers.get(oldPath));
+    timers.delete(oldPath);
+    refs.delete(oldPath);
+    const current = files();
+    const updated = current.map((entry) => (entry.path === oldPath ? nextFile : entry));
+    files.set(updated);
+    const nextPinned = pinned().map((item) => (item === oldPath ? nextFile.path : item));
+    pinned.set(nextPinned);
+    const replaced = replacePanelInLayout(dockLayout(), oldPath, nextFile.path);
+    if (replaced) dockLayout.set(replaced);
+    else syncLayout(updated, nextFile.path, nextPinned);
+    selected.set(nextFile.path);
+  }
+
+  async function saveAs(path: string, sourcePath = selected(), closeAfter = false) {
+    const source = find(sourcePath);
     if (!source) return;
+    if (isUntitledPath(path)) throw new Error("Choose a workspace file path");
+    await flush(source.path);
+    const syncedSource = find(source.path);
+    if (!syncedSource) return;
     const target: Snapshot = JSON.parse(await WorkspaceHost.bufferOpen(path));
     if (target.exists || target.text.length || find(target.path)) throw new Error("Save As requires a new file path");
-    const edit: Snapshot = JSON.parse(await WorkspaceHost.bufferEdit(target.path, target.revision, source.value));
-    const saved: Snapshot = JSON.parse(await WorkspaceHost.bufferSave(edit.path, edit.revision));
-    store({ ...saved, value: saved.text });
-    select(saved.path);
+    const editSnapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferEdit(target.path, target.revision, syncedSource.value));
+    const saved: Snapshot = JSON.parse(await WorkspaceHost.bufferSave(editSnapshot.path, editSnapshot.revision));
+    if (isUntitledPath(syncedSource.path)) {
+      if (syncedSource.dirty || syncedSource.text.length > 0) {
+        await WorkspaceHost.bufferRefresh(syncedSource.path, "reload", syncedSource.revision);
+      }
+      if (closeAfter) {
+        remove(syncedSource.path);
+      } else {
+        replaceBufferPath(syncedSource.path, { ...saved, value: saved.text });
+      }
+    } else {
+      store({ ...saved, value: saved.text });
+      select(saved.path);
+    }
     onSaved(saved.path);
   }
 
@@ -455,6 +528,11 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     return enqueue(path, async () => {
       const file = find(path);
       if (!file) return;
+      if (action === "save" && isUntitledPath(path)) {
+        await flush(path);
+        savePathRequest.set({ path, closeAfter: true });
+        return;
+      }
       if (action === "save") await saveNow(path);
       const current = find(path);
       if (action === "save" && current && dirty(current)) throw new Error("The file changed while saving. Save again to close it.");
@@ -557,7 +635,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   return {
-    active, files, selected, select, open, edit, save, saveAll, saveAs, close, closeBulk, format,
+    active, files, selected, select, open, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
     pinned, isPinned, togglePin, moveTab, canSplit, split,
     dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
@@ -568,6 +646,15 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 }
 
 export type FileEditorState = ReturnType<typeof createFileEditor>;
+
+type ConflictCompareState = {
+  path: string;
+  oldLabel: string;
+  newLabel: string;
+  oldText: string;
+  newText: string;
+  layout: "split" | "unified";
+};
 
 export function FileEditor(props: {
   editor: FileEditorState;
@@ -581,25 +668,85 @@ export function FileEditor(props: {
   const tools = createLanguageTools(editor, props.onError);
   props.onToolsReady?.({ toggleProblems: () => tools.problems.set(!tools.problems()) });
   const form = signal<"new" | "save-as" | null>(null);
+  const formSource = signal<{ path: string | null; closeAfter: boolean }>({ path: null, closeAfter: false });
   const pathText = signal("");
   const drafts = signal<string[] | null>(null);
+  const comparing = signal<ConflictCompareState | null>(null);
   const editorFontSize = () => props.fontSize ? props.fontSize() : 13;
   const editorLineHeight = () => Math.round(editorFontSize() * 1.54);
 
   function perform(action: Promise<void>) { void action.catch(props.onError); }
 
-  function showForm(kind: "new" | "save-as") {
-    const file = editor.active();
-    pathText.set(kind === "save-as" && file ? file.path : props.folder ? props.folder + "/" : "");
+  function showForm(kind: "new" | "save-as", sourcePath = editor.selected(), closeAfter = false) {
+    const file = sourcePath ? editor.files().find((entry) => entry.path === sourcePath) : editor.active();
+    const initialPath = kind === "save-as" && file && !isUntitledPath(file.path)
+      ? file.path
+      : props.folder ? props.folder + "/" : "";
+    pathText.set(initialPath);
+    formSource.set({ path: file?.path ?? null, closeAfter });
     form.set(kind);
   }
+
+  effect(() => {
+    const request = editor.savePathRequest();
+    if (!request) return;
+    editor.savePathRequest.set(null);
+    showForm("save-as", request.path, request.closeAfter);
+  });
+
+  effect(() => {
+    const cmp = comparing();
+    const current = editor.active();
+    if (cmp && (!current || (current.path === cmp.path && !current.conflict && !current.stale))) {
+      comparing.set(null);
+    }
+  });
 
   async function submitPath() {
     const path = pathText().trim();
     if (!path) return;
-    if (form() === "new") await editor.open(path);
-    else await editor.saveAs(path);
+    if (form() === "new") {
+      await editor.open(path);
+    } else {
+      const source = formSource();
+      await editor.saveAs(path, source.path, source.closeAfter);
+    }
     form.set(null);
+  }
+
+  async function toggleCompare() {
+    const file = editor.active();
+    if (!file || (!file.conflict && !file.stale)) return;
+    if (comparing()?.path === file.path) {
+      comparing.set(null);
+      return;
+    }
+    if (file.stale) {
+      comparing.set({
+        path: file.path,
+        oldLabel: "Daemon buffer",
+        newLabel: "Local draft",
+        oldText: file.text,
+        newText: file.value,
+        layout: "split",
+      });
+      return;
+    }
+    let diskText = "";
+    try {
+      diskText = await WorkspaceHost.read(file.path);
+    } catch (failure) {
+      const msg = String(failure);
+      if (!msg.includes("No such file") && !msg.includes("not found")) throw failure;
+    }
+    comparing.set({
+      path: file.path,
+      oldLabel: "Disk",
+      newLabel: "Draft",
+      oldText: diskText,
+      newText: file.value,
+      layout: "split",
+    });
   }
 
   async function showDrafts() {
@@ -607,6 +754,12 @@ export function FileEditor(props: {
     const response: { paths: string[] } = JSON.parse(await WorkspaceHost.bufferDrafts());
     drafts.set(response.paths);
   }
+
+  const activeCompare = () => {
+    const cmp = comparing();
+    const active = editor.active();
+    return cmp && active?.path === cmp.path && (active.conflict || active.stale) ? cmp : null;
+  };
 
   function openTabMenu(path: string, at?: Point) {
     const canSplitTab = editor.canSplit(path);
@@ -630,6 +783,7 @@ export function FileEditor(props: {
     <View style={{ flex: 1, minHeight: 0 }}>
       <View style={{ flexDirection: "row", paddingHorizontal: 6, minHeight: 35, gap: 4, alignItems: "center", backgroundColor: "#191f28", borderBottomWidth: 1, borderColor: "#2e3947" }}>
         <View style={{ flex: 1 }} />
+        <Button testID="new-untitled" onPress={() => perform(editor.newUntitled())} style={button}><Text style={accent}>New untitled</Text></Button>
         <Button testID="new-file" onPress={() => showForm("new")} style={button}><Text style={accent}>New file</Text></Button>
         <Button testID="recovered-drafts" onPress={() => perform(showDrafts())} style={button}><Text style={accent}>Drafts</Text></Button>
         <Button testID="lsp-problems" onPress={() => tools.problems.set(!tools.problems())} style={button}>
@@ -656,13 +810,13 @@ export function FileEditor(props: {
         <Scroll style={{ maxHeight: 120, backgroundColor: "#1e2631" }}>
           <If when={!drafts()?.length}><Text style={{ ...muted, padding: 7 }}>No recoverable drafts</Text></If>
           <Each of={drafts() ?? []} key={(path) => path}>
-            {(path) => <Button onPress={() => perform(editor.open(path()).then(() => drafts.set(null)))} style={button}><Text style={accent}>{path()}</Text></Button>}
+            {(path) => <Button onPress={() => perform(editor.open(path()).then(() => drafts.set(null)))} style={button}><Text style={accent}>{bufferLabel(path())}</Text></Button>}
           </Each>
         </Scroll>
       </If>
       <If when={editor.closing()}>
         <View style={{ flexDirection: "row", alignItems: "center", padding: 7, backgroundColor: "#1e2631" }}>
-          <Text style={{ ...muted, flex: 1 }}>Close {editor.closing()}?</Text>
+          <Text style={{ ...muted, flex: 1 }}>Close {editor.closing() ? bufferLabel(editor.closing()!) : ""}?</Text>
           <Button testID="close-save" onPress={() => perform(editor.closeDraft("save"))} style={button}><Text style={accent}>Save</Text></Button>
           <Button testID="close-keep" onPress={() => perform(editor.closeDraft("keep"))} style={button}><Text style={accent}>Keep draft</Text></Button>
           <Button testID="close-discard" onPress={() => perform(editor.closeDraft("discard"))} style={button}><Text style={accent}>Discard draft</Text></Button>
@@ -675,7 +829,7 @@ export function FileEditor(props: {
         </View>
       }>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderBottomWidth: 1, borderColor: "#2e3947" }}>
-          <Text testID="file-path" class="truncate" style={{ color: "#eaf0f6", flex: 1, fontSize: 13 }}>{editor.active()?.path}</Text>
+          <Text testID="file-path" class="truncate" style={{ color: "#eaf0f6", flex: 1, fontSize: 13 }}>{editor.active() ? bufferLabel(editor.active()!.path) : ""}</Text>
           <Text testID="file-state" style={muted}>{editor.active() && dirty(editor.active()!) ? "Unsaved" : "Saved"}</Text>
           <If when={isMarkdownFile(editor.active()?.path)}>
             <View style={{ flexDirection: "row", gap: 2, backgroundColor: "#191f28", padding: 2, borderRadius: 4, borderWidth: 1, borderColor: "#2e3947" }}>
@@ -693,15 +847,48 @@ export function FileEditor(props: {
               </Button>
             </View>
           </If>
-          <Button testID="lsp-format" onPress={() => perform(editor.format())} style={button}><Text style={accent}>Format</Text></Button>
+          <If when={!isUntitledPath(editor.active()?.path)}>
+            <Button testID="lsp-format" onPress={() => perform(editor.format())} style={button}><Text style={accent}>Format</Text></Button>
+          </If>
         </View>
         <If when={editor.active()?.stale || editor.active()?.conflict}>
-          <View style={{ flexDirection: "row", alignItems: "center", padding: 6, backgroundColor: "#3b2a2a" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", padding: 6, gap: 4, backgroundColor: "#3b2a2a" }}>
             <Text testID="file-conflict" style={{ color: "#ffb9a8", fontSize: 12, flex: 1 }}>{editor.active()?.stale ? "The daemon has a newer version" : "The file changed on disk"}</Text>
-            <Button testID="reload-file" onPress={() => perform(editor.resolve("reload"))} style={button}><Text style={accent}>{editor.active()?.stale ? "Use daemon version" : "Reload disk"}</Text></Button>
-            <Button testID="keep-file" onPress={() => perform(editor.resolve("keep"))} style={button}><Text style={accent}>Keep my edits</Text></Button>
+            <Button testID="compare-conflict" onPress={() => perform(toggleCompare())} style={button}>
+              <Text style={accent}>{activeCompare() ? "Hide compare" : "Compare"}</Text>
+            </Button>
+            <Button testID="reload-file" onPress={() => perform(editor.resolve("reload").then(() => comparing.set(null)))} style={button}><Text style={accent}>{editor.active()?.stale ? "Use daemon version" : "Reload disk"}</Text></Button>
+            <Button testID="keep-file" onPress={() => perform(editor.resolve("keep").then(() => comparing.set(null)))} style={button}><Text style={accent}>Keep my edits</Text></Button>
           </View>
         </If>
+        <If when={activeCompare()}>
+          <View testID="conflict-compare-pane" style={{ flex: 1, minHeight: 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: "#191f28", borderBottomWidth: 1, borderColor: "#2e3947" }}>
+              <Text style={{ color: "#a4b3c4", fontSize: 12, flex: 1 }}>
+                Comparing {activeCompare()!.oldLabel} vs {activeCompare()!.newLabel}
+              </Text>
+              <Button testID="conflict-compare-layout" onPress={() => {
+                const cmp = activeCompare();
+                if (cmp) comparing.set({ ...cmp, layout: cmp.layout === "split" ? "unified" : "split" });
+              }} style={button}>
+                <Text style={accent}>{activeCompare()!.layout === "split" ? "Split" : "Unified"}</Text>
+              </Button>
+              <Button testID="close-conflict-compare" onPress={() => comparing.set(null)} style={button}>
+                <Text style={muted}>Close compare</Text>
+              </Button>
+            </View>
+            <DiffView
+              testID="conflict-diff-view"
+              oldValue={activeCompare()!.oldText}
+              newValue={activeCompare()!.newText}
+              language={isUntitledPath(activeCompare()!.path) ? "plaintext" : activeCompare()!.path.split("/").pop()}
+              layout={activeCompare()!.layout}
+              softWrap={editor.wrap(activeCompare()!.path)}
+              style={{ flex: 1, minHeight: 0 }}
+            />
+          </View>
+        </If>
+        <View style={{ flex: 1, minHeight: 0, display: activeCompare() ? "none" : "flex" }}>
         <DockArea
           compact={false}
           layout={editor.dockLayout()}
@@ -734,7 +921,7 @@ export function FileEditor(props: {
                   <Text testID={"editor-tab-pin-" + tab.panel} style={{ color: "#8be0c2", fontSize: 11 }}>★</Text>
                 </If>
                 <Text style={{ color: "#eaf0f6", fontSize: 12, paddingVertical: 4, paddingRight: 2 }}>
-                  {tab.panel.split("/").pop()}{tabFile() && dirty(tabFile()!) ? " ●" : ""}
+                  {tabLabel(tab.panel)}{tabFile() && dirty(tabFile()!) ? " ●" : ""}
                 </Text>
                 <Button onPress={() => editor.close(tab.panel)} testID={"close-file-" + tab.panel} accessibilityLabel="Close file" style={iconBtn}>
                   <Text style={muted}>×</Text>
@@ -775,7 +962,7 @@ export function FileEditor(props: {
                       testID={isSelected() ? "file-view" : "file-view-" + panel.id}
                       ref={(ref) => { editor.refs.set(panel.id, ref); }}
                       value={file()!.value}
-                      language={panel.id.split("/").pop()}
+                      language={isUntitledPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
                       softWrap={editor.wrap(panel.id)}
                       fontSize={editorFontSize()}
                       lineHeight={editorLineHeight()}
@@ -813,6 +1000,7 @@ export function FileEditor(props: {
             );
           }}
         />
+        </View>
       </If>
       <LanguagePanels tools={tools} editor={editor} />
     </View>

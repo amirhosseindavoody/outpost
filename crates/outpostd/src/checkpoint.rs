@@ -16,6 +16,8 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 pub struct Draft {
     pub root: PathBuf,
     pub path: String,
+    #[serde(default)]
+    pub untitled: bool,
     pub text: String,
     pub baseline: Option<String>,
     pub revision: u64,
@@ -55,10 +57,10 @@ impl Checkpoints {
         Ok(Self { dir })
     }
 
-    fn path(&self, root: &Path, path: &str) -> PathBuf {
+    fn path(&self, root: &Path, untitled: bool, path: &str) -> PathBuf {
         let mut hash = Sha256::new();
         hash.update(root.as_os_str().as_bytes());
-        hash.update([0]);
+        hash.update([u8::from(untitled)]);
         hash.update(path.as_bytes());
         let name: String = hash
             .finalize()
@@ -108,11 +110,11 @@ impl Checkpoints {
         Ok(Some(draft))
     }
 
-    pub fn load(&self, root: &Path, path: &str) -> Result<Option<Draft>> {
-        let draft = self.read(&self.path(root, path))?;
+    pub fn load(&self, root: &Path, untitled: bool, path: &str) -> Result<Option<Draft>> {
+        let draft = self.read(&self.path(root, untitled, path))?;
         if let Some(draft) = &draft {
             ensure!(
-                draft.root == root && draft.path == path,
+                draft.root == root && draft.untitled == untitled && draft.path == path,
                 "draft checkpoint belongs to another file"
             );
         }
@@ -129,7 +131,7 @@ impl Checkpoints {
             let Some(draft) = self.read(&file)? else {
                 continue;
             };
-            if draft.root == root && self.path(root, &draft.path) == file {
+            if draft.root == root && self.path(root, draft.untitled, &draft.path) == file {
                 paths.push(draft.path);
             }
         }
@@ -156,7 +158,7 @@ impl Checkpoints {
         let result = (|| -> Result<()> {
             file.write_all(&bytes)?;
             file.sync_all()?;
-            fs::rename(&temp, self.path(&draft.root, &draft.path))?;
+            fs::rename(&temp, self.path(&draft.root, draft.untitled, &draft.path))?;
             Ok(())
         })();
         if result.is_err() {
@@ -165,8 +167,8 @@ impl Checkpoints {
         result.context("write draft checkpoint")
     }
 
-    pub fn remove(&self, root: &Path, path: &str) -> Result<()> {
-        match fs::remove_file(self.path(root, path)) {
+    pub fn remove(&self, root: &Path, untitled: bool, path: &str) -> Result<()> {
+        match fs::remove_file(self.path(root, untitled, path)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error).context("remove draft checkpoint"),

@@ -63,7 +63,7 @@ Terminals start at the workspace root. IDs belong to the connection. A read poll
 
 Workspace PTYs live until closed or the daemon exits. A session has a string `id`, `command`, and optional `agent` name. Agent names come from daemon configuration. An exchange replays up to 64 KiB from the caller's byte offset without consuming it for other clients. Start at zero for a fresh view. The daemon retains the latest 1 MiB per PTY and reports skipped bytes if the requested offset fell out of history.
 
-Buffers are shared by clients opening the same canonical workspace. Edits replace the accepted UTF-8 snapshot and require its revision. A refresh with `check` reads external changes. `reload` takes the disk copy, and `keep` acknowledges the disk copy as the new baseline while retaining the draft. Both conflict choices require the current revision. Dirty drafts are checkpointed on the daemon in its private XDG state directory.
+Buffers are shared by clients opening the same canonical workspace. Edits replace the accepted UTF-8 snapshot and require its revision. A refresh with `check` reads external changes. `reload` takes the disk copy, and `keep` acknowledges the disk copy as the new baseline while retaining the draft. Both conflict choices require the current revision. Dirty drafts and pathless untitled buffers (`untitled:<id>`) are checkpointed separately on the daemon in its private XDG state directory. Saving an untitled buffer requires promoting it to a workspace path first.
 
 Language requests use the daemon buffer at the requested revision. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive.
 

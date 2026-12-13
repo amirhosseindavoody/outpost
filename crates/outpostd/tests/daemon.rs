@@ -1955,6 +1955,104 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
 }
 
 #[test]
+fn untitled_drafts_persist_across_restart_and_never_collide_with_files() {
+    let mut daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    // Creating a real file literally named "untitled:1" must not collide with untitled buffer "untitled:1".
+    fs::write(root.join("untitled:1"), "disk file content").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "untitled:1".into()
+        }),
+        Response::Buffer { path, text, revision: 0, dirty: false, conflict: false, exists: false }
+            if path == "untitled:1" && text.is_empty()
+    ));
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "untitled:../escape".into()
+        }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "untitled:1".into(),
+            revision: 0,
+            text: "scratch note".into(),
+        }),
+        Response::Buffer { revision: 1, dirty: true, conflict: false, exists: false, .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferSave {
+            path: "untitled:1".into(),
+            revision: 1,
+        }),
+        Response::Error { .. }
+    ));
+    assert_eq!(
+        client.request(Request::BufferDrafts),
+        Response::BufferDrafts {
+            paths: vec!["untitled:1".into()]
+        }
+    );
+
+    drop(client);
+    daemon.restart();
+
+    let mut resumed = daemon.stdio();
+    resumed.open(&root);
+    assert_eq!(
+        resumed.request(Request::BufferDrafts),
+        Response::BufferDrafts {
+            paths: vec!["untitled:1".into()]
+        }
+    );
+    assert!(matches!(
+        resumed.request(Request::BufferOpen {
+            path: "untitled:1".into()
+        }),
+        Response::Buffer { ref text, revision: 1, dirty: true, conflict: false, exists: false, .. }
+            if text == "scratch note"
+    ));
+    assert_eq!(fs::read_to_string(root.join("untitled:1")).unwrap(), "disk file content");
+
+    // Promote content to a real workspace path, then discard the untitled draft checkpoint.
+    assert!(matches!(
+        resumed.request(Request::BufferOpen {
+            path: "notes.txt".into()
+        }),
+        Response::Buffer { revision: 0, exists: false, .. }
+    ));
+    assert!(matches!(
+        resumed.request(Request::BufferEdit {
+            path: "notes.txt".into(),
+            revision: 0,
+            text: "scratch note".into(),
+        }),
+        Response::Buffer { revision: 1, .. }
+    ));
+    assert!(matches!(
+        resumed.request(Request::BufferSave {
+            path: "notes.txt".into(),
+            revision: 1,
+        }),
+        Response::Buffer { dirty: false, exists: true, .. }
+    ));
+    assert!(matches!(
+        resumed.request(Request::BufferRefresh {
+            path: "untitled:1".into(),
+            action: BufferRefreshAction::Reload,
+            revision: Some(1),
+        }),
+        Response::Buffer { text, dirty: false, .. } if text.is_empty()
+    ));
+    assert_eq!(resumed.request(Request::BufferDrafts), Response::BufferDrafts { paths: vec![] });
+    assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "scratch note");
+}
+
+#[test]
 fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
     let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), serde_json::json!({
         "terminal": { "shell": "/bin/sh", "args": [] }

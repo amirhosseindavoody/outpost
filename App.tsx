@@ -732,6 +732,9 @@ function App() {
       case "saveAll":
         void editor.saveAll().catch(reportError);
         break;
+      case "newUntitled":
+        void editor.newUntitled().catch(reportError);
+        break;
       case "format":
         void editor.format().catch(reportError);
         break;
@@ -799,6 +802,7 @@ function App() {
     { id: "daemon-reload", label: "Reload daemon config", run: reloadDaemonConfig },
     { id: "save", label: "Save file", shortcut: shortcut("save"), run: () => editor.save() },
     { id: "save-all", label: "Save all files", shortcut: shortcut("saveAll"), run: editor.saveAll },
+    { id: "new-untitled", label: "New untitled file", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
     { id: "format", label: "Format document", shortcut: shortcut("format"), run: () => editor.format() },
     { id: "problems", label: "Toggle Problems", run: () => editorToolActions?.toggleProblems() },
     { id: "wrap", label: "Toggle word wrap", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },

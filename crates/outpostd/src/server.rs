@@ -340,6 +340,10 @@ impl Session {
                 feature,
                 position,
             } => {
+                ensure!(
+                    !crate::buffer::is_untitled(&path),
+                    "language features require a saved workspace path"
+                );
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let snapshot = buffers
                     .lock()

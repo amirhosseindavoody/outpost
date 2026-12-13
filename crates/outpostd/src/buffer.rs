@@ -9,6 +9,16 @@ use std::path::PathBuf;
 
 const BUFFER_LIMIT: usize = 1024 * 1024;
 
+pub fn is_untitled(path: &str) -> bool {
+    path.strip_prefix("untitled:").is_some_and(|id| {
+        !id.is_empty()
+            && id.len() <= 64
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+
 fn path_covers(root: &str, candidate: &str) -> bool {
     candidate == root
         || candidate
@@ -24,6 +34,7 @@ pub struct Buffers {
 #[derive(Clone, PartialEq, Eq)]
 struct Buffer {
     path: String,
+    untitled: bool,
     text: String,
     baseline: Option<String>,
     revision: u64,
@@ -32,10 +43,26 @@ struct Buffer {
 
 impl Buffer {
     fn dirty(&self) -> bool {
-        self.baseline.as_deref() != Some(&self.text)
+        if self.untitled {
+            !self.text.is_empty()
+        } else {
+            self.baseline.as_deref() != Some(&self.text)
+        }
     }
 
     fn update(&mut self, workspace: &Workspace, action: BufferRefreshAction) -> Result<()> {
+        if self.untitled {
+            if action == BufferRefreshAction::Reload && !self.text.is_empty() {
+                self.revision = self
+                    .revision
+                    .checked_add(1)
+                    .context("buffer revision exhausted")?;
+                self.text.clear();
+            }
+            self.baseline = None;
+            self.conflict = false;
+            return Ok(());
+        }
         let disk = workspace.buffer_read(&self.path)?;
         match action {
             BufferRefreshAction::Check if self.dirty() => {
@@ -84,25 +111,59 @@ impl Buffers {
     }
 
     fn get(&self, workspace: &Workspace, path: &str) -> Result<Buffer> {
-        let path = workspace.buffer_path(path)?;
+        let untitled = if path.starts_with("untitled:") {
+            ensure!(is_untitled(path), "invalid untitled buffer identifier");
+            true
+        } else {
+            false
+        };
+        let path = if untitled {
+            path.to_owned()
+        } else {
+            workspace.buffer_path(path)?
+        };
         let key = (workspace.path().to_owned(), path.clone());
-        if let Some(buffer) = self.open.get(&key) {
+        if let Some(buffer) = self.open.get(&key)
+            && buffer.untitled == untitled
+        {
             return Ok(buffer.clone());
         }
+        if untitled {
+            if let Some(draft) = self.checkpoints.load(workspace.path(), true, &path)? {
+                return Ok(Buffer {
+                    path,
+                    untitled: true,
+                    text: draft.text,
+                    baseline: None,
+                    revision: draft.revision,
+                    conflict: false,
+                });
+            }
+            return Ok(Buffer {
+                path,
+                untitled: true,
+                text: String::new(),
+                baseline: None,
+                revision: 0,
+                conflict: false,
+            });
+        }
         let disk = workspace.buffer_read(&path)?;
-        if let Some(draft) = self.checkpoints.load(workspace.path(), &path)? {
+        if let Some(draft) = self.checkpoints.load(workspace.path(), false, &path)? {
             if disk.as_deref() != Some(draft.text.as_str()) {
                 return Ok(Buffer {
                     path,
+                    untitled: false,
                     text: draft.text,
                     baseline: draft.baseline,
                     revision: draft.revision,
                     conflict: false,
                 });
             }
-            self.checkpoints.remove(workspace.path(), &path)?;
+            self.checkpoints.remove(workspace.path(), false, &path)?;
             return Ok(Buffer {
                 path,
+                untitled: false,
                 text: draft.text,
                 baseline: disk,
                 revision: draft.revision,
@@ -111,6 +172,7 @@ impl Buffers {
         }
         Ok(Buffer {
             path,
+            untitled: false,
             text: disk.clone().unwrap_or_default(),
             baseline: disk,
             revision: 0,
@@ -127,12 +189,14 @@ impl Buffers {
             self.checkpoints.save(&Draft {
                 root: workspace.path().to_owned(),
                 path: buffer.path.clone(),
+                untitled: buffer.untitled,
                 text: buffer.text.clone(),
                 baseline: buffer.baseline.clone(),
                 revision: buffer.revision,
             })?;
         } else {
-            self.checkpoints.remove(workspace.path(), &buffer.path)?;
+            self.checkpoints
+                .remove(workspace.path(), buffer.untitled, &buffer.path)?;
         }
         let response = buffer.response();
         self.open.insert(key, buffer);
@@ -143,7 +207,7 @@ impl Buffers {
         let path = workspace.relative_entry(path)?;
         ensure!(
             !self.open.iter().any(|((root, name), buffer)| {
-                root == workspace.path() && path_covers(&path, name) && buffer.dirty()
+                root == workspace.path() && !buffer.untitled && path_covers(&path, name) && buffer.dirty()
             }),
             "save or discard drafts before modifying this entry"
         );
@@ -152,7 +216,7 @@ impl Buffers {
                 .checkpoints
                 .list(workspace.path())?
                 .iter()
-                .any(|name| path_covers(&path, name)),
+                .any(|name| !is_untitled(name) && path_covers(&path, name)),
             "save or discard drafts before modifying this entry"
         );
         Ok(())
@@ -161,8 +225,9 @@ impl Buffers {
     pub fn forget_under(&mut self, workspace: &Workspace, path: &str) -> Result<()> {
         let path = workspace.relative_entry(path)?;
         let root = workspace.path();
-        self.open
-            .retain(|(open_root, name), _| open_root != root || !path_covers(&path, name));
+        self.open.retain(|(open_root, name), buffer| {
+            open_root != root || buffer.untitled || !path_covers(&path, name)
+        });
         Ok(())
     }
 
@@ -205,6 +270,10 @@ impl Buffers {
 
     pub fn save(&mut self, workspace: &Workspace, path: &str, revision: u64) -> Result<Response> {
         let mut buffer = self.get(workspace, path)?;
+        ensure!(
+            !buffer.untitled,
+            "choose a file path before saving an untitled buffer"
+        );
         buffer.update(workspace, BufferRefreshAction::Check)?;
         ensure!(
             buffer.revision == revision,

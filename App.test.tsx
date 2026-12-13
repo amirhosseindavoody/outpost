@@ -27,7 +27,9 @@ function modules() {
         { name: "binary", kind: "file" },
       ] : root),
       "WorkspaceHost.bufferOpen": getBuffer,
+      "WorkspaceHost.bufferDrafts": () => JSON.stringify({ paths: [] }),
       "WorkspaceHost.bufferRefresh": getBuffer,
+      "WorkspaceHost.read": (path: string) => JSON.parse(getBuffer(path)).text,
       "WorkspaceHost.lspRequest": (_path: string, _language: string, revision: number) => JSON.stringify({ revision, servers: [] }),
       "WorkspaceHost.lspWorkspaceDiagnostics": () => JSON.stringify({ reports: [] }),
       "WorkspaceHost.lspResolve": (uri: string) => uri.replace(/^file:\/\/(?:localhost)?\/home\/dev\/project\//, ""),
@@ -407,6 +409,7 @@ test("checkpoints editor input, saves it, and reloads a clean external change", 
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
+        "WorkspaceHost.read": () => disk,
         "WorkspaceHost.bufferOpen": () => JSON.stringify(buffer),
         "WorkspaceHost.bufferEdit": (_path: string, revision: number, text: string) => {
           edits.push(revision);
@@ -443,9 +446,126 @@ test("checkpoints editor input, saves it, and reloads a clean external change", 
   disk = "Another external change";
   buffer = { ...buffer, conflict: true };
   await app.waitFor("id:file-conflict");
-  expect(app.value("id:file-view")).toContain("draft ");
+  await app.press("id:compare-conflict");
+  await app.waitFor("id:conflict-diff-view");
+  expect(app.texts()).toContain("Comparing Disk vs Draft");
+  await app.press("id:conflict-compare-layout");
+  await app.waitUntil(() => app.texts().includes("Unified"));
   await app.press("id:reload-file");
-  await app.waitUntil(() => app.value("id:file-view") === disk);
+  await app.waitUntil(() => !app.shows("id:conflict-diff-view") && app.value("id:file-view") === disk);
+});
+
+test("creates, recovers, promotes, and persists pathless untitled buffers", async () => {
+  const stubs = modules();
+  const drafts = new Map<string, { text: string; revision: number }>();
+  const savedFiles = new Map<string, string>([
+    ["README.md", "# Outpost"],
+    ["src/main.rs", "fn main() {}"],
+  ]);
+  const snapshot = (path: string) => {
+    if (path.startsWith("untitled:")) {
+      const entry = drafts.get(path);
+      return JSON.stringify({
+        path,
+        text: entry?.text ?? "",
+        revision: entry?.revision ?? 0,
+        dirty: Boolean(entry?.text.length),
+        conflict: false,
+        exists: false,
+      });
+    }
+    const disk = savedFiles.get(path);
+    if (disk !== undefined) {
+      return JSON.stringify({ path, text: disk, revision: 0, dirty: false, conflict: false, exists: true });
+    }
+    const entry = drafts.get(path);
+    return JSON.stringify({
+      path,
+      text: entry?.text ?? "",
+      revision: entry?.revision ?? 0,
+      dirty: Boolean(entry),
+      conflict: false,
+      exists: false,
+    });
+  };
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.bufferOpen": snapshot,
+        "WorkspaceHost.bufferDrafts": () => JSON.stringify({ paths: [...drafts.keys()].sort() }),
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          const nextRev = revision + 1;
+          if (text.length || !path.startsWith("untitled:")) drafts.set(path, { text, revision: nextRev });
+          else drafts.delete(path);
+          return JSON.stringify({ path, text, revision: nextRev, dirty: text.length > 0, conflict: false, exists: savedFiles.has(path) });
+        },
+        "WorkspaceHost.bufferSave": (path: string, revision: number) => {
+          if (path.startsWith("untitled:")) throw new Error("choose a file path before saving an untitled buffer");
+          const entry = drafts.get(path);
+          const content = entry?.text ?? savedFiles.get(path) ?? "";
+          savedFiles.set(path, content);
+          drafts.delete(path);
+          return JSON.stringify({ path, text: content, revision, dirty: false, conflict: false, exists: true });
+        },
+        "WorkspaceHost.bufferRefresh": (path: string, action: string) => {
+          if (action === "reload" && path.startsWith("untitled:")) {
+            drafts.delete(path);
+            return JSON.stringify({ path, text: "", revision: 2, dirty: false, conflict: false, exists: false });
+          }
+          return snapshot(path);
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:new-untitled");
+  await app.waitFor("id:editor-tab-untitled:1");
+  await app.waitUntil(() => app.texts().includes("Untitled-1"));
+  await app.type("id:file-view", "scratch one");
+  await app.waitUntil(() => drafts.get("untitled:1")?.text === "scratch one");
+
+  // Keep draft on close, then open a second untitled tab via Mod+N without ID collision.
+  await app.press("id:close-file-untitled:1");
+  await app.waitFor("text:Close Untitled-1?");
+  await app.press("id:close-keep");
+  await app.waitUntil(() => !app.shows("id:editor-tab-untitled:1"));
+
+  await app.keyboard.press("mod+n");
+  await app.waitFor("id:editor-tab-untitled:2");
+  await app.type("id:file-view", "scratch two");
+  await app.waitUntil(() => drafts.get("untitled:2")?.text === "scratch two");
+
+  // Recover Untitled-1 from Drafts and promote it via Save -> workspace path.
+  await app.press("id:recovered-drafts");
+  await app.waitFor("text:Untitled-1");
+  await app.press("text:Untitled-1");
+  await app.waitFor("id:editor-tab-untitled:1");
+  await app.waitUntil(() => app.value("id:file-view") === "scratch one");
+
+  await app.press("id:save-file");
+  await app.waitFor("id:new-file-path");
+  await app.clear("id:new-file-path");
+  await app.type("id:new-file-path", "notes.txt");
+  await app.press("id:submit-file-path");
+  await app.waitFor("id:editor-tab-notes.txt");
+  await app.waitUntil(() => !app.shows("id:editor-tab-untitled:1") && savedFiles.get("notes.txt") === "scratch one");
+  expect(drafts.has("untitled:1")).toBe(false);
+
+  // Close dirty Untitled-2 via Save confirmation -> prompts for path and closes cleanly after saving.
+  await app.press("id:close-file-untitled:2");
+  await app.waitFor("text:Close Untitled-2?");
+  await app.press("id:close-save");
+  await app.waitFor("id:new-file-path");
+  await app.clear("id:new-file-path");
+  await app.type("id:new-file-path", "second.txt");
+  await app.press("id:submit-file-path");
+  await app.waitUntil(() => !app.shows("id:editor-tab-untitled:2") && savedFiles.get("second.txt") === "scratch two");
 });
 
 test("shows language diagnostics, filters them, and applies formatting", async () => {
