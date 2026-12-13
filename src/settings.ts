@@ -1,3 +1,5 @@
+import { sanitizeRulers } from "./editorView";
+
 export type ConfigPayload = {
   path: string | null;
   json: string;
@@ -39,6 +41,9 @@ export type EffectiveSettings = {
   autoSave: boolean;
   trimTrailingWhitespace: boolean;
   insertFinalNewline: boolean;
+  showWhitespaces: boolean;
+  indentGuides: boolean;
+  rulers: number[];
   hiddenPatterns: string[];
   keybindings: KeybindingRule[];
 };
@@ -200,6 +205,19 @@ export function resolveEffectiveSettings(
     : typeof clientEditor.insertFinalNewline === "boolean"
       ? clientEditor.insertFinalNewline
       : false;
+  const showWhitespaces = typeof workspaceEditor.showWhitespaces === "boolean"
+    ? workspaceEditor.showWhitespaces
+    : typeof clientEditor.showWhitespaces === "boolean"
+      ? clientEditor.showWhitespaces
+      : false;
+  const indentGuides = typeof workspaceEditor.indentGuides === "boolean"
+    ? workspaceEditor.indentGuides
+    : typeof clientEditor.indentGuides === "boolean"
+      ? clientEditor.indentGuides
+      : true;
+  const rulers = sanitizeRulers(workspaceEditor.rulers)
+    ?? sanitizeRulers(clientEditor.rulers)
+    ?? [];
   const hiddenPatterns = validStringList(workspaceExplorer.hiddenPatterns)
     ?? validStringList(clientExplorer.hiddenPatterns)
     ?? DEFAULT_HIDDEN_PATTERNS;
@@ -212,6 +230,9 @@ export function resolveEffectiveSettings(
     autoSave,
     trimTrailingWhitespace,
     insertFinalNewline,
+    showWhitespaces,
+    indentGuides,
+    rulers,
     hiddenPatterns,
     keybindings: parseKeybindings(client.keybindings),
   };

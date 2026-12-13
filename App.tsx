@@ -191,6 +191,11 @@ function App() {
       trimTrailingWhitespace: settings.trimTrailingWhitespace,
       insertFinalNewline: settings.insertFinalNewline,
     });
+    editor.setViewDefaults({
+      showWhitespaces: settings.showWhitespaces,
+      indentGuides: settings.indentGuides,
+      rulers: settings.rulers,
+    });
   });
   const focusContext = (): KeybindingContext =>
     terminalFocused() ? "terminal" : editorFocused() ? "editor" : "global";
@@ -272,6 +277,7 @@ function App() {
           // Keep root if saved folder no longer exists.
         }
       }
+      editor.applyPersistedViews(saved.editorViews);
       for (const path of saved.tabs) {
         try {
           await editor.open(path);
@@ -321,6 +327,7 @@ function App() {
     const editorLayout: PersistedEditorLayout | undefined = editor.persistedLayout();
     const pinnedTabs = editor.pinned();
     const editorSearch = editor.persistedSearchOptions();
+    const editorViews = editor.persistedViews();
     const persistedDiffs: PersistedDiffTab[] = diffTabs().map((tab) => {
       const item: PersistedDiffTab = { id: tab.id, layout: tab.layout, editable: tab.editable };
       if (tab.spec.contextPath) item.contextPath = tab.spec.contextPath;
@@ -338,6 +345,7 @@ function App() {
       editorLayout,
       pinnedTabs,
       editorSearch,
+      editorViews,
       diffTabs: persistedDiffs,
       activeDiffId: activeDiff,
     }, rail);
@@ -1387,6 +1395,11 @@ function App() {
       icon: "code" as const,
       run: () => editor.runCommand(action.command),
     })),
+    { id: "editor-toggle-whitespace", label: "Toggle whitespace", detail: "Editor", icon: "eye", run: () => editor.toggleWhitespace() },
+    { id: "editor-toggle-guides", label: "Toggle indent guides", detail: "Editor", icon: "code", run: () => editor.toggleIndentGuides() },
+    { id: "editor-toggle-active-line", label: "Toggle current line highlight", detail: "Editor", icon: "code", run: () => editor.toggleActiveLine() },
+    { id: "editor-toggle-ruler", label: "Toggle ruler at column 80", detail: "Editor", icon: "columns-2", run: () => editor.toggleRuler() },
+    { id: "editor-toggle-readonly", label: "Toggle read-only view", detail: "Editor", icon: "eye", run: () => editor.toggleViewReadOnly() },
     { id: "editor-reload-utf8", label: "Reload as UTF-8", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-8").catch(reportError); } },
     { id: "editor-reload-utf16le", label: "Reload as UTF-16 LE", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-16le").catch(reportError); } },
     { id: "editor-reload-utf16be", label: "Reload as UTF-16 BE", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-16be").catch(reportError); } },
@@ -2266,6 +2279,16 @@ function App() {
             <If when={editorStatus().language}>
               <Text testID="status-language" style={{ color: colors.muted, fontSize: fontSize.sm }}>
                 {editorStatus().language}
+              </Text>
+            </If>
+            <If when={editor.foldCount() > 0}>
+              <Text testID="status-folds" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                {editor.foldCount()} folded
+              </Text>
+            </If>
+            <If when={editor.viewReadOnly()}>
+              <Text testID="status-view-readonly" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                Read-only view
               </Text>
             </If>
             <If when={editor.active()}>

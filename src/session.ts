@@ -1,4 +1,5 @@
 import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
+import { sanitizeEditorViews, type EditorViewState } from "./editorView";
 import { sanitizeDiffTabs, type PersistedDiffTab } from "./gitReview";
 
 export type Sidebar = "explorer" | "git" | "agents" | "search";
@@ -30,6 +31,7 @@ export type PersistedWorkspaceState = {
   editorSearch?: EditorSearchOptions;
   diffTabs?: PersistedDiffTab[];
   activeDiffId?: string | null;
+  editorViews?: Record<string, EditorViewState>;
 };
 
 export type DaemonStatusPayload = {
@@ -157,6 +159,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       : undefined;
     const editorSearch = extractEditorSearchOptions(raw.editorSearch);
     const diffTabs = sanitizeDiffTabs(raw.diffTabs);
+    const editorViews = sanitizeEditorViews(raw.editorViews);
     const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
       ? raw.activeDiffId
       : null;
@@ -171,6 +174,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       editorSearch,
       diffTabs,
       activeDiffId,
+      editorViews,
     };
   } catch {
     return null;
@@ -209,6 +213,8 @@ export function updateWorkspaceStateDoc(
   else delete next.diffTabs;
   if (state.activeDiffId) next.activeDiffId = state.activeDiffId;
   else delete next.activeDiffId;
+  if (state.editorViews) next.editorViews = state.editorViews;
+  else delete next.editorViews;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

@@ -1,7 +1,7 @@
 import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal } from "nsh";
 import type { Point } from "nsh";
 import { Menu } from "nsh/desktop";
-import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorRef, type EditorSearchResult } from "nsh/base";
+import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import type { SymbolPaletteItem } from "./CommandPalette";
@@ -23,6 +23,12 @@ import {
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
+import {
+  occurrenceDecorations,
+  sameFolds,
+  type EditorViewState,
+  type FoldRange,
+} from "./editorView";
 import {
   applyPinnedOrder,
   bulkCloseTargets,
@@ -141,6 +147,122 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const timers = new Map<string, number>();
   const nav = createNavigationHistory();
   const cursors = signal<Record<string, { line: number; column: number }>>({});
+  const selectionMap = signal<Record<string, EditorSelection[]>>({});
+  const views = signal<Record<string, EditorViewState>>({});
+  const viewDefaults = signal({ showWhitespaces: false, indentGuides: true, rulers: [] as number[] });
+
+  function recordSelections(path: string, next: EditorSelection[]) {
+    const prev = selectionMap()[path] ?? [];
+    if (prev.length === next.length && prev.every((item, index) =>
+      item.head.line === next[index]?.head.line
+      && item.head.column === next[index]?.head.column
+      && item.anchor.line === next[index]?.anchor.line
+      && item.anchor.column === next[index]?.anchor.column
+    )) return;
+    selectionMap.set({ ...selectionMap(), [path]: next });
+  }
+
+  function selections(path: string) {
+    return selectionMap()[path] ?? [];
+  }
+
+  function patchView(path: string, patch: Partial<EditorViewState>) {
+    const current = views()[path] ?? { folds: [] };
+    views.set({ ...views(), [path]: { ...current, ...patch } });
+  }
+
+  function showWhitespaces(path = selected()) {
+    const defaults = viewDefaults();
+    if (!path) return defaults.showWhitespaces;
+    const override = views()[path]?.showWhitespaces;
+    return typeof override === "boolean" ? override : defaults.showWhitespaces;
+  }
+
+  function indentGuides(path = selected()) {
+    const defaults = viewDefaults();
+    if (!path) return defaults.indentGuides;
+    const override = views()[path]?.indentGuides;
+    return typeof override === "boolean" ? override : defaults.indentGuides;
+  }
+
+  function activeLineHighlight(path = selected()) {
+    if (!path) return true;
+    const override = views()[path]?.activeLine;
+    return typeof override === "boolean" ? override : true;
+  }
+
+  function rulersFor(path = selected()) {
+    const defaults = viewDefaults();
+    if (!path) return defaults.rulers;
+    return views()[path]?.rulers ?? defaults.rulers;
+  }
+
+  function viewReadOnly(path = selected()) {
+    return Boolean(path && views()[path]?.readOnly);
+  }
+
+  function foldCount(path = selected()) {
+    return path ? views()[path]?.folds.length ?? 0 : 0;
+  }
+
+  function savedFolds(path: string): FoldRange[] {
+    return views()[path]?.folds ?? [];
+  }
+
+  function rememberFolds(path: string, folds: FoldRange[]) {
+    const current = views()[path]?.folds ?? [];
+    if (sameFolds(current, folds)) return;
+    patchView(path, { folds });
+  }
+
+  function toggleWhitespace(path = selected()) {
+    if (!path) return;
+    patchView(path, { showWhitespaces: !showWhitespaces(path) });
+  }
+
+  function toggleIndentGuides(path = selected()) {
+    if (!path) return;
+    patchView(path, { indentGuides: !indentGuides(path) });
+  }
+
+  function toggleActiveLine(path = selected()) {
+    if (!path) return;
+    patchView(path, { activeLine: !activeLineHighlight(path) });
+  }
+
+  function toggleRuler(path = selected()) {
+    if (!path) return;
+    const current = rulersFor(path);
+    const next = current.includes(80) ? current.filter((column) => column !== 80) : [...current, 80];
+    patchView(path, { rulers: next });
+  }
+
+  function toggleViewReadOnly(path = selected()) {
+    if (!path) return;
+    patchView(path, { readOnly: !viewReadOnly(path) });
+  }
+
+  function setViewDefaults(defaults: { showWhitespaces: boolean; indentGuides: boolean; rulers: number[] }) {
+    viewDefaults.set(defaults);
+  }
+
+  function persistedViews() {
+    const saved: Record<string, EditorViewState> = {};
+    for (const [path, view] of Object.entries(views())) {
+      const empty = view.folds.length === 0
+        && view.showWhitespaces === undefined
+        && view.indentGuides === undefined
+        && view.activeLine === undefined
+        && view.readOnly === undefined
+        && !view.rulers?.length;
+      if (!empty) saved[path] = view;
+    }
+    return Object.keys(saved).length ? saved : undefined;
+  }
+
+  function applyPersistedViews(saved: Record<string, EditorViewState> | undefined) {
+    views.set(saved ?? {});
+  }
 
   function recordCursor(path: string, line: number, column: number) {
     const prev = cursors()[path];
@@ -1072,7 +1194,10 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 
   return {
     active, files, selected, select, open, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
-    nav, cursors, recordCursor, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format, runCommand,
+    nav, cursors, recordCursor, recordSelections, selections, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format, runCommand,
+    showWhitespaces, indentGuides, activeLineHighlight, rulersFor, viewReadOnly, foldCount, savedFolds, rememberFolds,
+    toggleWhitespace, toggleIndentGuides, toggleActiveLine, toggleRuler, toggleViewReadOnly, setViewDefaults,
+    persistedViews, applyPersistedViews,
     reloadAs, saveWithFormat,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
     setSavePolicy: (policy: { autoSave: boolean; trimTrailingWhitespace: boolean; insertFinalNewline: boolean }) => {
@@ -1264,6 +1389,7 @@ export function FileEditor(props: {
         deleted: colors.git.deleted,
       }));
     }
+    items.push(...occurrenceDecorations(value, editor.selections(path)));
     return items;
   }
 
@@ -1371,6 +1497,8 @@ export function FileEditor(props: {
 
   function openEditorMenu(path: string, position: { line: number; column: number }, at: Point) {
     void Menu.popup([
+      { label: "Fold", onSelect: () => editor.runCommand("fold", path) },
+      { label: "Unfold", onSelect: () => editor.runCommand("unfold", path) },
       { label: "Toggle Line Comment", onSelect: () => editor.runCommand("toggleComment", path) },
       { label: "Add Cursor Above", onSelect: () => editor.runCommand("addCaretAbove", path) },
       { label: "Add Cursor Below", onSelect: () => editor.runCommand("addCaretBelow", path) },
@@ -1429,6 +1557,7 @@ export function FileEditor(props: {
           <IconButton testID="save-file" icon="save" label="Save" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.save())} />
           <IconButton testID="save-file-as" icon="copy" label="Save As" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("save-as")} />
           <IconButton testID="editor-wrap" icon="wrap-text" label="Toggle word wrap" selected={editor.wrap()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.toggleWrap())} />
+          <IconButton testID="editor-whitespace" icon="eye" label="Toggle whitespace" selected={editor.showWhitespaces()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => editor.toggleWhitespace()} />
           <IconButton testID="tab-actions" icon="ellipsis" label="Tab actions" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { const active = editor.selected(); if (active) openTabMenu(active); }} />
         </If>
       </View>
@@ -1813,11 +1942,24 @@ export function FileEditor(props: {
                     <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: mode() === "preview" ? "none" : "flex" }}>
                       <Editor
                         testID={isSelected() ? "file-view" : "file-view-" + panel.id}
-                        ref={(ref) => { editor.refs.set(panel.id, ref); }}
+                        ref={(ref) => {
+                          const previous = editor.refs.get(panel.id);
+                          editor.refs.set(panel.id, ref);
+                          if (previous !== ref) {
+                            const folds = editor.savedFolds(panel.id);
+                            if (folds.length) ref.setFolds(folds);
+                          }
+                        }}
                         value={file()!.value}
-                        readOnly={Boolean(file()?.readOnly)}
+                        readOnly={Boolean(file()?.readOnly) || editor.viewReadOnly(panel.id)}
                         language={isUntitledPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
                         softWrap={editor.wrap(panel.id)}
+                        folding
+                        showWhitespaces={editor.showWhitespaces(panel.id)}
+                        indentGuides={editor.indentGuides(panel.id)}
+                        activeLine={editor.activeLineHighlight(panel.id)}
+                        rulers={editor.rulersFor(panel.id)}
+                        onFoldChange={({ folds }) => editor.rememberFolds(panel.id, folds)}
                         fontFamily={font.mono}
                         fontSize={editorFontSize()}
                         lineHeight={editorLineHeight()}
@@ -1848,6 +1990,7 @@ export function FileEditor(props: {
                         onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
                         onCodeActionRequest={(event) => { void tools.codeActions(panel.id, event); }}
                         onSelectionChange={({ selections }) => {
+                          editor.recordSelections(panel.id, selections);
                           const head = selections[selections.length - 1]?.head;
                           if (head) editor.recordCursor(panel.id, head.line + 1, head.column + 1);
                           tools.onSelectionChange(panel.id, selections);

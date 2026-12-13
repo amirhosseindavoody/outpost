@@ -3763,3 +3763,46 @@ test("runs editor caret and line commands from the palette", async () => {
   await app.press("id:palette-editor-toggle-comment");
   await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("//"));
 });
+
+test("folds a block, toggles whitespace, and locks the view", async () => {
+  let text = "fn main() {\n    let value = 1;\n}\n";
+  const snap = (path: string) => JSON.stringify({
+    path, text, revision: 1, dirty: false, conflict: false, exists: true,
+  });
+  const stubs = modules();
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.bufferOpen": (path: string) => path === "src/main.rs" ? snap(path) : stubs["outpost-native"]["WorkspaceHost.bufferOpen"](path),
+        "WorkspaceHost.bufferRefresh": (path: string) => path === "src/main.rs" ? snap(path) : stubs["outpost-native"]["WorkspaceHost.bufferRefresh"](path),
+        "WorkspaceHost.bufferEdit": (path: string, _revision: number, next: string) => {
+          text = next;
+          return snap(path);
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.waitFor("id:file-view");
+  expect(app.accessibility("id:editor-whitespace")?.selected ?? false).toBe(false);
+  await app.press("id:editor-whitespace");
+  await app.waitUntil(() => app.accessibility("id:editor-whitespace")?.selected === true);
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Fold all");
+  await app.press("id:palette-editor-fold-all");
+  await app.waitFor("id:status-folds");
+  expect(app.texts().some((item) => item.includes("folded"))).toBe(true);
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Toggle read-only view");
+  await app.press("id:palette-editor-toggle-readonly");
+  await app.waitFor("id:status-view-readonly");
+  const before = app.value("id:file-view");
+  await app.type("id:file-view", "Z");
+  expect(app.value("id:file-view")).toBe(before);
+});

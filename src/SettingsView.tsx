@@ -1,6 +1,7 @@
 import { Scroll, Text, View, effect, signal, type JSX } from "nsh";
 import { Button, Editor, Input, Switch, Tab, Tabs } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
+import { formatRulerText, parseRulerText } from "./editorView";
 import { Icon, IconButton, type IconName } from "./Icon";
 import {
   ACTION_LABELS,
@@ -178,6 +179,9 @@ export function SettingsView(props: {
   const localAutoSave = signal(false);
   const localTrimTrailing = signal(false);
   const localFinalNewline = signal(false);
+  const localShowWhitespaces = signal(false);
+  const localIndentGuides = signal(true);
+  const localRulers = signal("");
   const localHiddenPatterns = signal("");
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
@@ -197,6 +201,9 @@ export function SettingsView(props: {
   const workspaceAutoSave = signal<"inherit" | "on" | "off">("inherit");
   const workspaceTrimTrailing = signal<"inherit" | "on" | "off">("inherit");
   const workspaceFinalNewline = signal<"inherit" | "on" | "off">("inherit");
+  const workspaceShowWhitespaces = signal<"inherit" | "on" | "off">("inherit");
+  const workspaceIndentGuides = signal<"inherit" | "on" | "off">("inherit");
+  const workspaceRulers = signal("");
   const workspaceEditorFontSize = signal("");
   const workspaceTerminalFontSize = signal("");
   const workspaceHiddenPatterns = signal("");
@@ -212,6 +219,9 @@ export function SettingsView(props: {
     localAutoSave.set(ed.autoSave === true);
     localTrimTrailing.set(ed.trimTrailingWhitespace === true);
     localFinalNewline.set(ed.insertFinalNewline === true);
+    localShowWhitespaces.set(ed.showWhitespaces === true);
+    localIndentGuides.set(ed.indentGuides !== false);
+    localRulers.set(Array.isArray(ed.rulers) ? formatRulerText(ed.rulers.filter((item): item is number => typeof item === "number")) : "");
     localHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
       ? formatPatterns(exp.hiddenPatterns.filter((x): x is string => typeof x === "string"))
       : "");
@@ -239,6 +249,11 @@ export function SettingsView(props: {
     workspaceAutoSave.set(ed.autoSave === true ? "on" : ed.autoSave === false ? "off" : "inherit");
     workspaceTrimTrailing.set(ed.trimTrailingWhitespace === true ? "on" : ed.trimTrailingWhitespace === false ? "off" : "inherit");
     workspaceFinalNewline.set(ed.insertFinalNewline === true ? "on" : ed.insertFinalNewline === false ? "off" : "inherit");
+    workspaceShowWhitespaces.set(ed.showWhitespaces === true ? "on" : ed.showWhitespaces === false ? "off" : "inherit");
+    workspaceIndentGuides.set(ed.indentGuides === true ? "on" : ed.indentGuides === false ? "off" : "inherit");
+    workspaceRulers.set(Array.isArray(ed.rulers)
+      ? ed.rulers.length ? formatRulerText(ed.rulers.filter((item): item is number => typeof item === "number")) : "none"
+      : "");
     workspaceEditorFontSize.set(typeof ed.fontSize === "number" ? String(ed.fontSize) : "");
     workspaceTerminalFontSize.set(typeof term.fontSize === "number" ? String(term.fontSize) : "");
     workspaceHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
@@ -274,6 +289,19 @@ export function SettingsView(props: {
     rawText.set(formatJsonObject(tryParseJsonObject(currentPayload(activeScope).json)));
   });
 
+  function writeRulers(editor: Record<string, unknown>, text: string, blankNone: boolean) {
+    const trimmed = text.trim();
+    if (!trimmed || (blankNone && trimmed.toLowerCase() === "none")) {
+      delete editor.rulers;
+      return;
+    }
+    if (trimmed.toLowerCase() === "none") {
+      editor.rulers = [];
+      return;
+    }
+    editor.rulers = parseRulerText(trimmed);
+  }
+
   function buildJsonFromForm(target = scope()): string {
     const base = tryParseJsonObject(currentPayload(target).json);
     const doc: Record<string, unknown> = { ...base };
@@ -290,6 +318,11 @@ export function SettingsView(props: {
       else if ("trimTrailingWhitespace" in editor) editor.trimTrailingWhitespace = false;
       if (localFinalNewline()) editor.insertFinalNewline = true;
       else if ("insertFinalNewline" in editor) editor.insertFinalNewline = false;
+      if (localShowWhitespaces()) editor.showWhitespaces = true;
+      else if ("showWhitespaces" in editor) editor.showWhitespaces = false;
+      if (localIndentGuides()) delete editor.indentGuides;
+      else editor.indentGuides = false;
+      writeRulers(editor, localRulers(), true);
       pruneEmptySection(doc, "editor");
 
       const terminal = ensureNestedObject(doc, "terminal");
@@ -338,6 +371,11 @@ export function SettingsView(props: {
     setOrDelete(editor, "trimTrailingWhitespace", trim === "inherit" ? undefined : trim === "on");
     const newline = workspaceFinalNewline();
     setOrDelete(editor, "insertFinalNewline", newline === "inherit" ? undefined : newline === "on");
+    const spaces = workspaceShowWhitespaces();
+    setOrDelete(editor, "showWhitespaces", spaces === "inherit" ? undefined : spaces === "on");
+    const guides = workspaceIndentGuides();
+    setOrDelete(editor, "indentGuides", guides === "inherit" ? undefined : guides === "on");
+    writeRulers(editor, workspaceRulers(), false);
     pruneEmptySection(doc, "editor");
 
     const terminal = ensureNestedObject(doc, "terminal");
@@ -623,6 +661,27 @@ export function SettingsView(props: {
                         checked={localTrimTrailing()}
                         onChange={(checked) => localTrimTrailing.set(checked)}
                       />
+                    </SettingRow>
+                    <SettingRow label="Show whitespace" description="Show spaces and tabs in the editor.">
+                      <SettingSwitch
+                        testID="settings-local-whitespace"
+                        label="Show whitespace"
+                        checked={localShowWhitespaces()}
+                        onChange={(checked) => localShowWhitespaces.set(checked)}
+                      />
+                    </SettingRow>
+                    <SettingRow label="Indent guides" description="Show vertical guides for indentation.">
+                      <SettingSwitch
+                        testID="settings-local-indent-guides"
+                        label="Indent guides"
+                        checked={localIndentGuides()}
+                        onChange={(checked) => localIndentGuides.set(checked)}
+                      />
+                    </SettingRow>
+                    <SettingRow label="Column rulers" description="Comma-separated columns, such as 80, 120.">
+                      <Input testID="settings-local-rulers" value={localRulers()} placeholder="80, 120"
+                        autoCorrect={false} autoCapitalize="none"
+                        onChange={({ value }) => localRulers.set(value)} style={{ ...inputStyle, width: 160 }} />
                     </SettingRow>
                     <SettingRow label="Insert final newline" description="Add a newline at the end of the file on save when it is missing.">
                       <SettingSwitch
@@ -935,6 +994,41 @@ export function SettingsView(props: {
                           )}
                         </Each>
                       </View>
+                    </SettingRow>
+                    <SettingRow label="Show whitespace" description="Override the Local whitespace setting for this workspace.">
+                      <View style={{ flexDirection: "row", gap: space.snug }}>
+                        <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "space-" + mode}>
+                          {(mode) => (
+                            <Button testID={"settings-workspace-whitespace-" + mode()} selected={workspaceShowWhitespaces() === mode()}
+                              onPress={() => workspaceShowWhitespaces.set(mode())}
+                              style={chip} selectedStyle={{ backgroundColor: colors.selected }}>
+                              <Text style={{ color: workspaceShowWhitespaces() === mode() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>
+                                {mode() === "inherit" ? "Inherit" : mode() === "on" ? "On" : "Off"}
+                              </Text>
+                            </Button>
+                          )}
+                        </Each>
+                      </View>
+                    </SettingRow>
+                    <SettingRow label="Indent guides" description="Override the Local indent-guide setting for this workspace.">
+                      <View style={{ flexDirection: "row", gap: space.snug }}>
+                        <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "guide-" + mode}>
+                          {(mode) => (
+                            <Button testID={"settings-workspace-indent-guides-" + mode()} selected={workspaceIndentGuides() === mode()}
+                              onPress={() => workspaceIndentGuides.set(mode())}
+                              style={chip} selectedStyle={{ backgroundColor: colors.selected }}>
+                              <Text style={{ color: workspaceIndentGuides() === mode() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>
+                                {mode() === "inherit" ? "Inherit" : mode() === "on" ? "On" : "Off"}
+                              </Text>
+                            </Button>
+                          )}
+                        </Each>
+                      </View>
+                    </SettingRow>
+                    <SettingRow label="Column rulers" description="Blank inherits. Use none for no rulers. Or list columns, such as 80, 120.">
+                      <Input testID="settings-workspace-rulers" value={workspaceRulers()} placeholder="Inherit from Local"
+                        autoCorrect={false} autoCapitalize="none"
+                        onChange={({ value }) => workspaceRulers.set(value)} style={{ ...inputStyle, width: 180 }} />
                     </SettingRow>
                     <SettingRow label="Editor font size" description="Override size in points (8–72, blank inherits Local).">
                       <Input testID="settings-workspace-editor-font-size" value={workspaceEditorFontSize()} placeholder="Inherit from Local"

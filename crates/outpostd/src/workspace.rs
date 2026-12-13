@@ -847,11 +847,37 @@ fn validate_workspace_config(json: &str) -> Result<()> {
                 "editor formatOnSave must be a boolean"
             );
         }
-        for key in ["autoSave", "trimTrailingWhitespace", "insertFinalNewline"] {
+        for key in [
+            "autoSave",
+            "trimTrailingWhitespace",
+            "insertFinalNewline",
+            "showWhitespaces",
+            "indentGuides",
+        ] {
             if let Some(value) = editor.get(key)
                 && !value.is_null()
             {
                 ensure!(value.is_boolean(), "editor {key} must be a boolean");
+            }
+        }
+        if let Some(rulers) = editor.get("rulers")
+            && !rulers.is_null()
+        {
+            let rulers = rulers
+                .as_array()
+                .context("editor rulers must be an array")?;
+            ensure!(
+                rulers.len() <= 16,
+                "editor rulers may contain at most 16 columns"
+            );
+            for ruler in rulers {
+                let ruler = ruler
+                    .as_u64()
+                    .context("editor rulers must be column numbers")?;
+                ensure!(
+                    (1..=1000).contains(&ruler),
+                    "editor rulers must be between 1 and 1000"
+                );
             }
         }
     }
@@ -902,5 +928,17 @@ mod tests {
             "other writer"
         );
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn editor_view_settings_reject_bad_rulers() {
+        assert!(
+            validate_workspace_config(
+                r#"{"editor":{"showWhitespaces":true,"indentGuides":false,"rulers":[80,120]}}"#
+            )
+            .is_ok()
+        );
+        assert!(validate_workspace_config(r#"{"editor":{"rulers":[0]}}"#).is_err());
+        assert!(validate_workspace_config(r#"{"editor":{"showWhitespaces":"yes"}}"#).is_err());
     }
 }

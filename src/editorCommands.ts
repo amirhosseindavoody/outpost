@@ -28,4 +28,8 @@ export const editorActions: EditorAction[] = [
   { id: "editor-lowercase", label: "Transform to lowercase", command: "transformToLowercase" },
   { id: "editor-indent", label: "Indent line", command: "indent" },
   { id: "editor-outdent", label: "Outdent line", command: "outdent" },
+  { id: "editor-fold", label: "Fold", command: "fold" },
+  { id: "editor-unfold", label: "Unfold", command: "unfold" },
+  { id: "editor-fold-all", label: "Fold all", command: "foldAll" },
+  { id: "editor-unfold-all", label: "Unfold all", command: "unfoldAll" },
 ];
