@@ -39,6 +39,7 @@ export function TerminalPane(props: {
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
+  onSpawnReady: (spawn: () => Promise<void>) => void;
 }) {
   const tabs = signal<TerminalTab[]>([]);
   const active = signal<number | null>(null);
@@ -94,6 +95,8 @@ export function TerminalPane(props: {
       if (active() === id) props.onDirectory(cwd);
     }
   }
+
+  props.onSpawnReady(spawn);
 
   return (
     <View style={{ height: tabs().length ? "39%" : 36, minHeight: tabs().length ? 130 : 36, backgroundColor: "#11151b", borderTopWidth: 1, borderColor: "#2e3947" }}>

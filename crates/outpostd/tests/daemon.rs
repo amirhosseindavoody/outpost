@@ -934,3 +934,89 @@ while True:
     });
     assert!(matches!(response, Response::Error { .. }));
 }
+
+#[test]
+fn workspace_search_and_quick_open_respect_ignore_and_boundaries() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("vendor")).unwrap();
+    fs::create_dir(root.join("target")).unwrap();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    fs::write(root.join("src/alpha.rs"), "hello\nλ needle needle\n").unwrap();
+    fs::write(root.join("src/another.rs"), "ordinary\n").unwrap();
+    fs::write(root.join("ignored.txt"), "needle\n").unwrap();
+    fs::write(root.join("vendor/ignored.rs"), "needle\n").unwrap();
+    fs::write(root.join("target/ignored.rs"), "needle\n").unwrap();
+    fs::write(root.join(".git/ignored"), "needle\n").unwrap();
+    fs::write(root.join("binary"), b"needle\0hidden").unwrap();
+    let outside = daemon.temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.rs"), "needle\n").unwrap();
+    symlink(outside.join("secret.rs"), root.join("external.rs")).unwrap();
+    symlink(&outside, root.join("external")).unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let Response::QuickOpenResults { paths, truncated } = client.request(Request::QuickOpen {
+        query: "ar".into(),
+        limit: 20,
+    }) else {
+        panic!("expected quick open results");
+    };
+    assert!(paths.contains(&"src/alpha.rs".to_owned()));
+    assert!(paths.contains(&"src/another.rs".to_owned()));
+    assert!(!truncated);
+    let Response::QuickOpenResults { paths, truncated } = client.request(Request::QuickOpen {
+        query: "".into(),
+        limit: 200,
+    }) else {
+        panic!("expected quick open results");
+    };
+    assert!(!truncated);
+    assert!(
+        !paths
+            .iter()
+            .any(|path| path.contains("ignored") || path.starts_with("external"))
+    );
+    assert!(
+        matches!(client.request(Request::QuickOpen { query: root.join("src/alpha.rs").to_str().unwrap().into(), limit: 1 }), Response::QuickOpenResults { ref paths, truncated: false } if paths == &["src/alpha.rs"])
+    );
+    let Response::WorkspaceSearchResults { matches, truncated } =
+        client.request(Request::WorkspaceSearch {
+            query: "needle".into(),
+            limit: 2,
+        })
+    else {
+        panic!("expected search results");
+    };
+    assert!(!truncated);
+    assert_eq!(matches.len(), 2);
+    assert_eq!(
+        (
+            &*matches[0].path,
+            matches[0].line,
+            matches[0].column,
+            &*matches[0].snippet
+        ),
+        ("src/alpha.rs", 2, 3, "λ needle needle")
+    );
+    assert_eq!((matches[1].line, matches[1].column), (2, 10));
+    assert!(
+        matches!(client.request(Request::WorkspaceSearch { query: "needle".into(), limit: 1 }), Response::WorkspaceSearchResults { ref matches, truncated: true } if matches.len() == 1)
+    );
+    assert!(matches!(
+        client.request(Request::WorkspaceSearch {
+            query: "".into(),
+            limit: 1
+        }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::QuickOpen {
+            query: "".into(),
+            limit: 0
+        }),
+        Response::Error { .. }
+    ));
+}

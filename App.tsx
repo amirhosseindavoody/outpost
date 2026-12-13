@@ -1,9 +1,10 @@
-import { batch, mount, Scroll, signal, Text, View } from "nsh";
+import { batch, keymap, mount, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 import { createFileEditor, FileEditor } from "./src/FileEditor";
+import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPalette";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -28,6 +29,8 @@ function App() {
   const error = signal("");
   const busy = signal(false);
   const upgrade = signal<RemoteUpgrade | null>(null);
+  const palette = signal<PaletteMode | null>(null);
+  let startTerminal: (() => Promise<void>) | undefined;
   let navigation = 0;
   const editor = createFileEditor(reportError, (path) => {
     const parent = path.split("/").slice(0, -1).join("/");
@@ -94,6 +97,23 @@ function App() {
     return run(() => editor.open(path, location));
   }
 
+  function showPalette(mode: PaletteMode) {
+    if (workspace()) palette.set(palette() === mode ? null : mode);
+  }
+
+  const commands: Command[] = [
+    { id: "quick-open", label: "Quick open", shortcut: keymap.label("mod+p"), run: () => showPalette("files") },
+    { id: "search", label: "Search in files", shortcut: keymap.label("mod+shift+f"), run: () => showPalette("search") },
+    { id: "save", label: "Save file", shortcut: keymap.label("mod+s"), run: () => editor.save() },
+    { id: "save-all", label: "Save all files", shortcut: keymap.label("mod+shift+s"), run: editor.saveAll },
+    { id: "wrap", label: "Toggle word wrap", run: editor.toggleWrap },
+    { id: "terminal", label: "New terminal", run: () => startTerminal?.() },
+    { id: "refresh", label: "Refresh explorer", run: () => navigate(folder()) },
+  ];
+  keymap.bind("mod+p", () => showPalette("files"));
+  keymap.bind("mod+shift+p", () => showPalette("commands"), { when: "always" });
+  keymap.bind("mod+shift+f", () => showPalette("search"), { when: "always" });
+
   void connect();
 
   return (
@@ -108,8 +128,18 @@ function App() {
             {workspace()?.root}
           </Text>
           <Text style={{ color: color.muted, fontSize: 12 }}>{workspace()?.host || "Local"}</Text>
+          <Button testID="open-quick-open" onPress={() => showPalette("files")} style={{ padding: 5 }}>
+            <Text style={{ color: color.accent, fontSize: 12 }}>Quick open</Text>
+          </Button>
+          <Button testID="open-command-palette" onPress={() => showPalette("commands")} style={{ padding: 5 }}>
+            <Text style={{ color: color.accent, fontSize: 12 }}>Commands</Text>
+          </Button>
         </If>
       </View>
+      <Each of={palette() ? [palette()!] : []} key={(mode) => mode}>
+        {(mode) => <CommandPalette mode={mode()} commands={commands} openPaths={editor.files().map((file) => file.path)}
+          close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)} />}
+      </Each>
       <If when={error()}>
         <View style={{ paddingHorizontal: 16, paddingVertical: 9, backgroundColor: "#3b2a2a" }}>
           <Text testID="workspace-error" style={{ color: color.error, fontSize: 13 }}>{error()}</Text>
@@ -187,7 +217,7 @@ function App() {
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
             <FileEditor editor={editor} folder={folder()} onError={reportError} />
-            <TerminalPane onDirectory={followDirectory} onError={reportError}
+            <TerminalPane onDirectory={followDirectory} onError={reportError} onSpawnReady={(spawn) => { startTerminal = spawn; }}
               onFile={(location) => openFile(location.path, location)} />
           </View>
         </View>

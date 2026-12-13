@@ -216,3 +216,40 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   await app.waitUntil(() => newText === "# Formatted");
   expect(app.value("id:file-view")).toBe("# Formatted");
 });
+
+test("opens a fuzzy path and runs a project search from the command palette", async () => {
+  const stubs = modules();
+  const queries: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.quickOpen": (query: string) => {
+          queries.push(query);
+          return JSON.stringify({ paths: query === "src/main.rs" ? ["src/main.rs"] : [], truncated: false });
+        },
+        "WorkspaceHost.workspaceSearch": (query: string) => JSON.stringify({
+          matches: query === "Outpost" ? [{ path: "README.md", line: 1, column: 3, snippet: "# Outpost" }] : [], truncated: false,
+        }),
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.keyboard.press("mod+p");
+  await app.waitFor("id:palette-query");
+  await app.type("id:palette-query", "src/main.rs:5:2");
+  await app.waitFor("id:palette-src/main.rs");
+  expect(queries).toContain("src/main.rs");
+  await app.submit("id:palette-query");
+  await app.waitFor("id:file-view");
+  expect(app.value("id:file-view")).toBe("fn main() {}");
+  await app.press("id:open-command-palette");
+  await app.press("id:palette-search");
+  await app.waitFor("id:palette-query");
+  await app.type("id:palette-query", "Outpost");
+  await app.waitFor("text:README.md:1:3");
+  await app.submit("id:palette-query");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+});

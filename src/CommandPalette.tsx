@@ -1,0 +1,131 @@
+import { Scroll, Text, View, effect, keymap, signal } from "nsh";
+import { Button, Input } from "nsh/base";
+import { WorkspaceHost } from "outpost-native";
+import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
+
+export type PaletteMode = "commands" | "files" | "search";
+export type Command = { id: string; label: string; shortcut?: string; run: () => void | Promise<void> };
+type Match = FileLocation & { line: number; column: number; snippet: string };
+type Row = { key: string; label: string; detail?: string; run: () => void | Promise<void> };
+
+const title = { commands: "Command palette", files: "Quick open", search: "Search in files" };
+const prompt = { commands: "Find a command", files: "File name or path:line:column", search: "Case-sensitive text" };
+
+function fuzzy(value: string, query: string) {
+  const text = value.toLowerCase();
+  let offset = 0;
+  for (const character of query.toLowerCase()) {
+    const found = text.indexOf(character, offset);
+    if (found === -1) return false;
+    offset = found + character.length;
+  }
+  return true;
+}
+
+export function CommandPalette(props: {
+  mode: PaletteMode;
+  commands: Command[];
+  openPaths: string[];
+  close: () => void;
+  onOpen: (location: FileLocation) => void | Promise<void>;
+  onError: (error: unknown) => void;
+}) {
+  const query = signal("");
+  const results = signal<Row[]>([]);
+  const selected = signal(0);
+  const truncated = signal(false);
+  const pending = signal(false);
+  const failure = signal("");
+  const placeholder = () => props.mode === "search" && !query() ? "Type text to find it in the workspace" : "No matches";
+
+  function fileResults(paths: string[], query: string, location: FileLocation | undefined): Row[] {
+    const open = props.openPaths.filter((path) => fuzzy(path, query));
+    const ranked = [...new Set([...paths.slice(0, 1), ...open, ...paths.slice(1)])];
+    return ranked.map((path) => ({ key: path, label: path, run: () => props.onOpen({ ...location, path }) }));
+  }
+
+  effect(() => {
+    const mode = props.mode;
+    const value = query();
+    selected.set(0);
+    failure.set("");
+    truncated.set(false);
+    if (mode === "commands") {
+      results.set(props.commands.filter((command) => fuzzy(command.label, value.trim())).map((command) => ({
+        key: command.id, label: command.label, detail: command.shortcut, run: command.run,
+      })));
+      pending.set(false);
+      return;
+    }
+    if (mode === "search" && !value) {
+      results.set([]);
+      pending.set(false);
+      return;
+    }
+    results.set([]);
+    pending.set(true);
+    let canceled = false;
+    const timer = setTimeout(async () => {
+      try {
+        if (mode === "files") {
+          const input = value.trim();
+          const location = input.includes(":") ? parseTerminalLocation(input) : undefined;
+          const response: { paths: string[]; truncated: boolean } = JSON.parse(await WorkspaceHost.quickOpen(location?.path ?? input, 70));
+          if (canceled) return;
+          results.set(fileResults(response.paths, location?.path ?? input, location));
+          truncated.set(response.truncated);
+        } else {
+          const response: { matches: Match[]; truncated: boolean } = JSON.parse(await WorkspaceHost.workspaceSearch(value, 100));
+          if (canceled) return;
+          results.set(response.matches.map((match) => ({ key: JSON.stringify([match.path, match.line, match.column]),
+            label: `${match.path}:${match.line}:${match.column}`, detail: match.snippet, run: () => props.onOpen(match) })));
+          truncated.set(response.truncated);
+        }
+      } catch (error) {
+        if (!canceled) failure.set(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (!canceled) pending.set(false);
+      }
+    }, mode === "files" ? 100 : 180);
+    return () => { canceled = true; clearTimeout(timer); };
+  });
+
+  async function execute(row = results()[selected()]) {
+    if (!row) return;
+    props.close();
+    try { await row.run(); } catch (error) { props.onError(error); }
+  }
+
+  function move(step: number) {
+    const last = results().length - 1;
+    selected.set(last < 0 ? 0 : Math.max(0, Math.min(last, selected() + step)));
+  }
+
+  keymap.bind({ up: () => move(-1), down: () => move(1), escape: props.close }, { when: "always", overFocused: true });
+
+  return (
+    <View testID="command-palette" style={{ padding: 9, gap: 6, borderBottomWidth: 1, borderColor: "#2e3947", backgroundColor: "#1e2631" }}>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Text style={{ color: "#eaf0f6", fontSize: 13, fontWeight: 700, flex: 1 }}>{title[props.mode]}</Text>
+        <Button testID="close-palette" onPress={props.close} style={{ padding: 5 }}><Text style={{ color: "#a4b3c4", fontSize: 12 }}>Close</Text></Button>
+      </View>
+      <Input testID="palette-query" autoFocus value={query()} placeholder={prompt[props.mode]} autoCorrect={false} autoCapitalize="none"
+        onChange={({ value }) => query.set(value)} onSubmit={() => { void execute(); }}
+        style={{ color: "#eaf0f6", minHeight: 32, padding: 6, backgroundColor: "#11151b", borderRadius: 4 }} />
+      <Scroll style={{ maxHeight: 236, minHeight: 0 }}>
+        <Each of={results()} key={(row) => row.key}>
+          {(row, index) => <Button testID={"palette-" + row().key} onPress={() => execute(row())} selected={selected() === index()}
+            style={{ padding: 7, gap: 3, borderRadius: 4 }} selectedStyle={{ backgroundColor: "#263d3c" }}>
+            <Text class="truncate" style={{ color: "#eaf0f6", fontSize: 13 }}>{row().label}</Text>
+            <If when={row().detail}><Text class="truncate" style={{ color: "#a4b3c4", fontSize: 12 }}>{row().detail}</Text></If>
+          </Button>}
+        </Each>
+      </Scroll>
+      <If when={failure() || pending() || !results().length || truncated()}>
+        <Text style={{ color: failure() ? "#ffb9a8" : "#a4b3c4", fontSize: 12, padding: 3 }}>
+          {failure() || (pending() ? "Searching…" : !results().length ? placeholder() : "Showing a limited set of results")}
+        </Text>
+      </If>
+    </View>
+  );
+}

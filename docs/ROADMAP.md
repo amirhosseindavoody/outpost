@@ -103,10 +103,10 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| Quick open and path completion | shipped (#117, #126, #128, #131, #150) | M1 | planned | Fuzzy files, left-aligned results, exact paths and locations, open buffers, and line jumps. |
-| Command palette and command registry | shipped (#117, #150) | M1 | planned | Shared actions for save, terminal splits, formatting, and other shortcuts. |
+| Quick open and path completion | shipped (#117, #126, #128, #131, #150) | M1 | done | Ranked case-insensitive path matches, open buffers, keyboard selection, and path:line:column jumps. |
+| Command palette and command registry | shipped (#117, #150) | M1 | done | Shared actions for navigation, save, wrap, terminal creation, and explorer refresh. |
 | In-buffer find, replace, and query replace | partial (#148) | M2 | planned | Case, word, regex, selection scope, match-by-match review, and bounded paged search. |
-| Workspace search and replace | partial (#149) | M2 | planned | Daemon scan, include/ignore and cancellation, preview, and conflict checks from the workspace root. |
+| Workspace search and replace | partial (#149) | M2 | in progress | Bounded literal search on the daemon, honoring project ignore files and opening at each match. Replace, include filters, and daemon cancellation remain planned. |
 
 ## Settings
 

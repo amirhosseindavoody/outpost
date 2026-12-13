@@ -23,6 +23,8 @@ Edit files and save with Ctrl+S. The daemon checkpoints unsaved edits. Open **Dr
 
 Language tools run on the daemon host. Install `tombi`, `ruff`, and `ty` there, or set their commands and paths in [daemon settings](docs/DESIGN.md#language-servers).
 
+Use Ctrl+P for **Quick open**, Ctrl+Shift+P for **Commands**, and Ctrl+Shift+F to search file contents.
+
 Use **+ Terminal** to start a shell. Drag to copy terminal text, paste with Ctrl+Shift+V, or Ctrl+click a workspace file path such as `src/main.rs:12:4`. The explorer follows the selected shell inside the workspace.
 
 The daemon's default shell comes from `~/.config/outpost/config.json` (or `$XDG_CONFIG_HOME/outpost/config.json`). For example, `{"terminal":{"shell":"/usr/bin/fish","args":[]}}` selects fish on the daemon host. If the configured executable cannot start, outpost tries `$SHELL` and then `/bin/sh`. Restart the daemon to reload the file. After a local protocol upgrade, stop the old daemon before opening the desktop app.

@@ -5,6 +5,8 @@ mod checkpoint;
 #[cfg(unix)]
 mod lsp;
 #[cfg(unix)]
+mod search;
+#[cfg(unix)]
 mod server;
 #[cfg(unix)]
 mod shell;

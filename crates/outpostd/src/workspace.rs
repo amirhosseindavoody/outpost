@@ -40,6 +40,35 @@ impl Workspace {
         &self.path
     }
 
+    pub fn search_read(
+        &self,
+        path: &str,
+        remaining: usize,
+    ) -> Result<(Option<String>, usize, bool)> {
+        let file = self.dir.open_with(
+            file_path(path)?,
+            OpenOptions::new()
+                .read(true)
+                .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+        )?;
+        let metadata = file.metadata()?;
+        ensure!(metadata.is_file(), "only regular files can be searched");
+        if metadata.len() > FILE_LIMIT as u64 {
+            return Ok((None, 0, true));
+        }
+        let limit = remaining.min(FILE_LIMIT);
+        let mut bytes = Vec::new();
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        let count = bytes.len();
+        if count > limit {
+            return Ok((None, count, true));
+        }
+        if bytes.contains(&0) {
+            return Ok((None, count, false));
+        }
+        Ok((String::from_utf8(bytes).ok(), count, false))
+    }
+
     pub fn resolve_terminal_path(&self, cwd: &Path, path: &str) -> Result<String> {
         ensure!(!path.is_empty(), "terminal path cannot be empty");
         let path = Path::new(path);

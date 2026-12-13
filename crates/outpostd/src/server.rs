@@ -156,6 +156,12 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
+            Request::QuickOpen { query, limit } => {
+                crate::search::quick_open(self.workspace()?, &query, limit)?
+            }
+            Request::WorkspaceSearch { query, limit } => {
+                crate::search::workspace_search(self.workspace()?, &query, limit)?
+            }
             Request::LspResolve { uri } => Response::LspResolved {
                 path: crate::lsp::resolve_uri(self.workspace()?, &uri)?,
             },

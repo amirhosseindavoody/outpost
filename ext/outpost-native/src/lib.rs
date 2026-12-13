@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 static TARGET: OnceLock<Target> = OnceLock::new();
 static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
 static LANGUAGE_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+static SEARCH_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
 
 struct Session {
@@ -102,26 +103,31 @@ async fn buffer_request(request: Request) -> Result<String, String> {
     .map_err(|error| error.to_string())?
 }
 
-async fn language_request(request: Request) -> Result<String, String> {
+async fn background_request(
+    slot: &'static Mutex<Option<Client>>,
+    request: Request,
+) -> Result<String, String> {
     blocking(move || {
         let target = with_session(|session| Ok(session.target.clone()))?;
-        let mut connection = LANGUAGE_CLIENT
+        let mut connection = slot
             .lock()
-            .map_err(|_| "Language connection lock failed")?;
+            .map_err(|_| "Background connection lock failed")?;
         if connection.is_none() {
             *connection = Some(Client::connect(target).map_err(|error| format!("{error:#}"))?);
         }
         let response = connection
             .as_mut()
-            .expect("language connection is open")
+            .expect("background connection is open")
             .request(request)
             .map_err(|error| format!("{error:#}"))?;
         match response {
-            Response::LspResult { .. } => {
+            Response::LspResult { .. }
+            | Response::QuickOpenResults { .. }
+            | Response::WorkspaceSearchResults { .. } => {
                 serde_json::to_string(&response).map_err(|error| error.to_string())
             }
             Response::LspResolved { path } => Ok(path),
-            _ => Err("Unexpected language server response".into()),
+            _ => Err("Unexpected background response".into()),
         }
     })
     .await
@@ -184,6 +190,9 @@ impl WorkspaceHost {
             *LANGUAGE_CLIENT
                 .lock()
                 .map_err(|_| "Language connection lock failed")? = None;
+            *SEARCH_CLIENT
+                .lock()
+                .map_err(|_| "Search connection lock failed")? = None;
             Ok(snapshot)
         })
         .await
@@ -276,19 +285,32 @@ impl WorkspaceHost {
         let position = line
             .zip(character)
             .map(|(line, character)| LspPosition { line, character });
-        language_request(Request::LspRequest {
-            path,
-            language,
-            revision,
-            feature,
-            position,
-        })
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspRequest {
+                path,
+                language,
+                revision,
+                feature,
+                position,
+            },
+        )
         .await
     }
 
     /// Resolve a language-server file URI to a file in the open workspace.
     pub async fn lsp_resolve(uri: String) -> Result<String, String> {
-        language_request(Request::LspResolve { uri }).await
+        background_request(&LANGUAGE_CLIENT, Request::LspResolve { uri }).await
+    }
+
+    /// Find workspace paths by name or fuzzy path match.
+    pub async fn quick_open(query: String, limit: u16) -> Result<String, String> {
+        background_request(&SEARCH_CLIENT, Request::QuickOpen { query, limit }).await
+    }
+
+    /// Search bounded workspace file contents on the daemon host.
+    pub async fn workspace_search(query: String, limit: u16) -> Result<String, String> {
+        background_request(&SEARCH_CLIENT, Request::WorkspaceSearch { query, limit }).await
     }
 
     /// Create a PTY in the open workspace.

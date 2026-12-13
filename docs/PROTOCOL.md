@@ -1,16 +1,18 @@
-# Protocol v4
+# Protocol v5
 
 The CLI and desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the daemon's private socket. It also accepts a matching daemon on the remote PATH. The launcher probes and installs or upgrades the executable before opening the protocol stream. SSH does not allocate its own terminal. The remote workspace path is sent in a frame. The gateway uses stdout for frames and stderr for errors.
 
 A frame is a four-byte unsigned big-endian length followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":4}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":5}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
 | `open` | `path` | `opened` with canonical `root` |
 | `list` | `path` | `listed` with `entries`, each containing `name` and `kind` |
 | `read` | `path` | `file` with `text` |
+| `quick_open` | `query`, `limit` | `quick_open_results` with `paths` and `truncated` |
+| `workspace_search` | `query`, `limit` | `workspace_search_results` with `matches` and `truncated` |
 | `buffer_open` | `path` | `buffer` with `path`, `text`, `revision`, `dirty`, `conflict`, `exists` |
 | `buffer_edit` | `path`, `revision`, `text` | `buffer` |
 | `buffer_save` | `path`, `revision` | `buffer` |
@@ -36,3 +38,5 @@ Terminals start at the workspace root. IDs belong to the connection. A read poll
 Buffers are shared by clients opening the same canonical workspace. Edits replace the accepted UTF-8 snapshot and require its revision. A refresh with `check` reads external changes. `reload` takes the disk copy, and `keep` acknowledges the disk copy as the new baseline while retaining the draft. Both conflict choices require the current revision. Dirty drafts are checkpointed on the daemon in its private XDG state directory.
 
 Language requests use the daemon buffer at the requested revision. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive.
+
+Quick Open ranks case-insensitive path matches. Workspace search finds literal, case-sensitive matches and reports one-based lines and UTF-16 columns. Both respect ignore files and bound traversal and results.

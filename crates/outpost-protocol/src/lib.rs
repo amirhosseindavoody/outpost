@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,14 @@ pub enum Request {
     },
     Read {
         path: String,
+    },
+    QuickOpen {
+        query: String,
+        limit: u16,
+    },
+    WorkspaceSearch {
+        query: String,
+        limit: u16,
     },
     BufferOpen {
         path: String,
@@ -129,6 +137,14 @@ pub struct Entry {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchMatch {
+    pub path: String,
+    pub line: u64,
+    pub column: u64,
+    pub snippet: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     Directory,
@@ -150,6 +166,14 @@ pub enum Response {
     },
     File {
         text: String,
+    },
+    QuickOpenResults {
+        paths: Vec<String>,
+        truncated: bool,
+    },
+    WorkspaceSearchResults {
+        matches: Vec<SearchMatch>,
+        truncated: bool,
     },
     Buffer {
         path: String,
