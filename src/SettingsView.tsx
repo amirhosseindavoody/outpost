@@ -175,6 +175,9 @@ export function SettingsView(props: {
   const localTerminalFontSize = signal("");
   const localWordWrap = signal(false);
   const localFormatOnSave = signal(false);
+  const localAutoSave = signal(false);
+  const localTrimTrailing = signal(false);
+  const localFinalNewline = signal(false);
   const localHiddenPatterns = signal("");
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
@@ -191,6 +194,9 @@ export function SettingsView(props: {
   // Workspace settings state
   const workspaceWordWrap = signal<"inherit" | "on" | "off">("inherit");
   const workspaceFormatOnSave = signal<"inherit" | "on" | "off">("inherit");
+  const workspaceAutoSave = signal<"inherit" | "on" | "off">("inherit");
+  const workspaceTrimTrailing = signal<"inherit" | "on" | "off">("inherit");
+  const workspaceFinalNewline = signal<"inherit" | "on" | "off">("inherit");
   const workspaceEditorFontSize = signal("");
   const workspaceTerminalFontSize = signal("");
   const workspaceHiddenPatterns = signal("");
@@ -203,6 +209,9 @@ export function SettingsView(props: {
     localTerminalFontSize.set(typeof term.fontSize === "number" ? String(term.fontSize) : "");
     localWordWrap.set(ed.wordWrap === true);
     localFormatOnSave.set(ed.formatOnSave === true);
+    localAutoSave.set(ed.autoSave === true);
+    localTrimTrailing.set(ed.trimTrailingWhitespace === true);
+    localFinalNewline.set(ed.insertFinalNewline === true);
     localHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
       ? formatPatterns(exp.hiddenPatterns.filter((x): x is string => typeof x === "string"))
       : "");
@@ -227,6 +236,9 @@ export function SettingsView(props: {
     const exp = isPlainObject(doc.explorer) ? doc.explorer : {};
     workspaceWordWrap.set(ed.wordWrap === true ? "on" : ed.wordWrap === false ? "off" : "inherit");
     workspaceFormatOnSave.set(ed.formatOnSave === true ? "on" : ed.formatOnSave === false ? "off" : "inherit");
+    workspaceAutoSave.set(ed.autoSave === true ? "on" : ed.autoSave === false ? "off" : "inherit");
+    workspaceTrimTrailing.set(ed.trimTrailingWhitespace === true ? "on" : ed.trimTrailingWhitespace === false ? "off" : "inherit");
+    workspaceFinalNewline.set(ed.insertFinalNewline === true ? "on" : ed.insertFinalNewline === false ? "off" : "inherit");
     workspaceEditorFontSize.set(typeof ed.fontSize === "number" ? String(ed.fontSize) : "");
     workspaceTerminalFontSize.set(typeof term.fontSize === "number" ? String(term.fontSize) : "");
     workspaceHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
@@ -272,6 +284,12 @@ export function SettingsView(props: {
       else if ("wordWrap" in editor) editor.wordWrap = false;
       if (localFormatOnSave()) editor.formatOnSave = true;
       else if ("formatOnSave" in editor) editor.formatOnSave = false;
+      if (localAutoSave()) editor.autoSave = true;
+      else if ("autoSave" in editor) editor.autoSave = false;
+      if (localTrimTrailing()) editor.trimTrailingWhitespace = true;
+      else if ("trimTrailingWhitespace" in editor) editor.trimTrailingWhitespace = false;
+      if (localFinalNewline()) editor.insertFinalNewline = true;
+      else if ("insertFinalNewline" in editor) editor.insertFinalNewline = false;
       pruneEmptySection(doc, "editor");
 
       const terminal = ensureNestedObject(doc, "terminal");
@@ -314,6 +332,12 @@ export function SettingsView(props: {
     setOrDelete(editor, "wordWrap", wrap === "inherit" ? undefined : wrap === "on");
     const format = workspaceFormatOnSave();
     setOrDelete(editor, "formatOnSave", format === "inherit" ? undefined : format === "on");
+    const auto = workspaceAutoSave();
+    setOrDelete(editor, "autoSave", auto === "inherit" ? undefined : auto === "on");
+    const trim = workspaceTrimTrailing();
+    setOrDelete(editor, "trimTrailingWhitespace", trim === "inherit" ? undefined : trim === "on");
+    const newline = workspaceFinalNewline();
+    setOrDelete(editor, "insertFinalNewline", newline === "inherit" ? undefined : newline === "on");
     pruneEmptySection(doc, "editor");
 
     const terminal = ensureNestedObject(doc, "terminal");
@@ -584,6 +608,30 @@ export function SettingsView(props: {
                         onChange={(checked) => localFormatOnSave.set(checked)}
                       />
                     </SettingRow>
+                    <SettingRow label="Auto-save" description="Save a changed file one second after the last edit.">
+                      <SettingSwitch
+                        testID="settings-local-auto-save"
+                        label="Auto-save"
+                        checked={localAutoSave()}
+                        onChange={(checked) => localAutoSave.set(checked)}
+                      />
+                    </SettingRow>
+                    <SettingRow label="Trim trailing whitespace" description="Remove spaces and tabs at the end of each line on save.">
+                      <SettingSwitch
+                        testID="settings-local-trim-trailing"
+                        label="Trim trailing whitespace"
+                        checked={localTrimTrailing()}
+                        onChange={(checked) => localTrimTrailing.set(checked)}
+                      />
+                    </SettingRow>
+                    <SettingRow label="Insert final newline" description="Add a newline at the end of the file on save when it is missing.">
+                      <SettingSwitch
+                        testID="settings-local-final-newline"
+                        label="Insert final newline"
+                        checked={localFinalNewline()}
+                        onChange={(checked) => localFinalNewline.set(checked)}
+                      />
+                    </SettingRow>
                   </View>
                 </View>
               </If>
@@ -836,6 +884,51 @@ export function SettingsView(props: {
                               onPress={() => workspaceFormatOnSave.set(mode())}
                               style={chip} selectedStyle={{ backgroundColor: colors.selected }}>
                               <Text style={{ color: workspaceFormatOnSave() === mode() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>
+                                {mode() === "inherit" ? "Inherit" : mode() === "on" ? "On" : "Off"}
+                              </Text>
+                            </Button>
+                          )}
+                        </Each>
+                      </View>
+                    </SettingRow>
+                    <SettingRow label="Auto-save" description="Override the Local auto-save setting for this workspace.">
+                      <View style={{ flexDirection: "row", gap: space.snug }}>
+                        <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "auto-" + mode}>
+                          {(mode) => (
+                            <Button testID={"settings-workspace-auto-save-" + mode()} selected={workspaceAutoSave() === mode()}
+                              onPress={() => workspaceAutoSave.set(mode())}
+                              style={chip} selectedStyle={{ backgroundColor: colors.selected }}>
+                              <Text style={{ color: workspaceAutoSave() === mode() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>
+                                {mode() === "inherit" ? "Inherit" : mode() === "on" ? "On" : "Off"}
+                              </Text>
+                            </Button>
+                          )}
+                        </Each>
+                      </View>
+                    </SettingRow>
+                    <SettingRow label="Trim trailing whitespace" description="Override the Local trim setting for this workspace.">
+                      <View style={{ flexDirection: "row", gap: space.snug }}>
+                        <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "trim-" + mode}>
+                          {(mode) => (
+                            <Button testID={"settings-workspace-trim-trailing-" + mode()} selected={workspaceTrimTrailing() === mode()}
+                              onPress={() => workspaceTrimTrailing.set(mode())}
+                              style={chip} selectedStyle={{ backgroundColor: colors.selected }}>
+                              <Text style={{ color: workspaceTrimTrailing() === mode() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>
+                                {mode() === "inherit" ? "Inherit" : mode() === "on" ? "On" : "Off"}
+                              </Text>
+                            </Button>
+                          )}
+                        </Each>
+                      </View>
+                    </SettingRow>
+                    <SettingRow label="Insert final newline" description="Override the Local final-newline setting for this workspace.">
+                      <View style={{ flexDirection: "row", gap: space.snug }}>
+                        <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "newline-" + mode}>
+                          {(mode) => (
+                            <Button testID={"settings-workspace-final-newline-" + mode()} selected={workspaceFinalNewline() === mode()}
+                              onPress={() => workspaceFinalNewline.set(mode())}
+                              style={chip} selectedStyle={{ backgroundColor: colors.selected }}>
+                              <Text style={{ color: workspaceFinalNewline() === mode() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>
                                 {mode() === "inherit" ? "Inherit" : mode() === "on" ? "On" : "Off"}
                               </Text>
                             </Button>

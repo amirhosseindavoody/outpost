@@ -15,6 +15,8 @@ mod server;
 #[cfg(unix)]
 mod shell;
 #[cfg(unix)]
+mod textfile;
+#[cfg(unix)]
 mod workspace;
 #[cfg(unix)]
 mod workspace_edit;

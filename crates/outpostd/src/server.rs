@@ -743,6 +743,24 @@ impl Session {
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?
                 .save(self.workspace()?, &path, revision)?,
+            Request::BufferReloadAs {
+                path,
+                revision,
+                encoding,
+            } => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .reload_as(self.workspace()?, &path, revision, &encoding)?,
+            Request::BufferSetFormat {
+                path,
+                revision,
+                encoding,
+                bom,
+                eol,
+            } => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .set_format(self.workspace()?, &path, revision, encoding, bom, eol)?,
             Request::BufferRefresh {
                 path,
                 action,

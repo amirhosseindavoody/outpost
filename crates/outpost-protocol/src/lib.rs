@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
@@ -164,6 +164,21 @@ pub enum Request {
     BufferSave {
         path: String,
         revision: u64,
+    },
+    BufferReloadAs {
+        path: String,
+        revision: u64,
+        encoding: String,
+    },
+    BufferSetFormat {
+        path: String,
+        revision: u64,
+        #[serde(default)]
+        encoding: Option<String>,
+        #[serde(default)]
+        bom: Option<bool>,
+        #[serde(default)]
+        eol: Option<String>,
     },
     BufferRefresh {
         path: String,
@@ -367,6 +382,14 @@ pub struct WorkspaceEditFilePreview {
     pub edit_count: u32,
 }
 
+fn default_encoding() -> String {
+    "utf-8".into()
+}
+
+fn default_eol() -> String {
+    "lf".into()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceEditBufferUpdate {
     pub path: String,
@@ -378,6 +401,16 @@ pub struct WorkspaceEditBufferUpdate {
     pub conflict: bool,
     pub exists: bool,
     pub deleted: bool,
+    #[serde(default = "default_encoding")]
+    pub encoding: String,
+    #[serde(default)]
+    pub bom: bool,
+    #[serde(default = "default_eol")]
+    pub eol: String,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub lossy: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -617,6 +650,16 @@ pub enum Response {
         dirty: bool,
         conflict: bool,
         exists: bool,
+        #[serde(default = "default_encoding")]
+        encoding: String,
+        #[serde(default)]
+        bom: bool,
+        #[serde(default = "default_eol")]
+        eol: String,
+        #[serde(default)]
+        read_only: bool,
+        #[serde(default)]
+        lossy: bool,
     },
     BufferDrafts {
         paths: Vec<String>,
@@ -1030,6 +1073,11 @@ mod tests {
                     conflict: false,
                     exists: true,
                     deleted: false,
+                    encoding: "utf-8".into(),
+                    bom: false,
+                    eol: "lf".into(),
+                    read_only: false,
+                    lossy: false,
                 }],
             },
             Response::LspWorkspaceEditPreviewed {
@@ -1060,6 +1108,11 @@ mod tests {
                     conflict: false,
                     exists: false,
                     deleted: true,
+                    encoding: "utf-8".into(),
+                    bom: false,
+                    eol: "lf".into(),
+                    read_only: false,
+                    lossy: false,
                 }],
             },
             Response::LspServerStatuses {
@@ -1127,6 +1180,11 @@ mod tests {
                     conflict: false,
                     exists: true,
                     deleted: false,
+                    encoding: "utf-8".into(),
+                    bom: false,
+                    eol: "lf".into(),
+                    read_only: false,
+                    lossy: false,
                 }],
             },
             Response::GitLog {

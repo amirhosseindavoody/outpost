@@ -3446,7 +3446,7 @@ fn untitled_drafts_persist_across_restart_and_never_collide_with_files() {
         client.request(Request::BufferOpen {
             path: "untitled:1".into()
         }),
-        Response::Buffer { path, text, revision: 0, dirty: false, conflict: false, exists: false }
+        Response::Buffer { path, text, revision: 0, dirty: false, conflict: false, exists: false, .. }
             if path == "untitled:1" && text.is_empty()
     ));
     assert!(matches!(
@@ -3629,4 +3629,140 @@ fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
     }
     assert!(String::from_utf8_lossy(&closing).contains("STILL_ALIVE"));
     assert_eq!(resumed.request(Request::PtyClose { id }), Response::Ok);
+}
+
+#[test]
+fn buffer_encoding_line_endings_reload_and_read_only() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::write(root.join("crlf.txt"), "a\r\nb\r\n").unwrap();
+    fs::write(root.join("bom.txt"), b"\xEF\xBB\xBFhello\n").unwrap();
+    fs::write(root.join("latin.txt"), [b'c', b'a', 0xE9, b'\n']).unwrap();
+    let mut utf16 = vec![0xFF, 0xFE];
+    for unit in "Hi".encode_utf16() {
+        utf16.extend(unit.to_le_bytes());
+    }
+    fs::write(root.join("utf16.txt"), utf16).unwrap();
+    fs::write(root.join("lossy.txt"), [0xEF, 0xBB, 0xBF, b'a', 0xFF]).unwrap();
+    let locked = root.join("locked.txt");
+    fs::write(&locked, "secret\n").unwrap();
+    let mut permissions = fs::metadata(&locked).unwrap().permissions();
+    permissions.set_mode(0o444);
+    fs::set_permissions(&locked, permissions).unwrap();
+
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    let Response::Buffer {
+        text,
+        encoding,
+        bom,
+        eol,
+        lossy,
+        read_only,
+        revision,
+        ..
+    } = client.request(Request::BufferOpen {
+        path: "crlf.txt".into(),
+    })
+    else {
+        panic!("expected crlf buffer");
+    };
+    assert_eq!(text, "a\nb\n");
+    assert_eq!(encoding, "utf-8");
+    assert!(!bom);
+    assert_eq!(eol, "crlf");
+    assert!(!lossy);
+    assert!(!read_only);
+    let Response::Buffer {
+        revision: edited, ..
+    } = client.request(Request::BufferEdit {
+        path: "crlf.txt".into(),
+        revision,
+        text: "a\nB\n".into(),
+    })
+    else {
+        panic!("expected edit");
+    };
+    assert!(matches!(
+        client.request(Request::BufferSave { path: "crlf.txt".into(), revision: edited }),
+        Response::Buffer { dirty: false, eol, .. } if eol == "crlf"
+    ));
+    assert_eq!(fs::read(root.join("crlf.txt")).unwrap(), b"a\r\nB\r\n");
+
+    assert!(matches!(
+        client.request(Request::BufferSetFormat {
+            path: "crlf.txt".into(),
+            revision: edited,
+            encoding: None,
+            bom: None,
+            eol: Some("lf".into()),
+        }),
+        Response::Buffer { dirty: true, eol, .. } if eol == "lf"
+    ));
+    assert!(matches!(
+        client.request(Request::BufferSave { path: "crlf.txt".into(), revision: edited }),
+        Response::Buffer { dirty: false, eol, .. } if eol == "lf"
+    ));
+    assert_eq!(fs::read(root.join("crlf.txt")).unwrap(), b"a\nB\n");
+
+    assert!(matches!(
+        client.request(Request::BufferOpen { path: "bom.txt".into() }),
+        Response::Buffer { text, bom: true, encoding, .. } if text == "hello\n" && encoding == "utf-8"
+    ));
+    assert!(matches!(
+        client.request(Request::BufferOpen { path: "latin.txt".into() }),
+        Response::Buffer { text, encoding, lossy: false, .. } if text == "ca\u{00E9}\n" && encoding == "latin1"
+    ));
+    assert!(matches!(
+        client.request(Request::BufferOpen { path: "utf16.txt".into() }),
+        Response::Buffer { text, encoding, bom: true, .. } if text == "Hi" && encoding == "utf-16le"
+    ));
+    assert!(matches!(
+        client.request(Request::BufferOpen { path: "lossy.txt".into() }),
+        Response::Buffer { lossy: true, encoding, bom: true, .. } if encoding == "utf-8"
+    ));
+    let Response::Buffer {
+        revision: latin_rev,
+        ..
+    } = client.request(Request::BufferOpen {
+        path: "bom.txt".into(),
+    })
+    else {
+        panic!("expected bom buffer");
+    };
+    assert!(matches!(
+        client.request(Request::BufferReloadAs {
+            path: "bom.txt".into(),
+            revision: latin_rev,
+            encoding: "latin1".into(),
+        }),
+        Response::Buffer { encoding, bom: false, .. } if encoding == "latin1"
+    ));
+
+    let Response::Buffer {
+        revision: locked_rev,
+        read_only: true,
+        ..
+    } = client.request(Request::BufferOpen {
+        path: "locked.txt".into(),
+    })
+    else {
+        panic!("expected a read-only buffer");
+    };
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "locked.txt".into(),
+            revision: locked_rev,
+            text: "changed\n".into(),
+        }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferSave {
+            path: "locked.txt".into(),
+            revision: locked_rev
+        }),
+        Response::Error { .. }
+    ));
 }

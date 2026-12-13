@@ -21,6 +21,24 @@ pub struct Draft {
     pub text: String,
     pub baseline: Option<String>,
     pub revision: u64,
+    #[serde(default = "default_encoding")]
+    pub encoding: String,
+    #[serde(default)]
+    pub bom: bool,
+    #[serde(default = "default_eol")]
+    pub eol: String,
+    #[serde(default)]
+    pub lossy: bool,
+    #[serde(default)]
+    pub format_dirty: bool,
+}
+
+fn default_encoding() -> String {
+    "utf-8".into()
+}
+
+fn default_eol() -> String {
+    "lf".into()
 }
 
 pub struct Checkpoints {

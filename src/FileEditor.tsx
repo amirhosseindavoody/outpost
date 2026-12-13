@@ -39,7 +39,54 @@ import {
   type PersistedEditorLayout,
 } from "./dockLayout";
 
-type Snapshot = { path: string; text: string; revision: number; dirty: boolean; conflict: boolean; exists: boolean };
+export type TextEncoding = "utf-8" | "utf-16le" | "utf-16be" | "latin1";
+export type LineEnding = "lf" | "crlf" | "cr";
+type Snapshot = {
+  path: string;
+  text: string;
+  revision: number;
+  dirty: boolean;
+  conflict: boolean;
+  exists: boolean;
+  encoding: TextEncoding;
+  bom: boolean;
+  eol: LineEnding;
+  readOnly: boolean;
+  lossy: boolean;
+};
+
+export function encodingLabel(encoding: string, bom: boolean): string {
+  if (encoding === "utf-16le") return "UTF-16 LE";
+  if (encoding === "utf-16be") return "UTF-16 BE";
+  if (encoding === "latin1") return "Latin-1";
+  return bom ? "UTF-8 BOM" : "UTF-8";
+}
+
+export function eolLabel(eol: string): string {
+  if (eol === "crlf") return "CRLF";
+  if (eol === "cr") return "CR";
+  return "LF";
+}
+
+function parseSnapshot(raw: string): Snapshot {
+  const value: unknown = JSON.parse(raw);
+  const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const encoding = record.encoding;
+  const eol = record.eol;
+  return {
+    path: typeof record.path === "string" ? record.path : "",
+    text: typeof record.text === "string" ? record.text : "",
+    revision: typeof record.revision === "number" ? record.revision : 0,
+    dirty: record.dirty === true,
+    conflict: record.conflict === true,
+    exists: record.exists === true,
+    encoding: encoding === "utf-16le" || encoding === "utf-16be" || encoding === "latin1" ? encoding : "utf-8",
+    bom: record.bom === true,
+    eol: eol === "crlf" || eol === "cr" ? eol : "lf",
+    readOnly: record.read_only === true,
+    lossy: record.lossy === true,
+  };
+}
 export type FileBuffer = Snapshot & { value: string; stale?: boolean };
 export type BufferRevision = { path: string; revision: number };
 export type WorkspaceEditBufferUpdate = {
@@ -51,6 +98,11 @@ export type WorkspaceEditBufferUpdate = {
   conflict: boolean;
   exists: boolean;
   deleted: boolean;
+  encoding?: TextEncoding;
+  bom?: boolean;
+  eol?: LineEnding;
+  read_only?: boolean;
+  lossy?: boolean;
 };
 type CloseAction = "save" | "discard" | "keep";
 const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
@@ -125,6 +177,10 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   let searchOptionsCustomized = false;
   let wrapChanged = false;
   let formatOnSave = false;
+  let autoSave = false;
+  let trimTrailingWhitespace = false;
+  let insertFinalNewline = false;
+  const autoSaveTimers = new Map<string, number>();
   let closeQueue: string[] = [];
   const find = (path: string | null) => files().find((file) => file.path === path);
   const active = () => find(selected());
@@ -228,7 +284,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     const existing = find(path);
     let targetPath = existing?.path;
     if (!targetPath) {
-      const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferOpen(path));
+      const snapshot = parseSnapshot(await WorkspaceHost.bufferOpen(path));
       if (!find(snapshot.path)) store({ ...snapshot, value: snapshot.text });
       targetPath = snapshot.path;
     }
@@ -284,7 +340,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   async function refresh(file: FileBuffer, action: "check" | "reload" | "keep") {
-    return JSON.parse(await WorkspaceHost.bufferRefresh(file.path, action, action === "check" ? null : file.revision)) as Snapshot;
+    return parseSnapshot(await WorkspaceHost.bufferRefresh(file.path, action, action === "check" ? null : file.revision));
   }
 
   async function flush(path: string) {
@@ -293,7 +349,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
       if (file.stale) throw new Error("Resolve the newer daemon version before saving");
       const sent = file.value;
       try {
-        const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferEdit(path, file.revision, sent));
+        const snapshot = parseSnapshot(await WorkspaceHost.bufferEdit(path, file.revision, sent));
         merge(snapshot, sent, true);
       } catch (failure) {
         if (String(failure).includes("buffer revision changed")) {
@@ -308,15 +364,38 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }
   }
 
+  function policyText(value: string): string {
+    let next = value;
+    if (trimTrailingWhitespace) {
+      next = next.split("\n").map((line) => line.replace(/[ \t]+$/g, "")).join("\n");
+    }
+    if (insertFinalNewline && next.length > 0 && !next.endsWith("\n")) next += "\n";
+    return next;
+  }
+
+  function scheduleAutoSave(path: string) {
+    clearTimeout(autoSaveTimers.get(path));
+    autoSaveTimers.delete(path);
+    if (!autoSave || isUntitledPath(path)) return;
+    autoSaveTimers.set(path, setTimeout(() => {
+      autoSaveTimers.delete(path);
+      if (disposed) return;
+      const file = find(path);
+      if (!file || !dirty(file) || file.conflict || file.stale || file.readOnly) return;
+      void save(path).catch(onError);
+    }, 1000));
+  }
+
   function edit(path: string, value: string) {
     const file = find(path);
-    if (!file || file.value === value) return;
+    if (!file || file.readOnly || file.value === value) return;
     store({ ...file, value });
     clearTimeout(timers.get(path));
     if (!file.stale) timers.set(path, setTimeout(() => {
       timers.delete(path);
       void enqueue(path, () => flush(path)).catch(onError);
     }, 150));
+    scheduleAutoSave(path);
   }
 
   function applyFormattingEdits(
@@ -401,6 +480,13 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   async function saveNow(path: string) {
     clearTimeout(timers.get(path));
     timers.delete(path);
+    clearTimeout(autoSaveTimers.get(path));
+    autoSaveTimers.delete(path);
+    const currentValue = find(path);
+    if (currentValue && !currentValue.readOnly) {
+      const next = policyText(currentValue.value);
+      if (next !== currentValue.value) store({ ...currentValue, value: next });
+    }
     await flush(path);
     const file = find(path);
     if (!file) return;
@@ -409,12 +495,13 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
       return;
     }
     if (file.stale) throw new Error("Resolve the newer daemon version before saving");
+    if (file.readOnly) throw new Error("file is read-only");
     if (!dirty(file)) return;
     if (formatOnSave) await formatNow(path, true);
     const current = find(path);
     if (!current || current.stale || !dirty(current)) return;
     try {
-      const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferSave(path, current.revision));
+      const snapshot = parseSnapshot(await WorkspaceHost.bufferSave(path, current.revision));
       merge(snapshot, current.value, true);
       onSaved(path);
     } catch (failure) {
@@ -465,10 +552,17 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     await flush(source.path);
     const syncedSource = find(source.path);
     if (!syncedSource) return;
-    const target: Snapshot = JSON.parse(await WorkspaceHost.bufferOpen(path));
+    const target = parseSnapshot(await WorkspaceHost.bufferOpen(path));
     if (target.exists || target.text.length || find(target.path)) throw new Error("Save As requires a new file path");
-    const editSnapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferEdit(target.path, target.revision, syncedSource.value));
-    const saved: Snapshot = JSON.parse(await WorkspaceHost.bufferSave(editSnapshot.path, editSnapshot.revision));
+    const editSnapshot = parseSnapshot(await WorkspaceHost.bufferEdit(target.path, target.revision, syncedSource.value));
+    const formatted = parseSnapshot(await WorkspaceHost.bufferSetFormat(
+      editSnapshot.path,
+      editSnapshot.revision,
+      syncedSource.encoding,
+      syncedSource.bom,
+      syncedSource.eol,
+    ));
+    const saved = parseSnapshot(await WorkspaceHost.bufferSave(formatted.path, formatted.revision));
     if (isUntitledPath(syncedSource.path)) {
       if (syncedSource.dirty || syncedSource.text.length > 0) {
         await WorkspaceHost.bufferRefresh(syncedSource.path, "reload", syncedSource.revision);
@@ -678,13 +772,13 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
       await enqueue(file.path, async () => {
         const latest = find(file.path);
         if (!latest) return;
-        const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferOpen(latest.path));
+        const snapshot = parseSnapshot(await WorkspaceHost.bufferOpen(latest.path));
         if (!dirty(latest)) {
           store({ ...snapshot, value: snapshot.text });
         } else if (snapshot.text === latest.value) {
           store({ ...snapshot, value: latest.value, stale: false });
         } else if (!snapshot.dirty && snapshot.text === latest.text) {
-          const edited: Snapshot = JSON.parse(await WorkspaceHost.bufferEdit(latest.path, snapshot.revision, latest.value));
+          const edited = parseSnapshot(await WorkspaceHost.bufferEdit(latest.path, snapshot.revision, latest.value));
           store({ ...edited, value: latest.value, stale: false });
         } else {
           store({ ...snapshot, value: latest.value, stale: true });
@@ -924,6 +1018,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
         if (find(update.path)) remove(update.path);
         continue;
       }
+      const previous = find(targetKey);
       const nextFile: FileBuffer = {
         path: update.path,
         text: update.text,
@@ -933,6 +1028,13 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
         conflict: update.conflict,
         exists: update.exists,
         stale: false,
+        encoding: update.encoding === "utf-16le" || update.encoding === "utf-16be" || update.encoding === "latin1" || update.encoding === "utf-8"
+          ? update.encoding
+          : previous?.encoding ?? "utf-8",
+        bom: typeof update.bom === "boolean" ? update.bom : previous?.bom ?? false,
+        eol: update.eol === "crlf" || update.eol === "cr" ? update.eol : previous?.eol ?? "lf",
+        readOnly: typeof update.read_only === "boolean" ? update.read_only : previous?.readOnly ?? false,
+        lossy: typeof update.lossy === "boolean" ? update.lossy : previous?.lossy ?? false,
       };
       if (update.old_path && find(update.old_path)) {
         const keepSelected = selected() === update.old_path;
@@ -945,10 +1047,34 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }
   }
 
+  async function reloadAs(encoding: TextEncoding, path = selected()) {
+    if (!path || isUntitledPath(path)) throw new Error("Open a file before changing its encoding");
+    const file = find(path);
+    if (!file) return;
+    const snapshot = parseSnapshot(await WorkspaceHost.bufferReloadAs(path, file.revision, encoding));
+    store({ ...snapshot, value: snapshot.text });
+  }
+
+  async function saveWithFormat(encoding: TextEncoding | null, bom: boolean | null, eol: LineEnding | null, path = selected()) {
+    if (!path) return;
+    await flush(path);
+    const file = find(path);
+    if (!file) return;
+    const snapshot = parseSnapshot(await WorkspaceHost.bufferSetFormat(path, file.revision, encoding, bom, eol));
+    store({ ...snapshot, value: file.value });
+    await save(path);
+  }
+
   return {
     active, files, selected, select, open, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
     nav, cursors, recordCursor, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format,
+    reloadAs, saveWithFormat,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
+    setSavePolicy: (policy: { autoSave: boolean; trimTrailingWhitespace: boolean; insertFinalNewline: boolean }) => {
+      autoSave = policy.autoSave;
+      trimTrailingWhitespace = policy.trimTrailingWhitespace;
+      insertFinalNewline = policy.insertFinalNewline;
+    },
     pinned, isPinned, togglePin, moveTab, canSplit, split,
     dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
     closeDraft, cancelClose, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
@@ -1484,6 +1610,16 @@ export function FileEditor(props: {
             <Button testID="keep-file" onPress={() => perform(editor.resolve("keep").then(() => comparing.set(null)))} style={button}><Text style={accent}>Keep my edits</Text></Button>
           </View>
         </If>
+        <If when={editor.active()?.lossy}>
+          <View testID="file-lossy" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.warningBg }}>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>This file opened with a lossy conversion. A save can change bytes.</Text>
+          </View>
+        </If>
+        <If when={editor.active()?.readOnly}>
+          <View testID="file-readonly" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.warningBg }}>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>This file is read-only.</Text>
+          </View>
+        </If>
         <If when={activeMerge()}>
           <ConflictBar
             text={() => editor.active()?.value ?? ""}
@@ -1669,6 +1805,7 @@ export function FileEditor(props: {
                         testID={isSelected() ? "file-view" : "file-view-" + panel.id}
                         ref={(ref) => { editor.refs.set(panel.id, ref); }}
                         value={file()!.value}
+                        readOnly={Boolean(file()?.readOnly)}
                         language={isUntitledPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
                         softWrap={editor.wrap(panel.id)}
                         fontFamily={font.mono}

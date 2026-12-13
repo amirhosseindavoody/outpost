@@ -1,4 +1,4 @@
-# Protocol v18
+# Protocol v19
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":18}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":19}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -43,9 +43,11 @@ The client sends one request at a time and receives one reply before it sends th
 | `git_diff_between` | `path`, optional `base`, optional `target`, optional `context_path` | `git_diff` |
 | `git_apply_hunk` | `path`, `patch`, `action` (`stage`, `unstage`, or `revert`) | `ok` |
 | `git_conflict_stages` | `path` | `git_conflict_contents` with `path`, `conflicted`, optional `base`, `current`, and `incoming`, plus `binary` and `truncated` |
-| `buffer_open` | `path` | `buffer` with `path`, `text`, `revision`, `dirty`, `conflict`, `exists` |
+| `buffer_open` | `path` | `buffer` with `path`, `text`, `revision`, `dirty`, `conflict`, `exists`, `encoding`, `bom`, `eol`, `read_only`, and `lossy` |
 | `buffer_edit` | `path`, `revision`, `text` | `buffer` |
 | `buffer_save` | `path`, `revision` | `buffer` |
+| `buffer_reload_as` | `path`, `revision`, `encoding` | `buffer` |
+| `buffer_set_format` | `path`, `revision`, optional `encoding`, `bom`, `eol` | `buffer` |
 | `buffer_refresh` | `path`, `action`, optional `revision` | `buffer` |
 | `buffer_drafts` | | `buffer_drafts` with `paths` |
 | `lsp_request` | `path`, `language`, `revision`, `feature`, optional `position` | `lsp_result` with `revision` and per-server `servers` |
@@ -94,7 +96,7 @@ Writes can contain at most 64 KiB. To change the workspace, close its terminals 
 
 Workspace PTYs stay open until the client closes them or the daemon exits. A session has a string `id`, `command`, and optional `agent` name. Agent names come from the daemon configuration. An exchange replays up to 64 KiB from the caller's byte offset and does not consume bytes for other clients. Start at zero for a fresh view. The daemon keeps the latest 1 MiB per PTY and reports skipped bytes if the requested offset fell out of history.
 
-Clients that open the same canonical workspace share buffers. Edits replace the accepted UTF-8 snapshot and require its revision. A refresh with `check` reads external changes. `reload` takes the disk copy, while `keep` marks the disk copy as the new baseline and keeps the draft.
+Clients that share a workspace share buffers. An edit replaces the stored text and must send the current revision. The editor text uses LF line endings. The daemon restores the file encoding and the line ending on save. Supported encodings are UTF-8, UTF-16 LE, UTF-16 BE, and Latin-1. `buffer` also reports `bom`, `eol`, `read_only`, and `lossy`. `buffer_reload_as` reads the file again in the named encoding. `buffer_set_format` marks the buffer unsaved when the format changes. `check` reads external changes. `reload` takes the disk copy. `keep` keeps the draft and uses the disk copy as the baseline.
 
 Both conflict choices require the current revision. The daemon checkpoints dirty drafts and pathless untitled buffers (`untitled:<id>`) separately in its private XDG state directory. To save an untitled buffer, promote it to a workspace path first.
 

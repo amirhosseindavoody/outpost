@@ -36,6 +36,14 @@ function modules() {
       "WorkspaceHost.bufferOpen": getBuffer,
       "WorkspaceHost.bufferDrafts": () => JSON.stringify({ paths: [] }),
       "WorkspaceHost.bufferRefresh": getBuffer,
+      "WorkspaceHost.bufferReloadAs": (path: string, revision: number, encoding: string) => JSON.stringify({
+        path, text: "", revision, dirty: false, conflict: false, exists: true,
+        encoding, bom: false, eol: "lf", read_only: false, lossy: false,
+      }),
+      "WorkspaceHost.bufferSetFormat": (path: string, revision: number, encoding: string | null, bom: boolean | null, eol: string | null) => JSON.stringify({
+        path, text: "", revision, dirty: true, conflict: false, exists: true,
+        encoding: encoding || "utf-8", bom: bom === true, eol: eol || "lf", read_only: false, lossy: false,
+      }),
       "WorkspaceHost.read": (path: string) => JSON.parse(getBuffer(path)).text,
       "WorkspaceHost.lspRequest": (_path: string, _language: string, revision: number) => JSON.stringify({ revision, servers: [] }),
       "WorkspaceHost.lspWorkspaceDiagnostics": () => JSON.stringify({ reports: [] }),
@@ -3644,4 +3652,78 @@ test("resolves a confirmed merge conflict and ignores marker text in a normal fi
   await app.press("id:merge-accept-current");
   await app.waitUntil(() => app.value("id:file-view") === "keep\nours\nmid\nright\ntail\n");
   expect(app.texts()).toContain("No conflict markers remain");
+});
+
+test("shows file encoding, reloads it, and auto-saves with the save policy", async () => {
+  const stubs = modules();
+  const reloads: string[] = [];
+  let lastEdit = "";
+  let revision = 1;
+  let text = "alpha  ";
+  let encoding = "latin1";
+  let eol = "crlf";
+  let lossy = true;
+  let dirty = false;
+  const snap = (path: string) => JSON.stringify({
+    path, text, revision, dirty, conflict: false, exists: true,
+    encoding, bom: false, eol, read_only: false, lossy,
+  });
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    clock: {},
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientConfig": () => JSON.stringify({
+          path: "/home/dev/.config/outpost/client.json",
+          json: JSON.stringify({
+            editor: { autoSave: true, trimTrailingWhitespace: true, insertFinalNewline: true },
+          }),
+        }),
+        "WorkspaceHost.bufferOpen": (path: string) => snap(path),
+        "WorkspaceHost.bufferRefresh": (path: string) => snap(path),
+        "WorkspaceHost.bufferEdit": (path: string, rev: number, next: string) => {
+          if (rev !== revision) throw new Error("wrong revision");
+          lastEdit = next;
+          text = next;
+          revision = rev + 1;
+          dirty = true;
+          return snap(path);
+        },
+        "WorkspaceHost.bufferSave": (path: string, rev: number) => {
+          if (rev !== revision) throw new Error("wrong revision");
+          dirty = false;
+          lossy = false;
+          return snap(path);
+        },
+        "WorkspaceHost.bufferReloadAs": (path: string, rev: number, nextEncoding: string) => {
+          if (rev !== revision) throw new Error("wrong revision");
+          reloads.push(nextEncoding);
+          encoding = nextEncoding;
+          eol = "lf";
+          lossy = false;
+          dirty = false;
+          revision = rev + 1;
+          return snap(path);
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+  await app.waitFor("id:file-lossy");
+  expect(app.texts()).toContain("Latin-1");
+  expect(app.texts()).toContain("CRLF");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Reload as UTF-8");
+  await app.press("id:palette-editor-reload-utf8");
+  await app.waitUntil(() => reloads.includes("utf-8") && app.texts().includes("UTF-8"));
+  expect(app.shows("id:file-lossy")).toBe(false);
+
+  await app.type("id:file-view", "x");
+  await app.clock!.fastForward(1200);
+  await app.waitUntil(() => lastEdit === "xalpha\n");
 });

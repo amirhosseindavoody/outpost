@@ -39,15 +39,108 @@ struct Buffer {
     baseline: Option<String>,
     revision: u64,
     conflict: bool,
+    encoding: String,
+    bom: bool,
+    eol: String,
+    read_only: bool,
+    lossy: bool,
+    format_dirty: bool,
+}
+
+fn buffer_from_disk(
+    path: String,
+    disk: Option<crate::textfile::DiskText>,
+    revision: u64,
+) -> Buffer {
+    let mut buffer = utf8_buffer(
+        path,
+        false,
+        disk.as_ref()
+            .map(|item| item.text.clone())
+            .unwrap_or_default(),
+        disk.as_ref().map(|item| item.text.clone()),
+        revision,
+        false,
+    );
+    if let Some(item) = disk.as_ref() {
+        buffer.apply_disk(item);
+    }
+    buffer
+}
+
+fn buffer_from_draft(
+    path: String,
+    untitled: bool,
+    draft: Draft,
+    disk: Option<&crate::textfile::DiskText>,
+) -> Buffer {
+    let mut buffer = utf8_buffer(
+        path,
+        untitled,
+        draft.text,
+        if untitled { None } else { draft.baseline },
+        draft.revision,
+        false,
+    );
+    buffer.encoding = if draft.encoding.is_empty() {
+        "utf-8".into()
+    } else {
+        draft.encoding
+    };
+    buffer.bom = draft.bom;
+    buffer.eol = if draft.eol.is_empty() {
+        "lf".into()
+    } else {
+        draft.eol
+    };
+    buffer.lossy = draft.lossy;
+    buffer.format_dirty = draft.format_dirty;
+    if let Some(item) = disk {
+        buffer.read_only = item.read_only;
+    }
+    buffer
+}
+
+fn utf8_buffer(
+    path: String,
+    untitled: bool,
+    text: String,
+    baseline: Option<String>,
+    revision: u64,
+    conflict: bool,
+) -> Buffer {
+    Buffer {
+        path,
+        untitled,
+        text,
+        baseline,
+        revision,
+        conflict,
+        encoding: "utf-8".into(),
+        bom: false,
+        eol: "lf".into(),
+        read_only: false,
+        lossy: false,
+        format_dirty: false,
+    }
 }
 
 impl Buffer {
     fn dirty(&self) -> bool {
-        if self.untitled {
+        let text_dirty = if self.untitled {
             !self.text.is_empty()
         } else {
-            self.baseline.as_deref() != Some(&self.text)
-        }
+            self.baseline.as_deref() != Some(self.text.as_str())
+        };
+        text_dirty || self.format_dirty
+    }
+
+    fn apply_disk(&mut self, disk: &crate::textfile::DiskText) {
+        self.encoding = disk.encoding.clone();
+        self.bom = disk.bom;
+        self.eol = disk.eol.clone();
+        self.lossy = disk.lossy;
+        self.read_only = disk.read_only;
     }
 
     fn update(&mut self, workspace: &Workspace, action: BufferRefreshAction) -> Result<()> {
@@ -61,16 +154,23 @@ impl Buffer {
             }
             self.baseline = None;
             self.conflict = false;
+            self.format_dirty = false;
             return Ok(());
         }
         let disk = workspace.buffer_read(&self.path)?;
+        let disk_text = disk.as_ref().map(|item| item.text.clone());
         match action {
             BufferRefreshAction::Check if self.dirty() => {
-                self.conflict = disk != self.baseline;
+                self.conflict = disk_text.as_deref() != self.baseline.as_deref();
+                if let Some(item) = &disk {
+                    self.read_only = item.read_only;
+                }
             }
             BufferRefreshAction::Check | BufferRefreshAction::Reload => {
-                if disk != self.baseline || matches!(action, BufferRefreshAction::Reload) {
-                    let text = disk.clone().unwrap_or_default();
+                let replace = disk_text.as_deref() != self.baseline.as_deref()
+                    || matches!(action, BufferRefreshAction::Reload);
+                if replace {
+                    let text = disk_text.clone().unwrap_or_default();
                     if self.text != text {
                         self.revision = self
                             .revision
@@ -78,12 +178,31 @@ impl Buffer {
                             .context("buffer revision exhausted")?;
                         self.text = text;
                     }
-                    self.baseline = disk;
+                    self.baseline = disk_text;
+                    self.format_dirty = false;
+                    if let Some(item) = &disk {
+                        self.apply_disk(item);
+                    } else {
+                        self.read_only = false;
+                    }
+                } else if let Some(item) = &disk {
+                    self.read_only = item.read_only;
+                    if !self.format_dirty {
+                        self.apply_disk(item);
+                    }
                 }
                 self.conflict = false;
             }
             BufferRefreshAction::Keep => {
-                self.baseline = disk;
+                self.baseline = disk_text;
+                if let Some(item) = &disk {
+                    self.read_only = item.read_only;
+                    if !self.format_dirty {
+                        self.apply_disk(item);
+                    }
+                } else {
+                    self.read_only = false;
+                }
                 self.conflict = false;
             }
         }
@@ -98,6 +217,11 @@ impl Buffer {
             dirty: self.dirty(),
             conflict: self.conflict,
             exists: self.baseline.is_some(),
+            encoding: self.encoding.clone(),
+            bom: self.bom,
+            eol: self.eol.clone(),
+            read_only: self.read_only,
+            lossy: self.lossy,
         }
     }
 }
@@ -130,54 +254,21 @@ impl Buffers {
         }
         if untitled {
             if let Some(draft) = self.checkpoints.load(workspace.path(), true, &path)? {
-                return Ok(Buffer {
-                    path,
-                    untitled: true,
-                    text: draft.text,
-                    baseline: None,
-                    revision: draft.revision,
-                    conflict: false,
-                });
+                return Ok(buffer_from_draft(path, true, draft, None));
             }
-            return Ok(Buffer {
-                path,
-                untitled: true,
-                text: String::new(),
-                baseline: None,
-                revision: 0,
-                conflict: false,
-            });
+            return Ok(utf8_buffer(path, true, String::new(), None, 0, false));
         }
         let disk = workspace.buffer_read(&path)?;
         if let Some(draft) = self.checkpoints.load(workspace.path(), false, &path)? {
-            if disk.as_deref() != Some(draft.text.as_str()) {
-                return Ok(Buffer {
-                    path,
-                    untitled: false,
-                    text: draft.text,
-                    baseline: draft.baseline,
-                    revision: draft.revision,
-                    conflict: false,
-                });
+            let same_text =
+                disk.as_ref().map(|item| item.text.as_str()) == Some(draft.text.as_str());
+            if !same_text || draft.format_dirty {
+                return Ok(buffer_from_draft(path, false, draft, disk.as_ref()));
             }
             self.checkpoints.remove(workspace.path(), false, &path)?;
-            return Ok(Buffer {
-                path,
-                untitled: false,
-                text: draft.text,
-                baseline: disk,
-                revision: draft.revision,
-                conflict: false,
-            });
+            return Ok(buffer_from_disk(path, disk, draft.revision));
         }
-        Ok(Buffer {
-            path,
-            untitled: false,
-            text: disk.clone().unwrap_or_default(),
-            baseline: disk,
-            revision: 0,
-            conflict: false,
-        })
+        Ok(buffer_from_disk(path, disk, 0))
     }
 
     fn store(&mut self, workspace: &Workspace, buffer: Buffer) -> Result<Response> {
@@ -193,6 +284,11 @@ impl Buffers {
                 text: buffer.text.clone(),
                 baseline: buffer.baseline.clone(),
                 revision: buffer.revision,
+                encoding: buffer.encoding.clone(),
+                bom: buffer.bom,
+                eol: buffer.eol.clone(),
+                lossy: buffer.lossy,
+                format_dirty: buffer.format_dirty,
             })?;
         } else {
             self.checkpoints
@@ -207,7 +303,10 @@ impl Buffers {
         let path = workspace.relative_entry(path)?;
         ensure!(
             !self.open.iter().any(|((root, name), buffer)| {
-                root == workspace.path() && !buffer.untitled && path_covers(&path, name) && buffer.dirty()
+                root == workspace.path()
+                    && !buffer.untitled
+                    && path_covers(&path, name)
+                    && buffer.dirty()
             }),
             "save or discard drafts before modifying this entry"
         );
@@ -254,6 +353,7 @@ impl Buffers {
         ensure!(!text.contains('\0'), "binary content cannot be edited");
         let mut buffer = self.get(workspace, path)?;
         buffer.update(workspace, BufferRefreshAction::Check)?;
+        ensure!(!buffer.read_only, "file is read-only");
         ensure!(
             buffer.revision == revision,
             "buffer revision changed; refresh before editing"
@@ -283,9 +383,95 @@ impl Buffers {
             !buffer.conflict,
             "file changed externally; reload or keep the draft before saving"
         );
+        if let Some(disk) = workspace.buffer_read(&buffer.path)? {
+            buffer.read_only = disk.read_only;
+        }
+        ensure!(!buffer.read_only, "file is read-only");
         if buffer.dirty() {
-            workspace.buffer_save(&buffer.path, &buffer.text, buffer.baseline.is_none())?;
+            let bytes = crate::textfile::encode_text(
+                &buffer.text,
+                &buffer.encoding,
+                buffer.bom,
+                &buffer.eol,
+            )?;
+            workspace.write_file_bytes(&buffer.path, &bytes, buffer.baseline.is_none(), None)?;
             buffer.baseline = Some(buffer.text.clone());
+            buffer.format_dirty = false;
+            buffer.lossy = false;
+        }
+        self.store(workspace, buffer)
+    }
+
+    pub fn reload_as(
+        &mut self,
+        workspace: &Workspace,
+        path: &str,
+        revision: u64,
+        encoding: &str,
+    ) -> Result<Response> {
+        let mut buffer = self.get(workspace, path)?;
+        ensure!(
+            !buffer.untitled,
+            "choose a file path before reloading an encoding"
+        );
+        ensure!(
+            buffer.revision == revision,
+            "buffer revision changed; refresh before editing"
+        );
+        let disk = workspace
+            .buffer_read_encoding(&buffer.path, Some(encoding))?
+            .context("file is not on disk")?;
+        if buffer.text != disk.text {
+            buffer.revision = buffer
+                .revision
+                .checked_add(1)
+                .context("buffer revision exhausted")?;
+            buffer.text = disk.text.clone();
+        }
+        buffer.baseline = Some(disk.text.clone());
+        buffer.apply_disk(&disk);
+        buffer.format_dirty = false;
+        buffer.conflict = false;
+        self.store(workspace, buffer)
+    }
+
+    pub fn set_format(
+        &mut self,
+        workspace: &Workspace,
+        path: &str,
+        revision: u64,
+        encoding: Option<String>,
+        bom: Option<bool>,
+        eol: Option<String>,
+    ) -> Result<Response> {
+        let mut buffer = self.get(workspace, path)?;
+        buffer.update(workspace, BufferRefreshAction::Check)?;
+        ensure!(
+            buffer.revision == revision,
+            "buffer revision changed; refresh before editing"
+        );
+        ensure!(
+            !buffer.conflict,
+            "file changed externally; reload or keep the draft before saving"
+        );
+        ensure!(!buffer.read_only, "file is read-only");
+        let mut changed = false;
+        if let Some(encoding) = encoding {
+            let next = crate::textfile::normalize_encoding(&encoding)?;
+            changed |= buffer.encoding != next;
+            buffer.encoding = next;
+        }
+        if let Some(bom) = bom {
+            changed |= buffer.bom != bom;
+            buffer.bom = bom;
+        }
+        if let Some(eol) = eol {
+            let next = crate::textfile::normalize_eol(&eol)?;
+            changed |= buffer.eol != next;
+            buffer.eol = next;
+        }
+        if changed {
+            buffer.format_dirty = true;
         }
         self.store(workspace, buffer)
     }
@@ -317,7 +503,7 @@ impl Buffers {
         let key = (workspace.path().to_owned(), normalized_path.to_owned());
         if let Some(buffer) = self.open.get(&key) {
             let disk = read_optional_disk_text(workspace, normalized_path)?;
-            let conflict = buffer.dirty() && disk != buffer.baseline;
+            let conflict = buffer.dirty() && disk_body(&disk) != buffer.baseline.as_deref();
             return Ok(Some(BufferInspect {
                 text: buffer.text.clone(),
                 revision: buffer.revision,
@@ -331,11 +517,12 @@ impl Buffers {
             .load(workspace.path(), false, normalized_path)?
         {
             let disk = read_optional_disk_text(workspace, normalized_path)?;
-            if disk.as_deref() == Some(draft.text.as_str()) {
+            if disk_body(&disk) == Some(draft.text.as_str()) && !draft.format_dirty {
                 return Ok(None);
             }
-            let dirty = draft.baseline.as_deref() != Some(draft.text.as_str());
-            let conflict = dirty && disk != draft.baseline;
+            let dirty =
+                draft.baseline.as_deref() != Some(draft.text.as_str()) || draft.format_dirty;
+            let conflict = dirty && disk_body(&disk) != draft.baseline.as_deref();
             return Ok(Some(BufferInspect {
                 text: draft.text,
                 revision: draft.revision,
@@ -358,7 +545,10 @@ impl Buffers {
         }
         let disk = read_optional_disk_text(workspace, normalized_path)?;
         Ok(BufferInspect {
-            text: disk.clone().unwrap_or_default(),
+            text: disk
+                .as_ref()
+                .map(|item| item.text.clone())
+                .unwrap_or_default(),
             revision: 0,
             dirty: false,
             conflict: false,
@@ -377,7 +567,7 @@ impl Buffers {
                 continue;
             }
             let disk = read_optional_disk_text(workspace, path)?;
-            let conflict = buffer.dirty() && disk != buffer.baseline;
+            let conflict = buffer.dirty() && disk_body(&disk) != buffer.baseline.as_deref();
             out.insert(
                 path.clone(),
                 BufferInspect {
@@ -456,6 +646,7 @@ impl Buffers {
                         !buffer.conflict,
                         "file changed externally; reload or keep the draft before editing"
                     );
+                    ensure!(!buffer.read_only, "file is read-only");
                     if &buffer.text != text {
                         buffer.revision = buffer
                             .revision
@@ -469,6 +660,11 @@ impl Buffers {
                     let rev = buffer.revision;
                     let canonical_path = buffer.path.clone();
                     let updated_text = buffer.text.clone();
+                    let encoding = buffer.encoding.clone();
+                    let bom = buffer.bom;
+                    let eol = buffer.eol.clone();
+                    let read_only = buffer.read_only;
+                    let lossy = buffer.lossy;
                     self.store(workspace, buffer)?;
                     updates.push(WorkspaceEditBufferUpdate {
                         path: canonical_path,
@@ -479,6 +675,11 @@ impl Buffers {
                         conflict,
                         exists,
                         deleted: false,
+                        encoding,
+                        bom,
+                        eol,
+                        read_only,
+                        lossy,
                     });
                 }
                 BufferMutation::SyncRenamedOpen { old_path, new_path } => {
@@ -490,15 +691,23 @@ impl Buffers {
                     let rev = prev_rev
                         .checked_add(1)
                         .context("buffer revision exhausted")?;
-                    let text = disk.clone().unwrap_or_default();
-                    let buffer = Buffer {
-                        path: new_path.clone(),
-                        untitled: false,
-                        text: text.clone(),
-                        baseline: disk.clone(),
-                        revision: rev,
-                        conflict: false,
-                    };
+                    let text = disk
+                        .as_ref()
+                        .map(|item| item.text.clone())
+                        .unwrap_or_default();
+                    let encoding = disk
+                        .as_ref()
+                        .map(|item| item.encoding.clone())
+                        .unwrap_or_else(|| "utf-8".into());
+                    let bom = disk.as_ref().is_some_and(|item| item.bom);
+                    let eol = disk
+                        .as_ref()
+                        .map(|item| item.eol.clone())
+                        .unwrap_or_else(|| "lf".into());
+                    let read_only = disk.as_ref().is_some_and(|item| item.read_only);
+                    let lossy = disk.as_ref().is_some_and(|item| item.lossy);
+                    let exists = disk.is_some();
+                    let buffer = buffer_from_disk(new_path.clone(), disk, rev);
                     self.open
                         .insert((workspace.path().to_owned(), new_path.clone()), buffer);
                     self.checkpoints.remove(workspace.path(), false, new_path)?;
@@ -509,8 +718,13 @@ impl Buffers {
                         revision: rev,
                         dirty: false,
                         conflict: false,
-                        exists: disk.is_some(),
+                        exists,
                         deleted: false,
+                        encoding,
+                        bom,
+                        eol,
+                        read_only,
+                        lossy,
                     });
                 }
                 BufferMutation::SyncDeletedOpen { path } => {
@@ -527,6 +741,11 @@ impl Buffers {
                         conflict: false,
                         exists: false,
                         deleted: true,
+                        encoding: "utf-8".into(),
+                        bom: false,
+                        eol: "lf".into(),
+                        read_only: false,
+                        lossy: false,
                     });
                 }
                 BufferMutation::RefreshDiskOpen { path } => {
@@ -536,15 +755,23 @@ impl Buffers {
                     let rev = prev_rev
                         .checked_add(1)
                         .context("buffer revision exhausted")?;
-                    let text = disk.clone().unwrap_or_default();
-                    let buffer = Buffer {
-                        path: path.clone(),
-                        untitled: false,
-                        text: text.clone(),
-                        baseline: disk.clone(),
-                        revision: rev,
-                        conflict: false,
-                    };
+                    let text = disk
+                        .as_ref()
+                        .map(|item| item.text.clone())
+                        .unwrap_or_default();
+                    let encoding = disk
+                        .as_ref()
+                        .map(|item| item.encoding.clone())
+                        .unwrap_or_else(|| "utf-8".into());
+                    let bom = disk.as_ref().is_some_and(|item| item.bom);
+                    let eol = disk
+                        .as_ref()
+                        .map(|item| item.eol.clone())
+                        .unwrap_or_else(|| "lf".into());
+                    let read_only = disk.as_ref().is_some_and(|item| item.read_only);
+                    let lossy = disk.as_ref().is_some_and(|item| item.lossy);
+                    let exists = disk.is_some();
+                    let buffer = buffer_from_disk(path.clone(), disk, rev);
                     self.open.insert(key, buffer);
                     self.checkpoints.remove(workspace.path(), false, path)?;
                     updates.push(WorkspaceEditBufferUpdate {
@@ -554,8 +781,13 @@ impl Buffers {
                         revision: rev,
                         dirty: false,
                         conflict: false,
-                        exists: disk.is_some(),
+                        exists,
                         deleted: false,
+                        encoding,
+                        bom,
+                        eol,
+                        read_only,
+                        lossy,
                     });
                 }
                 BufferMutation::InvalidateCleanCache { path } => {
@@ -601,12 +833,13 @@ impl BufferMutation {
     }
 }
 
-fn read_optional_disk_text(workspace: &Workspace, path: &str) -> Result<Option<String>> {
-    match workspace.read_entry_snapshot(path)? {
-        crate::workspace::WorkspaceEntrySnapshot::Absent => Ok(None),
-        crate::workspace::WorkspaceEntrySnapshot::File { text, .. } => Ok(Some(text)),
-        crate::workspace::WorkspaceEntrySnapshot::Directory => {
-            anyhow::bail!("only regular files can be edited")
-        }
-    }
+fn disk_body(disk: &Option<crate::textfile::DiskText>) -> Option<&str> {
+    disk.as_ref().map(|item| item.text.as_str())
+}
+
+fn read_optional_disk_text(
+    workspace: &Workspace,
+    path: &str,
+) -> Result<Option<crate::textfile::DiskText>> {
+    workspace.buffer_read(path)
 }

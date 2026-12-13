@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use cap_std::{
     ambient_authority,
-    fs::{Dir, OpenOptions, OpenOptionsExt, Permissions},
+    fs::{Dir, OpenOptions, OpenOptionsExt, Permissions, PermissionsExt},
 };
 use outpost_protocol::{Entry, EntryKind};
 use rustix::fs::OFlags;
@@ -114,22 +114,50 @@ impl Workspace {
             .to_owned())
     }
 
-    pub fn buffer_read(&self, path: &str) -> Result<Option<String>> {
+    pub fn buffer_read(&self, path: &str) -> Result<Option<crate::textfile::DiskText>> {
+        self.buffer_read_encoding(path, None)
+    }
+
+    pub fn buffer_read_encoding(
+        &self,
+        path: &str,
+        encoding: Option<&str>,
+    ) -> Result<Option<crate::textfile::DiskText>> {
         match self.dir.metadata(path) {
             Ok(metadata) => {
                 ensure!(metadata.is_file(), "only regular files can be edited");
-                self.read(path).map(Some)
+                let read_only = metadata.permissions().mode() & 0o200 == 0;
+                let bytes = self.read_bytes(path)?;
+                let mut decoded = crate::textfile::decode_bytes(&bytes, encoding)?;
+                decoded.read_only = read_only;
+                Ok(Some(decoded))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error).with_context(|| format!("read buffer {path}")),
         }
     }
 
-    pub fn buffer_save(&self, path: &str, text: &str, create_only: bool) -> Result<()> {
-        ensure!(text.len() <= FILE_LIMIT, "file is larger than 1 MiB");
-        ensure!(!text.contains('\0'), "binary files cannot be saved");
-        self.write_atomic(file_path(path)?, text.as_bytes(), create_only, None)
-            .with_context(|| format!("save buffer {path}"))
+    fn read_bytes(&self, path: &str) -> Result<Vec<u8>> {
+        let path = file_path(path)?;
+        let file = self
+            .dir
+            .open_with(
+                path,
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .with_context(|| format!("open {}", path.display()))?;
+        let metadata = file.metadata()?;
+        ensure!(metadata.is_file(), "only regular files can be read");
+        ensure!(
+            metadata.len() <= FILE_LIMIT as u64,
+            "file is larger than 1 MiB"
+        );
+        let mut bytes = Vec::new();
+        file.take(FILE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= FILE_LIMIT, "file is larger than 1 MiB");
+        Ok(bytes)
     }
 
     /// Writes `bytes` to a workspace-relative regular file atomically, preserving or applying `permissions`.
@@ -819,6 +847,13 @@ fn validate_workspace_config(json: &str) -> Result<()> {
                 "editor formatOnSave must be a boolean"
             );
         }
+        for key in ["autoSave", "trimTrailingWhitespace", "insertFinalNewline"] {
+            if let Some(value) = editor.get(key)
+                && !value.is_null()
+            {
+                ensure!(value.is_boolean(), "editor {key} must be a boolean");
+            }
+        }
     }
     if let Some(explorer) = obj.get("explorer") {
         let explorer = explorer
@@ -857,7 +892,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(dir.path().to_str().unwrap()).unwrap();
         fs::write(dir.path().join("new.txt"), "other writer").unwrap();
-        assert!(workspace.buffer_save("new.txt", "draft", true).is_err());
+        assert!(
+            workspace
+                .write_file_bytes("new.txt", b"draft", true, None)
+                .is_err()
+        );
         assert_eq!(
             fs::read_to_string(dir.path().join("new.txt")).unwrap(),
             "other writer"

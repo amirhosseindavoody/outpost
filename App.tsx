@@ -5,7 +5,7 @@ import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import type { Sidebar } from "./src/session";
-import { createFileEditor, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
+import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
 import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem } from "./src/CommandPalette";
 import { FileIcon, isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton } from "./src/Icon";
@@ -183,7 +183,13 @@ function App() {
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
   effect(() => {
-    editor.setFormatOnSave(effective().formatOnSave);
+    const settings = effective();
+    editor.setFormatOnSave(settings.formatOnSave);
+    editor.setSavePolicy({
+      autoSave: settings.autoSave,
+      trimTrailingWhitespace: settings.trimTrailingWhitespace,
+      insertFinalNewline: settings.insertFinalNewline,
+    });
   });
   const focusContext = (): KeybindingContext =>
     terminalFocused() ? "terminal" : editorFocused() ? "editor" : "global";
@@ -1373,6 +1379,18 @@ function App() {
     { id: "save-all", label: "Save all files", detail: "File", icon: "save", shortcut: shortcut("saveAll"), run: editor.saveAll },
     { id: "new-untitled", label: "New untitled file", detail: "File", icon: "file-plus", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
     { id: "format", label: "Format document", detail: "Editor", icon: "sparkles", shortcut: shortcut("format"), run: () => editor.format() },
+    { id: "editor-reload-utf8", label: "Reload as UTF-8", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-8").catch(reportError); } },
+    { id: "editor-reload-utf16le", label: "Reload as UTF-16 LE", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-16le").catch(reportError); } },
+    { id: "editor-reload-utf16be", label: "Reload as UTF-16 BE", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-16be").catch(reportError); } },
+    { id: "editor-reload-latin1", label: "Reload as Latin-1", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("latin1").catch(reportError); } },
+    { id: "editor-save-utf8", label: "Save as UTF-8", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("utf-8", false, null).catch(reportError); } },
+    { id: "editor-save-utf8-bom", label: "Save as UTF-8 with BOM", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("utf-8", true, null).catch(reportError); } },
+    { id: "editor-save-utf16le", label: "Save as UTF-16 LE", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("utf-16le", true, null).catch(reportError); } },
+    { id: "editor-save-utf16be", label: "Save as UTF-16 BE", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("utf-16be", true, null).catch(reportError); } },
+    { id: "editor-save-latin1", label: "Save as Latin-1", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("latin1", false, null).catch(reportError); } },
+    { id: "editor-eol-lf", label: "Set line ending to LF", detail: "Encoding", icon: "file-text", run: () => { void editor.saveWithFormat(null, null, "lf").catch(reportError); } },
+    { id: "editor-eol-crlf", label: "Set line ending to CRLF", detail: "Encoding", icon: "file-text", run: () => { void editor.saveWithFormat(null, null, "crlf").catch(reportError); } },
+    { id: "editor-eol-cr", label: "Set line ending to CR", detail: "Encoding", icon: "file-text", run: () => { void editor.saveWithFormat(null, null, "cr").catch(reportError); } },
     { id: "rename", label: "Rename symbol", detail: "Editor", icon: "pencil", shortcut: shortcut("rename"), run: () => editorToolActions?.renameSymbol() },
     { id: "code-actions", label: "Show code actions", detail: "Editor", icon: "sparkles", shortcut: "Ctrl+.", run: () => editorToolActions?.showCodeActions() },
     { id: "signature-help", label: "Show signature help", detail: "Editor", icon: "info", shortcut: shortcut("signatureHelp"), run: () => editorToolActions?.showSignatureHelp() },
@@ -2240,6 +2258,14 @@ function App() {
             <If when={editorStatus().language}>
               <Text testID="status-language" style={{ color: colors.muted, fontSize: fontSize.sm }}>
                 {editorStatus().language}
+              </Text>
+            </If>
+            <If when={editor.active()}>
+              <Text testID="status-encoding" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                {encodingLabel(editor.active()!.encoding, editor.active()!.bom)}
+              </Text>
+              <Text testID="status-eol" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                {eolLabel(editor.active()!.eol)}
               </Text>
             </If>
           </View>

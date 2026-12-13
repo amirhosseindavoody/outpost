@@ -36,6 +36,9 @@ export type EffectiveSettings = {
   terminalFontSize: number;
   wordWrap: boolean;
   formatOnSave: boolean;
+  autoSave: boolean;
+  trimTrailingWhitespace: boolean;
+  insertFinalNewline: boolean;
   hiddenPatterns: string[];
   keybindings: KeybindingRule[];
 };
@@ -182,6 +185,21 @@ export function resolveEffectiveSettings(
     : typeof clientEditor.formatOnSave === "boolean"
       ? clientEditor.formatOnSave
       : false;
+  const autoSave = typeof workspaceEditor.autoSave === "boolean"
+    ? workspaceEditor.autoSave
+    : typeof clientEditor.autoSave === "boolean"
+      ? clientEditor.autoSave
+      : false;
+  const trimTrailingWhitespace = typeof workspaceEditor.trimTrailingWhitespace === "boolean"
+    ? workspaceEditor.trimTrailingWhitespace
+    : typeof clientEditor.trimTrailingWhitespace === "boolean"
+      ? clientEditor.trimTrailingWhitespace
+      : false;
+  const insertFinalNewline = typeof workspaceEditor.insertFinalNewline === "boolean"
+    ? workspaceEditor.insertFinalNewline
+    : typeof clientEditor.insertFinalNewline === "boolean"
+      ? clientEditor.insertFinalNewline
+      : false;
   const hiddenPatterns = validStringList(workspaceExplorer.hiddenPatterns)
     ?? validStringList(clientExplorer.hiddenPatterns)
     ?? DEFAULT_HIDDEN_PATTERNS;
@@ -191,6 +209,9 @@ export function resolveEffectiveSettings(
     terminalFontSize,
     wordWrap,
     formatOnSave,
+    autoSave,
+    trimTrailingWhitespace,
+    insertFinalNewline,
     hiddenPatterns,
     keybindings: parseKeybindings(client.keybindings),
   };

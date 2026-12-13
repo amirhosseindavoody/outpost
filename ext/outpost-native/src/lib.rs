@@ -372,6 +372,14 @@ fn validate_client_config(json: &str) -> Result<(), String> {
         {
             return Err("editor.formatOnSave must be a boolean".into());
         }
+        for key in ["autoSave", "trimTrailingWhitespace", "insertFinalNewline"] {
+            if let Some(value) = editor.get(key)
+                && !value.is_null()
+                && !value.is_boolean()
+            {
+                return Err(format!("editor.{key} must be a boolean"));
+            }
+        }
     }
     if let Some(terminal) = obj.get("terminal") {
         let terminal = terminal
@@ -1096,6 +1104,34 @@ impl WorkspaceHost {
     /// Write the accepted revision to disk.
     pub async fn buffer_save(path: String, revision: u64) -> Result<String, String> {
         buffer_request(Request::BufferSave { path, revision }).await
+    }
+
+    /// Read the file again with `encoding` and replace the buffer text.
+    pub async fn buffer_reload_as(path: String, revision: u64, encoding: String) -> Result<String, String> {
+        buffer_request(Request::BufferReloadAs {
+            path,
+            revision,
+            encoding,
+        })
+        .await
+    }
+
+    /// Change the encoding, BOM, or line ending used the next time the buffer is saved.
+    pub async fn buffer_set_format(
+        path: String,
+        revision: u64,
+        encoding: Option<String>,
+        bom: Option<bool>,
+        eol: Option<String>,
+    ) -> Result<String, String> {
+        buffer_request(Request::BufferSetFormat {
+            path,
+            revision,
+            encoding,
+            bom,
+            eol,
+        })
+        .await
     }
 
     /// Inspect the disk or resolve a conflict at a known revision.
