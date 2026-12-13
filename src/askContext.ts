@@ -1,0 +1,98 @@
+export type AskPoint = { line: number; column: number };
+export type AskSelection = { anchor: AskPoint; head: AskPoint };
+export type AskCaret = { line: number; column: number };
+export type AskContext = {
+  file: string;
+  line: number | null;
+  excerpt: string;
+  truncated: boolean;
+};
+
+const CONTEXT_LIMIT = 4000;
+const QUESTION_LIMIT = 4000;
+
+type Span = { text: string; start: number; end: number };
+
+function linesOf(text: string): Span[] {
+  const spans: Span[] = [];
+  let start = 0;
+  for (let index = 0; index <= text.length; index += 1) {
+    if (index !== text.length && text[index] !== "\n") continue;
+    let end = index;
+    if (end > start && text[end - 1] === "\r") end -= 1;
+    spans.push({ text: text.slice(start, end), start, end });
+    start = index + 1;
+  }
+  return spans;
+}
+
+export function lineAt(text: string, line: number): string {
+  if (line < 1) return "";
+  return linesOf(text)[line - 1]?.text ?? "";
+}
+
+function pointOffset(text: string, point: AskPoint): number {
+  const spans = linesOf(text);
+  const span = spans[Math.max(0, point.line)] ?? spans[spans.length - 1];
+  if (!span) return 0;
+  const column = Math.max(0, Math.min(span.text.length, point.column));
+  return span.start + column;
+}
+
+export function selectionText(text: string, selection: AskSelection | null): string {
+  if (!selection) return "";
+  const start = pointOffset(text, selection.anchor);
+  const end = pointOffset(text, selection.head);
+  const from = Math.min(start, end);
+  const to = Math.max(start, end);
+  if (to <= from) return "";
+  return text.slice(from, to);
+}
+
+function clip(text: string): { text: string; truncated: boolean } {
+  if (text.length <= CONTEXT_LIMIT) return { text, truncated: false };
+  return { text: text.slice(0, CONTEXT_LIMIT), truncated: true };
+}
+
+export function editorAskContext(input: {
+  path: string | null;
+  text: string;
+  caret: AskCaret | null;
+  selection: AskSelection | null;
+}): AskContext {
+  const file = input.path ?? "";
+  const selected = selectionText(input.text, input.selection);
+  if (selected.trim()) {
+    const clipped = clip(selected);
+    const line = Math.min(input.selection!.anchor.line, input.selection!.head.line) + 1;
+    return { file, line, excerpt: clipped.text, truncated: clipped.truncated };
+  }
+  const line = input.caret && input.caret.line >= 1 ? input.caret.line : (input.text ? 1 : null);
+  const clipped = clip(line ? lineAt(input.text, line) : "");
+  return { file, line, excerpt: clipped.text, truncated: clipped.truncated };
+}
+
+export function askMessage(context: AskContext, question: string): string {
+  const lines: string[] = [];
+  if (context.file) lines.push(`File: ${context.file}`);
+  if (context.line) lines.push(`Line: ${context.line}`);
+  if (context.excerpt) {
+    lines.push("Context:");
+    lines.push(context.excerpt);
+    if (context.truncated) lines.push("[truncated]");
+  }
+  lines.push("Question:");
+  lines.push(question.trim().slice(0, QUESTION_LIMIT));
+  return lines.join("\n");
+}
+
+export function askContextFileLabel(context: AskContext): string {
+  if (!context.file) return "No file is open.";
+  return context.line ? `${context.file}:${context.line}` : context.file;
+}
+
+export function askContextExcerptLabel(context: AskContext): string {
+  const flat = context.excerpt.replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  return flat.length > 120 ? `${flat.slice(0, 120)}...` : flat;
+}

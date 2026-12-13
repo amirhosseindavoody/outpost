@@ -4312,3 +4312,47 @@ test("keeps UI zoom separate from content zoom", async () => {
   expect(saved.appearance?.contentZoom).toBe(160);
   expect(saved.appearance?.uiZoom).toBe(120);
 });
+
+test("sends the open file and question to a configured agent", async () => {
+  const stubs = modules();
+  const spawned: string[] = [];
+  const sent: string[] = [];
+  const sessions: Array<{ id: string; agent: string; command: string; status: string }> = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.daemonConfig": () => JSON.stringify({
+          path: "/home/dev/.config/outpost/config.json",
+          json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
+        }),
+        "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
+        "WorkspaceHost.ptySpawn": (agent: string) => {
+          spawned.push(agent);
+          const session = { id: "ask-1", agent, command: "test-agent", status: "running" };
+          sessions.push(session);
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.ptyExchange": (_id: string, _offset: number, input: string) => {
+          if (input) sent.push(input);
+          return JSON.stringify({ text: "", offset: input.length, dropped: 0, eof: false, cwd: "/home/dev/project" });
+        },
+      },
+    },
+  });
+  await app.press("id:entry-README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Ask agent");
+  await app.press("id:palette-ask-agent");
+  await app.waitFor("id:ask-overlay");
+  expect(app.texts()).toContain("README.md:1");
+  expect(app.texts()).toContain("# Outpost");
+  await app.type("id:ask-question", "why is this here");
+  await app.press("id:ask-agent-Test Agent");
+  await app.waitUntil(() => spawned.includes("Test Agent"));
+  expect(sent.some((text) => text.includes("File: README.md") && text.includes("# Outpost") && text.includes("why is this here"))).toBe(true);
+  await app.waitFor("id:agent-session-ask-1");
+});

@@ -4,6 +4,8 @@ import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
+import { AskOverlay } from "./src/AskOverlay";
+import { askMessage, editorAskContext } from "./src/askContext";
 import type { Sidebar } from "./src/session";
 import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
 import { editorActions } from "./src/editorCommands";
@@ -178,6 +180,7 @@ function App() {
   const upgrade = signal<RemoteUpgrade | null>(null);
   const palette = signal<PaletteMode | null>(null);
   const settingsOpen = signal<SettingsScope | null>(null);
+  const askOpen = signal(false);
   const settingsCategory = signal<string | undefined>(undefined);
   const clientConfig = signal<ConfigPayload>({ path: null, json: "{}" });
   const daemonConfig = signal<ConfigPayload>({ path: null, json: "{}" });
@@ -968,6 +971,32 @@ function App() {
     }
   }
 
+  function currentAskContext() {
+    const path = editor.selected();
+    const file = path ? editor.files().find((item) => item.path === path) : undefined;
+    return editorAskContext({
+      path,
+      text: file?.value ?? "",
+      caret: path ? editor.cursors()[path] ?? null : null,
+      selection: path ? editor.selections(path).at(-1) ?? null : null,
+    });
+  }
+
+  function askAgent(name: string, question: string) {
+    const message = `${askMessage(currentAskContext(), question)}\r`;
+    askOpen.set(false);
+    return changeAgent(async () => {
+      const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(name, 24, 80));
+      await WorkspaceHost.ptyExchange(session.id, 0, message, 24, 80);
+      if (!disposed) {
+        knownAgentIds.add(session.id);
+        agentSessions.set([...agentSessions(), session]);
+        selectedAgent.set(session);
+        switchSidebar("agents");
+      }
+    });
+  }
+
   function startAgent(name: string) {
     return changeAgent(async () => {
       const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(name, 24, 80));
@@ -1738,6 +1767,7 @@ function App() {
     { id: "explorer", label: "Show Explorer", detail: "View", icon: "files", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
     { id: "source-control", label: "Show Source Control", detail: "View", icon: "git-branch", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
     { id: "agents", label: "Show Agents", detail: "View", icon: "bot", run: () => switchSidebar("agents") },
+    { id: "ask-agent", label: "Ask agent", detail: "Agents", icon: "bot", run: () => askOpen.set(true) },
     { id: "git-refresh", label: "Refresh Source Control", detail: "Git", icon: "refresh-cw", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
     { id: "git-pull", label: "Git: Pull", detail: "Git", icon: "download", run: pullRepo },
     { id: "git-push", label: "Git: Push", detail: "Git", icon: "upload", run: pushRepo },
@@ -1995,6 +2025,18 @@ function App() {
           </View>
         </If>
       </View>
+      <Each of={askOpen() ? [currentAskContext()] : []} key={() => "ask"}>
+        {(context) => (
+          <AskOverlay
+            context={context()}
+            names={configuredAgents(daemonConfig().json)}
+            busy={agentBusy() || connectionState() !== "connected"}
+            onAsk={(name, question) => { void askAgent(name, question); }}
+            onConfigure={() => { askOpen.set(false); openSettings("daemon", "agents"); }}
+            onClose={() => askOpen.set(false)}
+          />
+        )}
+      </Each>
       <Each of={palette() ? [palette()!] : []} key={(mode) => mode}>
         {(mode) => <CommandPalette mode={mode()} commands={commands()} openPaths={editor.files().map((file) => file.path)}
           close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)}

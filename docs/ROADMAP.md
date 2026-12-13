@@ -83,7 +83,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the issue arch
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | Agent sessions per workspace | open issue #163 | M1 | done | The Agents panel explicitly starts configured CLIs on the daemon. The daemon scopes sessions and bounded output history to the workspace across client reconnects. |
-| Ask overlay and editor context | partial (#49, #107) | M2 | planned | fresh-gui ships Ask Copilot through its CLI. |
+| Ask overlay and editor context | partial (#49, #107) | M2 | partial | Ask opens an overlay. It sends the question, the active file, the caret line, and the selection to a configured agent. The daemon starts that agent. Native Shell 0.9 has no inline agent completion. The overlay does not insert the answer into the editor. |
 | Resume agent conversations and show background status | open issue #163 | M2 | done | The panel shows Running or Exited for each agent process. Exited includes the exit code. Scrollback stays until you close the session. A generic terminal does not show a Waiting state. The app cannot resume a saved agent chat. A daemon restart starts a new process. The app shows a notice that earlier conversations were not restored. |
 | Extensions, commands, virtual buffers and native surfaces | open issue #158 | M3 | planned | This item adds the outpost extension API with workspace permissions. |
 | CLI automation, blocking editor mode, scripting, tours, dashboard | open issue #168 | M3 | planned | This item adds command registration and daemon-side workspace automation. |

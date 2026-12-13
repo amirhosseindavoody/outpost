@@ -88,3 +88,5 @@ Keybindings resolve in the order `user[context] > user[global] > default[context
 ## Agents
 
 The daemon starts configured agent commands in a terminal session. The panel shows Running or Exited. The Exited state includes the exit code when the process has one. A client disconnect keeps the process. A daemon restart starts a new process. The app shows a notice that earlier conversations were not restored. A generic terminal does not show a Waiting state. The app cannot resume a saved agent chat.
+
+Ask opens an overlay. It sends the question, the active file, the caret line, and the selection. The daemon starts the chosen agent and writes that text to the session. Native Shell 0.9 has no inline agent completion. The overlay does not insert the answer into the editor.
