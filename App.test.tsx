@@ -95,3 +95,32 @@ test("recognizes a path and its one-based location at the clicked column", () =>
   expect(parseTerminalLocation("[./src/lib.rs:2:7]")).toEqual({ path: "./src/lib.rs", line: 2, column: 7 });
   expect(parseTerminalLocation("https://example.org/file:1")).toBe(undefined);
 });
+
+test("asks before replacing a running SSH daemon", async () => {
+  const attempts: boolean[] = [];
+  const stubs = modules();
+  const upgraded = stubs["outpost-native"]["WorkspaceHost.open"];
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": (approved: boolean) => {
+          attempts.push(approved);
+          return approved ? upgraded() : JSON.stringify({ upgrade: { host: "dev@lab", pid: 123, version: "outpostd 0.1.0" } });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:remote-upgrade");
+  expect(attempts).toEqual([false]);
+  await app.press("id:cancel-remote-upgrade");
+  await app.waitFor("id:retry-connection");
+  expect(attempts).toEqual([false]);
+  await app.press("id:retry-connection");
+  await app.waitFor("id:remote-upgrade");
+  await app.press("id:confirm-remote-upgrade");
+  await app.waitFor("id:entry-README.md");
+  expect(attempts).toEqual([false, false, true]);
+});

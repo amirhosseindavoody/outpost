@@ -15,7 +15,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Private local socket and singleton attach-or-start | shipped (#18) | M0 | done | Per-user directory and lifetime lock. fresh-gui uses a loopback socket with a token. |
 | Concurrent clients with one open root per connection | shipped | M0 | done | File operations are relative to the open workspace. |
 | Stdio over SSH to a Linux daemon | n/a | M0 | done | Uses a preinstalled daemon. fresh-gui uses SSH forwarding. |
-| SSH binary install, version upgrade, and saved remotes | shipped (#90, #95, #97) | M1 | planned | Select a compatible Linux binary and obtain consent before replacing a running daemon. |
+| SSH binary install, version upgrade, and saved remotes | shipped (#90, #95, #97) | M1 | done | Linux x86-64/ARM64 detection, local build or cache artifact, version verification, and consent before replacing an active daemon. Saved names come from client JSON. Loopback OpenSSH install and upgrade tested on x86-64. |
 | Workspace rail, name and root changes, and active-root switching | shipped (#98, #102) | M1 | planned | Scope workspace state and Git requests by daemon authority. |
 | Reconnect and restore workspaces, tabs, splits, Explorer state | partial (#55) | M1 | planned | Restore persisted layout and recoverable drafts. Daemon restart recreates shell processes. |
 | Server status, stop, restart, and config reload | partial (#88, #131, #139) | M1 | planned | Commands and useful status for local and remote instances. |

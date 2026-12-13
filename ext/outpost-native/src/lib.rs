@@ -1,6 +1,7 @@
 //! Native Shell bridge for the daemon-backed explorer and viewer.
 
 use nsh_core::prelude::*;
+use outpost::remote::{self, Preparation, RunningDaemon};
 use outpost::{Client, Target};
 use outpost_protocol::{Entry, Request, Response, TerminalSize};
 use serde::Serialize;
@@ -9,6 +10,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 static TARGET: OnceLock<Target> = OnceLock::new();
 static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
+static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
 
 struct Session {
     client: Client,
@@ -85,8 +87,8 @@ pub struct WorkspaceHost;
 #[module]
 impl WorkspaceHost {
     /// Open the workspace selected by the launcher and list its root.
-    pub async fn open() -> Result<String, String> {
-        blocking(|| {
+    pub async fn open(approve_upgrade: bool) -> Result<String, String> {
+        blocking(move || {
             let target = TARGET
                 .get()
                 .cloned()
@@ -97,6 +99,26 @@ impl WorkspaceHost {
                 Target::Local(_) => None,
                 Target::Ssh { host, .. } => Some(host.clone()),
             };
+            if let Some(host) = &host {
+                let mut pending = REMOTE_UPGRADE
+                    .lock()
+                    .map_err(|_| "Remote upgrade lock failed")?;
+                let approved = pending
+                    .take()
+                    .filter(|(previous_host, _)| approve_upgrade && previous_host == host);
+                match remote::prepare(host, approved.as_ref().map(|(_, daemon)| daemon))
+                    .map_err(|error| format!("Prepare outpostd on {host}: {error:#}"))?
+                {
+                    Preparation::Ready => {}
+                    Preparation::ConfirmationRequired(daemon) => {
+                        let prompt = serde_json::json!({"upgrade": {
+                            "host": host, "pid": daemon.pid, "version": daemon.version,
+                        }});
+                        *pending = Some((host.clone(), daemon));
+                        return Ok(prompt.to_string());
+                    }
+                }
+            }
             let mut connection = connection()?;
             let mut client = Client::connect(target).map_err(|error| format!("{error:#}"))?;
             let workspace = Workspace {

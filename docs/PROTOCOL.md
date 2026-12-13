@@ -1,6 +1,6 @@
 # Protocol v2
 
-The CLI and desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the fixed command `outpostd --stdio`, which relays frames to the daemon's private socket. SSH does not allocate its own terminal. The remote workspace path is sent in a frame. The gateway uses stdout for frames and stderr for errors.
+The CLI and desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the daemon's private socket. It also accepts a matching daemon on the remote PATH. The launcher probes and installs or upgrades the executable before opening the protocol stream. SSH does not allocate its own terminal. The remote workspace path is sent in a frame. The gateway uses stdout for frames and stderr for errors.
 
 A frame is a four-byte unsigned big-endian length followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 

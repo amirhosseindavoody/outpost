@@ -1,5 +1,8 @@
 //! Shared launcher arguments and synchronous daemon client.
 
+pub mod remote;
+pub mod remotes;
+
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{Entry, Request, Response, VERSION, read_frame, write_frame};
 use std::env;
@@ -59,12 +62,14 @@ impl Target {
             [] => Self::Local(PathBuf::from(".")),
             [path] if path != "ssh" && !path.starts_with('-') => Self::parse(path)?,
             [command, remote] if command == "ssh" => {
-                let (host, path) =
-                    remote_parts(remote).context("expected outpost ssh [user@]host:path")?;
-                Self::ssh(host, path.to_owned())?
+                if let Some((host, path)) = remote_parts(remote) {
+                    Self::ssh(host, path.to_owned())?
+                } else {
+                    remotes::lookup(&remotes::load()?, remote)?
+                }
             }
             _ => bail!(
-                "usage: outpost [--list] [[user@host:]path] or outpost [--list] ssh [user@]host:path"
+                "usage: outpost [--list] [[user@host:]path] or outpost [--list] ssh <[user@]host:path | name>"
             ),
         };
         target.absolute()
@@ -129,7 +134,7 @@ impl Client {
             .with_context(|| match &target {
                 Target::Local(_) => "handshake with local outpostd".to_owned(),
                 Target::Ssh { host, .. } => {
-                    format!("handshake over SSH to {host}; ensure outpostd is on the remote PATH")
+                    format!("handshake with outpostd over SSH to {host}")
                 }
             })?;
         let Response::Hello { version } = hello else {
@@ -197,8 +202,7 @@ impl Client {
                 "ConnectTimeout=10",
                 "--",
                 &destination,
-                "outpostd",
-                "--stdio",
+                r#"sh -c 'if [ -x "$HOME/.local/share/outpost/bin/outpostd" ]; then exec "$HOME/.local/share/outpost/bin/outpostd" --stdio; else exec outpostd --stdio; fi'"#,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

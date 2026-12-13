@@ -1,5 +1,7 @@
-use anyhow::{Context, Result, ensure};
-use outpost::{Client, Target};
+use anyhow::{Context, Result, bail, ensure};
+use outpost::remote::{Preparation, prepare};
+use outpost::{Client, Target, remotes};
+use std::io::{self, IsTerminal, Write};
 use std::process::Command;
 use std::{
     env,
@@ -10,12 +12,18 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh [user@]host:path"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost remotes"
         );
         return Ok(());
     }
     if args == ["--version"] {
         println!("outpost {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args == ["remotes"] {
+        for (name, target) in remotes::load()? {
+            println!("{name}\t{target}");
+        }
         return Ok(());
     }
     let list = args.first().is_some_and(|arg| arg == "--list");
@@ -24,6 +32,9 @@ fn main() -> Result<()> {
     }
     let target = Target::from_arguments(&args)?;
     if list {
+        if let Target::Ssh { host, .. } = &target {
+            prepare_for_listing(host)?;
+        }
         let mut client = Client::connect(target)?;
         println!("{}", client.root());
         for entry in client.list(".")? {
@@ -37,6 +48,35 @@ fn main() -> Result<()> {
         return Ok(());
     }
     launch(target)
+}
+
+fn prepare_for_listing(host: &str) -> Result<()> {
+    let mut preparation =
+        prepare(host, None).with_context(|| format!("prepare outpostd on {host}"))?;
+    while let Preparation::ConfirmationRequired(daemon) = preparation {
+        ensure!(
+            io::stdin().is_terminal(),
+            "daemon upgrade on {host} needs interactive confirmation"
+        );
+        let name = if daemon.version.is_empty() {
+            "unknown version"
+        } else {
+            &daemon.version
+        };
+        eprint!(
+            "Replace {name} (PID {}) on {host} and close its active sessions? [y/N] ",
+            daemon.pid
+        );
+        io::stderr().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            bail!("daemon upgrade canceled");
+        }
+        preparation =
+            prepare(host, Some(&daemon)).with_context(|| format!("upgrade outpostd on {host}"))?;
+    }
+    Ok(())
 }
 
 fn launch(target: Target) -> Result<()> {

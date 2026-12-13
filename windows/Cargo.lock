@@ -1614,6 +1614,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "outpost-protocol",
+ "serde_json",
 ]
 
 [[package]]

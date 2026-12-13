@@ -6,6 +6,7 @@ import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
+type RemoteUpgrade = { host: string; pid: number; version: string };
 type File = { path: string; name: string; text: string };
 
 const color = {
@@ -27,6 +28,7 @@ function App() {
   const file = signal<File | null>(null);
   const error = signal("");
   const busy = signal(false);
+  const upgrade = signal<RemoteUpgrade | null>(null);
   let navigation = 0;
   let editor: EditorRef | undefined;
 
@@ -47,9 +49,14 @@ function App() {
     }
   }
 
-  function connect() {
+  function connect(approveUpgrade = false) {
     return run(async () => {
-      const opened: Workspace = JSON.parse(await WorkspaceHost.open());
+      upgrade.set(null);
+      const opened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.open(approveUpgrade));
+      if ("upgrade" in opened) {
+        upgrade.set(opened.upgrade);
+        return;
+      }
       workspace.set(opened);
       entries.set(opened.entries);
       folder.set("");
@@ -122,9 +129,24 @@ function App() {
       </If>
       <If when={workspace()} else={
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 13 }}>
-          <Text style={{ color: color.text, fontSize: 15 }}>{busy() ? "Opening workspace…" : "Workspace unavailable"}</Text>
-          <If when={!busy()}>
-            <Button onPress={connect} style={{ padding: 9, backgroundColor: color.bar, borderRadius: 5 }}>
+          <If when={upgrade()} else={
+            <Text style={{ color: color.text, fontSize: 15 }}>{busy() ? "Opening workspace…" : "Workspace unavailable"}</Text>
+          }>
+            <Text testID="remote-upgrade" style={{ color: color.text, fontSize: 15 }}>Replace the running daemon on {upgrade()?.host}?</Text>
+            <Text style={{ color: color.muted, fontSize: 13 }}>
+              {upgrade()?.version || "Unknown version"} (PID {upgrade()?.pid}). This will disconnect its clients and close running terminals.
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Button testID="confirm-remote-upgrade" onPress={() => connect(true)} style={{ padding: 9, backgroundColor: color.selected, borderRadius: 5 }}>
+                <Text style={{ color: color.accent }}>Replace and connect</Text>
+              </Button>
+              <Button testID="cancel-remote-upgrade" onPress={() => upgrade.set(null)} style={{ padding: 9, backgroundColor: color.bar, borderRadius: 5 }}>
+                <Text style={{ color: color.text }}>Cancel</Text>
+              </Button>
+            </View>
+          </If>
+          <If when={!busy() && !upgrade()}>
+            <Button testID="retry-connection" onPress={() => connect()} style={{ padding: 9, backgroundColor: color.bar, borderRadius: 5 }}>
               <Text style={{ color: color.accent }}>Retry connection</Text>
             </Button>
           </If>
