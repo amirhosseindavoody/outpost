@@ -12,8 +12,25 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use std::{env, thread};
+
+struct ServerState {
+    started_at: Instant,
+    active_sessions: AtomicUsize,
+    socket_path: PathBuf,
+}
+
+struct SessionGuard<'a>(&'a AtomicUsize);
+
+impl Drop for SessionGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 pub fn listen() -> Result<()> {
     let dir = local::runtime_dir()?;
@@ -41,12 +58,18 @@ pub fn listen() -> Result<()> {
     }
     let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let state = Arc::new(ServerState {
+        started_at: Instant::now(),
+        active_sessions: AtomicUsize::new(0),
+        socket_path: path,
+    });
     for connection in listener.incoming() {
         let stream = connection?;
         let config = Arc::clone(&config);
         let buffers = Arc::clone(&buffers);
+        let state = Arc::clone(&state);
         thread::spawn(move || {
-            if let Err(error) = serve(&stream, &stream, &config, &buffers) {
+            if let Err(error) = serve(&stream, &stream, &config, &buffers, &state) {
                 eprintln!("client disconnected: {error:#}");
             }
         });
@@ -80,6 +103,7 @@ fn serve(
     mut output: impl Write,
     config: &Mutex<ConfigState>,
     buffers: &Mutex<Buffers>,
+    state: &ServerState,
 ) -> Result<()> {
     let Some(hello) = read_frame(&mut input)? else {
         return Ok(());
@@ -99,15 +123,23 @@ fn serve(
         return Ok(());
     }
 
+    state.active_sessions.fetch_add(1, Ordering::Relaxed);
+    let _guard = SessionGuard(&state.active_sessions);
     let mut session = Session::default();
     while let Some(request) = read_frame(&mut input)? {
-        let response = match session.request(request, config, buffers) {
+        let stop = matches!(request, Request::DaemonStop);
+        let response = match session.request(request, config, buffers, state) {
             Ok(response) => response,
             Err(error) => Response::Error {
                 message: format!("{error:#}"),
             },
         };
         write_frame(&mut output, &response)?;
+        if stop && matches!(response, Response::Ok) {
+            output.flush()?;
+            let _ = fs::remove_file(&state.socket_path);
+            std::process::exit(0);
+        }
     }
     Ok(())
 }
@@ -136,6 +168,7 @@ impl Session {
         request: Request,
         config: &Mutex<ConfigState>,
         buffers: &Mutex<Buffers>,
+        state: &ServerState,
     ) -> Result<Response> {
         Ok(match request {
             Request::Hello { .. } => bail!("hello is only allowed at connection start"),
@@ -160,6 +193,18 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
+            Request::DaemonStatus => Response::DaemonStatus {
+                pid: std::process::id(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                protocol_version: VERSION,
+                uptime_secs: state.started_at.elapsed().as_secs(),
+                active_sessions: state.active_sessions.load(Ordering::Relaxed) as u32,
+                config_path: config
+                    .lock()
+                    .map_err(|_| anyhow!("daemon configuration unavailable"))?
+                    .path(),
+            },
+            Request::DaemonStop => Response::Ok,
             Request::DaemonConfig => {
                 let config = config
                     .lock()

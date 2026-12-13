@@ -19,6 +19,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const files = signal<FileBuffer[]>([]);
   const selected = signal<string | null>(null);
   const closing = signal<string | null>(null);
+  const connected = signal(true);
   const refs = new Map<string, EditorRef>();
   const timers = new Map<string, number>();
   const operations = new Map<string, Promise<unknown>>();
@@ -250,9 +251,11 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   async function checkActive() {
+    if (!connected()) return;
     const file = active();
     if (!file || file.stale || operations.has(file.path) || timers.has(file.path)) return;
     await enqueue(file.path, async () => {
+      if (!connected()) return;
       const next = await refresh(file, "check");
       const current = find(file.path);
       if (!current || (next.revision === file.revision && next.dirty === file.dirty && next.conflict === file.conflict && next.exists === file.exists)) return;
@@ -273,6 +276,28 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }, 1200);
   }
   poll();
+
+  async function reconnectSync() {
+    for (const file of [...files()]) {
+      clearTimeout(timers.get(file.path));
+      timers.delete(file.path);
+      await enqueue(file.path, async () => {
+        const latest = find(file.path);
+        if (!latest) return;
+        const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferOpen(latest.path));
+        if (!dirty(latest)) {
+          store({ ...snapshot, value: snapshot.text });
+        } else if (snapshot.text === latest.value) {
+          store({ ...snapshot, value: latest.value, stale: false });
+        } else if (!snapshot.dirty && snapshot.text === latest.text) {
+          const edited: Snapshot = JSON.parse(await WorkspaceHost.bufferEdit(latest.path, snapshot.revision, latest.value));
+          store({ ...edited, value: latest.value, stale: false });
+        } else {
+          store({ ...snapshot, value: latest.value, stale: true });
+        }
+      });
+    }
+  }
 
   async function syncExternal(paths: string[]) {
     for (const path of paths) {
@@ -296,7 +321,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   return {
     active, files, selected, select, open, edit, save, saveAll, saveAs, close,
     closeDraft, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
-    synchronize, syncExternal,
+    synchronize, syncExternal, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
   };
 }
 

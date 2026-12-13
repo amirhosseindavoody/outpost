@@ -6,9 +6,57 @@ pub mod remotes;
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{Entry, Request, Response, VERSION, read_frame, write_frame};
 use std::env;
+use std::fmt;
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Debug)]
+pub enum RequestError {
+    Daemon(String),
+    Transport(anyhow::Error),
+}
+
+impl fmt::Display for RequestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Daemon(message) => f.write_str(message),
+            Self::Transport(error) => write!(f, "{error:#}"),
+        }
+    }
+}
+
+impl std::error::Error for RequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Daemon(_) => None,
+            Self::Transport(error) => Some(error.as_ref()),
+        }
+    }
+}
+
+pub fn is_transport_error(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<RequestError>(),
+        Some(RequestError::Transport(_))
+    )
+}
+
+pub fn describe_request_error(error: anyhow::Error) -> (bool, String) {
+    (is_transport_error(&error), format!("{error:#}"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DaemonStatusInfo {
+    pub pid: u32,
+    pub version: String,
+    pub protocol_version: u32,
+    pub uptime_secs: u64,
+    pub active_sessions: u32,
+    pub config_path: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -49,6 +97,19 @@ impl Target {
         })
     }
 
+    pub fn from_env_explicit() -> Result<Option<Self>> {
+        let root = env::var("OUTPOST_ROOT").ok().filter(|v| !v.is_empty());
+        let host = env::var("OUTPOST_HOST").ok().filter(|v| !v.is_empty());
+        if root.is_none() && host.is_none() {
+            return Ok(None);
+        }
+        let path = root.unwrap_or_else(|| ".".into());
+        match host {
+            Some(host) => Self::ssh(&host, path).map(Some),
+            None => Ok(Some(Self::Local(PathBuf::from(path)))),
+        }
+    }
+
     pub fn from_env() -> Result<Self> {
         let path = env::var("OUTPOST_ROOT").unwrap_or_else(|_| ".".into());
         match env::var("OUTPOST_HOST") {
@@ -76,9 +137,16 @@ impl Target {
     }
 
     pub fn daemon_target_from_arguments(args: &[String]) -> Result<Option<String>> {
+        Self::daemon_target_from_arguments_for("reload", args)
+    }
+
+    pub fn daemon_target_from_arguments_for(
+        command: &str,
+        args: &[String],
+    ) -> Result<Option<String>> {
         match args {
             [] => Ok(None),
-            [command, remote] if command == "ssh" => {
+            [sub, remote] if sub == "ssh" => {
                 if let Some((host, _)) = remote_parts(remote) {
                     Ok(Some(Self::ssh(host, ".".into())?.into_host()?))
                 } else if let Ok(Target::Ssh { host, .. }) =
@@ -96,7 +164,7 @@ impl Target {
                     Ok(Some(Self::ssh(target, ".".into())?.into_host()?))
                 }
             }
-            _ => bail!("usage: outpost reload [ssh <[user@]host[:path] | name> | [user@]host]"),
+            _ => bail!("usage: outpost {command} [ssh <[user@]host[:path] | name> | [user@]host]"),
         }
     }
 
@@ -170,15 +238,20 @@ impl Client {
     }
 
     #[cfg(unix)]
-    pub fn connect_existing_local() -> Result<Self> {
+    pub fn try_connect_existing_local() -> Result<Option<Self>> {
         let socket = outpost_protocol::local::runtime_dir()
             .context("resolve outpostd runtime directory")?
             .join("outpostd.sock");
-        Self::connect_existing_socket(&socket)
+        Self::try_connect_existing_socket(&socket)
     }
 
     #[cfg(unix)]
-    fn connect_existing_socket(socket: &std::path::Path) -> Result<Self> {
+    pub fn connect_existing_local() -> Result<Self> {
+        Self::try_connect_existing_local()?.context("outpostd is not running")
+    }
+
+    #[cfg(unix)]
+    fn try_connect_existing_socket(socket: &std::path::Path) -> Result<Option<Self>> {
         let stream = match std::os::unix::net::UnixStream::connect(socket) {
             Ok(stream) => stream,
             Err(error)
@@ -187,18 +260,34 @@ impl Client {
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
                 ) =>
             {
-                bail!("outpostd is not running");
+                return Ok(None);
             }
             Err(error) => return Err(error).context("connect to running outpostd"),
         };
         let mut client = Self::new(stream.try_clone()?, stream, None);
         client.handshake(&Target::Local(PathBuf::from(".")))?;
-        Ok(client)
+        Ok(Some(client))
+    }
+
+    #[cfg(all(unix, test))]
+    fn connect_existing_socket(socket: &std::path::Path) -> Result<Self> {
+        Self::try_connect_existing_socket(socket)?.context("outpostd is not running")
+    }
+
+    #[cfg(not(unix))]
+    pub fn try_connect_existing_local() -> Result<Option<Self>> {
+        bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
     }
 
     #[cfg(not(unix))]
     pub fn connect_existing_local() -> Result<Self> {
         bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
+    }
+
+    pub fn connect_daemon_local() -> Result<Self> {
+        let mut client = Self::local()?;
+        client.handshake(&Target::Local(PathBuf::from(".")))?;
+        Ok(client)
     }
 
     pub fn connect_daemon_ssh(host: &str) -> Result<Self> {
@@ -316,13 +405,105 @@ impl Client {
         }
     }
 
+    pub fn daemon_status(&mut self) -> Result<DaemonStatusInfo> {
+        match self.request(Request::DaemonStatus)? {
+            Response::DaemonStatus {
+                pid,
+                version,
+                protocol_version,
+                uptime_secs,
+                active_sessions,
+                config_path,
+            } => Ok(DaemonStatusInfo {
+                pid,
+                version,
+                protocol_version,
+                uptime_secs,
+                active_sessions,
+                config_path,
+            }),
+            _ => bail!("unexpected daemon status response"),
+        }
+    }
+
+    pub fn stop_daemon(&mut self) -> Result<()> {
+        match self.request(Request::DaemonStop)? {
+            Response::Ok => Ok(()),
+            _ => bail!("unexpected daemon stop response"),
+        }
+    }
+
     pub fn request(&mut self, request: Request) -> Result<Response> {
-        write_frame(&mut self.output, &request)?;
-        match read_frame(&mut self.input)?.context("outpostd closed the connection")? {
-            Response::Error { message } => bail!("{message}"),
+        write_frame(&mut self.output, &request)
+            .map_err(|error| RequestError::Transport(error.into()))?;
+        let response = read_frame(&mut self.input)
+            .map_err(|error| RequestError::Transport(error.into()))?
+            .ok_or_else(|| {
+                RequestError::Transport(anyhow::anyhow!("outpostd closed the connection"))
+            })?;
+        match response {
+            Response::Error { message } => Err(RequestError::Daemon(message).into()),
             response => Ok(response),
         }
     }
+}
+
+#[cfg(unix)]
+pub fn stop_local_daemon() -> Result<bool> {
+    let Some(mut client) = Client::try_connect_existing_local()? else {
+        return Ok(false);
+    };
+    client.stop_daemon()?;
+    drop(client);
+    outpost_protocol::local::wait_until_stopped().context("wait for outpostd to stop")?;
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+pub fn stop_local_daemon() -> Result<bool> {
+    bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
+}
+
+#[cfg(unix)]
+pub fn restart_local_daemon() -> Result<DaemonStatusInfo> {
+    let _ = stop_local_daemon()?;
+    let mut client = Client::connect_daemon_local()?;
+    client.daemon_status()
+}
+
+#[cfg(not(unix))]
+pub fn restart_local_daemon() -> Result<DaemonStatusInfo> {
+    bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
+}
+
+pub fn stop_ssh_daemon(host: &str) -> Result<bool> {
+    if remote::running(host)
+        .with_context(|| format!("inspect outpostd on {host}"))?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    let mut client = Client::connect_daemon_ssh(host)?;
+    client.stop_daemon()?;
+    drop(client);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while remote::running(host)
+        .with_context(|| format!("inspect outpostd on {host}"))?
+        .is_some()
+    {
+        ensure!(
+            Instant::now() < deadline,
+            "timed out waiting for outpostd on {host} to stop"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(true)
+}
+
+pub fn restart_ssh_daemon(host: &str) -> Result<DaemonStatusInfo> {
+    let _ = stop_ssh_daemon(host)?;
+    let mut client = Client::connect_daemon_ssh(host)?;
+    client.daemon_status()
 }
 
 impl Drop for Client {
@@ -440,6 +621,50 @@ mod tests {
             client.reload_daemon().unwrap().as_deref(),
             Some("/tmp/config.json")
         );
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn distinguishes_daemon_errors_from_transport_drops() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("outpost-err-test-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("outpostd.sock");
+
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(
+                read_frame(&mut stream).unwrap(),
+                Some(Request::Hello { version: VERSION })
+            );
+            write_frame(&mut stream, &Response::Hello { version: VERSION }).unwrap();
+            assert_eq!(read_frame(&mut stream).unwrap(), Some(Request::DaemonStatus));
+            write_frame(
+                &mut stream,
+                &Response::Error {
+                    message: "daemon application error".into(),
+                },
+            )
+            .unwrap();
+            assert_eq!(read_frame(&mut stream).unwrap(), Some(Request::DaemonStatus));
+            // Drop socket without replying to simulate transport drop / EOF.
+            drop(stream);
+        });
+
+        let mut client = Client::connect_existing_socket(&socket).unwrap();
+        let daemon_err = client.request(Request::DaemonStatus).unwrap_err();
+        assert!(!is_transport_error(&daemon_err));
+        assert_eq!(daemon_err.to_string(), "daemon application error");
+
+        let transport_err = client.request(Request::DaemonStatus).unwrap_err();
+        assert!(is_transport_error(&transport_err));
+
         handle.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

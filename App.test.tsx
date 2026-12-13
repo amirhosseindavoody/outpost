@@ -23,6 +23,8 @@ function modules() {
       "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: "{}" }),
       "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" }),
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
+      "WorkspaceHost.clientState": () => "{}",
+      "WorkspaceHost.clientStateUpdate": (json: string) => json,
     },
   };
 }
@@ -658,4 +660,188 @@ test("applies context-aware keybindings across global, editor, and terminal focu
   await app.waitFor("id:palette-daemon-reload");
   await app.press("id:palette-daemon-reload");
   await app.waitUntil(() => reloadCalls === 1);
+});
+
+test("reconnects automatically with backoff after daemon drop and reconciles unsaved edits", async () => {
+  const stubs = modules();
+  let connected = true;
+  let openCalls = 0;
+  let openFailuresRemaining = 0;
+  let daemonRevision = 0;
+  let daemonText = "# Outpost";
+  const savedEdits: Array<{ revision: number; text: string }> = [];
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    clock: {},
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => {
+          openCalls++;
+          if (openFailuresRemaining > 0) {
+            openFailuresRemaining--;
+            throw new Error("Disconnected from outpostd: connection refused");
+          }
+          connected = true;
+          return JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root });
+        },
+        "WorkspaceHost.list": () => {
+          if (!connected) throw new Error("Disconnected from outpostd: outpostd closed the connection");
+          return JSON.stringify(root);
+        },
+        "WorkspaceHost.bufferOpen": (path: string) => {
+          if (!connected) throw new Error("Disconnected from outpostd: outpostd closed the connection");
+          return JSON.stringify({ path, text: daemonText, revision: daemonRevision, dirty: false, conflict: false, exists: true });
+        },
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          if (!connected) throw new Error("Disconnected from outpostd: outpostd closed the connection");
+          savedEdits.push({ revision, text });
+          daemonText = text;
+          daemonRevision = revision + 1;
+          return JSON.stringify({ path, text, revision: daemonRevision, dirty: true, conflict: false, exists: true });
+        },
+        "WorkspaceHost.bufferRefresh": (path: string) => {
+          if (!connected) throw new Error("Disconnected from outpostd: outpostd closed the connection");
+          return JSON.stringify({ path, text: daemonText, revision: daemonRevision, dirty: false, conflict: false, exists: true });
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-README.md");
+  expect(app.texts()).toContain("Connected");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+
+  // Type local edits and simulate a drop before the edit is flushed, followed by 2 failed reconnect attempts.
+  await app.type("id:file-view", "local ");
+  connected = false;
+  openFailuresRemaining = 2;
+  daemonText = "# Outpost";
+  daemonRevision = 10;
+
+  await app.clock!.fastForward(200);
+  await app.waitFor("id:reconnect-now");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Reconnecting (attempt 1, 0.5s)")));
+
+  await app.clock!.fastForward(500);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Reconnecting (attempt 2, 1s)")));
+
+  await app.clock!.fastForward(1000);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Reconnecting (attempt 3, 2s)")));
+
+  await app.clock!.fastForward(2000);
+  await app.waitUntil(() => app.texts().includes("Connected"));
+  expect(openCalls).toBe(4);
+  expect(app.value("id:file-view")).toBe("local # Outpost");
+  expect(savedEdits.some((entry) => entry.revision === 10 && entry.text === "local # Outpost")).toBe(true);
+});
+
+test("persists and restores open tabs, active file, and explorer folder across app restart", async () => {
+  const stubs = modules();
+  let stateJson = "{}";
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.waitUntil(() => app.value("id:file-view") === "fn main() {}");
+  await app.press("id:editor-tab-README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+
+  await app.waitUntil(() => {
+    const parsed = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"];
+    return parsed?.activeFile === "README.md"
+      && parsed?.folder === "src"
+      && Array.isArray(parsed?.tabs)
+      && parsed.tabs.includes("README.md")
+      && parsed.tabs.includes("src/main.rs");
+  });
+
+  await app.reopen();
+  await app.waitFor("id:entry-main.rs");
+  await app.waitFor("id:editor-tab-README.md");
+  await app.waitFor("id:editor-tab-src/main.rs");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+  expect(app.shows("id:entry-main.rs")).toBe(true);
+  expect(app.shows("id:folder-path")).toBe(true);
+});
+
+test("supports Server status, Stop server, Restart server, and Reload in command palette", async () => {
+  const stubs = modules();
+  let running = true;
+  let pid = 4100;
+  const calls: string[] = [];
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.daemonStatus": () => {
+          calls.push("status");
+          return JSON.stringify({
+            running,
+            host: "dev@lab",
+            pid: running ? pid : null,
+            version: running ? "0.5.0" : null,
+            protocolVersion: running ? 8 : null,
+            uptimeSecs: running ? 42 : null,
+            activeSessions: running ? 2 : null,
+            configPath: "/home/dev/.config/outpost/config.json",
+          });
+        },
+        "WorkspaceHost.daemonStop": () => {
+          calls.push("stop");
+          running = false;
+        },
+        "WorkspaceHost.daemonRestart": () => {
+          calls.push("restart");
+          running = true;
+          pid++;
+          return JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root });
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-server-status");
+  await app.press("id:palette-server-status");
+  await app.waitFor("id:server-status-banner");
+  expect(app.texts().some((text) => text.includes("PID 4100") && text.includes("protocol v8"))).toBe(true);
+
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-server-stop");
+  await app.press("id:palette-server-stop");
+  await app.waitUntil(() => app.texts().includes("Server stopped"));
+  expect(app.shows("id:reconnect-now")).toBe(true);
+
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-server-restart");
+  await app.press("id:palette-server-restart");
+  await app.waitUntil(() => app.texts().includes("Connected"));
+  await app.waitUntil(() => app.texts().includes("Daemon restarted"));
+  expect(calls).toEqual(["status", "stop", "restart"]);
 });

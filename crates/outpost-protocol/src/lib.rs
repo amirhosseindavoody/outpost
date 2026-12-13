@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,11 +24,13 @@ pub enum Request {
     Read {
         path: String,
     },
+    DaemonStatus,
     DaemonConfig,
     DaemonConfigUpdate {
         json: String,
     },
     DaemonReload,
+    DaemonStop,
     WorkspaceConfig,
     WorkspaceConfigUpdate {
         json: String,
@@ -203,6 +205,14 @@ pub enum Response {
     File {
         text: String,
     },
+    DaemonStatus {
+        pid: u32,
+        version: String,
+        protocol_version: u32,
+        uptime_secs: u64,
+        active_sessions: u32,
+        config_path: Option<String>,
+    },
     DaemonConfig {
         path: Option<String>,
         json: String,
@@ -339,6 +349,8 @@ mod tests {
                 json: "{\"terminal\":{}}".into(),
             },
             Request::DaemonReload,
+            Request::DaemonStatus,
+            Request::DaemonStop,
             Request::WorkspaceConfig,
             Request::WorkspaceConfigUpdate {
                 json: "{\"editor\":{\"wordWrap\":true}}".into(),
@@ -378,6 +390,14 @@ mod tests {
                 new_exists: true,
                 binary: false,
                 truncated: false,
+            },
+            Response::DaemonStatus {
+                pid: 4242,
+                version: "0.5.0".into(),
+                protocol_version: VERSION,
+                uptime_secs: 12,
+                active_sessions: 2,
+                config_path: Some("/home/dev/.config/outpost/config.json".into()),
             },
             Response::DaemonConfig {
                 path: Some("/home/dev/.config/outpost/config.json".into()),

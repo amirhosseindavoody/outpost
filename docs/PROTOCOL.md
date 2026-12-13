@@ -1,19 +1,21 @@
-# Protocol v7
+# Protocol v8
 
 The CLI and desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the daemon's private socket. It also accepts a matching daemon on the remote PATH. The launcher probes and installs or upgrades the executable before opening the protocol stream. SSH does not allocate its own terminal. The remote workspace path is sent in a frame. The gateway uses stdout for frames and stderr for errors.
 
 A frame is a four-byte unsigned big-endian length followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":7}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":8}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
 | `open` | `path` | `opened` with canonical `root` |
 | `list` | `path` | `listed` with `entries`, each containing `name` and `kind` |
 | `read` | `path` | `file` with `text` |
+| `daemon_status` | | `daemon_status` with `pid`, `version`, `protocol_version`, `uptime_secs`, `active_sessions`, and optional `config_path` |
 | `daemon_config` | | `daemon_config` with optional `path` and `json` |
 | `daemon_config_update` | `json` | `daemon_config` with optional `path` and `json` |
 | `daemon_reload` | | `daemon_config` with optional `path` and `json` |
+| `daemon_stop` | | `ok` (followed by daemon socket unlink and exit) |
 | `workspace_config` | | `workspace_config` with `path` and `json` |
 | `workspace_config_update` | `json` | `workspace_config` with `path` and `json` |
 | `quick_open` | `query`, `limit` | `quick_open_results` with `paths` and `truncated` |

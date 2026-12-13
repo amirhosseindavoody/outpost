@@ -1651,3 +1651,119 @@ fn workspace_configuration_roundtrip_and_safety() {
         Response::Error { .. }
     ));
 }
+
+#[test]
+fn daemon_status_reports_metadata_and_stop_shuts_down_cleanly() {
+    let mut daemon = Daemon::start(None);
+    let expected_pid = daemon.process.id();
+    let expected_config = daemon.temp.path().join("config.json");
+
+    let mut client1 = daemon.stdio();
+    assert_eq!(
+        client1.request(Request::Hello { version: VERSION }),
+        Response::Hello { version: VERSION }
+    );
+    let mut client2 = daemon.stdio();
+    assert_eq!(
+        client2.request(Request::Hello { version: VERSION }),
+        Response::Hello { version: VERSION }
+    );
+
+    let Response::DaemonStatus {
+        pid,
+        version,
+        protocol_version,
+        active_sessions,
+        config_path,
+        ..
+    } = client1.request(Request::DaemonStatus)
+    else {
+        panic!("expected daemon status");
+    };
+    assert_eq!(pid, expected_pid);
+    assert_eq!(version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(protocol_version, VERSION);
+    assert_eq!(active_sessions, 2);
+    assert_eq!(config_path.as_deref(), expected_config.to_str());
+
+    drop(client2);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Response::DaemonStatus {
+            active_sessions: 1,
+            ..
+        } = client1.request(Request::DaemonStatus)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "session count did not drop to 1");
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(client1.request(Request::DaemonStop), Response::Ok);
+    let status = daemon.process.wait().unwrap();
+    assert!(status.success(), "daemon did not exit cleanly: {status}");
+    assert!(!daemon.socket().exists(), "socket should be unlinked on stop");
+}
+
+#[test]
+fn socket_daemon_stop_waits_for_lock_release_and_allows_clean_restart() {
+    let mut daemon = Daemon::start(None);
+    let first_pid = daemon.process.id();
+    let runtime_dir = daemon.temp.path().join("run");
+
+    let mut sock = UnixStream::connect(daemon.socket()).unwrap();
+    write_frame(&mut sock, &Request::Hello { version: VERSION }).unwrap();
+    assert_eq!(
+        read_frame::<Response>(&mut sock).unwrap(),
+        Some(Response::Hello { version: VERSION })
+    );
+
+    write_frame(&mut sock, &Request::DaemonStatus).unwrap();
+    let Some(Response::DaemonStatus { pid, .. }) = read_frame(&mut sock).unwrap() else {
+        panic!("expected daemon status over unix socket");
+    };
+    assert_eq!(pid, first_pid);
+
+    write_frame(&mut sock, &Request::DaemonStop).unwrap();
+    assert_eq!(read_frame(&mut sock).unwrap(), Some(Response::Ok));
+    drop(sock);
+
+    outpost_protocol::local::wait_until_stopped_in(&runtime_dir).unwrap();
+    let status = daemon.process.wait().unwrap();
+    assert!(status.success());
+
+    // Restarting immediately after wait_until_stopped_in binds cleanly with a new PID.
+    daemon.process = Daemon::command(daemon.temp.path())
+        .arg("--socket")
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut restarted = loop {
+        match UnixStream::connect(daemon.socket()) {
+            Ok(stream) => break stream,
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Err(error) => panic!("restarted daemon did not bind socket: {error}"),
+        }
+    };
+    write_frame(&mut restarted, &Request::Hello { version: VERSION }).unwrap();
+    assert_eq!(
+        read_frame::<Response>(&mut restarted).unwrap(),
+        Some(Response::Hello { version: VERSION })
+    );
+    write_frame(&mut restarted, &Request::DaemonStatus).unwrap();
+    let Some(Response::DaemonStatus {
+        pid: restarted_pid,
+        active_sessions,
+        ..
+    }) = read_frame(&mut restarted).unwrap()
+    else {
+        panic!("expected status after restart");
+    };
+    assert_ne!(restarted_pid, first_pid);
+    assert_eq!(active_sessions, 1);
+
+    write_frame(&mut restarted, &Request::DaemonStop).unwrap();
+    assert_eq!(read_frame(&mut restarted).unwrap(), Some(Response::Ok));
+    let _ = daemon.process.wait();
+}

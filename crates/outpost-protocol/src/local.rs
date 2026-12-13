@@ -50,6 +50,50 @@ pub fn connect_existing() -> io::Result<UnixStream> {
     UnixStream::connect(&socket)
 }
 
+pub fn wait_until_stopped() -> io::Result<()> {
+    wait_until_stopped_in(&runtime_dir()?)
+}
+
+pub fn wait_until_stopped_in(dir: &std::path::Path) -> io::Result<()> {
+    let socket = dir.join("outpostd.sock");
+    let lock_path = dir.join("outpostd.lock");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match UnixStream::connect(&socket) {
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                match fs::OpenOptions::new().write(true).open(&lock_path) {
+                    Ok(lock) => {
+                        match rustix::fs::flock(
+                            &lock,
+                            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+                        ) {
+                            Ok(()) => return Ok(()),
+                            Err(rustix::io::Errno::WOULDBLOCK) => {}
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out waiting for outpostd to stop",
+            ));
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
 pub fn connect_or_start(daemon: &OsStr) -> io::Result<UnixStream> {
     let socket = runtime_dir()?.join("outpostd.sock");
     match UnixStream::connect(&socket) {

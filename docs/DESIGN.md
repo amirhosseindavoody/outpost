@@ -1,6 +1,6 @@
 # Design
 
-Native Shell 0.9 renders the TSX desktop app. A Rust extension runs blocking daemon requests off the UI thread. On Linux the launcher and SSH gateway connect to the same per-user Unix socket. A lock held for the daemon's lifetime serializes startup. The daemon serves concurrent connections, each with its own workspace and terminals. The workspace registry, reconnection, and session recovery are future milestones. [Native Shell's Rust extension model](https://nsh.dev/docs/nshm.md)
+Native Shell 0.9 renders the TSX desktop app. A Rust extension runs blocking daemon requests off the UI thread. On Linux the launcher and SSH gateway connect to the same per-user Unix socket. A lock held for the daemon's lifetime serializes startup. The daemon serves concurrent connections, each with its own workspace and terminals. Client reconnection, buffer reconciliation, and workspace layout recovery run in the desktop host, while a multi-root workspace rail remains a future milestone. [Native Shell's Rust extension model](https://nsh.dev/docs/nshm.md)
 
 The socket lives in a private user-owned directory. Remote connections inherit OpenSSH's authentication and host-key verification. A connection grants shell access as the daemon user. Directory and file reads use a workspace directory handle to constrain paths, while terminal processes run with the daemon user's ordinary OS permissions. The daemon reads shell settings from its own machine. [Protocol](PROTOCOL.md)
 
@@ -43,3 +43,9 @@ Configuration splits across three JSON files by authority:
 - Workspace (`<root>/.outpost/settings.json` on the daemon host): per-workspace overrides for editor font size, terminal font size, word wrap, and explorer hidden patterns. Executable settings (`terminal.shell`, `terminal.args`, `lsp`) are rejected here.
 
 Keybindings resolve in order `user[context] > user[global] > default[context] > default[global]` with `"action": null` unbinding a shortcut. Context-specific bindings activate based on whether the editor, terminal, or another surface holds focus.
+
+## Reconnection, restore, and daemon lifecycle
+
+- **State persistence**: Client state lives in `$OUTPOST_STATE_FILE`, `$XDG_STATE_HOME/outpost/state.json`, `%LOCALAPPDATA%\outpost\state.json`, or `~/.local/state/outpost/state.json`. It stores `lastTarget` (for `outpost --restore` and bare launch fallback) plus per-workspace `tabs`, `activeFile`, `folder`, and active sidebar tab.
+- **Auto-reconnect**: Transport failures (`EOF`, broken pipe, socket error) clear the native client handle, surface a live status indicator with exponential backoff (`500 ms` up to `15 s`), and pause editor/terminal polling until reconnected. On reconnect, dirty buffers push unsaved edits back when disk has not diverged, or keep local drafts flagged stale when it has.
+- **Lifecycle commands**: `DaemonStatus` reports PID, version, protocol version, uptime, active session count, and config path. `DaemonStop` unlinks the local socket cleanly, and restarts wait for the exclusive `outpostd.lock` to release before starting a replacement daemon. Both CLI (`outpost status|stop|restart|reload`) and the desktop command palette expose these controls.

@@ -3,6 +3,7 @@ import { Button, type EditorCompletionItem, type EditorCompletionRequest, type E
   type EditorDiagnostic, type EditorEdit, type EditorHoverEvent, type EditorPosition, type EditorRange } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileEditorState } from "./FileEditor";
+import { isDisconnectError } from "./session";
 import type { Bounds } from "nsh/types";
 
 type Feature = "diagnostics" | "hover" | "completion" | "definition" | "formatting";
@@ -72,6 +73,7 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
   }
 
   async function collect() {
+    if (!editor.connected()) return;
     const file = editor.active();
     if (!file || !language(file.path) || file.value !== file.text || file.stale) return;
     const result = await call(file.path, "diagnostics");
@@ -98,6 +100,10 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     pollTimer = setTimeout(async () => {
       try { await collect(); }
       catch (failure) {
+        if (isDisconnectError(failure)) {
+          onError(failure);
+          return;
+        }
         const file = editor.active();
         if (file && !String(failure).includes("stale")) diagnostics.set({ path: file.path, revision: file.revision, items: [], errors: [String(failure)] });
       }

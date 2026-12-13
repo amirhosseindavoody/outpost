@@ -1,4 +1,4 @@
-import { batch, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input, Tab, Tabs } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
@@ -24,6 +24,16 @@ import {
   usesModifierOrFunctionKey,
   type KeyAction,
 } from "./src/keybindings";
+import {
+  extractWorkspaceState,
+  formatServerStatus,
+  isDisconnectError,
+  reconnectDelayMs,
+  updateWorkspaceStateDoc,
+  workspaceStateKey,
+  type ConnectionState,
+  type DaemonStatusPayload,
+} from "./src/session";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -60,9 +70,27 @@ function App() {
   const workspaceConfig = signal<ConfigPayload>({ path: null, json: "{}" });
   const editorFocused = signal(false);
   const terminalFocused = signal(false);
+  const connectionState = signal<ConnectionState>("connecting");
+  const reconnectAttempt = signal(0);
+  const reconnectDelay = signal(0);
+  const serverNotice = signal("");
+  const restored = signal(false);
   let startTerminal: (() => Promise<void>) | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
   let navigation = 0;
+  let disposed = false;
+  let intentionalStop = false;
+  let reconnectTimer: number | undefined;
+  let reconnectInFlight = false;
+  let restoring = false;
+  let cachedClientState = "{}";
+  let stateSaveChain: Promise<unknown> = Promise.resolve();
+
+  cleanup(() => {
+    disposed = true;
+    clearTimeout(reconnectTimer);
+  });
+
   const editor = createFileEditor(reportError, (path) => {
     const parent = path.split("/").slice(0, -1).join("/");
     if (folder() === parent) void listFolder(parent).catch(reportError);
@@ -117,6 +145,209 @@ function App() {
     await run(async () => {
       const reloaded: ConfigPayload = JSON.parse(await WorkspaceHost.daemonReload());
       daemonConfig.set(reloaded);
+      serverNotice.set(reloaded.path ? `Reloaded daemon config (${reloaded.path})` : "Reloaded daemon config");
+    });
+  }
+
+  function persistWorkspaceState(ws: Workspace, tabs: string[], activeFile: string | null, currentFolder: string, activeSidebar: "explorer" | "git") {
+    const key = workspaceStateKey(ws.root, ws.host);
+    stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
+      if (disposed) return;
+      cachedClientState = updateWorkspaceStateDoc(cachedClientState, key, {
+        tabs,
+        activeFile,
+        folder: currentFolder,
+        sidebar: activeSidebar,
+      });
+      await WorkspaceHost.clientStateUpdate(cachedClientState);
+    }).catch(() => {});
+  }
+
+  async function restoreWorkspaceState(opened: Workspace) {
+    restoring = true;
+    try {
+      cachedClientState = await WorkspaceHost.clientState();
+    } catch {
+      cachedClientState = "{}";
+    }
+    try {
+      const saved = extractWorkspaceState(cachedClientState, workspaceStateKey(opened.root, opened.host));
+      if (!saved) return;
+      if (saved.folder) {
+        try {
+          await listFolder(saved.folder);
+        } catch {
+          // Keep root if saved folder no longer exists.
+        }
+      }
+      for (const path of saved.tabs) {
+        try {
+          await editor.open(path);
+        } catch {
+          // Skip files that no longer exist or cannot be viewed.
+        }
+      }
+      if (saved.activeFile && editor.files().some((file) => file.path === saved.activeFile)) {
+        editor.select(saved.activeFile);
+      }
+      if (saved.sidebar === "git") {
+        switchSidebar("git");
+      }
+    } finally {
+      restoring = false;
+      restored.set(true);
+    }
+  }
+
+  effect(() => {
+    const ws = workspace();
+    const tabs = editor.files().map((file) => file.path);
+    const activeFile = editor.selected();
+    const currentFolder = folder();
+    const activeSidebar = sidebar();
+    if (!ws || restoring || !restored()) return;
+    persistWorkspaceState(ws, tabs, activeFile, currentFolder, activeSidebar);
+  });
+
+  function clearReconnectTimer() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+  }
+
+  function scheduleNextReconnect(attempt: number) {
+    if (disposed || intentionalStop) return;
+    clearReconnectTimer();
+    const delay = reconnectDelayMs(attempt);
+    batch(() => {
+      connectionState.set("reconnecting");
+      reconnectAttempt.set(attempt + 1);
+      reconnectDelay.set(delay);
+    });
+    editor.setConnected(false);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      void attemptReconnect(false, attempt + 1);
+    }, delay);
+  }
+
+  function startReconnect() {
+    if (disposed || intentionalStop || connectionState() === "reconnecting" || connectionState() === "upgrade") return;
+    scheduleNextReconnect(0);
+  }
+
+  async function applyConnectedWorkspace(opened: Workspace, isReconnect: boolean) {
+    clearReconnectTimer();
+    intentionalStop = false;
+    batch(() => {
+      workspace.set(opened);
+      if (!isReconnect) {
+        entries.set(opened.entries);
+        folder.set("");
+        explorerFilter.set("");
+        gitStatus.set(null);
+        activeDiff.set(null);
+      }
+      connectionState.set("connected");
+      reconnectAttempt.set(0);
+      reconnectDelay.set(0);
+      error.set("");
+    });
+    editor.setConnected(true);
+    void loadRemoteConfigs();
+    if (isReconnect) {
+      try {
+        await listFolder(folder());
+      } catch {
+        try {
+          await listFolder("");
+        } catch {
+          // Non-fatal if explorer refresh fails during reconnect recovery.
+        }
+      }
+      try {
+        await editor.reconnectSync();
+      } catch (failure) {
+        reportError(failure);
+      }
+    }
+    if (sidebar() === "git" || gitStatus() !== null) {
+      void runGit(loadGitStatus);
+    }
+  }
+
+  async function attemptReconnect(approveUpgrade = false, nextFailureAttempt = reconnectAttempt()) {
+    if (disposed || reconnectInFlight) return;
+    reconnectInFlight = true;
+    clearReconnectTimer();
+    try {
+      upgrade.set(null);
+      const opened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.open(approveUpgrade));
+      if (disposed) return;
+      if ("upgrade" in opened) {
+        upgrade.set(opened.upgrade);
+        connectionState.set("upgrade");
+        return;
+      }
+      await applyConnectedWorkspace(opened, true);
+    } catch (failure) {
+      if (disposed) return;
+      reportError(failure);
+      if (!intentionalStop) {
+        scheduleNextReconnect(nextFailureAttempt);
+      }
+    } finally {
+      reconnectInFlight = false;
+    }
+  }
+
+  async function triggerManualReconnect() {
+    intentionalStop = false;
+    if (connectionState() === "stopped") {
+      await restartServer();
+      return;
+    }
+    await attemptReconnect(false, reconnectAttempt());
+  }
+
+  async function checkServerStatus() {
+    await run(async () => {
+      const status: DaemonStatusPayload = JSON.parse(await WorkspaceHost.daemonStatus());
+      serverNotice.set(formatServerStatus(status));
+    });
+  }
+
+  async function stopServer() {
+    intentionalStop = true;
+    clearReconnectTimer();
+    editor.setConnected(false);
+    await run(async () => {
+      await WorkspaceHost.daemonStop();
+      batch(() => {
+        connectionState.set("stopped");
+        reconnectAttempt.set(0);
+        reconnectDelay.set(0);
+        serverNotice.set("Daemon stopped");
+      });
+    });
+  }
+
+  async function restartServer() {
+    intentionalStop = false;
+    clearReconnectTimer();
+    editor.setConnected(false);
+    connectionState.set("reconnecting");
+    await run(async () => {
+      const reopened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.daemonRestart());
+      if ("upgrade" in reopened) {
+        upgrade.set(reopened.upgrade);
+        connectionState.set("upgrade");
+        return;
+      }
+      await applyConnectedWorkspace(reopened, workspace() !== null);
+      if (!restored()) {
+        await restoreWorkspaceState(reopened);
+      }
+      serverNotice.set("Daemon restarted");
     });
   }
 
@@ -130,7 +361,11 @@ function App() {
   }
 
   function reportError(failure: unknown) {
-    error.set(failure instanceof Error ? failure.message : String(failure));
+    const message = failure instanceof Error ? failure.message : String(failure);
+    error.set(message);
+    if (isDisconnectError(failure) && workspace() && !intentionalStop) {
+      startReconnect();
+    }
   }
 
   async function run(action: () => Promise<void>) {
@@ -178,23 +413,21 @@ function App() {
   }
 
   function connect(approveUpgrade = false) {
+    if (workspace()) {
+      return attemptReconnect(approveUpgrade, reconnectAttempt());
+    }
+    intentionalStop = false;
+    connectionState.set("connecting");
     return run(async () => {
       upgrade.set(null);
       const opened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.open(approveUpgrade));
       if ("upgrade" in opened) {
         upgrade.set(opened.upgrade);
+        connectionState.set("upgrade");
         return;
       }
-      batch(() => {
-        workspace.set(opened);
-        entries.set(opened.entries);
-        folder.set("");
-        explorerFilter.set("");
-        gitStatus.set(null);
-        activeDiff.set(null);
-      });
-      void loadRemoteConfigs();
-      if (sidebar() === "git") void runGit(loadGitStatus);
+      await applyConnectedWorkspace(opened, false);
+      await restoreWorkspaceState(opened);
     });
   }
 
@@ -366,6 +599,9 @@ function App() {
     { id: "quick-open", label: "Quick open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
     { id: "search", label: "Search in files", shortcut: shortcut("search"), run: () => showPalette("search") },
     { id: "settings", label: "Open Settings", shortcut: shortcut("settings"), run: () => openSettings("local") },
+    { id: "server-status", label: "Server status", run: checkServerStatus },
+    { id: "server-stop", label: "Stop server", run: stopServer },
+    { id: "server-restart", label: "Restart server", run: restartServer },
     { id: "daemon-reload", label: "Reload daemon config", run: reloadDaemonConfig },
     { id: "save", label: "Save file", shortcut: shortcut("save"), run: () => editor.save() },
     { id: "save-all", label: "Save all files", shortcut: shortcut("saveAll"), run: editor.saveAll },
@@ -395,10 +631,43 @@ function App() {
   void loadClientConfig();
   void connect();
 
+  const connectionLabel = () => {
+    switch (connectionState()) {
+      case "connected":
+        return "Connected";
+      case "connecting":
+        return "Connecting…";
+      case "reconnecting": {
+        const secs = Math.round((reconnectDelay() / 1000) * 10) / 10;
+        return reconnectAttempt() > 0
+          ? `Reconnecting (attempt ${reconnectAttempt()}, ${secs}s)…`
+          : "Reconnecting…";
+      }
+      case "stopped":
+        return "Server stopped";
+      case "upgrade":
+        return "Upgrade required";
+    }
+  };
+
+  const connectionColor = () => {
+    switch (connectionState()) {
+      case "connected":
+        return color.accent;
+      case "stopped":
+        return color.error;
+      case "reconnecting":
+      case "upgrade":
+        return "#f7c873";
+      default:
+        return color.muted;
+    }
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: color.canvas }}>
       <View style={{
-        height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: 17, gap: 17,
+        height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: 17, gap: 14,
         backgroundColor: color.bar, borderBottomWidth: 1, borderColor: color.border,
       }}>
         <Text style={{ color: color.accent, fontSize: 18, fontWeight: 750 }}>outpost</Text>
@@ -407,6 +676,17 @@ function App() {
             {workspace()?.root}
           </Text>
           <Text style={{ color: color.muted, fontSize: 12 }}>{workspace()?.host || "Local"}</Text>
+          <Text testID="connection-status" style={{ color: connectionColor(), fontSize: 12 }}>
+            {connectionLabel()}
+          </Text>
+          <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
+            <Button testID="reconnect-now" onPress={() => void triggerManualReconnect()}
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 4, backgroundColor: color.selected }}>
+              <Text style={{ color: color.accent, fontSize: 12 }}>
+                {connectionState() === "stopped" ? "Start server" : "Reconnect now"}
+              </Text>
+            </Button>
+          </If>
           <Button testID="open-quick-open" onPress={() => showPalette("files")} style={{ padding: 5 }}>
             <Text style={{ color: color.accent, fontSize: 12 }}>Quick open</Text>
           </Button>
@@ -423,6 +703,27 @@ function App() {
         {(mode) => <CommandPalette mode={mode()} commands={commands()} openPaths={editor.files().map((file) => file.path)}
           close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)} />}
       </Each>
+      <If when={serverNotice()}>
+        <View testID="server-status-banner" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 7, gap: 10, backgroundColor: color.selected, borderBottomWidth: 1, borderColor: color.border }}>
+          <Text class="truncate" style={{ color: color.text, fontSize: 12, flex: 1 }}>{serverNotice()}</Text>
+          <Button testID="close-server-banner" onPress={() => serverNotice.set("")} style={{ padding: 3 }}>
+            <Text style={{ color: color.muted, fontSize: 12 }}>Dismiss</Text>
+          </Button>
+        </View>
+      </If>
+      <If when={workspace() && upgrade()}>
+        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 8, gap: 10, backgroundColor: "#332c1d", borderBottomWidth: 1, borderColor: color.border }}>
+          <Text testID="remote-upgrade" style={{ color: color.text, fontSize: 12, flex: 1 }}>
+            Replace running daemon on {upgrade()?.host} ({upgrade()?.version || "Unknown version"}, PID {upgrade()?.pid})?
+          </Text>
+          <Button testID="confirm-remote-upgrade" onPress={() => connect(true)} style={{ paddingHorizontal: 8, paddingVertical: 5, backgroundColor: color.selected, borderRadius: 4 }}>
+            <Text style={{ color: color.accent, fontSize: 12 }}>Replace and connect</Text>
+          </Button>
+          <Button testID="cancel-remote-upgrade" onPress={() => upgrade.set(null)} style={{ paddingHorizontal: 8, paddingVertical: 5, backgroundColor: color.bar, borderRadius: 4 }}>
+            <Text style={{ color: color.text, fontSize: 12 }}>Cancel</Text>
+          </Button>
+        </View>
+      </If>
       <If when={error()}>
         <View style={{ paddingHorizontal: 16, paddingVertical: 9, backgroundColor: "#3b2a2a" }}>
           <Text testID="workspace-error" style={{ color: color.error, fontSize: 13 }}>{error()}</Text>
@@ -561,6 +862,7 @@ function App() {
               {(diff) => <DiffPane diff={diff()} onOpenFile={(path) => openFile(path)} onClose={() => activeDiff.set(null)} />}
             </Each>
             <TerminalPane fontSize={() => effective().terminalFontSize}
+              connected={() => connectionState() === "connected"}
               onFocusChange={(focused) => terminalFocused.set(focused)}
               onDirectory={followDirectory} onError={reportError} onSpawnReady={(spawn) => { startTerminal = spawn; }}
               onFile={(location) => openFile(location.path, location)} />

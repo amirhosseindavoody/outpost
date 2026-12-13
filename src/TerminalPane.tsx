@@ -1,6 +1,7 @@
 import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, signal } from "nsh";
 import { Button, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
+import { isDisconnectError } from "./session";
 
 export type FileLocation = { path: string; line?: number; column?: number };
 
@@ -36,6 +37,7 @@ export function terminalLocationAt(text: string, index: number): FileLocation | 
 
 export function TerminalPane(props: {
   fontSize?: () => number;
+  connected?: () => boolean;
   onFocusChange?: (focused: boolean) => void;
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
@@ -83,11 +85,17 @@ export function TerminalPane(props: {
     recent = recent.filter((old) => old !== id);
     if (active() === id) select(recent[0] ?? null);
     tabs.set(remaining);
+    if (props.connected && !props.connected()) return;
     try {
       await WorkspaceHost.terminalClose(id);
     } catch (failure) {
       if (!disposed) props.onError(failure);
     }
+  }
+
+  async function restartSession(deadId: number) {
+    await close(deadId);
+    await spawn();
   }
 
   function terminalDirectory(id: number, cwd: string) {
@@ -125,7 +133,9 @@ export function TerminalPane(props: {
       <View style={{ flex: 1, minHeight: 0 }}>
         <Each of={tabs()} key={(tab) => tab.id}>
           {(tab) => <TerminalSession id={tab().id} active={active() === tab().id}
-            fontSize={props.fontSize} onFocusChange={props.onFocusChange}
+            fontSize={props.fontSize} connected={props.connected}
+            onRestart={() => void restartSession(tab().id)}
+            onFocusChange={props.onFocusChange}
             onDirectory={terminalDirectory} onFile={props.onFile} onError={props.onError} />}
         </Each>
       </View>
@@ -137,6 +147,8 @@ function TerminalSession(props: {
   id: number;
   active: boolean;
   fontSize?: () => number;
+  connected?: () => boolean;
+  onRestart: () => void;
   onFocusChange?: (focused: boolean) => void;
   onDirectory: (id: number, cwd: string) => void;
   onFile: (location: FileLocation) => void;
@@ -147,6 +159,7 @@ function TerminalSession(props: {
   const status = signal("");
   const selection = signal("");
   const focused = signal(false);
+  const ended = signal(false);
   let terminal: TerminalRef | undefined;
   let queued = "";
   let pendingSize: Size | undefined;
@@ -164,6 +177,15 @@ function TerminalSession(props: {
     stopped = true;
     clearTimeout(timer);
     if (focused()) props.onFocusChange?.(false);
+  });
+
+  effect(() => {
+    if (props.connected && !props.connected() && !stopped) {
+      stopped = true;
+      ended.set(true);
+      clearTimeout(timer);
+      status.set("Terminal disconnected");
+    }
   });
 
   effect(() => {
@@ -238,13 +260,17 @@ function TerminalSession(props: {
       if (update.eof) {
         status.set("Shell exited");
         stopped = true;
+        ended.set(true);
       }
       if (update.text.length >= 8192) delay = 0;
     } catch (failure) {
       if (stopped) return;
       status.set("Terminal disconnected");
       stopped = true;
-      props.onError(failure);
+      ended.set(true);
+      if (isDisconnectError(failure) || !props.connected || props.connected()) {
+        props.onError(failure);
+      }
     } finally {
       inFlight = false;
       schedule(queued || pendingSize ? 0 : delay);
@@ -303,9 +329,14 @@ function TerminalSession(props: {
           onLayout={({ bounds }) => { frame = bounds.size; }}
           style={{ flex: 1, minHeight: 0 }} />
       </View>
-      <If when={status() || selection()}>
+      <If when={status() || selection() || ended()}>
         <View style={{ height: 25, paddingHorizontal: 7, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#191f28" }}>
           <Text testID={"terminal-status-" + props.id} style={{ color: "#a4b3c4", fontSize: 11 }}>{status()}</Text>
+          <If when={ended() && (!props.connected || props.connected())}>
+            <Button testID={"terminal-restart-" + props.id} onPress={props.onRestart}>
+              <Text style={buttonText}>Restart shell</Text>
+            </Button>
+          </If>
           <If when={selection()}>
             <Button testID={"terminal-open-selection-" + props.id} onPress={() => open(parseTerminalLocation(selection()))}>
               <Text style={buttonText}>Open selected path</Text>

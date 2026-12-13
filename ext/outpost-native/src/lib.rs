@@ -2,11 +2,14 @@
 
 use nsh_core::prelude::*;
 use outpost::remote::{self, Preparation, RunningDaemon};
-use outpost::{Client, Target};
+use outpost::{
+    Client, DaemonStatusInfo, Target, describe_request_error, restart_local_daemon,
+    restart_ssh_daemon, stop_local_daemon, stop_ssh_daemon,
+};
 use outpost_protocol::{
     BufferRefreshAction, Entry, LspFeature, LspPosition, Request, Response, TerminalSize,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,9 +18,12 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::{env, fs};
 
 const CONFIG_LIMIT: usize = 1024 * 1024;
+const DISCONNECT_PREFIX: &str = "Disconnected from outpostd: ";
 static NEXT_CLIENT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 static TARGET: OnceLock<Target> = OnceLock::new();
+static LAST_TARGET: Mutex<Option<Target>> = Mutex::new(None);
+static DISCONNECT_REASON: Mutex<Option<String>> = Mutex::new(None);
 static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
 static LANGUAGE_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static SEARCH_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
@@ -51,6 +57,258 @@ struct Workspace {
 struct ConfigPayload {
     path: Option<String>,
     json: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PersistedTarget {
+    Local { path: String },
+    Ssh { host: String, path: String },
+}
+
+impl PersistedTarget {
+    fn from_target(target: &Target, canonical_root: &str) -> Self {
+        match target {
+            Target::Local(_) => Self::Local {
+                path: canonical_root.to_owned(),
+            },
+            Target::Ssh { host, path } => Self::Ssh {
+                host: host.clone(),
+                path: path.clone(),
+            },
+        }
+    }
+
+    fn into_target(self) -> Result<Target, String> {
+        match self {
+            Self::Local { path } => Ok(Target::Local(PathBuf::from(path))),
+            Self::Ssh { host, path } => {
+                Target::parse(&format!("{host}:{path}")).map_err(|error| format!("{error:#}"))
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectionSnapshot {
+    connected: bool,
+    host: Option<String>,
+    reason: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DaemonStatusPayload {
+    running: bool,
+    host: Option<String>,
+    pid: Option<u32>,
+    version: Option<String>,
+    protocol_version: Option<u32>,
+    uptime_secs: Option<u64>,
+    active_sessions: Option<u32>,
+    config_path: Option<String>,
+}
+
+impl DaemonStatusPayload {
+    fn from_info(host: Option<String>, info: DaemonStatusInfo) -> Self {
+        Self {
+            running: true,
+            host,
+            pid: Some(info.pid),
+            version: Some(info.version),
+            protocol_version: Some(info.protocol_version),
+            uptime_secs: Some(info.uptime_secs),
+            active_sessions: Some(info.active_sessions),
+            config_path: info.config_path,
+        }
+    }
+
+    fn stopped(host: Option<String>) -> Self {
+        Self {
+            running: false,
+            host,
+            pid: None,
+            version: None,
+            protocol_version: None,
+            uptime_secs: None,
+            active_sessions: None,
+            config_path: None,
+        }
+    }
+}
+
+fn client_state_path() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("OUTPOST_STATE_FILE").filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    let directory = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            cfg!(windows)
+                .then(|| env::var_os("LOCALAPPDATA"))
+                .flatten()
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .map(|home| home.join(".local/state"))
+        })?;
+    Some(directory.join("outpost/state.json"))
+}
+
+fn read_json_file_at(path: Option<&Path>, label: &str) -> Result<String, String> {
+    let Some(path) = path else {
+        return Ok("{}".into());
+    };
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(format!("{label} {} must be a regular file", path.display()));
+            }
+            if meta.len() > CONFIG_LIMIT as u64 {
+                return Err(format!("{label} {} exceeds 1 MiB", path.display()));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok("{}".into());
+        }
+        Err(error) => return Err(format!("Inspect {}: {error}", path.display())),
+    }
+    let file = fs::File::open(path).map_err(|error| format!("Read {}: {error}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(CONFIG_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Read {}: {error}", path.display()))?;
+    if bytes.len() > CONFIG_LIMIT {
+        return Err(format!("{label} {} exceeds 1 MiB", path.display()));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{label} {} is not UTF-8", path.display()))
+}
+
+fn write_json_file_at(path: Option<&Path>, json: &str, label: &str) -> Result<(), String> {
+    if json.len() > CONFIG_LIMIT {
+        return Err(format!("{label} exceeds 1 MiB"));
+    }
+    if json.contains('\0') {
+        return Err(format!("{label} must not contain NUL bytes"));
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|error| format!("Invalid {label} JSON: {error}"))?;
+    if !value.is_object() {
+        return Err(format!("{label} must be a JSON object"));
+    }
+    let path = path.ok_or_else(|| format!("{label} path is unavailable"))?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(format!("{label} {} must be a regular file", path.display()));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Inspect {}: {error}", path.display())),
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| format!("{label} path must have a parent directory"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .map_err(|error| format!("Create {}: {error}", parent.display()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Create {}: {error}", parent.display()))?;
+    }
+    let temp = parent.join(format!(
+        ".outpost-tmp-{}-{}.tmp",
+        std::process::id(),
+        NEXT_CLIENT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&temp)
+        .map_err(|error| format!("Create {}: {error}", temp.display()))?;
+    let write_res = (|| -> std::io::Result<()> {
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)?;
+        Ok(())
+    })();
+    if let Err(error) = write_res {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("Write {}: {error}", path.display()));
+    }
+    Ok(())
+}
+
+fn read_client_state_at(path: Option<&Path>) -> Result<String, String> {
+    let text = read_json_file_at(path, "Client state")?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| format!("Invalid client state JSON: {error}"))?;
+    if !value.is_object() {
+        return Err("Client state must be a JSON object".into());
+    }
+    Ok(text)
+}
+
+fn write_client_state_at(path: Option<&Path>, json: String) -> Result<String, String> {
+    let incoming: serde_json::Value =
+        serde_json::from_str(&json).map_err(|error| format!("Invalid client state JSON: {error}"))?;
+    let mut incoming_obj = incoming
+        .as_object()
+        .ok_or("Client state must be a JSON object")?
+        .clone();
+    if !incoming_obj.contains_key("lastTarget")
+        && let Ok(existing_text) = read_json_file_at(path, "Client state")
+        && let Ok(existing_val) = serde_json::from_str::<serde_json::Value>(&existing_text)
+        && let Some(last) = existing_val.get("lastTarget").cloned()
+    {
+        incoming_obj.insert("lastTarget".into(), last);
+    }
+    let serialized = serde_json::to_string(&incoming_obj).map_err(|error| error.to_string())?;
+    write_json_file_at(path, &serialized, "Client state")?;
+    Ok(serialized)
+}
+
+fn read_last_target_at(path: Option<&Path>) -> Option<Target> {
+    let text = read_client_state_at(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let last = value.get("lastTarget")?.clone();
+    let parsed: PersistedTarget = serde_json::from_value(last).ok()?;
+    parsed.into_target().ok()
+}
+
+fn save_last_target_at(path: Option<&Path>, target: &Target, canonical_root: &str) {
+    let Some(path) = path else {
+        return;
+    };
+    let mut map = read_json_file_at(Some(path), "Client state")
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    if let Ok(encoded) = serde_json::to_value(PersistedTarget::from_target(target, canonical_root)) {
+        map.insert("lastTarget".into(), encoded);
+    }
+    if let Ok(serialized) = serde_json::to_string(&map) {
+        let _ = write_json_file_at(Some(path), &serialized, "Client state");
+    }
 }
 
 fn client_config_path() -> Option<PathBuf> {
@@ -289,34 +547,53 @@ fn write_client_config_at(path: Option<&Path>, json: String) -> Result<ConfigPay
     })
 }
 
+fn clear_background_clients() {
+    if let Ok(mut client) = LANGUAGE_CLIENT.lock() {
+        *client = None;
+    }
+    if let Ok(mut client) = SEARCH_CLIENT.lock() {
+        *client = None;
+    }
+    if let Ok(mut client) = GIT_CLIENT.lock() {
+        *client = None;
+    }
+}
+
+fn drop_all_connections(reason: Option<String>) {
+    if let Ok(mut client) = CLIENT.lock() {
+        *client = None;
+    }
+    clear_background_clients();
+    if let Ok(mut slot) = DISCONNECT_REASON.lock() {
+        *slot = reason;
+    }
+}
+
+fn tag_request_error((transport, message): (bool, String)) -> (bool, String) {
+    if transport {
+        (true, format!("{DISCONNECT_PREFIX}{message}"))
+    } else {
+        (false, message)
+    }
+}
+
 fn daemon_config_request(request: Request) -> Result<String, String> {
-    with_client(|client| {
-        let response = client
-            .request(request)
-            .map_err(|error| format!("{error:#}"))?;
-        match response {
-            Response::DaemonConfig { path, json } => {
-                serde_json::to_string(&ConfigPayload { path, json })
-                    .map_err(|error| error.to_string())
-            }
-            _ => Err("Unexpected daemon configuration response".into()),
+    with_client_request(request, |response| match response {
+        Response::DaemonConfig { path, json } => {
+            serde_json::to_string(&ConfigPayload { path, json }).map_err(|error| error.to_string())
         }
+        _ => Err("Unexpected daemon configuration response".into()),
     })
 }
 
 fn workspace_config_request(request: Request) -> Result<String, String> {
-    with_client(|client| {
-        let response = client
-            .request(request)
-            .map_err(|error| format!("{error:#}"))?;
-        match response {
-            Response::WorkspaceConfig { path, json } => serde_json::to_string(&ConfigPayload {
-                path: Some(path),
-                json,
-            })
-            .map_err(|error| error.to_string()),
-            _ => Err("Unexpected workspace configuration response".into()),
-        }
+    with_client_request(request, |response| match response {
+        Response::WorkspaceConfig { path, json } => serde_json::to_string(&ConfigPayload {
+            path: Some(path),
+            json,
+        })
+        .map_err(|error| error.to_string()),
+        _ => Err("Unexpected workspace configuration response".into()),
     })
 }
 
@@ -326,13 +603,71 @@ fn connection() -> Result<MutexGuard<'static, Option<Session>>, String> {
         .map_err(|_| "Workspace connection lock failed".into())
 }
 
-fn with_client<T>(operation: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-    with_session(|session| operation(&mut session.client))
-}
-
 fn with_session<T>(operation: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
     let mut connection = connection()?;
-    operation(connection.as_mut().ok_or("Open a workspace first")?)
+    if let Some(session) = connection.as_mut() {
+        operation(session)
+    } else if let Ok(reason) = DISCONNECT_REASON.lock()
+        && let Some(message) = reason.as_ref()
+    {
+        Err(format!("{DISCONNECT_PREFIX}{message}"))
+    } else {
+        Err("Open a workspace first".into())
+    }
+}
+
+fn with_client_request<T>(
+    request: Request,
+    handle: impl FnOnce(Response) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut dropped: Option<String> = None;
+    let result = {
+        let mut connection = connection()?;
+        if let Some(session) = connection.as_mut() {
+            match session.client.request(request) {
+                Ok(response) => handle(response),
+                Err(error) => {
+                    let (transport, message) = tag_request_error(describe_request_error(error));
+                    if transport {
+                        *connection = None;
+                        dropped = Some(message.trim_start_matches(DISCONNECT_PREFIX).to_owned());
+                    }
+                    Err(message)
+                }
+            }
+        } else if let Ok(reason) = DISCONNECT_REASON.lock()
+            && let Some(message) = reason.as_ref()
+        {
+            Err(format!("{DISCONNECT_PREFIX}{message}"))
+        } else {
+            Err("Open a workspace first".into())
+        }
+    };
+    if let Some(reason) = dropped {
+        clear_background_clients();
+        if let Ok(mut slot) = DISCONNECT_REASON.lock() {
+            *slot = Some(reason);
+        }
+    }
+    result
+}
+
+fn active_target() -> Result<Target, String> {
+    if let Ok(last) = LAST_TARGET.lock()
+        && let Some(target) = last.clone()
+    {
+        return Ok(target);
+    }
+    if let Some(target) = TARGET.get().cloned() {
+        return Ok(target);
+    }
+    if let Some(target) = Target::from_env_explicit().map_err(|error| format!("{error:#}"))? {
+        return Ok(target);
+    }
+    if let Some(target) = read_last_target_at(client_state_path().as_deref()) {
+        return Ok(target);
+    }
+    Target::from_env().map_err(|error| format!("{error:#}"))
 }
 
 fn terminal_text(pending: &mut Vec<u8>, data: Vec<u8>, flush: bool) -> String {
@@ -368,16 +703,11 @@ fn terminal_text(pending: &mut Vec<u8>, data: Vec<u8>, flush: bool) -> String {
 
 async fn buffer_request(request: Request) -> Result<String, String> {
     blocking(move || {
-        with_client(|client| {
-            let response = client
-                .request(request)
-                .map_err(|error| format!("{error:#}"))?;
-            match response {
-                Response::Buffer { .. } | Response::BufferDrafts { .. } => {
-                    serde_json::to_string(&response).map_err(|error| error.to_string())
-                }
-                _ => Err("Unexpected editor buffer response".into()),
+        with_client_request(request, |response| match response {
+            Response::Buffer { .. } | Response::BufferDrafts { .. } => {
+                serde_json::to_string(&response).map_err(|error| error.to_string())
             }
+            _ => Err("Unexpected editor buffer response".into()),
         })
     })
     .await
@@ -394,13 +724,33 @@ async fn background_request(
             .lock()
             .map_err(|_| "Background connection lock failed")?;
         if connection.is_none() {
-            *connection = Some(Client::connect(target).map_err(|error| format!("{error:#}"))?);
+            match Client::connect(target) {
+                Ok(client) => *connection = Some(client),
+                Err(error) => {
+                    drop(connection);
+                    let message = format!("{error:#}");
+                    drop_all_connections(Some(message.clone()));
+                    return Err(format!("{DISCONNECT_PREFIX}{message}"));
+                }
+            }
         }
-        let response = connection
+        let response = match connection
             .as_mut()
             .expect("background connection is open")
             .request(request)
-            .map_err(|error| format!("{error:#}"))?;
+        {
+            Ok(response) => response,
+            Err(error) => {
+                let (transport, message) = describe_request_error(error);
+                if transport {
+                    *connection = None;
+                    drop(connection);
+                    drop_all_connections(Some(message.clone()));
+                    return Err(format!("{DISCONNECT_PREFIX}{message}"));
+                }
+                return Err(message);
+            }
+        };
         match response {
             Response::LspResult { .. }
             | Response::QuickOpenResults { .. }
@@ -426,61 +776,148 @@ pub struct WorkspaceHost;
 impl WorkspaceHost {
     /// Open the workspace selected by the launcher and list its root.
     pub async fn open(approve_upgrade: bool) -> Result<String, String> {
+        blocking(move || open_workspace(approve_upgrade, false))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Return current daemon connection state.
+    pub async fn connection_status() -> Result<String, String> {
         blocking(move || {
-            let target = TARGET
-                .get()
-                .cloned()
-                .map(Ok)
-                .unwrap_or_else(Target::from_env)
-                .map_err(|error| format!("{error:#}"))?;
-            let host = match &target {
-                Target::Local(_) => None,
-                Target::Ssh { host, .. } => Some(host.clone()),
+            let connected = connection()?.is_some();
+            let host = LAST_TARGET
+                .lock()
+                .ok()
+                .and_then(|t| match t.as_ref()? {
+                    Target::Ssh { host, .. } => Some(host.clone()),
+                    Target::Local(_) => None,
+                });
+            let reason = DISCONNECT_REASON.lock().ok().and_then(|r| r.clone());
+            serde_json::to_string(&ConnectionSnapshot {
+                connected,
+                host,
+                reason,
+            })
+            .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read persisted desktop client state (last workspace, open tabs, active file, explorer folder).
+    pub async fn client_state() -> Result<String, String> {
+        blocking(move || read_client_state_at(client_state_path().as_deref()))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Update persisted desktop client state atomically.
+    pub async fn client_state_update(json: String) -> Result<String, String> {
+        blocking(move || write_client_state_at(client_state_path().as_deref(), json))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Query daemon status (PID, version, protocol, uptime, active sessions, config path).
+    pub async fn daemon_status() -> Result<String, String> {
+        blocking(move || {
+            let host = match active_target().ok() {
+                Some(Target::Ssh { host, .. }) => Some(host),
+                _ => None,
             };
-            if let Some(host) = &host {
-                let mut pending = REMOTE_UPGRADE
-                    .lock()
-                    .map_err(|_| "Remote upgrade lock failed")?;
-                let approved = pending
-                    .take()
-                    .filter(|(previous_host, _)| approve_upgrade && previous_host == host);
-                match remote::prepare(host, approved.as_ref().map(|(_, daemon)| daemon))
-                    .map_err(|error| format!("Prepare outpostd on {host}: {error:#}"))?
-                {
-                    Preparation::Ready => {}
-                    Preparation::ConfirmationRequired(daemon) => {
-                        let prompt = serde_json::json!({"upgrade": {
-                            "host": host, "pid": daemon.pid, "version": daemon.version,
-                        }});
-                        *pending = Some((host.clone(), daemon));
-                        return Ok(prompt.to_string());
+            {
+                let mut conn = connection()?;
+                if let Some(session) = conn.as_mut() {
+                    match session.client.daemon_status() {
+                        Ok(info) => {
+                            return serde_json::to_string(&DaemonStatusPayload::from_info(
+                                host, info,
+                            ))
+                            .map_err(|error| error.to_string());
+                        }
+                        Err(error) => {
+                            let (transport, message) =
+                                tag_request_error(describe_request_error(error));
+                            if transport {
+                                *conn = None;
+                                drop(conn);
+                                drop_all_connections(Some(
+                                    message.trim_start_matches(DISCONNECT_PREFIX).to_owned(),
+                                ));
+                            } else {
+                                return Err(message);
+                            }
+                        }
                     }
                 }
             }
-            let mut connection = connection()?;
-            let mut client =
-                Client::connect(target.clone()).map_err(|error| format!("{error:#}"))?;
-            let workspace = Workspace {
-                root: client.root().to_owned(),
-                host,
-                entries: client.list(".").map_err(|error| format!("{error:#}"))?,
+            let payload = match host {
+                Some(ref h) => {
+                    if remote::running(h)
+                        .map_err(|error| format!("Inspect outpostd on {h}: {error:#}"))?
+                        .is_none()
+                    {
+                        DaemonStatusPayload::stopped(Some(h.clone()))
+                    } else {
+                        let mut client = Client::connect_daemon_ssh(h)
+                            .map_err(|error| format!("{error:#}"))?;
+                        let info = client
+                            .daemon_status()
+                            .map_err(|error| format!("{error:#}"))?;
+                        DaemonStatusPayload::from_info(Some(h.clone()), info)
+                    }
+                }
+                None => match Client::try_connect_existing_local()
+                    .map_err(|error| format!("{error:#}"))?
+                {
+                    Some(mut client) => {
+                        let info = client
+                            .daemon_status()
+                            .map_err(|error| format!("{error:#}"))?;
+                        DaemonStatusPayload::from_info(None, info)
+                    }
+                    None => DaemonStatusPayload::stopped(None),
+                },
             };
-            let snapshot = serde_json::to_string(&workspace).map_err(|error| error.to_string())?;
-            *connection = Some(Session {
-                client,
-                target,
-                terminal_utf8: HashMap::new(),
-            });
-            *LANGUAGE_CLIENT
-                .lock()
-                .map_err(|_| "Language connection lock failed")? = None;
-            *SEARCH_CLIENT
-                .lock()
-                .map_err(|_| "Search connection lock failed")? = None;
-            *GIT_CLIENT
-                .lock()
-                .map_err(|_| "Git connection lock failed")? = None;
-            Ok(snapshot)
+            serde_json::to_string(&payload).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Stop the running daemon on the active host cleanly.
+    pub async fn daemon_stop() -> Result<(), String> {
+        blocking(move || {
+            let target = active_target().ok();
+            drop_all_connections(Some("Daemon stopped".into()));
+            match target {
+                Some(Target::Ssh { host, .. }) => {
+                    let _ = stop_ssh_daemon(&host).map_err(|error| format!("{error:#}"))?;
+                }
+                _ => {
+                    let _ = stop_local_daemon().map_err(|error| format!("{error:#}"))?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Restart the daemon on the active host and reopen the workspace.
+    pub async fn daemon_restart() -> Result<String, String> {
+        blocking(move || {
+            let target = active_target()?;
+            drop_all_connections(Some("Restarting daemon".into()));
+            match &target {
+                Target::Ssh { host, .. } => {
+                    let _ = restart_ssh_daemon(host).map_err(|error| format!("{error:#}"))?;
+                }
+                Target::Local(_) => {
+                    let _ = restart_local_daemon().map_err(|error| format!("{error:#}"))?;
+                }
+            }
+            open_workspace(false, true)
         })
         .await
         .map_err(|error| error.to_string())?
@@ -489,9 +926,11 @@ impl WorkspaceHost {
     /// List entries in a workspace-relative directory.
     pub async fn list(path: String) -> Result<String, String> {
         blocking(move || {
-            with_client(|client| {
-                let entries = client.list(&path).map_err(|error| format!("{error:#}"))?;
-                serde_json::to_string(&entries).map_err(|error| error.to_string())
+            with_client_request(Request::List { path }, |response| match response {
+                Response::Listed { entries } => {
+                    serde_json::to_string(&entries).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected directory response".into()),
             })
         })
         .await
@@ -501,7 +940,10 @@ impl WorkspaceHost {
     /// Read a workspace-relative UTF-8 file.
     pub async fn read(path: String) -> Result<String, String> {
         blocking(move || {
-            with_client(|client| client.read(&path).map_err(|error| format!("{error:#}")))
+            with_client_request(Request::Read { path }, |response| match response {
+                Response::File { text } => Ok(text),
+                _ => Err("Unexpected file response".into()),
+            })
         })
         .await
         .map_err(|error| error.to_string())?
@@ -703,15 +1145,14 @@ impl WorkspaceHost {
     /// Create a PTY in the open workspace.
     pub async fn terminal_spawn(rows: u16, cols: u16) -> Result<String, String> {
         blocking(move || {
-            with_client(
-                |client| match client.request(Request::TerminalSpawn { rows, cols }) {
-                    Ok(Response::TerminalSpawned { id, shell }) => {
+            with_client_request(Request::TerminalSpawn { rows, cols }, |response| {
+                match response {
+                    Response::TerminalSpawned { id, shell } => {
                         Ok(serde_json::json!({"id": id, "shell": shell}).to_string())
                     }
-                    Ok(_) => Err("Unexpected terminal spawn response".into()),
-                    Err(error) => Err(format!("{error:#}")),
-                },
-            )
+                    _ => Err("Unexpected terminal spawn response".into()),
+                }
+            })
         })
         .await
         .map_err(|error| error.to_string())?
@@ -725,34 +1166,59 @@ impl WorkspaceHost {
         cols: u16,
     ) -> Result<String, String> {
         blocking(move || {
-            with_session(|session| {
-                let response = session
-                    .client
-                    .request(Request::TerminalExchange {
-                        id,
-                        data: input.into_bytes(),
-                        size: (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
-                    })
-                    .map_err(|error| format!("{error:#}"))?;
-                let Response::TerminalUpdate {
-                    data,
-                    dropped,
-                    eof,
-                    cwd,
-                } = response
-                else {
-                    return Err("Unexpected terminal output response".into());
+            let mut dropped_reason: Option<String> = None;
+            let result = {
+                let mut conn = connection()?;
+                let Some(session) = conn.as_mut() else {
+                    if let Ok(reason) = DISCONNECT_REASON.lock()
+                        && let Some(message) = reason.as_ref()
+                    {
+                        return Err(format!("{DISCONNECT_PREFIX}{message}"));
+                    }
+                    return Err("Open a workspace first".into());
                 };
-                let pending = session.terminal_utf8.entry(id).or_default();
-                if dropped > 0 {
-                    pending.clear();
+                match session.client.request(Request::TerminalExchange {
+                    id,
+                    data: input.into_bytes(),
+                    size: (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
+                }) {
+                    Ok(Response::TerminalUpdate {
+                        data,
+                        dropped,
+                        eof,
+                        cwd,
+                    }) => {
+                        let pending = session.terminal_utf8.entry(id).or_default();
+                        if dropped > 0 {
+                            pending.clear();
+                        }
+                        let text = terminal_text(pending, data, eof);
+                        Ok(
+                            serde_json::json!({"text": text, "dropped": dropped, "eof": eof, "cwd": cwd})
+                                .to_string(),
+                        )
+                    }
+                    Ok(_) => Err("Unexpected terminal output response".into()),
+                    Err(error) => {
+                        let (transport, message) =
+                            tag_request_error(describe_request_error(error));
+                        if transport {
+                            *conn = None;
+                            dropped_reason = Some(
+                                message.trim_start_matches(DISCONNECT_PREFIX).to_owned(),
+                            );
+                        }
+                        Err(message)
+                    }
                 }
-                let text = terminal_text(pending, data, eof);
-                Ok(
-                    serde_json::json!({"text": text, "dropped": dropped, "eof": eof, "cwd": cwd})
-                        .to_string(),
-                )
-            })
+            };
+            if let Some(reason) = dropped_reason {
+                clear_background_clients();
+                if let Ok(mut slot) = DISCONNECT_REASON.lock() {
+                    *slot = Some(reason);
+                }
+            }
+            result
         })
         .await
         .map_err(|error| error.to_string())?
@@ -761,14 +1227,36 @@ impl WorkspaceHost {
     /// Close the PTY belonging to a removed tab.
     pub async fn terminal_close(id: u32) -> Result<(), String> {
         blocking(move || {
-            with_session(|session| {
+            let mut dropped_reason: Option<String> = None;
+            let result = {
+                let mut conn = connection()?;
+                let Some(session) = conn.as_mut() else {
+                    return Ok(());
+                };
                 session.terminal_utf8.remove(&id);
                 match session.client.request(Request::TerminalClose { id }) {
                     Ok(Response::Ok) => Ok(()),
                     Ok(_) => Err("Unexpected terminal close response".into()),
-                    Err(error) => Err(format!("{error:#}")),
+                    Err(error) => {
+                        let (transport, message) =
+                            tag_request_error(describe_request_error(error));
+                        if transport {
+                            *conn = None;
+                            dropped_reason = Some(
+                                message.trim_start_matches(DISCONNECT_PREFIX).to_owned(),
+                            );
+                        }
+                        Err(message)
+                    }
                 }
-            })
+            };
+            if let Some(reason) = dropped_reason {
+                clear_background_clients();
+                if let Ok(mut slot) = DISCONNECT_REASON.lock() {
+                    *slot = Some(reason);
+                }
+            }
+            result
         })
         .await
         .map_err(|error| error.to_string())?
@@ -777,11 +1265,11 @@ impl WorkspaceHost {
     /// Resolve a terminal path on the daemon, relative to the shell when applicable.
     pub async fn terminal_resolve(id: u32, path: String) -> Result<String, String> {
         blocking(move || {
-            with_client(
-                |client| match client.request(Request::TerminalResolve { id, path }) {
-                    Ok(Response::TerminalResolved { path }) => Ok(path),
-                    Ok(_) => Err("Unexpected terminal path response".into()),
-                    Err(error) => Err(format!("{error:#}")),
+            with_client_request(
+                Request::TerminalResolve { id, path },
+                |response| match response {
+                    Response::TerminalResolved { path } => Ok(path),
+                    _ => Err("Unexpected terminal path response".into()),
                 },
             )
         })
@@ -790,12 +1278,68 @@ impl WorkspaceHost {
     }
 }
 
+fn open_workspace(approve_upgrade: bool, skip_remote_prepare: bool) -> Result<String, String> {
+    let target = active_target()?;
+    let host = match &target {
+        Target::Local(_) => None,
+        Target::Ssh { host, .. } => Some(host.clone()),
+    };
+    if !skip_remote_prepare && let Some(host) = &host {
+        let mut pending = REMOTE_UPGRADE
+            .lock()
+            .map_err(|_| "Remote upgrade lock failed")?;
+        let approved = pending
+            .take()
+            .filter(|(previous_host, _)| approve_upgrade && previous_host == host);
+        match remote::prepare(host, approved.as_ref().map(|(_, daemon)| daemon))
+            .map_err(|error| format!("Prepare outpostd on {host}: {error:#}"))?
+        {
+            Preparation::Ready => {}
+            Preparation::ConfirmationRequired(daemon) => {
+                let prompt = serde_json::json!({"upgrade": {
+                    "host": host, "pid": daemon.pid, "version": daemon.version,
+                }});
+                *pending = Some((host.clone(), daemon));
+                return Ok(prompt.to_string());
+            }
+        }
+    }
+    let mut connection = connection()?;
+    let mut client = Client::connect(target.clone()).map_err(|error| format!("{error:#}"))?;
+    let root = client.root().to_owned();
+    let entries = client.list(".").map_err(|error| format!("{error:#}"))?;
+    let workspace = Workspace {
+        root: root.clone(),
+        host,
+        entries,
+    };
+    let snapshot = serde_json::to_string(&workspace).map_err(|error| error.to_string())?;
+    *connection = Some(Session {
+        client,
+        target: target.clone(),
+        terminal_utf8: HashMap::new(),
+    });
+    drop(connection);
+    if let Ok(mut last) = LAST_TARGET.lock() {
+        *last = Some(target.clone());
+    }
+    if let Ok(mut reason) = DISCONNECT_REASON.lock() {
+        *reason = None;
+    }
+    clear_background_clients();
+    save_last_target_at(client_state_path().as_deref(), &target, &root);
+    Ok(snapshot)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        read_client_config_at, terminal_text, validate_client_config, write_client_config_at,
+        read_client_config_at, read_client_state_at, read_last_target_at, save_last_target_at,
+        terminal_text, validate_client_config, write_client_config_at, write_client_state_at,
     };
+    use outpost::Target;
     use std::fs;
+    use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -841,6 +1385,62 @@ mod tests {
                 r#"{"keybindings":[{"key":"mod+s","action":"save","context":"bad"}]}"#
             )
             .is_err()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persists_and_restores_client_state_and_last_target() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "outpost-native-state-test-{}-{unique}",
+            std::process::id()
+        ));
+        let path = dir.join("outpost/state.json");
+
+        assert_eq!(read_client_state_at(Some(&path)).unwrap(), "{}");
+        assert_eq!(read_last_target_at(Some(&path)), None);
+
+        save_last_target_at(
+            Some(&path),
+            &Target::Local(PathBuf::from(".")),
+            "/home/dev/project",
+        );
+        assert_eq!(
+            read_last_target_at(Some(&path)),
+            Some(Target::Local(PathBuf::from("/home/dev/project")))
+        );
+
+        // Updating workspace layout preserves lastTarget when omitted.
+        let updated = write_client_state_at(
+            Some(&path),
+            r#"{"workspaces":{"local:/home/dev/project":{"tabs":["README.md"],"activeFile":"README.md","folder":"src"}}}"#.into(),
+        )
+        .unwrap();
+        assert!(updated.contains("lastTarget"));
+        assert_eq!(
+            read_last_target_at(Some(&path)),
+            Some(Target::Local(PathBuf::from("/home/dev/project")))
+        );
+
+        save_last_target_at(
+            Some(&path),
+            &Target::Ssh {
+                host: "dev@lab".into(),
+                path: "~/repo".into(),
+            },
+            "/home/dev/repo",
+        );
+        assert_eq!(
+            read_last_target_at(Some(&path)),
+            Some(Target::Ssh {
+                host: "dev@lab".into(),
+                path: "~/repo".into(),
+            })
         );
 
         let _ = fs::remove_dir_all(&dir);
