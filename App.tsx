@@ -580,6 +580,9 @@ function App() {
       case "toggleWrap":
         void editor.toggleWrap().catch(reportError);
         break;
+      case "toggleMarkdownPreview":
+        editor.toggleMarkdownPreview("preview");
+        break;
       case "newTerminal":
         void startTerminal?.();
         break;
@@ -606,6 +609,8 @@ function App() {
     { id: "save", label: "Save file", shortcut: shortcut("save"), run: () => editor.save() },
     { id: "save-all", label: "Save all files", shortcut: shortcut("saveAll"), run: editor.saveAll },
     { id: "wrap", label: "Toggle word wrap", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
+    { id: "markdown-preview", label: "Toggle Markdown preview", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
+    { id: "markdown-split", label: "Toggle Markdown split preview", run: () => editor.toggleMarkdownPreview("split") },
     { id: "terminal", label: "New terminal", shortcut: shortcut("newTerminal"), run: () => startTerminal?.() },
     { id: "refresh", label: "Refresh explorer", shortcut: shortcut("refreshExplorer"), run: () => navigate(folder()) },
     { id: "filter-explorer", label: "Filter explorer", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },

@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { parseTerminalLocation, terminalLocationAt } from "./src/TerminalPane";
+import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
 
@@ -844,4 +845,158 @@ test("supports Server status, Stop server, Restart server, and Reload in command
   await app.waitUntil(() => app.texts().includes("Connected"));
   await app.waitUntil(() => app.texts().includes("Daemon restarted"));
   expect(calls).toEqual(["status", "stop", "restart"]);
+});
+
+test("resolves Markdown preview links, paths, and task toggles", () => {
+  expect(isMarkdownFile("README.md")).toBe(true);
+  expect(isMarkdownFile("docs/NOTE.MARKDOWN")).toBe(true);
+  expect(isMarkdownFile("pages/intro.mdx")).toBe(true);
+  expect(isMarkdownFile("src/main.rs")).toBe(false);
+
+  expect(resolveMarkdownTarget("docs/guide.md", "#section")).toEqual({ kind: "anchor", anchor: "section" });
+  expect(resolveMarkdownTarget("docs/guide.md", "https://nsh.dev/docs")).toEqual({ kind: "external", url: "https://nsh.dev/docs" });
+  expect(resolveMarkdownTarget("docs/guide.md", "javascript:alert(1)")).toEqual({ kind: "unsupported", url: "javascript:alert(1)" });
+  expect(resolveMarkdownTarget("docs/guide.md", "../../etc/passwd")).toEqual({ kind: "outside", url: "../../etc/passwd" });
+  expect(resolveMarkdownTarget("docs/guide.md", "../src/main.rs#L12C4")).toEqual({
+    kind: "workspace",
+    path: "src/main.rs",
+    location: { path: "src/main.rs", line: 12, column: 4 },
+    anchor: "L12C4",
+  });
+
+  const md = [
+    "```markdown",
+    "- [ ] ignored inside fence",
+    "```",
+    "- [ ] first task",
+    "1. [x] second task",
+  ].join("\n");
+  const toggled = toggleMarkdownTask(md, 0, true);
+  expect(toggled).toContain("- [ ] ignored inside fence");
+  expect(toggled).toContain("- [x] first task");
+  expect(toggleMarkdownTask(toggled, 1, false)).toContain("1. [ ] second task");
+});
+
+test("renders Markdown preview and split mode with Mermaid fallback and link routing", async () => {
+  const stubs = modules();
+  const guide = [
+    "# Preview Guide",
+    "",
+    "| Col | Value |",
+    "| --- | --- |",
+    "| Row | 42 |",
+    "",
+    "- [ ] Ship preview",
+    "",
+    "```mermaid",
+    "graph TD",
+    "  A --> B",
+    "```",
+    "",
+    "Read [Main](../src/main.rs#L1), [Section](#preview-guide), or [nsh](https://nsh.dev).",
+  ].join("\n");
+
+  const files: Record<string, string> = {
+    "README.md": "# Outpost",
+    "src/main.rs": "fn main() {}",
+    "docs/guide.md": guide,
+  };
+  const docsFolder = [{ name: "guide.md", kind: "file" }];
+  const withDocsRoot = [...root, { name: "docs", kind: "directory" }];
+
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: withDocsRoot }),
+        "WorkspaceHost.list": (folder: string) => JSON.stringify(
+          folder === "docs" ? docsFolder
+            : folder === "src" ? [{ name: "main.rs", kind: "file" }]
+              : withDocsRoot,
+        ),
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+          path,
+          text: files[path] ?? "",
+          revision: 0,
+          dirty: false,
+          conflict: false,
+          exists: path in files,
+        }),
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          files[path] = text;
+          return JSON.stringify({ path, text, revision: revision + 1, dirty: true, conflict: false, exists: true });
+        },
+        "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({
+          path,
+          text: files[path] ?? "",
+          revision: 0,
+          dirty: false,
+          conflict: false,
+          exists: path in files,
+        }),
+      },
+    },
+  });
+
+  // Non-Markdown files do not show preview controls.
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.waitFor("id:file-view");
+  expect(app.shows("id:markdown-mode-preview")).toBe(false);
+
+  // Navigate to docs/guide.md in Explorer.
+  await app.press("text:↑ Parent folder");
+  await app.waitFor("id:entry-docs");
+  await app.press("id:entry-docs");
+  await app.waitFor("id:entry-guide.md");
+  await app.press("id:entry-guide.md");
+  await app.waitFor("id:markdown-mode-preview");
+
+  // Preview mode hides the source editor and renders nsh TextView + Mermaid source fallback.
+  await app.press("id:markdown-mode-preview");
+  await app.waitFor("id:markdown-preview");
+  expect(app.shows("id:file-view")).toBe(false);
+  expect(app.shows("id:mermaid-fallback")).toBe(true);
+  expect(app.texts()).toContain("Preview Guide");
+  expect(app.texts()).toContain("42");
+  expect(app.texts()).toContain("Mermaid diagram");
+  expect(app.texts()).toContain("Source fallback (native rendering unavailable)");
+  expect(app.texts().some((text) => text.includes("A --> B"))).toBe(true);
+
+  // Copy button copies Mermaid source.
+  await app.press("id:mermaid-copy");
+  await app.waitUntil(() => app.clipboard() === "graph TD\n  A --> B");
+
+  // Split mode shows source and preview together, updating preview live on edits.
+  await app.press("id:markdown-mode-split");
+  await app.waitFor("id:file-view");
+  expect(app.shows("id:markdown-preview")).toBe(true);
+  await app.type("id:file-view", "\nLiveHeading\n");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("LiveHeading")));
+
+  // External link calls openUrl; anchor shows inline notice; workspace-relative link opens target file in editor.
+  await app.press("id:markdown-preview >> text:Section");
+  await app.waitFor("id:markdown-notice");
+  expect(app.texts()).toContain("Anchor: #preview-guide");
+  await app.press("id:markdown-preview >> text:nsh");
+  expect(app.openedUrls()).toEqual(["https://nsh.dev"]);
+  await app.press("id:markdown-preview >> text:Main");
+  await app.waitUntil(() => app.value("id:file-view") === "fn main() {}");
+
+  // Command palette and Mod+Shift+M toggle Markdown preview back and forth.
+  await app.press("id:editor-tab-docs/guide.md");
+  await app.waitFor("id:markdown-mode-split");
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-markdown-preview");
+  await app.press("id:palette-markdown-preview");
+  await app.waitFor("id:markdown-preview");
+  expect(app.shows("id:file-view")).toBe(false);
+
+  await app.keyboard.press("mod+shift+m");
+  await app.waitFor("id:file-view");
+  expect(app.shows("id:markdown-preview")).toBe(false);
 });

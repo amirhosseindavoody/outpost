@@ -3,6 +3,7 @@ import { Button, Editor, Input, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import { createLanguageTools, LanguagePanels } from "./LanguageTools";
+import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 
 type Snapshot = { path: string; text: string; revision: number; dirty: boolean; conflict: boolean; exists: boolean };
 export type FileBuffer = Snapshot & { value: string; stale?: boolean };
@@ -26,6 +27,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const wrapDefault = signal(false);
   const storageWrap = signal<boolean | null>(null);
   const wraps = signal<Record<string, boolean>>({});
+  const markdownModes = signal<Record<string, MarkdownViewMode>>({});
   let wrapChanged = false;
   const find = (path: string | null) => files().find((file) => file.path === path);
   const active = () => find(selected());
@@ -47,6 +49,21 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 
   function wrap(path = selected()) {
     return path ? wraps()[path] ?? wrapDefault() : wrapDefault();
+  }
+
+  function markdownMode(path = selected()): MarkdownViewMode {
+    return path ? markdownModes()[path] ?? "source" : "source";
+  }
+
+  function setMarkdownMode(mode: MarkdownViewMode, path = selected()) {
+    if (!path || !isMarkdownFile(path)) return;
+    markdownModes.set({ ...markdownModes(), [path]: mode });
+  }
+
+  function toggleMarkdownPreview(target: "preview" | "split" = "preview") {
+    const path = selected();
+    if (!path || !isMarkdownFile(path)) return;
+    setMarkdownMode(markdownMode(path) === target ? "source" : target, path);
   }
 
   function applyDefaultWrap(enabled: boolean, resetTabs = false) {
@@ -321,6 +338,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   return {
     active, files, selected, select, open, edit, save, saveAll, saveAs, close,
     closeDraft, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
+    markdownMode, setMarkdownMode, toggleMarkdownPreview,
     synchronize, syncExternal, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
   };
 }
@@ -424,6 +442,22 @@ export function FileEditor(props: {
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderBottomWidth: 1, borderColor: "#2e3947" }}>
           <Text testID="file-path" class="truncate" style={{ color: "#eaf0f6", flex: 1, fontSize: 13 }}>{editor.active()?.path}</Text>
           <Text testID="file-state" style={muted}>{editor.active() && dirty(editor.active()!) ? "Unsaved" : "Saved"}</Text>
+          <If when={isMarkdownFile(editor.active()?.path)}>
+            <View style={{ flexDirection: "row", gap: 2, backgroundColor: "#191f28", padding: 2, borderRadius: 4, borderWidth: 1, borderColor: "#2e3947" }}>
+              <Button testID="markdown-mode-source" selected={editor.markdownMode() === "source"}
+                onPress={() => editor.setMarkdownMode("source")} style={button} selectedStyle={{ backgroundColor: "#263d3c" }}>
+                <Text style={editor.markdownMode() === "source" ? accent : muted}>Source</Text>
+              </Button>
+              <Button testID="markdown-mode-preview" selected={editor.markdownMode() === "preview"}
+                onPress={() => editor.setMarkdownMode("preview")} style={button} selectedStyle={{ backgroundColor: "#263d3c" }}>
+                <Text style={editor.markdownMode() === "preview" ? accent : muted}>Preview</Text>
+              </Button>
+              <Button testID="markdown-mode-split" selected={editor.markdownMode() === "split"}
+                onPress={() => editor.setMarkdownMode("split")} style={button} selectedStyle={{ backgroundColor: "#263d3c" }}>
+                <Text style={editor.markdownMode() === "split" ? accent : muted}>Split</Text>
+              </Button>
+            </View>
+          </If>
           <Button testID="lsp-problems" onPress={() => tools.problems.set(!tools.problems())} style={button}>
             <Text style={accent}>Problems{tools.items(editor.selected() ?? "").length ? ` (${tools.items(editor.selected() ?? "").length})` : ""}</Text>
           </Button>
@@ -438,20 +472,38 @@ export function FileEditor(props: {
         </If>
         <View style={{ flex: 1, minHeight: 0 }}>
           <Each of={editor.files()} key={(file) => file.path}>
-            {(file) => (
-              <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, display: editor.selected() === file().path ? "flex" : "none" }}>
-                <Editor testID={editor.selected() === file().path ? "file-view" : "file-view-" + file().path}
-                  ref={(ref) => { editor.refs.set(file().path, ref); }} value={file().value}
-                  language={file().path.split("/").pop()} softWrap={editor.wrap(file().path)}
-                  fontSize={editorFontSize()} lineHeight={editorLineHeight()}
-                  onFocus={() => props.onFocusChange?.(true)} onBlur={() => props.onFocusChange?.(false)}
-                  diagnostics={tools.items(file().path)} completion completionTriggerCharacters={[".", ":"]}
-                  onHover={(event) => { void tools.hover(file().path, event); }} onHoverEnd={tools.clearHover}
-                  onCompletionRequest={(event) => tools.completion(file().path, event)}
-                  onDefinitionRequest={(event) => { void tools.definition(file().path, event); }}
-                  onChange={({ value }) => editor.edit(file().path, value)} style={{ flex: 1, minHeight: 0 }} />
-              </View>
-            )}
+            {(file) => {
+              const mode = () => isMarkdownFile(file().path) ? editor.markdownMode(file().path) : "source";
+              const isSelected = () => editor.selected() === file().path;
+              return (
+                <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, display: isSelected() ? "flex" : "none", flexDirection: "row", minHeight: 0 }}>
+                  <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: mode() === "preview" ? "none" : "flex" }}>
+                    <Editor testID={isSelected() ? "file-view" : "file-view-" + file().path}
+                      ref={(ref) => { editor.refs.set(file().path, ref); }} value={file().value}
+                      language={file().path.split("/").pop()} softWrap={editor.wrap(file().path)}
+                      fontSize={editorFontSize()} lineHeight={editorLineHeight()}
+                      onFocus={() => props.onFocusChange?.(true)} onBlur={() => props.onFocusChange?.(false)}
+                      diagnostics={tools.items(file().path)} completion completionTriggerCharacters={[".", ":"]}
+                      onHover={(event) => { void tools.hover(file().path, event); }} onHoverEnd={tools.clearHover}
+                      onCompletionRequest={(event) => tools.completion(file().path, event)}
+                      onDefinitionRequest={(event) => { void tools.definition(file().path, event); }}
+                      onChange={({ value }) => editor.edit(file().path, value)} style={{ flex: 1, minHeight: 0 }} />
+                  </View>
+                  <If when={isSelected() && isMarkdownFile(file().path) && mode() !== "source"}>
+                    <View style={{ flex: 1, minWidth: 0, minHeight: 0, borderLeftWidth: mode() === "split" ? 1 : 0, borderColor: "#2e3947" }}>
+                      <MarkdownPreview
+                        path={file().path}
+                        markdown={file().value}
+                        fontSize={editorFontSize()}
+                        onEdit={(next) => editor.edit(file().path, next)}
+                        onOpenFile={(targetPath, location) => editor.open(targetPath, location)}
+                        onError={props.onError}
+                      />
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
           </Each>
         </View>
         <LanguagePanels tools={tools} editor={editor} />

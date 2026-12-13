@@ -22,7 +22,7 @@ SSH uses your OpenSSH keys and host keys. The client installs a matching `outpos
 
 Save named SSH targets in the client’s `~/.config/outpost/remotes.json`, for example `{"lab":"dev@host:~/project"}`. Use `outpost ssh lab` to connect or `outpost remotes` to list them.
 
-Edit files and save with Ctrl+S. The daemon checkpoints unsaved edits. Open **Drafts** to recover them.
+Edit files and save with Ctrl+S. The daemon checkpoints unsaved edits. Open **Drafts** to recover them. For `.md`, `.markdown`, and `.mdx` files, switch between **Source**, **Preview**, and **Split** (`Ctrl+Shift+M` or **Toggle Markdown preview**) to render headings, tables, alerts, task lists, math, and links natively; `mermaid` blocks show a source code fallback with a copy button because diagram graphics are not rendered without a WebView.
 
 Language tools run on the daemon host. Install `tombi`, `ruff`, and `ty` there, or set their commands and paths in [daemon settings](docs/DESIGN.md#language-servers).
 

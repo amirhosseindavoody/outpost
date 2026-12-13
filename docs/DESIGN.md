@@ -12,6 +12,10 @@ The client applies input locally and sends bounded UTF-8 snapshots. The daemon s
 
 A custom editor in the Rust extension would give direct control over rendering and the buffer API, with separate work for input, accessibility, and Windows integration. A WebView editor would add a browser runtime and a second UI stack. Native Shell's existing widget lets outpost start with a native editor and focus on the client–daemon buffer API.
 
+## Markdown preview
+
+`.md`, `.markdown`, and `.mdx` tabs offer **Source**, **Preview**, and **Split** views using Native Shell's native `TextView` (`Text` and `View` elements without a WebView). It renders CommonMark and GitHub Flavored Markdown (tables, task checkboxes wired back to buffer edits, alerts, footnotes, syntax-highlighted code blocks, and KaTeX math) and updates live as you edit. Workspace-relative links open target files in the editor (supporting `#L<line>` / `:line:col`), while `http(s):` and `mailto:` links delegate to `openUrl`. Because Native Shell renders without a browser/JS diagram runtime, fenced ```` ```mermaid ```` blocks render as a labeled native source-code fallback card with a copy action rather than graphical diagrams.
+
 ## Language servers
 
 The daemon starts `tombi lsp` for TOML, `ruff server` for Python diagnostics and formatting, and `ty server` for Python diagnostics, hover, completion, and definitions. It finds them on the daemon process's `PATH`. Edit them in **Settings → Daemon** or set `lsp.servers` in the daemon's `config.json` and run `outpost reload` (or save in the Settings view) to restart only changed or removed servers without restarting `outpostd`. An empty list disables language servers.

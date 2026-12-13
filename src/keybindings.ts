@@ -11,6 +11,7 @@ export type KeyAction =
   | "explorer"
   | "sourceControl"
   | "toggleWrap"
+  | "toggleMarkdownPreview"
   | "newTerminal"
   | "refreshExplorer"
   | "gitRefresh";
@@ -25,6 +26,7 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "explorer", label: "Show Explorer" },
   { id: "sourceControl", label: "Show Source Control" },
   { id: "toggleWrap", label: "Toggle word wrap" },
+  { id: "toggleMarkdownPreview", label: "Toggle Markdown preview" },
   { id: "newTerminal", label: "New terminal" },
   { id: "refreshExplorer", label: "Refresh explorer" },
   { id: "gitRefresh", label: "Refresh Source Control" },
@@ -43,6 +45,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+s", action: "saveAll", context: "global" },
   { key: "mod+b", action: "explorer", context: "global" },
   { key: "mod+shift+g", action: "sourceControl", context: "global" },
+  { key: "mod+shift+m", action: "toggleMarkdownPreview", context: "global" },
   { key: "alt+z", action: "toggleWrap", context: "editor" },
   { key: "ctrl+shift+t", action: "newTerminal", context: "terminal" },
 ];
