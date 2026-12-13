@@ -1,7 +1,8 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    EntryKind, Request, Response, TerminalSize, VERSION, read_frame, write_frame,
+    BufferRefreshAction, EntryKind, Request, Response, TerminalSize, VERSION, read_frame,
+    write_frame,
 };
 use std::fs;
 use std::io::{self, BufReader};
@@ -43,6 +44,7 @@ impl Daemon {
         let mut command = Command::new(env!("CARGO_BIN_EXE_outpostd"));
         command
             .env("OUTPOST_RUNTIME_DIR", temp.join("run"))
+            .env("XDG_STATE_HOME", temp.join("state"))
             .env("OUTPOST_CONFIG", temp.join("config.json"))
             .env("SHELL", "/bin/sh");
         command
@@ -50,6 +52,20 @@ impl Daemon {
 
     fn socket(&self) -> PathBuf {
         self.temp.path().join("run/outpostd.sock")
+    }
+
+    fn restart(&mut self) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
+        self.process = Self::command(self.temp.path())
+            .arg("--socket")
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while UnixStream::connect(self.socket()).is_err() {
+            assert!(Instant::now() < deadline, "daemon did not restart");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn workspace(&self) -> PathBuf {
@@ -372,4 +388,403 @@ fn singleton_keeps_existing_connections_and_rejects_mismatched_versions() {
         read_frame(&mut original).unwrap(),
         Some(Response::Opened { .. })
     ));
+}
+
+#[test]
+fn shared_revisioned_buffers_detect_external_changes_and_save_drafts() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let file = root.join("file.txt");
+    fs::write(&file, "original").unwrap();
+    let mut first = daemon.stdio();
+    let mut second = daemon.stdio();
+    first.open(&root);
+    second.open(&root);
+    let open = || Request::BufferOpen {
+        path: "file.txt".into(),
+    };
+    assert!(matches!(
+        first.request(open()),
+        Response::Buffer {
+            revision: 0,
+            dirty: false,
+            conflict: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        first.request(Request::BufferEdit {
+            path: "file.txt".into(),
+            revision: 0,
+            text: "draft".into()
+        }),
+        Response::Buffer {
+            revision: 1,
+            dirty: true,
+            ..
+        }
+    ));
+    assert!(
+        matches!(second.request(open()), Response::Buffer { revision: 1, ref text, dirty: true, .. } if text == "draft")
+    );
+    assert!(matches!(
+        second.request(Request::BufferEdit {
+            path: "file.txt".into(),
+            revision: 0,
+            text: "stale".into()
+        }),
+        Response::Error { .. }
+    ));
+    fs::write(&file, "external").unwrap();
+    assert!(
+        matches!(second.request(open()), Response::Buffer { revision: 1, conflict: true, ref text, .. } if text == "draft")
+    );
+    assert!(matches!(
+        first.request(Request::BufferSave {
+            path: "file.txt".into(),
+            revision: 1
+        }),
+        Response::Error { .. }
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "external");
+    assert!(matches!(
+        second.request(Request::BufferRefresh {
+            path: "file.txt".into(),
+            action: BufferRefreshAction::Keep,
+            revision: Some(1)
+        }),
+        Response::Buffer {
+            revision: 1,
+            conflict: false,
+            dirty: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        first.request(Request::BufferSave {
+            path: "file.txt".into(),
+            revision: 1
+        }),
+        Response::Buffer {
+            revision: 1,
+            dirty: false,
+            ..
+        }
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "draft");
+    fs::write(&file, "updated").unwrap();
+    assert!(
+        matches!(second.request(open()), Response::Buffer { revision: 2, dirty: false, ref text, .. } if text == "updated")
+    );
+    assert!(matches!(
+        first.request(Request::BufferEdit {
+            path: "file.txt".into(),
+            revision: 2,
+            text: "draft again".into()
+        }),
+        Response::Buffer {
+            revision: 3,
+            dirty: true,
+            ..
+        }
+    ));
+    assert!(
+        matches!(second.request(Request::BufferRefresh { path: "file.txt".into(), action: BufferRefreshAction::Reload, revision: Some(3) }), Response::Buffer { revision: 4, dirty: false, ref text, .. } if text == "updated")
+    );
+}
+
+#[test]
+fn buffers_create_files_and_reject_escaping_paths() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let outside = daemon.temp.path().join("outside");
+    fs::write(&outside, "protected").unwrap();
+    symlink(&outside, root.join("link")).unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "new.txt".into()
+        }),
+        Response::Buffer {
+            revision: 0,
+            dirty: true,
+            exists: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "new.txt".into(),
+            revision: 0,
+            text: "new file".into()
+        }),
+        Response::Buffer {
+            revision: 1,
+            dirty: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferSave {
+            path: "new.txt".into(),
+            revision: 1
+        }),
+        Response::Buffer { dirty: false, .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("new.txt")).unwrap(),
+        "new file"
+    );
+    for path in ["../outside", "/etc/passwd", "link", "missing/file.txt", "."] {
+        assert!(
+            matches!(
+                client.request(Request::BufferOpen { path: path.into() }),
+                Response::Error { .. }
+            ),
+            "opened invalid path {path}"
+        );
+    }
+    assert_eq!(fs::read_to_string(outside).unwrap(), "protected");
+}
+
+#[test]
+fn draft_checkpoints_survive_restart_and_are_removed_on_save_or_reload() {
+    let mut daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let file = root.join("file.txt");
+    fs::write(&file, "original").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "file.txt".into()
+        }),
+        Response::Buffer { revision: 0, .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "file.txt".into(),
+            revision: 0,
+            text: "recovered draft".into()
+        }),
+        Response::Buffer {
+            revision: 1,
+            dirty: true,
+            ..
+        }
+    ));
+    let checkpoint_dir = daemon.temp.path().join("state/outpost");
+    assert_eq!(
+        fs::metadata(&checkpoint_dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let checkpoint = fs::read_dir(&checkpoint_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(
+        fs::metadata(checkpoint).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    drop(client);
+    daemon.restart();
+    fs::write(&file, "external change").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    assert!(
+        matches!(client.request(Request::BufferOpen { path: "file.txt".into() }), Response::Buffer { revision: 1, ref text, dirty: true, conflict: true, .. } if text == "recovered draft")
+    );
+    assert!(matches!(
+        client.request(Request::BufferRefresh {
+            path: "file.txt".into(),
+            action: BufferRefreshAction::Keep,
+            revision: Some(1)
+        }),
+        Response::Buffer {
+            conflict: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferSave {
+            path: "file.txt".into(),
+            revision: 1
+        }),
+        Response::Buffer { dirty: false, .. }
+    ));
+    assert_eq!(fs::read_dir(&checkpoint_dir).unwrap().count(), 0);
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "file.txt".into(),
+            revision: 1,
+            text: "discard me".into()
+        }),
+        Response::Buffer {
+            revision: 2,
+            dirty: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferRefresh {
+            path: "file.txt".into(),
+            action: BufferRefreshAction::Reload,
+            revision: Some(2)
+        }),
+        Response::Buffer {
+            revision: 3,
+            dirty: false,
+            ..
+        }
+    ));
+    assert_eq!(fs::read_dir(&checkpoint_dir).unwrap().count(), 0);
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "unsaved.txt".into()
+        }),
+        Response::Buffer { revision: 0, .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "unsaved.txt".into(),
+            revision: 0,
+            text: "new draft".into()
+        }),
+        Response::Buffer { revision: 1, .. }
+    ));
+    assert_eq!(fs::read_dir(&checkpoint_dir).unwrap().count(), 1);
+    assert!(matches!(
+        client.request(Request::BufferRefresh {
+            path: "unsaved.txt".into(),
+            action: BufferRefreshAction::Reload,
+            revision: Some(1)
+        }),
+        Response::Buffer { revision: 2, .. }
+    ));
+    assert_eq!(fs::read_dir(&checkpoint_dir).unwrap().count(), 0);
+    drop(client);
+    daemon.restart();
+    fs::write(&file, "clean external change").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    assert!(
+        matches!(client.request(Request::BufferOpen { path: "file.txt".into() }), Response::Buffer { ref text, dirty: false, conflict: false, .. } if text == "clean external change")
+    );
+}
+
+#[test]
+fn special_files_cannot_block_buffer_open() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    assert!(
+        Command::new("mkfifo")
+            .arg(root.join("fifo"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut client = daemon.stdio();
+    client.open(&root);
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "fifo".into()
+        }),
+        Response::Error { .. }
+    ));
+}
+
+#[test]
+fn draft_discovery_is_scoped_to_workspace_and_choices_check_revision() {
+    let daemon = Daemon::start(None);
+    let first_root = daemon.workspace();
+    let second_root = daemon.temp.path().join("second");
+    fs::create_dir(&second_root).unwrap();
+    let mut first = daemon.stdio();
+    let mut second = daemon.stdio();
+    first.open(&first_root);
+    second.open(&second_root);
+    assert!(matches!(
+        first.request(Request::BufferOpen {
+            path: "first.txt".into()
+        }),
+        Response::Buffer { exists: false, .. }
+    ));
+    assert!(matches!(
+        first.request(Request::BufferEdit {
+            path: "first.txt".into(),
+            revision: 0,
+            text: "first draft".into()
+        }),
+        Response::Buffer { revision: 1, .. }
+    ));
+    assert!(matches!(
+        second.request(Request::BufferOpen {
+            path: "second.txt".into()
+        }),
+        Response::Buffer { exists: false, .. }
+    ));
+    assert!(matches!(
+        second.request(Request::BufferEdit {
+            path: "second.txt".into(),
+            revision: 0,
+            text: "second draft".into()
+        }),
+        Response::Buffer { revision: 1, .. }
+    ));
+    assert_eq!(
+        first.request(Request::BufferDrafts),
+        Response::BufferDrafts {
+            paths: vec!["first.txt".into()]
+        }
+    );
+    assert_eq!(
+        second.request(Request::BufferDrafts),
+        Response::BufferDrafts {
+            paths: vec!["second.txt".into()]
+        }
+    );
+    let mut other_client = daemon.stdio();
+    other_client.open(&first_root);
+    assert!(matches!(
+        other_client.request(Request::BufferEdit {
+            path: "first.txt".into(),
+            revision: 1,
+            text: "newer draft".into()
+        }),
+        Response::Buffer { revision: 2, .. }
+    ));
+    for action in [BufferRefreshAction::Keep, BufferRefreshAction::Reload] {
+        assert!(matches!(
+            first.request(Request::BufferRefresh {
+                path: "first.txt".into(),
+                action,
+                revision: Some(1)
+            }),
+            Response::Error { .. }
+        ));
+    }
+    assert!(
+        matches!(first.request(Request::BufferOpen { path: "first.txt".into() }), Response::Buffer { revision: 2, ref text, .. } if text == "newer draft")
+    );
+    assert!(matches!(
+        first.request(Request::BufferRefresh {
+            path: "first.txt".into(),
+            action: BufferRefreshAction::Reload,
+            revision: Some(2)
+        }),
+        Response::Buffer { .. }
+    ));
+    assert_eq!(
+        first.request(Request::BufferDrafts),
+        Response::BufferDrafts { paths: vec![] }
+    );
+    assert_eq!(
+        second.request(Request::BufferDrafts),
+        Response::BufferDrafts {
+            paths: vec!["second.txt".into()]
+        }
+    );
 }

@@ -1,4 +1,4 @@
-use crate::{shell::Shell, workspace::Workspace};
+use crate::{buffer::Buffers, shell::Shell, workspace::Workspace};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use outpost_protocol::{Request, Response, VERSION, local, read_frame, write_frame};
 use rustix::fs::{FlockOperation, OFlags};
@@ -8,7 +8,7 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::{env, thread};
 
 pub fn listen() -> Result<()> {
@@ -27,6 +27,7 @@ pub fn listen() -> Result<()> {
     }
 
     let shell = Arc::new(crate::shell::Config::load()?);
+    let buffers = Arc::new(Mutex::new(Buffers::new()?));
     let path = dir.join("outpostd.sock");
     match fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_socket() => fs::remove_file(&path)?,
@@ -39,8 +40,9 @@ pub fn listen() -> Result<()> {
     for connection in listener.incoming() {
         let stream = connection?;
         let shell = Arc::clone(&shell);
+        let buffers = Arc::clone(&buffers);
         thread::spawn(move || {
-            if let Err(error) = serve(&stream, &stream, &shell) {
+            if let Err(error) = serve(&stream, &stream, &shell, &buffers) {
                 eprintln!("client disconnected: {error:#}");
             }
         });
@@ -73,6 +75,7 @@ fn serve(
     mut input: impl Read,
     mut output: impl Write,
     config: &crate::shell::Config,
+    buffers: &Mutex<Buffers>,
 ) -> Result<()> {
     let Some(hello) = read_frame(&mut input)? else {
         return Ok(());
@@ -94,7 +97,7 @@ fn serve(
 
     let mut session = Session::default();
     while let Some(request) = read_frame(&mut input)? {
-        let response = match session.request(request, config) {
+        let response = match session.request(request, config, buffers) {
             Ok(response) => response,
             Err(error) => Response::Error {
                 message: format!("{error:#}"),
@@ -123,7 +126,12 @@ impl Session {
             .with_context(|| format!("unknown terminal {id}"))
     }
 
-    fn request(&mut self, request: Request, config: &crate::shell::Config) -> Result<Response> {
+    fn request(
+        &mut self,
+        request: Request,
+        config: &crate::shell::Config,
+        buffers: &Mutex<Buffers>,
+    ) -> Result<Response> {
         Ok(match request {
             Request::Hello { .. } => bail!("hello is only allowed at connection start"),
             Request::Open { path } => {
@@ -146,6 +154,34 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
+            Request::BufferOpen { path } => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .open(self.workspace()?, &path)?,
+            Request::BufferDrafts => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .drafts(self.workspace()?)?,
+            Request::BufferEdit {
+                path,
+                revision,
+                text,
+            } => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .edit(self.workspace()?, &path, revision, text)?,
+            Request::BufferSave { path, revision } => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .save(self.workspace()?, &path, revision)?,
+            Request::BufferRefresh {
+                path,
+                action,
+                revision,
+            } => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .refresh(self.workspace()?, &path, action, revision)?,
             Request::TerminalSpawn { rows, cols } => {
                 ensure!(self.shells.len() < 16, "terminal limit reached");
                 let id = self.next_id;

@@ -1,4 +1,8 @@
 #[cfg(unix)]
+mod buffer;
+#[cfg(unix)]
+mod checkpoint;
+#[cfg(unix)]
 mod server;
 #[cfg(unix)]
 mod shell;

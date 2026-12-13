@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,24 @@ pub enum Request {
     },
     Read {
         path: String,
+    },
+    BufferOpen {
+        path: String,
+    },
+    BufferDrafts,
+    BufferEdit {
+        path: String,
+        revision: u64,
+        text: String,
+    },
+    BufferSave {
+        path: String,
+        revision: u64,
+    },
+    BufferRefresh {
+        path: String,
+        action: BufferRefreshAction,
+        revision: Option<u64>,
     },
     TerminalSpawn {
         rows: u16,
@@ -55,6 +73,14 @@ pub enum Request {
     TerminalClose {
         id: u32,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BufferRefreshAction {
+    Check,
+    Reload,
+    Keep,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +117,17 @@ pub enum Response {
     },
     File {
         text: String,
+    },
+    Buffer {
+        path: String,
+        text: String,
+        revision: u64,
+        dirty: bool,
+        conflict: bool,
+        exists: bool,
+    },
+    BufferDrafts {
+        paths: Vec<String>,
     },
     TerminalSpawned {
         id: u32,

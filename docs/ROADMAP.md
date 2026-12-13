@@ -42,11 +42,11 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | Native read-only file viewer | shipped | M0 | done | Uses Native Shell Editor with language inferred from the filename, for UTF-8 files up to 1 MiB. |
-| Writable buffers, new file, save, and revisioned edits | shipped (#141) | M1 | planned | Daemon-owned rope, grouped edits, undo/redo, Save As and Save All. |
-| Dirty and untitled draft recovery | shipped (#142) | M1 | planned | Checkpoint on the daemon and support save, discard, and cancel on close. |
-| Reload external changes and handle conflicting drafts | shipped (#143) | M1 | planned | Clean buffers reload, dirty buffers offer compare, reload, and keep. |
-| Word wrap toggle and default | shipped (#132) | M1 | planned | Per-view toggle with a user-configured default. |
-| Tab reorder, pin, bulk close, and dock splits | shipped (#46, #107, #122) | M1 | planned | Include keyboard/palette actions and persist split placement. |
+| Writable buffers, new file, save, and revisioned edits | shipped (#141) | M1 | done | Shared daemon revisioned UTF-8 snapshots up to 1 MiB, native undo/redo, new paths, Save As to a new path, and Save All. |
+| Dirty and untitled draft recovery | shipped (#142) | M1 | in progress | Named drafts, including unsaved new files, survive daemon restart and appear in Drafts. Save, discard, keep, or cancel on close. Pathless untitled buffers remain planned. |
+| Reload external changes and handle conflicting drafts | shipped (#143) | M1 | in progress | Clean active buffers reload. Dirty buffers preserve text and offer reload or keep. Compare view remains planned. |
+| Word wrap toggle and default | shipped (#132) | M1 | done | Toggle the active view. The last choice becomes the default for newly opened views and app launches. |
+| Tab reorder, pin, bulk close, and dock splits | shipped (#46, #107, #122) | M1 | in progress | Multiple editor tabs with independent native editor state. Reorder, pin, bulk close, and dock splits remain planned. |
 | Language highlighting and log tokens | shipped (#107, #133) | M1 | planned | Carry over common languages and highlighting for timestamps, levels, and paths. |
 | Markdown preview and Mermaid | partial (#52, #107, #122) | M1 | planned | Render inline formatting, tables, math, and Mermaid. The fresh-gui preview is block-based. |
 | Markdown outline and synchronized compose mode | open issue #166 | M2 | planned | Editable rendered blocks, headings, and accurate source ranges. |

@@ -5,12 +5,14 @@ use cap_std::{
 };
 use outpost_protocol::{Entry, EntryKind};
 use rustix::fs::OFlags;
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{env, fs};
 
 const FILE_LIMIT: usize = 1024 * 1024;
 const ENTRY_LIMIT: usize = 4096;
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub struct Workspace {
     path: PathBuf,
@@ -56,6 +58,82 @@ impl Workspace {
             .to_str()
             .context("terminal path must be UTF-8")?
             .to_owned())
+    }
+
+    pub fn buffer_path(&self, path: &str) -> Result<String> {
+        let path = file_path(path)?;
+        let name = path.file_name().context("buffer path must name a file")?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let parent = self
+            .dir
+            .canonicalize(parent)
+            .context("resolve buffer parent directory")?;
+        let path = parent.join(name);
+        let path = match self.dir.canonicalize(&path) {
+            Ok(existing) => existing,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => path,
+            Err(error) => return Err(error).context("resolve buffer path"),
+        };
+        let path = path.strip_prefix(".").unwrap_or(&path);
+        Ok(path
+            .to_str()
+            .context("buffer path must be UTF-8")?
+            .to_owned())
+    }
+
+    pub fn buffer_read(&self, path: &str) -> Result<Option<String>> {
+        match self.dir.metadata(path) {
+            Ok(metadata) => {
+                ensure!(metadata.is_file(), "only regular files can be edited");
+                self.read(path).map(Some)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).with_context(|| format!("read buffer {path}")),
+        }
+    }
+
+    pub fn buffer_save(&self, path: &str, text: &str, create_only: bool) -> Result<()> {
+        ensure!(text.len() <= FILE_LIMIT, "file is larger than 1 MiB");
+        ensure!(!text.contains('\0'), "binary files cannot be saved");
+        let target = file_path(path)?;
+        let parent = target.parent().unwrap_or(Path::new(""));
+        let mode = match self.dir.metadata(target) {
+            Ok(metadata) => {
+                ensure!(metadata.is_file(), "only regular files can be saved");
+                Some(metadata.permissions())
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error).context("inspect buffer before save"),
+        };
+        let temp = parent.join(format!(
+            ".outpost-{}-{}.tmp",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut file = self
+            .dir
+            .open_with(&temp, OpenOptions::new().write(true).create_new(true))?;
+        let result = (|| -> Result<()> {
+            if let Some(permissions) = mode {
+                file.set_permissions(permissions)?;
+            }
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            if create_only {
+                self.dir.hard_link(&temp, &self.dir, target)?;
+                let _ = self.dir.remove_file(&temp);
+            } else {
+                self.dir.rename(&temp, &self.dir, target)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = self.dir.remove_file(&temp);
+        }
+        result.with_context(|| format!("save buffer {path}"))
     }
 
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
@@ -125,4 +203,22 @@ fn file_path(path: &str) -> Result<&Path> {
         "expected a workspace-relative path without parent components"
     );
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_only_save_preserves_a_concurrently_created_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().to_str().unwrap()).unwrap();
+        fs::write(dir.path().join("new.txt"), "other writer").unwrap();
+        assert!(workspace.buffer_save("new.txt", "draft", true).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("new.txt")).unwrap(),
+            "other writer"
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }

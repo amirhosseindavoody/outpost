@@ -1,6 +1,6 @@
 # outpost
 
-outpost is an open-source agentic development environment with a native desktop app and a headless daemon. Open local or SSH workspaces in a file explorer, code viewer, and tabbed terminal.
+outpost is an open-source agentic development environment with a native desktop app and a headless daemon. Open local or SSH workspaces in a file explorer, code editor, and tabbed terminal.
 
 ![Outpost on Linux showing the explorer, a Rust source file, and two terminal tabs](docs/screenshot.png)
 
@@ -15,13 +15,15 @@ cargo build --locked
 ./target/debug/outpost ssh user@host:/path/to/project
 ```
 
-SSH uses your OpenSSH keys and host keys. The client installs a matching `outpostd` under `~/.local/share/outpost/bin` on Linux x86-64 or ARM64 and asks before replacing a running daemon. Installation uses Perl on the server. If you cross-build, point `OUTPOST_DAEMON_ARTIFACT` at the Linux binary or place it in the client cache at `~/.cache/outpost/outpostd-0.2.0-linux-<x86_64|aarch64>`. Either command accepts `--list` before the target to print the root directory without opening a window.
+SSH uses your OpenSSH keys and host keys. The client installs a matching `outpostd` under `~/.local/share/outpost/bin` on Linux x86-64 or ARM64 and asks before replacing a running daemon. Installation uses Perl on the server. If you cross-build, point `OUTPOST_DAEMON_ARTIFACT` at the Linux binary or place it in the client cache at `~/.cache/outpost/outpostd-0.3.0-linux-<x86_64|aarch64>`. Either command accepts `--list` before the target to print the root directory without opening a window.
 
 Save named SSH targets in the client’s `~/.config/outpost/remotes.json`, for example `{"lab":"dev@host:~/project"}`. Use `outpost ssh lab` to connect or `outpost remotes` to list them.
 
+Edit files and save with Ctrl+S. The daemon checkpoints unsaved edits. Open **Drafts** to recover them.
+
 Use **+ Terminal** to start a shell. Drag to copy terminal text, paste with Ctrl+Shift+V, or Ctrl+click a workspace file path such as `src/main.rs:12:4`. The explorer follows the selected shell inside the workspace.
 
-The daemon's default shell comes from `~/.config/outpost/config.json` (or `$XDG_CONFIG_HOME/outpost/config.json`). For example, `{"terminal":{"shell":"/usr/bin/fish","args":[]}}` selects fish on the daemon host. If the configured executable cannot start, outpost tries `$SHELL` and then `/bin/sh`. Restart the daemon to reload the file. If you are upgrading from outpost 0.1, stop the old daemon before opening the desktop app.
+The daemon's default shell comes from `~/.config/outpost/config.json` (or `$XDG_CONFIG_HOME/outpost/config.json`). For example, `{"terminal":{"shell":"/usr/bin/fish","args":[]}}` selects fish on the daemon host. If the configured executable cannot start, outpost tries `$SHELL` and then `/bin/sh`. Restart the daemon to reload the file. After a local protocol upgrade, stop the old daemon before opening the desktop app.
 
 ## Portable Windows client
 

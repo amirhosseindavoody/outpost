@@ -6,8 +6,8 @@ The socket lives in a private user-owned directory. Remote connections inherit O
 
 ## Built-in editor
 
-Use Native Shell's Rust-backed `Editor` in the TSX app. M0 feeds it daemon-loaded files in read-only mode. Its built-in highlighter uses the file name to infer the language. The widget provides desktop text input, IME, selections, and code rendering as the editor grows. [Native Shell Editor](https://nsh.dev/elements/editor.md)
+Use Native Shell's Rust-backed `Editor` in the TSX app. It loads daemon-owned buffers and uses revision checks for edits and saves. Its built-in highlighter uses the file name to infer the language. The widget provides desktop text input, IME, selections, and code rendering as the editor grows. [Native Shell Editor](https://nsh.dev/elements/editor.md)
 
-For editing and LSP, keep authoritative, revisioned rope buffers in the daemon. The client will apply input locally and send range edits. The daemon will own save conflict checks, recovery, and language-server document versions on the same host as the tools. Start with snapshot-sized buffers and measure transfer and memory before building paged reads. Keep viewport highlighting in the client and evaluate tree-sitter for grammars the Native Shell highlighter lacks.
+The client applies input locally and sends bounded UTF-8 snapshots. The daemon shares revisions across clients, checkpoints dirty buffers and checks for conflicting disk changes before saving. Paged files and incremental protocol edits remain future work. Keep viewport highlighting in the client and evaluate tree-sitter for grammars the Native Shell highlighter lacks.
 
 A custom editor in the Rust extension would give direct control over rendering and the buffer API, with separate work for input, accessibility, and Windows integration. A WebView editor would add a browser runtime and a second UI stack. Native Shell's existing widget lets outpost start with a native editor and focus on the client–daemon buffer API.

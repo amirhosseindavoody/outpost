@@ -3,7 +3,7 @@
 use nsh_core::prelude::*;
 use outpost::remote::{self, Preparation, RunningDaemon};
 use outpost::{Client, Target};
-use outpost_protocol::{Entry, Request, Response, TerminalSize};
+use outpost_protocol::{BufferRefreshAction, Entry, Request, Response, TerminalSize};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -78,6 +78,24 @@ fn terminal_text(pending: &mut Vec<u8>, data: Vec<u8>, flush: bool) -> String {
     }
     pending.drain(..read);
     text
+}
+
+async fn buffer_request(request: Request) -> Result<String, String> {
+    blocking(move || {
+        with_client(|client| {
+            let response = client
+                .request(request)
+                .map_err(|error| format!("{error:#}"))?;
+            match response {
+                Response::Buffer { .. } | Response::BufferDrafts { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected editor buffer response".into()),
+            }
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Lists and reads files in the connected workspace.
@@ -156,6 +174,51 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// Open or recover a revisioned workspace buffer.
+    pub async fn buffer_open(path: String) -> Result<String, String> {
+        buffer_request(Request::BufferOpen { path }).await
+    }
+
+    /// List the workspace's recoverable draft paths.
+    pub async fn buffer_drafts() -> Result<String, String> {
+        buffer_request(Request::BufferDrafts).await
+    }
+
+    /// Replace the acknowledged revision with the editor's text.
+    pub async fn buffer_edit(path: String, revision: u64, text: String) -> Result<String, String> {
+        buffer_request(Request::BufferEdit {
+            path,
+            revision,
+            text,
+        })
+        .await
+    }
+
+    /// Write the accepted revision to disk.
+    pub async fn buffer_save(path: String, revision: u64) -> Result<String, String> {
+        buffer_request(Request::BufferSave { path, revision }).await
+    }
+
+    /// Inspect the disk or resolve a conflict at a known revision.
+    pub async fn buffer_refresh(
+        path: String,
+        action: String,
+        revision: Option<u64>,
+    ) -> Result<String, String> {
+        let action = match action.as_str() {
+            "check" => BufferRefreshAction::Check,
+            "reload" => BufferRefreshAction::Reload,
+            "keep" => BufferRefreshAction::Keep,
+            _ => return Err("Unknown buffer refresh action".into()),
+        };
+        buffer_request(Request::BufferRefresh {
+            path,
+            action,
+            revision,
+        })
+        .await
     }
 
     /// Create a PTY in the open workspace.

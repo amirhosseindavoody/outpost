@@ -1,13 +1,13 @@
 import { batch, mount, Scroll, signal, Text, View } from "nsh";
-import { Button, Editor, type EditorRef } from "nsh/base";
+import { Button } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation } from "./src/TerminalPane";
+import { createFileEditor, FileEditor } from "./src/FileEditor";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
 type RemoteUpgrade = { host: string; pid: number; version: string };
-type File = { path: string; name: string; text: string };
 
 const color = {
   canvas: "#11151b",
@@ -25,12 +25,14 @@ function App() {
   const workspace = signal<Workspace | null>(null);
   const folder = signal("");
   const entries = signal<Entry[]>([]);
-  const file = signal<File | null>(null);
   const error = signal("");
   const busy = signal(false);
   const upgrade = signal<RemoteUpgrade | null>(null);
   let navigation = 0;
-  let editor: EditorRef | undefined;
+  const editor = createFileEditor(reportError, (path) => {
+    const parent = path.split("/").slice(0, -1).join("/");
+    if (folder() === parent) void listFolder(parent).catch(reportError);
+  });
 
   function reportError(failure: unknown) {
     error.set(failure instanceof Error ? failure.message : String(failure));
@@ -60,7 +62,6 @@ function App() {
       workspace.set(opened);
       entries.set(opened.entries);
       folder.set("");
-      file.set(null);
     });
   }
 
@@ -89,21 +90,8 @@ function App() {
     void listFolder(relative).catch(reportError);
   }
 
-  function openFile(path: string, name: string, location?: FileLocation) {
-    return run(async () => {
-      const text = await WorkspaceHost.read(path);
-      file.set({ path, name, text });
-      if (location?.line !== undefined) {
-        const line = location.line - 1;
-        const position = { line, column: (location.column ?? 1) - 1 };
-        // The native component applies its new value in the next layout pass.
-        setTimeout(() => {
-          if (file()?.path !== path) return;
-          editor?.setSelections([{ anchor: position, head: position }]);
-          editor?.revealPosition(position, true);
-        }, 30);
-      }
-    });
+  function openFile(path: string, location?: FileLocation) {
+    return run(() => editor.open(path, location));
   }
 
   void connect();
@@ -178,9 +166,9 @@ function App() {
                     const path = () => folder() ? folder() + "/" + entry().name : entry().name;
                     const isFolder = () => entry().kind === "directory";
                     return (
-                      <Button testID={"entry-" + entry().name} selected={file()?.path === path()}
+                      <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
                         disabled={busy() || entry().kind === "other"}
-                        onPress={() => isFolder() ? navigate(path()) : openFile(path(), entry().name)}
+                        onPress={() => isFolder() ? navigate(path()) : openFile(path())}
                         style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 4 }}
                         hoverStyle={{ backgroundColor: color.bar }} selectedStyle={{ backgroundColor: color.selected }}>
                         <Text style={{ width: 18, color: isFolder() ? color.accent : color.muted, fontSize: 13 }}>
@@ -198,26 +186,9 @@ function App() {
             </Scroll>
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            <View style={{ flex: 1, minHeight: 0 }}>
-            <If when={file()} else={
-              <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-                <Text style={{ color: color.muted, fontSize: 14 }}>Select a file to view its contents</Text>
-              </View>
-            }>
-              <View style={{
-                flexDirection: "row", alignItems: "center", gap: 8, padding: 12,
-                borderBottomWidth: 1, borderColor: color.border,
-              }}>
-                <Text testID="file-path" class="truncate" style={{ color: color.text, flex: 1, fontSize: 13 }}>
-                  {file()?.path}
-                </Text>
-                <Text style={{ color: color.muted, fontSize: 12 }}>Read only</Text>
-              </View>
-              <Editor testID="file-view" ref={(ref) => { editor = ref; }} value={file()?.text ?? ""} language={file()?.name} readOnly class="flex-1" />
-            </If>
-            </View>
+            <FileEditor editor={editor} folder={folder()} onError={reportError} />
             <TerminalPane onDirectory={followDirectory} onError={reportError}
-              onFile={(location) => openFile(location.path, location.path.split("/").pop() ?? location.path, location)} />
+              onFile={(location) => openFile(location.path, location)} />
           </View>
         </View>
       </If>

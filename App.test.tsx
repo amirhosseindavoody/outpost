@@ -4,6 +4,12 @@ import { parseTerminalLocation, terminalLocationAt } from "./src/TerminalPane";
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
 
 function modules() {
+  const snapshot = (path: string, text: string) => JSON.stringify({ path, text, revision: 0, dirty: false, conflict: false, exists: true });
+  const getBuffer = (path: string) => {
+    if (path === "src/main.rs") return snapshot(path, "fn main() {}");
+    if (path === "README.md") return snapshot(path, "# Outpost");
+    throw new Error("binary files cannot be viewed");
+  };
   return {
     "outpost-native": {
       "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root }),
@@ -11,11 +17,8 @@ function modules() {
         { name: "main.rs", kind: "file" },
         { name: "binary", kind: "file" },
       ] : root),
-      "WorkspaceHost.read": (path: string) => {
-        if (path === "src/main.rs") return "fn main() {}";
-        if (path === "README.md") return "# Outpost";
-        throw new Error("binary files cannot be viewed");
-      },
+      "WorkspaceHost.bufferOpen": getBuffer,
+      "WorkspaceHost.bufferRefresh": getBuffer,
     },
   };
 }
@@ -29,12 +32,12 @@ test("browses folders and opens a daemon file", async () => {
   await app.press("id:entry-main.rs");
   await app.waitFor("id:file-view");
   expect(app.texts()).toContain("src/main.rs");
-  expect(app.texts()).toContain("Read only");
+  expect(app.texts()).toContain("Saved");
   expect(app.value("id:file-view")).toBe("fn main() {}");
   await app.press("id:parent-folder");
   await app.waitFor("id:entry-README.md");
   await app.press("id:entry-README.md");
-  await app.waitFor("text:README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
   expect(app.value("id:file-view")).toBe("# Outpost");
 });
 
@@ -123,4 +126,57 @@ test("asks before replacing a running SSH daemon", async () => {
   await app.press("id:confirm-remote-upgrade");
   await app.waitFor("id:entry-README.md");
   expect(attempts).toEqual([false, false, true]);
+});
+
+test("checkpoints editor input, saves it, and reloads a clean external change", async () => {
+  const stubs = modules();
+  type Buffer = { path: string; text: string; revision: number; dirty: boolean; conflict: boolean; exists: boolean };
+  let buffer: Buffer = { path: "README.md", text: "# Outpost", revision: 0, dirty: false, conflict: false, exists: true };
+  let disk = buffer.text;
+  const edits: number[] = [];
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.bufferOpen": () => JSON.stringify(buffer),
+        "WorkspaceHost.bufferEdit": (_path: string, revision: number, text: string) => {
+          edits.push(revision);
+          buffer = { ...buffer, text, revision: revision + 1, dirty: text !== disk };
+          return JSON.stringify(buffer);
+        },
+        "WorkspaceHost.bufferSave": (_path: string, revision: number) => {
+          if (revision !== buffer.revision) throw new Error("wrong revision");
+          disk = buffer.text;
+          buffer = { ...buffer, dirty: false };
+          return JSON.stringify(buffer);
+        },
+        "WorkspaceHost.bufferRefresh": (_path: string, action: string) => {
+          if (action === "reload" || (!buffer.dirty && disk !== buffer.text)) buffer = { ...buffer, text: disk, revision: buffer.revision + 1, conflict: false, dirty: false };
+          return JSON.stringify(buffer);
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+  await app.type("id:file-view", " updated");
+  await app.waitFor("text:Unsaved");
+  await app.waitUntil(() => edits.length > 0);
+  expect(edits[0]).toBe(0);
+  await app.press("id:save-file");
+  await app.waitFor("text:Saved");
+  expect(disk).toBe(" updated# Outpost");
+  disk = "Replaced by an external editor";
+  await app.waitUntil(() => app.value("id:file-view") === disk);
+  await app.type("id:file-view", "draft ");
+  await app.waitUntil(() => buffer.dirty);
+  disk = "Another external change";
+  buffer = { ...buffer, conflict: true };
+  await app.waitFor("id:file-conflict");
+  expect(app.value("id:file-view")).toContain("draft ");
+  await app.press("id:reload-file");
+  await app.waitUntil(() => app.value("id:file-view") === disk);
 });
