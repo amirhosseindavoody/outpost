@@ -759,6 +759,21 @@ test("opens a fuzzy path and runs a project search from the command palette", as
     },
   });
   await app.waitFor("id:entry-README.md");
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:command-palette");
+  const card = app.layout("id:command-palette")!;
+  const backdrop = app.layout("id:command-palette-backdrop")!;
+  expect(card.width).toBe(600);
+  expect(Math.abs(card.x - (1050 - 600) / 2)).toBeLessThanOrEqual(2);
+  expect(backdrop.width).toBe(1050);
+  expect(backdrop.height).toBe(700);
+  expect(app.shows("id:palette-search-icon")).toBe(true);
+  expect(app.shows("id:palette-kbd-quick-open")).toBe(true);
+  expect(app.viewStyle("id:palette-quick-open")?.backgroundColor?.startsWith(colors.selected)).toBe(true);
+  expect(app.spanStyle("id:palette-quick-open >> text:Navigation").color.startsWith(colors.muted)).toBe(true);
+  await app.press("id:command-palette-backdrop", { position: { x: 10, y: 10 } });
+  await app.waitUntil(() => !app.shows("id:command-palette"));
+
   await app.keyboard.press("mod+p");
   await app.waitFor("id:palette-query");
   await app.type("id:palette-query", "src/main.rs:5:2");

@@ -1,12 +1,20 @@
-import { Scroll, Text, View, effect, keymap, signal } from "nsh";
+import { Overlay, Scroll, Text, View, effect, keymap, signal } from "nsh";
 import { Button, Input } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
-import { IconButton } from "./Icon";
-import { colors, fontSize, layout, radius, space } from "./theme";
+import { FileIcon } from "./fileIcons";
+import { Icon, IconButton, type IconName } from "./Icon";
+import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 export type PaletteMode = "commands" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
-export type Command = { id: string; label: string; shortcut?: string; run: () => void | Promise<void> };
+export type Command = {
+  id: string;
+  label: string;
+  detail?: string;
+  icon?: IconName;
+  shortcut?: string;
+  run: () => void | Promise<void>;
+};
 export type SymbolPaletteItem = {
   key: string;
   name: string;
@@ -14,21 +22,36 @@ export type SymbolPaletteItem = {
   location: FileLocation | null;
 };
 type Match = FileLocation & { line: number; column: number; snippet: string };
-type Row = { key: string; label: string; detail?: string; run: () => void | Promise<void> };
+type Row = {
+  key: string;
+  label: string;
+  detail?: string;
+  icon?: IconName;
+  fileIcon?: string;
+  shortcut?: string;
+  run: () => void | Promise<void>;
+};
 
 const title: Record<PaletteMode, string> = {
-  commands: "Command palette",
-  files: "Quick open",
-  search: "Search in files",
+  commands: "Commands",
+  files: "Quick Open",
+  search: "Search",
   documentSymbols: "Go to symbol in editor",
   workspaceSymbols: "Go to symbol in workspace",
 };
 const prompt: Record<PaletteMode, string> = {
-  commands: "Find a command",
-  files: "File name or path:line:column",
-  search: "Case-sensitive text",
-  documentSymbols: "Symbol name",
-  workspaceSymbols: "Workspace symbol name",
+  commands: "Type a command…",
+  files: "Open file by name or path:line:column…",
+  search: "Search case-sensitive text in workspace…",
+  documentSymbols: "Symbol name…",
+  workspaceSymbols: "Workspace symbol name…",
+};
+const modeIcon: Record<PaletteMode, IconName> = {
+  commands: "search",
+  files: "search",
+  search: "search",
+  documentSymbols: "code",
+  workspaceSymbols: "search",
 };
 
 function fuzzy(value: string, query: string) {
@@ -40,6 +63,24 @@ function fuzzy(value: string, query: string) {
     offset = found + character.length;
   }
   return true;
+}
+
+function KbdChip(props: { keys: string; highlighted?: boolean; testID?: string }) {
+  return (
+    <View
+      testID={props.testID}
+      style={{
+        paddingHorizontal: space.cozy,
+        paddingVertical: 2,
+        borderRadius: radius.base,
+        backgroundColor: props.highlighted ? colors.accent : colors.surface,
+        borderWidth: 1,
+        borderColor: colors.border,
+      }}
+    >
+      <Text style={{ color: colors.muted, fontFamily: font.mono, fontSize: fontSize.label }}>{props.keys}</Text>
+    </View>
+  );
 }
 
 export function CommandPalette(props: {
@@ -77,9 +118,24 @@ export function CommandPalette(props: {
   }
 
   function fileResults(paths: string[], query: string, location: FileLocation | undefined): Row[] {
+    const openSet = new Set(props.openPaths);
     const open = props.openPaths.filter((path) => fuzzy(path, query));
     const ranked = [...new Set([...paths.slice(0, 1), ...open, ...paths.slice(1)])];
-    return ranked.map((path) => ({ key: path, label: path, run: () => props.onOpen({ ...location, path }) }));
+    return ranked.map((path) => {
+      const parts = path.split("/");
+      const name = parts.pop() || path;
+      const dir = parts.join("/");
+      const detail = openSet.has(path)
+        ? (dir ? `${dir} · Open` : "Open")
+        : (dir || "Workspace root");
+      return {
+        key: path,
+        label: name,
+        detail,
+        fileIcon: path,
+        run: () => props.onOpen({ ...location, path }),
+      };
+    });
   }
 
   effect(() => {
@@ -94,7 +150,12 @@ export function CommandPalette(props: {
     }
     if (mode === "commands") {
       results.set(props.commands.filter((command) => fuzzy(command.label, value.trim())).map((command) => ({
-        key: command.id, label: command.label, detail: command.shortcut, run: command.run,
+        key: command.id,
+        label: command.label,
+        detail: command.detail,
+        icon: command.icon ?? "command",
+        shortcut: command.shortcut,
+        run: command.run,
       })));
       pending.set(false);
       return;
@@ -145,8 +206,13 @@ export function CommandPalette(props: {
         } else {
           const response: { matches: Match[]; truncated: boolean } = JSON.parse(await WorkspaceHost.workspaceSearch(value, 100));
           if (canceled) return;
-          results.set(response.matches.map((match) => ({ key: JSON.stringify([match.path, match.line, match.column]),
-            label: `${match.path}:${match.line}:${match.column}`, detail: match.snippet, run: () => props.onOpen(match) })));
+          results.set(response.matches.map((match) => ({
+            key: JSON.stringify([match.path, match.line, match.column]),
+            label: `${match.path}:${match.line}:${match.column}`,
+            detail: match.snippet,
+            fileIcon: match.path,
+            run: () => props.onOpen(match),
+          })));
           truncated.set(response.truncated);
         }
       } catch (error) {
@@ -172,28 +238,174 @@ export function CommandPalette(props: {
   keymap.bind({ up: () => move(-1), down: () => move(1), escape: props.close }, { when: "always", overFocused: true });
 
   return (
-    <View testID="command-palette" style={{ padding: space.base, gap: space.cozy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
-      <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, flex: 1 }}>{title[props.mode]}</Text>
-        <IconButton testID="close-palette" icon="x" label="Close" size={layout.controlXs} iconSize={layout.iconXs} onPress={props.close} />
+    <Overlay
+      onCancel={props.close}
+      style={{
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: 0,
+        alignItems: "center",
+        paddingTop: 68,
+        paddingHorizontal: space.group,
+      }}
+    >
+      <View
+        testID="command-palette-backdrop"
+        focusable={false}
+        onPress={props.close}
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          backgroundColor: "rgba(0, 0, 0, 0.55)",
+        }}
+      />
+      <View
+        testID="command-palette"
+        style={{
+          width: layout.paletteWidth,
+          maxWidth: "100%",
+          maxHeight: 440,
+          backgroundColor: colors.elevated,
+          borderRadius: radius.lg,
+          borderWidth: 1,
+          borderColor: colors.border,
+          boxShadow: "0 16px 48px rgba(0, 0, 0, 0.65)",
+          overflow: "hidden",
+        }}
+      >
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            height: 44,
+            paddingHorizontal: space.section,
+            gap: space.base,
+            borderBottomWidth: 1,
+            borderColor: colors.border,
+          }}
+        >
+          <Icon testID="palette-search-icon" name={modeIcon[props.mode]} size={layout.icon} color={colors.muted} />
+          <Input
+            testID="palette-query"
+            autoFocus
+            value={query()}
+            placeholder={prompt[props.mode]}
+            autoCorrect={false}
+            autoCapitalize="none"
+            onChange={({ value }) => query.set(value)}
+            onSubmit={() => { void execute(); }}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              color: colors.foreground,
+              fontSize: fontSize.base,
+              backgroundColor: "transparent",
+              borderWidth: 0,
+              paddingHorizontal: 0,
+              paddingVertical: space.snug,
+            }}
+          />
+          <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{title[props.mode]}</Text>
+          <IconButton testID="close-palette" icon="x" label="Close" size={layout.controlXs} iconSize={layout.iconXs} onPress={props.close} />
+        </View>
+        <If when={results().length > 0} else={
+          <View style={{ paddingHorizontal: space.group, paddingVertical: space.wide, alignItems: "center" }}>
+            <Text style={{ color: failure() ? colors.destructive : colors.muted, fontSize: fontSize.sm }}>
+              {failure() || (pending() ? "Searching…" : placeholder())}
+            </Text>
+          </View>
+        }>
+          <Scroll style={{ maxHeight: 332, minHeight: 0 }}>
+            <View style={{ padding: space.cozy, gap: 2 }}>
+              <Each of={results()} key={(row) => row.key}>
+                {(row, index) => {
+                  const isSelected = () => selected() === index();
+                  return (
+                    <Button
+                      testID={"palette-" + row().key}
+                      onPress={() => execute(row())}
+                      selected={isSelected()}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: space.base,
+                        paddingHorizontal: space.base,
+                        paddingVertical: space.cozy,
+                        minHeight: 34,
+                        borderRadius: radius.md,
+                        backgroundColor: isSelected() ? colors.selected : "transparent",
+                      }}
+                      selectedStyle={{ backgroundColor: colors.selected }}
+                      hoverStyle={{ backgroundColor: colors.accent }}
+                    >
+                      <View style={{ width: layout.icon, height: layout.icon, alignItems: "center", justifyContent: "center" }}>
+                        <If when={row().fileIcon} else={<Icon name={row().icon ?? "command"} size={layout.iconSm} color={isSelected() ? colors.foreground : colors.muted} />}>
+                          <FileIcon name={row().fileIcon!} kind="file" size={layout.iconSm + 1} />
+                        </If>
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                        <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: isSelected() ? 500 : 400 }}>
+                          {row().label}
+                        </Text>
+                        <If when={row().detail}>
+                          <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                            {row().detail}
+                          </Text>
+                        </If>
+                      </View>
+                      <If when={row().shortcut || isSelected()}>
+                        <KbdChip testID={"palette-kbd-" + row().key} keys={row().shortcut || "↵"} highlighted={isSelected()} />
+                      </If>
+                    </Button>
+                  );
+                }}
+              </Each>
+            </View>
+          </Scroll>
+        </If>
+        <View
+          style={{
+            height: 28,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: space.section,
+            backgroundColor: colors.surface,
+            borderTopWidth: 1,
+            borderColor: colors.border,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.section }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+              <KbdChip keys="↑↓" />
+              <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>Move</Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+              <KbdChip keys="↵" />
+              <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>Select</Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+              <KbdChip keys="Esc" />
+              <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>Close</Text>
+            </View>
+          </View>
+          <If when={failure() || pending() || truncated() || results().length > 0}>
+            <Text style={{ color: failure() ? colors.destructive : colors.subtle, fontSize: fontSize.label }}>
+              {failure()
+                ? "Error"
+                : pending()
+                  ? "Searching…"
+                  : truncated()
+                    ? `${results().length}+ results`
+                    : `${results().length} ${results().length === 1 ? "result" : "results"}`}
+            </Text>
+          </If>
+        </View>
       </View>
-      <Input testID="palette-query" autoFocus value={query()} placeholder={prompt[props.mode]} autoCorrect={false} autoCapitalize="none"
-        onChange={({ value }) => query.set(value)} onSubmit={() => { void execute(); }}
-        style={{ color: colors.foreground, minHeight: 32, padding: space.cozy, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
-      <Scroll style={{ maxHeight: 236, minHeight: 0 }}>
-        <Each of={results()} key={(row) => row.key}>
-          {(row, index) => <Button testID={"palette-" + row().key} onPress={() => execute(row())} selected={selected() === index()}
-            style={{ padding: space.cozy, gap: space.tight, borderRadius: radius.base }} selectedStyle={{ backgroundColor: colors.selected }} hoverStyle={{ backgroundColor: colors.accent }}>
-            <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base }}>{row().label}</Text>
-            <If when={row().detail}><Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>{row().detail}</Text></If>
-          </Button>}
-        </Each>
-      </Scroll>
-      <If when={failure() || pending() || !results().length || truncated()}>
-        <Text style={{ color: failure() ? colors.destructive : colors.muted, fontSize: fontSize.sm, padding: space.tight }}>
-          {failure() || (pending() ? "Searching…" : !results().length ? placeholder() : "Showing a limited set of results")}
-        </Text>
-      </If>
-    </View>
+    </Overlay>
   );
 }
