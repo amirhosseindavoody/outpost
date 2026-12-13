@@ -8,7 +8,7 @@ outpost is an open-source agentic development environment built as a native desk
 
 - **Remote development over SSH** — connects with your OpenSSH keys, installs or upgrades `outpostd` on Linux x86-64/ARM64 (asking before replacing a running daemon), supports saved remotes, reconnects with backoff and restores session state, and provides `status`/`stop`/`restart`/`reload` server commands.
 - **Workspaces rail** — add, rename, remove, and switch between local and SSH workspaces with isolated state, drafts, terminals, Git, and language servers.
-- **Terminal** — daemon-backed tabs and splits with 4000-line scrollback, copy on selection, `Ctrl+Shift+V` paste, `Ctrl+click` workspace file paths, configurable default shell, and Explorer tracking of the active shell's directory.
+- **Terminal** — daemon-backed tabs and splits with 4000-line scrollback, copy on selection, `Ctrl+Shift+V` paste, `Ctrl+click` file paths on screen, configurable default shell, and Explorer tracking of the active shell's directory.
 - **Editor** — tabs with reorder, pin, bulk close, and splits, revisioned saves (`Ctrl+S`), daemon-checkpointed drafts and untitled buffers, syntax and log highlighting, word wrap, and Markdown preview (Mermaid shown as source).
 - **Explorer** — browse workspace folders with live filtering, configurable hidden patterns (hiding `.git` by default), file type glyphs, multi-select, copy paths, rename, and batch delete.
 - **Language servers** — runs `tombi` (TOML), `ruff`, and `ty` (Python) on the daemon host, with configurable commands, arguments, and routing.
@@ -27,5 +27,3 @@ Run locally with `outpost /path/to/project` or over SSH with `outpost ssh user@h
 - [Roadmap](docs/ROADMAP.md)
 - [Design](docs/DESIGN.md)
 - [Protocol](docs/PROTOCOL.md)
-
-See [docs/ROADMAP.md](docs/ROADMAP.md) for planned features and upcoming milestones.
