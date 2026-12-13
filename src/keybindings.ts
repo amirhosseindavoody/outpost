@@ -11,6 +11,12 @@ export type KeyAction =
   | "newUntitled"
   | "format"
   | "signatureHelp"
+  | "references"
+  | "implementation"
+  | "documentSymbols"
+  | "workspaceSymbols"
+  | "navigateBack"
+  | "navigateForward"
   | "explorer"
   | "sourceControl"
   | "toggleWrap"
@@ -38,6 +44,12 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "newUntitled", label: "New untitled file" },
   { id: "format", label: "Format document" },
   { id: "signatureHelp", label: "Show signature help" },
+  { id: "references", label: "Find references" },
+  { id: "implementation", label: "Go to implementation" },
+  { id: "documentSymbols", label: "Go to symbol in editor" },
+  { id: "workspaceSymbols", label: "Go to symbol in workspace" },
+  { id: "navigateBack", label: "Navigate back" },
+  { id: "navigateForward", label: "Navigate forward" },
   { id: "explorer", label: "Show Explorer" },
   { id: "sourceControl", label: "Show Source Control" },
   { id: "toggleWrap", label: "Toggle word wrap" },
@@ -74,6 +86,12 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "alt+z", action: "toggleWrap", context: "editor" },
   { key: "alt+shift+f", action: "format", context: "editor" },
   { key: "mod+shift+space", action: "signatureHelp", context: "editor" },
+  { key: "shift+f12", action: "references", context: "editor" },
+  { key: "mod+f12", action: "implementation", context: "editor" },
+  { key: "mod+shift+o", action: "documentSymbols", context: "editor" },
+  { key: "mod+t", action: "workspaceSymbols", context: "global" },
+  { key: "alt+[", action: "navigateBack", context: "global" },
+  { key: "alt+]", action: "navigateForward", context: "global" },
   { key: "ctrl+shift+t", action: "newTerminal", context: "terminal" },
 ];
 
@@ -101,11 +119,12 @@ export function normalizeKeystroke(key: string): string {
 
 export function usesModifierOrFunctionKey(key: string): boolean {
   const parts = normalizeKeystroke(key).split("+").filter(Boolean);
+  const main = parts[parts.length - 1] ?? "";
+  if (/^f([1-9]|1[0-9]|2[0-4])$/.test(main)) return true;
   if (parts.length > 1) {
     return parts.slice(0, -1).some((mod) => mod !== "shift");
   }
-  const single = parts[0] ?? "";
-  return /^f([1-9]|1[0-9]|2[0-4])$/.test(single);
+  return false;
 }
 
 export type EffectiveBinding = {

@@ -49,7 +49,18 @@ export const DEFAULT_LSP_SERVERS: Record<BuiltInLspName, LspServerConfig> = {
     command: "tombi",
     args: ["lsp"],
     languages: ["toml"],
-    features: ["diagnostics", "hover", "completion", "signature_help", "definition", "formatting"],
+    features: [
+      "diagnostics",
+      "hover",
+      "completion",
+      "signature_help",
+      "definition",
+      "references",
+      "implementation",
+      "document_symbols",
+      "workspace_symbols",
+      "formatting",
+    ],
   },
   ruff: {
     name: "ruff",
@@ -63,7 +74,17 @@ export const DEFAULT_LSP_SERVERS: Record<BuiltInLspName, LspServerConfig> = {
     command: "ty",
     args: ["server"],
     languages: ["python"],
-    features: ["diagnostics", "hover", "completion", "signature_help", "definition"],
+    features: [
+      "diagnostics",
+      "hover",
+      "completion",
+      "signature_help",
+      "definition",
+      "references",
+      "implementation",
+      "document_symbols",
+      "workspace_symbols",
+    ],
   },
 };
 

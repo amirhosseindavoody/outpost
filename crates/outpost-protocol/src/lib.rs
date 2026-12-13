@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +99,14 @@ pub enum Request {
     LspResolve {
         uri: String,
     },
+    LspResolveMany {
+        uris: Vec<String>,
+    },
+    LspWorkspaceSymbols {
+        query: String,
+        #[serde(default)]
+        language: Option<String>,
+    },
     LspWorkspaceDiagnostics,
     TerminalSpawn {
         rows: u16,
@@ -180,6 +188,10 @@ pub enum LspFeature {
     Completion,
     SignatureHelp,
     Definition,
+    References,
+    Implementation,
+    DocumentSymbols,
+    WorkspaceSymbols,
     Formatting,
 }
 
@@ -304,8 +316,14 @@ pub enum Response {
     LspResolved {
         path: String,
     },
+    LspResolvedMany {
+        paths: Vec<Option<String>>,
+    },
     LspWorkspaceDiagnostics {
         reports: Vec<LspDiagnosticReport>,
+    },
+    LspWorkspaceSymbolResults {
+        servers: Vec<LspServerResult>,
     },
     LspResult {
         revision: u64,
@@ -406,6 +424,13 @@ mod tests {
                     character: 8,
                 }),
             },
+            Request::LspResolveMany {
+                uris: vec!["file:///home/dev/project/src/main.py".into()],
+            },
+            Request::LspWorkspaceSymbols {
+                query: "greet".into(),
+                language: Some("python".into()),
+            },
             Request::LspWorkspaceDiagnostics,
             Request::TerminalWrite {
                 id: 42,
@@ -492,6 +517,16 @@ mod tests {
                     server: "fake".into(),
                     revision: Some(2),
                     items: serde_json::json!([{"message": "unused"}]),
+                }],
+            },
+            Response::LspResolvedMany {
+                paths: vec![Some("src/main.py".into()), None],
+            },
+            Response::LspWorkspaceSymbolResults {
+                servers: vec![LspServerResult {
+                    name: "ty".into(),
+                    result: Some(serde_json::json!([{"name": "greet"}])),
+                    error: None,
                 }],
             },
         ] {

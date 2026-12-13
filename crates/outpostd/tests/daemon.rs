@@ -915,6 +915,15 @@ while True:
         send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'version':version,'diagnostics':[{'message':text}]}})
     elif method in ('textDocument/hover','textDocument/definition','textDocument/formatting'):
         send({'jsonrpc':'2.0','id':msg['id'],'result':{'method':method,'uri':uri,'version':version,'text':text,'position':params.get('position')}})
+    elif method == 'textDocument/references':
+        assert params.get('context') == {'includeDeclaration': True}
+        send({'jsonrpc':'2.0','id':msg['id'],'result':[{'uri':uri,'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':3}}},{'uri':'file:///etc/passwd','range':{'start':{'line':0,'character':0},'end':{'line':0,'character':1}}}]})
+    elif method == 'textDocument/implementation':
+        send({'jsonrpc':'2.0','id':msg['id'],'result':[{'targetUri':uri,'targetRange':{'start':{'line':1,'character':2},'end':{'line':1,'character':6}},'targetSelectionRange':{'start':{'line':1,'character':2},'end':{'line':1,'character':6}}}]})
+    elif method == 'textDocument/documentSymbol':
+        send({'jsonrpc':'2.0','id':msg['id'],'result':[{'name':'greet','kind':12,'range':{'start':{'line':0,'character':0},'end':{'line':1,'character':0}},'selectionRange':{'start':{'line':0,'character':4},'end':{'line':0,'character':9}},'children':[{'name':'inner','kind':13,'range':{'start':{'line':0,'character':10},'end':{'line':0,'character':15}},'selectionRange':{'start':{'line':0,'character':10},'end':{'line':0,'character':15}}}]}]})
+    elif method == 'workspace/symbol':
+        send({'jsonrpc':'2.0','id':msg['id'],'result':[{'name':'greet_' + params.get('query',''),'kind':12,'containerName':'helpers','location':{'uri':uri.rsplit('/', 1)[0] + '/other.py','range':{'start':{'line':0,'character':0},'end':{'line':0,'character':4}}}}]})
     elif method == 'textDocument/completion':
         send({'jsonrpc':'2.0','id':msg['id'],'result':{
             'isIncomplete':False,
@@ -937,7 +946,7 @@ while True:
         }})
 "#).unwrap();
     let config = serde_json::json!({"lsp":{"servers":[
-        {"name":"fake","command":"python3","args":[script,starts],"languages":["python"],"features":["diagnostics","hover","completion","signature_help","definition","formatting"]}
+        {"name":"fake","command":"python3","args":[script,starts],"languages":["python"],"features":["diagnostics","hover","completion","signature_help","definition","references","implementation","document_symbols","workspace_symbols","formatting"]}
     ]}});
     let daemon = Daemon::start_with_config(temp, config);
     let workspace = daemon.workspace();
@@ -1052,6 +1061,77 @@ while True:
         panic!("LSP result expected")
     };
     assert_eq!(servers[0].result.as_ref().unwrap()[0]["message"], "second");
+    let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::References))
+    else {
+        panic!("references result expected")
+    };
+    let refs = servers[0].result.as_ref().unwrap().as_array().unwrap();
+    assert_eq!(refs.len(), 2);
+    let Response::LspResolvedMany { paths } = client.request(Request::LspResolveMany {
+        uris: vec![
+            refs[0]["uri"].as_str().unwrap().into(),
+            "file:///etc/passwd".into(),
+            "file:///tmp/%ZZ".into(),
+        ],
+    }) else {
+        panic!("resolved batch expected")
+    };
+    assert_eq!(paths, vec![Some("space #.py".into()), None, None]);
+    let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::Implementation))
+    else {
+        panic!("implementation result expected")
+    };
+    assert_eq!(servers[0].result.as_ref().unwrap()[0]["targetSelectionRange"]["start"]["character"], 2);
+    let Response::LspResult { servers, .. } = client.request(Request::LspRequest {
+        path: "space #.py".into(),
+        language: "python".into(),
+        revision: 2,
+        feature: LspFeature::DocumentSymbols,
+        position: None,
+    }) else {
+        panic!("document symbols expected")
+    };
+    assert_eq!(servers[0].result.as_ref().unwrap()[0]["children"][0]["name"], "inner");
+    let Response::LspWorkspaceSymbolResults { servers } =
+        client.request(Request::LspWorkspaceSymbols {
+            query: "helper".into(),
+            language: Some("python".into()),
+        })
+    else {
+        panic!("workspace symbols expected")
+    };
+    assert_eq!(servers[0].result.as_ref().unwrap()[0]["name"], "greet_helper");
+    assert_eq!(
+        client.request(Request::LspResolve {
+            uri: servers[0].result.as_ref().unwrap()[0]["location"]["uri"]
+                .as_str()
+                .unwrap()
+                .into()
+        }),
+        Response::LspResolved {
+            path: "other.py".into()
+        }
+    );
+    assert!(matches!(
+        client.request(Request::LspRequest {
+            path: "space #.py".into(),
+            language: "python".into(),
+            revision: 2,
+            feature: LspFeature::References,
+            position: None,
+        }),
+        Response::Error { message } if message.contains("position")
+    ));
+    assert!(matches!(
+        client.request(Request::LspRequest {
+            path: "space #.py".into(),
+            language: "python".into(),
+            revision: 2,
+            feature: LspFeature::WorkspaceSymbols,
+            position: None,
+        }),
+        Response::Error { message } if message.contains("workspace")
+    ));
     assert_eq!(fs::read_to_string(starts).unwrap(), "start\n");
     assert!(
         matches!(client.request(request(1, LspFeature::Definition)), Response::Error { message } if message.contains("stale"))

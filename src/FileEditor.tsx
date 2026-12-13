@@ -4,6 +4,8 @@ import { Menu } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
+import type { SymbolPaletteItem } from "./CommandPalette";
+import { createNavigationHistory, type NavLocation } from "./navigation";
 import { createLanguageTools, LanguagePanels, language, languageLabel } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
@@ -63,6 +65,25 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const connected = signal(true);
   const refs = new Map<string, EditorRef>();
   const timers = new Map<string, number>();
+  const nav = createNavigationHistory();
+  const cursors = signal<Record<string, { line: number; column: number }>>({});
+
+  function recordCursor(path: string, line: number, column: number) {
+    const prev = cursors()[path];
+    if (!prev || prev.line !== line || prev.column !== column) {
+      cursors.set({ ...cursors(), [path]: { line, column } });
+    }
+  }
+
+  async function currentLocation(): Promise<NavLocation | null> {
+    const path = selected();
+    if (!path) return null;
+    const sels = await refs.get(path)?.selections().catch(() => undefined);
+    const head = sels?.slice(-1)[0]?.head;
+    if (head) return { path, line: head.line + 1, column: head.column + 1 };
+    const saved = cursors()[path] ?? { line: 1, column: 1 };
+    return { path, line: saved.line, column: saved.column };
+  }
   const operations = new Map<string, Promise<unknown>>();
   const wrapDefault = signal(false);
   const storageWrap = signal<boolean | null>(null);
@@ -160,6 +181,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     const nextLayout = selectPanelInLayout(dockLayout(), path);
     if (nextLayout !== dockLayout()) dockLayout.set(nextLayout);
     if (location?.line === undefined) return;
+    recordCursor(path, location.line, location.column ?? 1);
     const position = { line: location.line - 1, column: (location.column ?? 1) - 1 };
     setTimeout(() => {
       if (selected() !== path) return;
@@ -168,12 +190,32 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }, 30);
   }
 
-  async function open(path: string, location?: FileLocation) {
+  async function open(path: string, location?: FileLocation, recordHistory = true) {
+    const origin = recordHistory ? await currentLocation() : null;
     const existing = find(path);
-    if (existing) { select(path, location); return; }
-    const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferOpen(path));
-    if (!find(snapshot.path)) store({ ...snapshot, value: snapshot.text });
-    select(snapshot.path, location);
+    let targetPath = existing?.path;
+    if (!targetPath) {
+      const snapshot: Snapshot = JSON.parse(await WorkspaceHost.bufferOpen(path));
+      if (!find(snapshot.path)) store({ ...snapshot, value: snapshot.text });
+      targetPath = snapshot.path;
+    }
+    if (recordHistory && origin && (origin.path !== targetPath || location?.line !== undefined)) {
+      const destLine = location?.line ?? cursors()[targetPath]?.line ?? 1;
+      const destCol = location?.column ?? cursors()[targetPath]?.column ?? 1;
+      nav.push(origin, { path: targetPath, line: destLine, column: destCol });
+    }
+    select(targetPath, location);
+  }
+
+  async function goHistory(direction: "back" | "forward") {
+    const current = await currentLocation();
+    const target = direction === "back" ? nav.stepBack(current) : nav.stepForward(current);
+    if (!target) return;
+    await open(target.path, target, false);
+    refs.get(target.path)?.focus();
+    setTimeout(() => {
+      if (selected() === target.path) refs.get(target.path)?.focus();
+    }, 35);
   }
 
   async function newUntitled() {
@@ -657,10 +699,13 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     savePathRequest.set(null);
     wraps.set({});
     markdownModes.set({});
+    cursors.set({});
+    nav.clear();
   }
 
   return {
-    active, files, selected, select, open, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format,
+    active, files, selected, select, open, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
+    nav, cursors, recordCursor, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
     pinned, isPinned, togglePin, moveTab, canSplit, split,
     dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
@@ -694,7 +739,15 @@ export function FileEditor(props: {
   folder: string;
   fontSize?: () => number;
   onFocusChange?: (focused: boolean) => void;
-  onToolsReady?: (actions: { toggleProblems: () => void; showSignatureHelp: () => Promise<void> }) => void;
+  onToolsReady?: (actions: {
+    toggleProblems: () => void;
+    showSignatureHelp: () => Promise<void>;
+    findReferences: () => Promise<void>;
+    findImplementations: () => Promise<void>;
+    documentSymbols: (path?: string) => Promise<SymbolPaletteItem[]>;
+    workspaceSymbols: (query: string) => Promise<SymbolPaletteItem[]>;
+  }) => void;
+  onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
   onStatusChange?: (status: EditorStatusInfo) => void;
   onError: (failure: unknown) => void;
 }) {
@@ -703,13 +756,16 @@ export function FileEditor(props: {
   props.onToolsReady?.({
     toggleProblems: () => tools.problems.set(!tools.problems()),
     showSignatureHelp: () => tools.triggerSignatureHelp(),
+    findReferences: () => tools.findLocations("references"),
+    findImplementations: () => tools.findLocations("implementation"),
+    documentSymbols: (path?: string) => tools.documentSymbols(path),
+    workspaceSymbols: (query: string) => tools.workspaceSymbols(query),
   });
   const form = signal<"new" | "save-as" | null>(null);
   const formSource = signal<{ path: string | null; closeAfter: boolean }>({ path: null, closeAfter: false });
   const pathText = signal("");
   const drafts = signal<string[] | null>(null);
   const comparing = signal<ConflictCompareState | null>(null);
-  const cursorsByPath = signal<Record<string, { line: number; column: number }>>({});
   const editorFontSize = () => props.fontSize ? props.fontSize() : 13;
   const editorLineHeight = () => Math.round(editorFontSize() * 1.54);
 
@@ -726,7 +782,7 @@ export function FileEditor(props: {
       props.onStatusChange?.({ cursor: null, language: null, problemsCount: all.length, errorCount, warningCount });
       return;
     }
-    const cursor = cursorsByPath()[active.path] ?? { line: 1, column: 1 };
+    const cursor = editor.cursors()[active.path] ?? { line: 1, column: 1 };
     props.onStatusChange?.({
       cursor,
       language: isUntitledPath(active.path) ? "Plain Text" : languageLabel(active.path),
@@ -840,9 +896,25 @@ export function FileEditor(props: {
     ], at).catch(props.onError);
   }
 
+  function openEditorMenu(path: string, position: { line: number; column: number }, at: Point) {
+    void Menu.popup([
+      { label: "Go to Definition", onSelect: () => { void tools.goToDefinitionAt(path, position); } },
+      { label: "Find References", onSelect: () => { void tools.findLocations("references", path, position); } },
+      { label: "Go to Implementation", onSelect: () => { void tools.findLocations("implementation", path, position); } },
+      { type: "separator" },
+      { label: "Go to Symbol in Editor...", onSelect: () => props.onOpenPalette?.("documentSymbols") },
+      { label: "Go to Symbol in Workspace...", onSelect: () => props.onOpenPalette?.("workspaceSymbols") },
+      { type: "separator" },
+      { label: "Back", disabled: !editor.nav.canGoBack(), onSelect: () => perform(editor.goBack()) },
+      { label: "Forward", disabled: !editor.nav.canGoForward(), onSelect: () => perform(editor.goForward()) },
+    ], at).catch(props.onError);
+  }
+
   return (
     <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
       <View style={{ flexDirection: "row", paddingHorizontal: space.base, height: layout.tabBarHeight, gap: space.snug, alignItems: "center", backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+        <IconButton testID="nav-back" icon="chevron-left" label="Back" disabled={!editor.nav.canGoBack()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.goBack())} />
+        <IconButton testID="nav-forward" icon="chevron-right" label="Forward" disabled={!editor.nav.canGoForward()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.goForward())} />
         <View style={{ flex: 1 }} />
         <IconButton testID="new-untitled" icon="file-plus" label="New untitled" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.newUntitled())} />
         <IconButton testID="new-file" icon="file-pen" label="New file" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("new")} />
@@ -1045,15 +1117,10 @@ export function FileEditor(props: {
                       onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
                       onSelectionChange={({ selections }) => {
                         const head = selections[selections.length - 1]?.head;
-                        if (head) {
-                          const next = { line: head.line + 1, column: head.column + 1 };
-                          const prev = cursorsByPath()[panel.id];
-                          if (!prev || prev.line !== next.line || prev.column !== next.column) {
-                            cursorsByPath.set({ ...cursorsByPath(), [panel.id]: next });
-                          }
-                        }
+                        if (head) editor.recordCursor(panel.id, head.line + 1, head.column + 1);
                         tools.onSelectionChange(panel.id, selections);
                       }}
+                      onContextMenu={(event) => openEditorMenu(panel.id, event.position, { x: event.x, y: event.y })}
                       onChange={({ value }) => {
                         const previous = editor.files().find((entry) => entry.path === panel.id)?.value ?? "";
                         editor.edit(panel.id, value);

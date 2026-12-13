@@ -339,6 +339,24 @@ impl Session {
             Request::LspResolve { uri } => Response::LspResolved {
                 path: crate::lsp::resolve_uri(self.workspace()?, &uri)?,
             },
+            Request::LspResolveMany { uris } => Response::LspResolvedMany {
+                paths: crate::lsp::resolve_uris(self.workspace()?, &uris)?,
+            },
+            Request::LspWorkspaceSymbols { query, language } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_config = config
+                    .lock()
+                    .map_err(|_| anyhow!("daemon configuration unavailable"))?
+                    .config()
+                    .lsp
+                    .clone();
+                self.lsp.workspace_symbols(
+                    workspace,
+                    &lsp_config,
+                    &query,
+                    language.as_deref(),
+                )?
+            }
             Request::LspRequest {
                 path,
                 language,

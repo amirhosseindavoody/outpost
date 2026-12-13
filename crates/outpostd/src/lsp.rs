@@ -88,6 +88,10 @@ fn defaults() -> Vec<ServerConfig> {
         Completion,
         SignatureHelp,
         Definition,
+        References,
+        Implementation,
+        DocumentSymbols,
+        WorkspaceSymbols,
         Formatting,
     ];
     vec![
@@ -110,7 +114,17 @@ fn defaults() -> Vec<ServerConfig> {
             command: "ty".into(),
             args: vec!["server".into()],
             languages: vec!["python".into()],
-            features: vec![Diagnostics, Hover, Completion, SignatureHelp, Definition],
+            features: vec![
+                Diagnostics,
+                Hover,
+                Completion,
+                SignatureHelp,
+                Definition,
+                References,
+                Implementation,
+                DocumentSymbols,
+                WorkspaceSymbols,
+            ],
         },
     ]
 }
@@ -179,6 +193,56 @@ impl Servers {
         Ok(Response::LspWorkspaceDiagnostics { reports })
     }
 
+    /// Removes running servers whose configuration changed or was deleted.
+    fn retain_configured(&mut self, config: &Config) {
+        self.servers.retain(|name, running| {
+            config
+                .servers
+                .iter()
+                .any(|server| server.name == *name && running.config == *server)
+        });
+    }
+
+    /// Starts or reuses a configured language server and resets it on failure.
+    fn run_server_call<F>(&mut self, workspace: &Workspace, server_config: &ServerConfig, work: F) -> LspServerResult
+    where
+        F: FnOnce(&mut Server) -> Result<Value>,
+    {
+        let name = server_config.name.clone();
+        let result = (|| -> Result<Value> {
+            if !self.servers.contains_key(&name) {
+                let server = Server::start(server_config, workspace.path())?;
+                self.servers.insert(name.clone(), server);
+            }
+            let server = self
+                .servers
+                .get_mut(&name)
+                .context("language server not found")?;
+            let value = work(server)?;
+            ensure!(
+                serde_json::to_vec(&value)?.len() <= RESULT_LIMIT,
+                "language server result is too large"
+            );
+            Ok(value)
+        })();
+        match result {
+            Ok(result) => LspServerResult {
+                name,
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => {
+                // A timed-out stream is no longer synchronized. Restart it on the next request.
+                self.servers.remove(&name);
+                LspServerResult {
+                    name,
+                    result: None,
+                    error: Some(format!("{error:#}")),
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn request(
         &mut self,
@@ -196,6 +260,10 @@ impl Servers {
             !text.contains('\0'),
             "binary content cannot be sent to a language server"
         );
+        ensure!(
+            feature != LspFeature::WorkspaceSymbols,
+            "use workspace symbols request for workspace symbol queries"
+        );
         config.validate()?;
         if matches!(
             feature,
@@ -203,18 +271,15 @@ impl Servers {
                 | LspFeature::Completion
                 | LspFeature::SignatureHelp
                 | LspFeature::Definition
+                | LspFeature::References
+                | LspFeature::Implementation
         ) {
             ensure!(
                 position.is_some(),
                 "a position is required for this language feature"
             );
         }
-        self.servers.retain(|name, running| {
-            config
-                .servers
-                .iter()
-                .any(|server| server.name == *name && running.config == *server)
-        });
+        self.retain_configured(config);
         let document = workspace.path().join(workspace.buffer_path(&path)?);
         let uri = file_uri(&document)?;
         let mut results = Vec::new();
@@ -224,45 +289,48 @@ impl Servers {
             {
                 continue;
             }
-            let name = server_config.name.clone();
-            let result = (|| -> Result<Value> {
-                if !self.servers.contains_key(&name) {
-                    let server = Server::start(server_config, workspace.path())?;
-                    self.servers.insert(name.clone(), server);
-                }
-                let server = self
-                    .servers
-                    .get_mut(&name)
-                    .context("language server not found")?;
+            results.push(self.run_server_call(workspace, server_config, |server| {
                 server.sync_document(&uri, &language, &text, revision)?;
-                let result = server.feature(&uri, feature, position)?;
-                ensure!(
-                    serde_json::to_vec(&result)?.len() <= RESULT_LIMIT,
-                    "language server result is too large"
-                );
-                Ok(result)
-            })();
-            match result {
-                Ok(result) => results.push(LspServerResult {
-                    name,
-                    result: Some(result),
-                    error: None,
-                }),
-                Err(error) => {
-                    // A timed-out stream is no longer synchronized. Restart it on the next request.
-                    self.servers.remove(&name);
-                    results.push(LspServerResult {
-                        name,
-                        result: None,
-                        error: Some(format!("{error:#}")),
-                    });
-                }
-            }
+                server.feature(&uri, feature, position)
+            }));
         }
         Ok(Response::LspResult {
             revision,
             servers: results,
         })
+    }
+
+    /// Queries matching workspace-symbol servers across the open workspace.
+    pub fn workspace_symbols(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        query: &str,
+        language: Option<&str>,
+    ) -> Result<Response> {
+        config.validate()?;
+        self.retain_configured(config);
+        let mut results = Vec::new();
+        for server_config in &config.servers {
+            if !server_config.features.contains(&LspFeature::WorkspaceSymbols) {
+                continue;
+            }
+            if let Some(lang) = language
+                && !server_config.languages.contains(&lang.to_owned())
+            {
+                continue;
+            }
+            if language.is_none()
+                && !self.servers.contains_key(&server_config.name)
+                && !command_exists(&server_config.command)
+            {
+                continue;
+            }
+            results.push(self.run_server_call(workspace, server_config, |server| {
+                server.call("workspace/symbol", json!({"query": query}))
+            }));
+        }
+        Ok(Response::LspWorkspaceSymbolResults { servers: results })
     }
 }
 
@@ -335,9 +403,13 @@ impl Server {
                             "parameterInformation": {"labelOffsetSupport": true},
                             "activeParameterSupport": true
                         }
-                    }
+                    },
+                    "definition": {"linkSupport": true},
+                    "implementation": {"linkSupport": true},
+                    "references": {},
+                    "documentSymbol": {"hierarchicalDocumentSymbolSupport": true}
                 },
-                "workspace": {"configuration": true, "workspaceFolders": true}
+                "workspace": {"configuration": true, "workspaceFolders": true, "symbol": {}}
             }
         }))?;
         let encoding = result
@@ -561,12 +633,18 @@ impl Server {
             LspFeature::Completion => "textDocument/completion",
             LspFeature::SignatureHelp => "textDocument/signatureHelp",
             LspFeature::Definition => "textDocument/definition",
+            LspFeature::References => "textDocument/references",
+            LspFeature::Implementation => "textDocument/implementation",
+            LspFeature::DocumentSymbols => "textDocument/documentSymbol",
             LspFeature::Formatting => "textDocument/formatting",
-            LspFeature::Diagnostics => unreachable!(),
+            LspFeature::Diagnostics | LspFeature::WorkspaceSymbols => unreachable!(),
         };
         let mut params = json!({"textDocument":{"uri":uri}});
         if let Some(position) = position {
             params["position"] = json!({"line":position.line,"character":position.character});
+        }
+        if feature == LspFeature::References {
+            params["context"] = json!({"includeDeclaration": true});
         }
         if feature == LspFeature::Formatting {
             params["options"] = json!({"tabSize":4,"insertSpaces":true});
@@ -618,6 +696,24 @@ pub fn resolve_uri(workspace: &Workspace, uri: &str) -> Result<String> {
     let path = std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes));
     let text = path.to_str().context("file URI path must be UTF-8")?;
     workspace.resolve_terminal_path(workspace.path(), text)
+}
+
+/// Resolves a bounded batch of URIs against the workspace root, returning `None` for out-of-workspace URIs.
+pub fn resolve_uris(workspace: &Workspace, uris: &[String]) -> Result<Vec<Option<String>>> {
+    ensure!(uris.len() <= 2000, "too many URIs to resolve");
+    Ok(uris
+        .iter()
+        .map(|uri| resolve_uri(workspace, uri).ok())
+        .collect())
+}
+
+fn command_exists(command: &str) -> bool {
+    let path = Path::new(command);
+    if path.components().count() > 1 {
+        return path.is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(command).is_file()))
 }
 
 fn file_uri(path: &Path) -> Result<String> {

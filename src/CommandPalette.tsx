@@ -5,13 +5,31 @@ import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
 import { IconButton } from "./Icon";
 import { colors, fontSize, layout, radius, space } from "./theme";
 
-export type PaletteMode = "commands" | "files" | "search";
+export type PaletteMode = "commands" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
 export type Command = { id: string; label: string; shortcut?: string; run: () => void | Promise<void> };
+export type SymbolPaletteItem = {
+  key: string;
+  name: string;
+  detail: string;
+  location: FileLocation | null;
+};
 type Match = FileLocation & { line: number; column: number; snippet: string };
 type Row = { key: string; label: string; detail?: string; run: () => void | Promise<void> };
 
-const title = { commands: "Command palette", files: "Quick open", search: "Search in files" };
-const prompt = { commands: "Find a command", files: "File name or path:line:column", search: "Case-sensitive text" };
+const title: Record<PaletteMode, string> = {
+  commands: "Command palette",
+  files: "Quick open",
+  search: "Search in files",
+  documentSymbols: "Go to symbol in editor",
+  workspaceSymbols: "Go to symbol in workspace",
+};
+const prompt: Record<PaletteMode, string> = {
+  commands: "Find a command",
+  files: "File name or path:line:column",
+  search: "Case-sensitive text",
+  documentSymbols: "Symbol name",
+  workspaceSymbols: "Workspace symbol name",
+};
 
 function fuzzy(value: string, query: string) {
   const text = value.toLowerCase();
@@ -30,15 +48,33 @@ export function CommandPalette(props: {
   openPaths: string[];
   close: () => void;
   onOpen: (location: FileLocation) => void | Promise<void>;
+  onDocumentSymbols?: () => Promise<SymbolPaletteItem[]>;
+  onWorkspaceSymbols?: (query: string) => Promise<SymbolPaletteItem[]>;
   onError: (error: unknown) => void;
 }) {
   const query = signal("");
   const results = signal<Row[]>([]);
-  const selected = signal(0);
   const truncated = signal(false);
   const pending = signal(false);
   const failure = signal("");
+  const selected = signal(0);
+  let docSymbolsPromise: Promise<SymbolPaletteItem[]> | null = null;
+  let lastDocMode = false;
   const placeholder = () => props.mode === "search" && !query() ? "Type text to find it in the workspace" : "No matches";
+
+  function symbolRow(item: SymbolPaletteItem): Row {
+    return {
+      key: item.key,
+      label: item.name,
+      detail: item.detail,
+      run: () => {
+        if (!item.location) {
+          throw new Error("Symbol is outside the open workspace");
+        }
+        return props.onOpen(item.location);
+      },
+    };
+  }
 
   function fileResults(paths: string[], query: string, location: FileLocation | undefined): Row[] {
     const open = props.openPaths.filter((path) => fuzzy(path, query));
@@ -52,12 +88,38 @@ export function CommandPalette(props: {
     selected.set(0);
     failure.set("");
     truncated.set(false);
+    if (mode !== "documentSymbols") {
+      docSymbolsPromise = null;
+      lastDocMode = false;
+    }
     if (mode === "commands") {
       results.set(props.commands.filter((command) => fuzzy(command.label, value.trim())).map((command) => ({
         key: command.id, label: command.label, detail: command.shortcut, run: command.run,
       })));
       pending.set(false);
       return;
+    }
+    if (mode === "documentSymbols") {
+      results.set([]);
+      pending.set(true);
+      let canceled = false;
+      if (!lastDocMode || !docSymbolsPromise) {
+        lastDocMode = true;
+        docSymbolsPromise = props.onDocumentSymbols ? props.onDocumentSymbols() : Promise.resolve([]);
+      }
+      void docSymbolsPromise.then((items) => {
+        if (canceled) return;
+        const needle = value.trim();
+        const filtered = needle
+          ? items.filter((item) => fuzzy(item.name, needle) || fuzzy(item.detail, needle))
+          : items;
+        results.set(filtered.map(symbolRow));
+      }).catch((error) => {
+        if (!canceled) failure.set(error instanceof Error ? error.message : String(error));
+      }).finally(() => {
+        if (!canceled) pending.set(false);
+      });
+      return () => { canceled = true; };
     }
     if (mode === "search" && !value) {
       results.set([]);
@@ -76,6 +138,10 @@ export function CommandPalette(props: {
           if (canceled) return;
           results.set(fileResults(response.paths, location?.path ?? input, location));
           truncated.set(response.truncated);
+        } else if (mode === "workspaceSymbols") {
+          const items = props.onWorkspaceSymbols ? await props.onWorkspaceSymbols(value.trim()) : [];
+          if (canceled) return;
+          results.set(items.map(symbolRow));
         } else {
           const response: { matches: Match[]; truncated: boolean } = JSON.parse(await WorkspaceHost.workspaceSearch(value, 100));
           if (canceled) return;
@@ -88,7 +154,7 @@ export function CommandPalette(props: {
       } finally {
         if (!canceled) pending.set(false);
       }
-    }, mode === "files" ? 100 : 180);
+    }, mode === "files" ? 100 : mode === "workspaceSymbols" ? 120 : 180);
     return () => { canceled = true; clearTimeout(timer); };
   });
 

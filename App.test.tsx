@@ -10,6 +10,7 @@ import {
 import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
 import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
 import { fileIconAsset } from "./src/fileIcons";
+import { createNavigationHistory } from "./src/navigation";
 import { colors } from "./src/theme";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
@@ -36,6 +37,13 @@ function modules() {
       "WorkspaceHost.lspRequest": (_path: string, _language: string, revision: number) => JSON.stringify({ revision, servers: [] }),
       "WorkspaceHost.lspWorkspaceDiagnostics": () => JSON.stringify({ reports: [] }),
       "WorkspaceHost.lspResolve": (uri: string) => uri.replace(/^file:\/\/(?:localhost)?\/home\/dev\/project\//, ""),
+      "WorkspaceHost.lspResolveMany": (urisJson: string) => JSON.stringify({
+        paths: (JSON.parse(urisJson) as string[]).map((uri) =>
+          uri.startsWith("file:///home/dev/project/")
+            ? uri.replace(/^file:\/\/(?:localhost)?\/home\/dev\/project\//, "")
+            : null),
+      }),
+      "WorkspaceHost.lspWorkspaceSymbols": () => JSON.stringify({ servers: [] }),
       "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: "{}" }),
       "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" }),
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
@@ -2088,4 +2096,278 @@ test("supports hover, snippet completions with additional edits, and signature h
   await app.hover("text:def ok(): pass");
   await app.waitFor("id:lsp-hover");
   expect(app.texts()).toContain("Hover docs for ok()");
+});
+
+test("tracks bounded workspace navigation history across back and forward jumps", () => {
+  const nav = createNavigationHistory(3);
+  const a1 = { path: "a.py", line: 10, column: 4 };
+  const b1 = { path: "b.py", line: 2, column: 1 };
+  const c1 = { path: "c.py", line: 7, column: 3 };
+  const c2 = { path: "c.py", line: 19, column: 8 };
+  const d1 = { path: "d.py", line: 1, column: 1 };
+
+  expect(nav.canGoBack()).toBe(false);
+  expect(nav.canGoForward()).toBe(false);
+  nav.push(a1, a1);
+  expect(nav.canGoBack()).toBe(false);
+  nav.push(a1, b1);
+  nav.push(b1, c1);
+  nav.push(c2, d1);
+  expect(nav.back()).toEqual([a1, b1, c2]);
+
+  const back1 = nav.stepBack({ path: "d.py", line: 4, column: 2 });
+  expect(back1).toEqual(c2);
+  expect(nav.canGoForward()).toBe(true);
+  const back2 = nav.stepBack(c2);
+  expect(back2).toEqual(b1);
+  const fwd1 = nav.stepForward(b1);
+  expect(fwd1).toEqual(c2);
+
+  nav.push(c2, d1);
+  expect(nav.canGoForward()).toBe(false);
+  nav.clear();
+  expect(nav.canGoBack()).toBe(false);
+  expect(nav.canGoForward()).toBe(false);
+});
+
+test("supports references, implementations, document and workspace symbols, and navigation history", async () => {
+  const stubs = modules();
+  const mainText = "import helpers\n\ndef run():\n    return helpers.calc(1)\n";
+  const helpersText = "def helper_base(v):\n    return v\n\ndef calc(x):\n    return x + 1\n";
+  const implText = "def calc_fast(x):\n    return x * 2\n";
+  const files = new Map<string, string>([
+    ["main.py", mainText],
+    ["helpers.py", helpersText],
+    ["impl.py", implText],
+  ]);
+
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 750,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({
+          root: "/home/dev/project",
+          host: "dev@lab",
+          entries: [
+            { name: "main.py", kind: "file" },
+            { name: "helpers.py", kind: "file" },
+            { name: "impl.py", kind: "file" },
+          ],
+        }),
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+          path,
+          text: files.get(path) ?? "",
+          revision: 0,
+          dirty: false,
+          conflict: false,
+          exists: files.has(path),
+        }),
+        "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({
+          path,
+          text: files.get(path) ?? "",
+          revision: 0,
+          dirty: false,
+          conflict: false,
+          exists: files.has(path),
+        }),
+        "WorkspaceHost.lspResolveMany": (urisJson: string) => JSON.stringify({
+          paths: (JSON.parse(urisJson) as string[]).map((uri) =>
+            uri.startsWith("file:///home/dev/project/")
+              ? uri.replace(/^file:\/\/(?:localhost)?\/home\/dev\/project\//, "")
+              : null),
+        }),
+        "WorkspaceHost.lspWorkspaceSymbols": (query: string) => {
+          const all = [
+            {
+              name: "calc",
+              kind: 12,
+              containerName: "helpers",
+              location: {
+                uri: "file:///home/dev/project/helpers.py",
+                range: { start: { line: 3, character: 4 }, end: { line: 3, character: 8 } },
+              },
+            },
+            {
+              name: "calc_fast",
+              kind: 12,
+              containerName: "impl",
+              location: {
+                uri: "file:///home/dev/project/impl.py",
+                range: { start: { line: 0, character: 4 }, end: { line: 0, character: 13 } },
+              },
+            },
+          ];
+          const filtered = query ? all.filter((item) => item.name.includes(query)) : all;
+          return JSON.stringify({ servers: [{ name: "ty", error: null, result: filtered }] });
+        },
+        "WorkspaceHost.lspRequest": (
+          path: string,
+          _language: string,
+          revision: number,
+          feature: string,
+        ) => {
+          if (feature === "definition") {
+            return JSON.stringify({
+              revision,
+              servers: [{
+                name: "ty",
+                error: null,
+                result: [{
+                  uri: "file:///home/dev/project/helpers.py",
+                  range: { start: { line: 3, character: 4 }, end: { line: 3, character: 8 } },
+                }],
+              }],
+            });
+          }
+          if (feature === "references") {
+            return JSON.stringify({
+              revision,
+              servers: [{
+                name: "ty",
+                error: null,
+                result: [
+                  { uri: "file:///home/dev/project/main.py", range: { start: { line: 3, character: 19 }, end: { line: 3, character: 23 } } },
+                  { uri: "file:///home/dev/project/helpers.py", range: { start: { line: 3, character: 4 }, end: { line: 3, character: 8 } } },
+                  { uri: "file:///usr/lib/python3/stdlib.py", range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } } },
+                ],
+              }],
+            });
+          }
+          if (feature === "implementation") {
+            if (path === "impl.py") {
+              return JSON.stringify({
+                revision,
+                servers: [{
+                  name: "ty",
+                  error: null,
+                  result: [
+                    { uri: "file:///home/dev/project/main.py", range: { start: { line: 2, character: 4 }, end: { line: 2, character: 7 } } },
+                  ],
+                }],
+              });
+            }
+            return JSON.stringify({
+              revision,
+              servers: [{
+                name: "ty",
+                error: null,
+                result: [
+                  { uri: "file:///home/dev/project/helpers.py", range: { start: { line: 3, character: 4 }, end: { line: 3, character: 8 } } },
+                  { uri: "file:///home/dev/project/impl.py", range: { start: { line: 1, character: 4 }, end: { line: 1, character: 10 } } },
+                ],
+              }],
+            });
+          }
+          if (feature === "document_symbols") {
+            return JSON.stringify({
+              revision,
+              servers: [{
+                name: "ty",
+                error: null,
+                result: [
+                  {
+                    name: path === "helpers.py" ? "HelperClass" : "run",
+                    kind: 12,
+                    range: { start: { line: 2, character: 0 }, end: { line: 3, character: 10 } },
+                    selectionRange: { start: { line: 2, character: 4 }, end: { line: 2, character: 7 } },
+                    children: [
+                      {
+                        name: "inner_step",
+                        kind: 6,
+                        range: { start: { line: 3, character: 4 }, end: { line: 3, character: 20 } },
+                        selectionRange: { start: { line: 3, character: 4 }, end: { line: 3, character: 14 } },
+                      },
+                    ],
+                  },
+                ],
+              }],
+            });
+          }
+          return JSON.stringify({ revision, servers: [] });
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-main.py");
+  await app.press("id:entry-main.py");
+  await app.waitUntil(() => app.value("id:file-view") === mainText);
+
+  // Move caret to line 4 column 12 of main.py and jump to Definition via F12.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("down");
+  await app.keyboard.press("down");
+  await app.keyboard.press("down");
+  for (let i = 0; i < 11; i++) await app.keyboard.press("right");
+  await app.waitUntil(() => app.texts().includes("Ln 4, Col 12"));
+
+  await app.keyboard.press("f12");
+  await app.waitUntil(() => app.value("id:file-view") === helpersText);
+  await app.waitUntil(() => app.texts().includes("Ln 4, Col 5"));
+
+  // Navigate back preserves departure cursor in main.py (Ln 4, Col 12) and forward returns to helpers.py (Ln 4, Col 5).
+  expect(app.enabled("id:nav-back")).toBe(true);
+  await app.press("id:nav-back");
+  await app.waitUntil(() => app.value("id:file-view") === mainText);
+  await app.waitUntil(() => app.texts().includes("Ln 4, Col 12"));
+  expect(app.enabled("id:nav-forward")).toBe(true);
+  await app.press("id:nav-forward");
+  await app.waitUntil(() => app.value("id:file-view") === helpersText);
+  await app.waitUntil(() => app.texts().includes("Ln 4, Col 5"));
+
+  // Find References via Shift+F12 opens Locations panel, shows external URI disabled, filters, and jumps.
+  await app.keyboard.press("shift+f12");
+  await app.waitFor("id:lsp-locations-panel");
+  expect(app.texts()).toContain("References (3)");
+  expect(app.enabled("id:lsp-location-2")).toBe(false);
+  await app.type("id:locations-filter", "main.py");
+  await app.waitUntil(() => app.texts().includes("References (1)"));
+  await app.press("id:lsp-location-0");
+  await app.waitUntil(() => app.value("id:file-view") === mainText);
+  await app.waitUntil(() => app.texts().includes("Ln 4, Col 20"));
+
+  // Context menu opens Find References and Go to Implementation opens multiple implementations list.
+  await app.rightClick("text:def run():");
+  await app.chooseMenuItem("Go to Implementation");
+  await app.waitUntil(() => app.texts().includes("Implementations (2)"));
+  await app.press("id:lsp-location-1");
+  await app.waitUntil(() => app.value("id:file-view") === implText);
+  await app.waitUntil(() => app.texts().includes("Ln 2, Col 5"));
+  await app.press("id:close-locations");
+  await app.waitUntil(() => !app.shows("id:lsp-locations-panel"));
+
+  // Document Symbols palette (Mod+Shift+O) lists nested symbols, filters, and jumps inside current file.
+  await app.keyboard.press("alt+[");
+  await app.waitUntil(() => app.value("id:file-view") === mainText);
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+shift+o");
+  await app.waitFor("id:palette-query");
+  await app.waitFor("text:Function: run");
+  expect(app.texts()).toContain("Method: inner_step");
+  await app.type("id:palette-query", "inner");
+  await app.waitUntil(() => !app.shows("text:Function: run"));
+  await app.submit("id:palette-query");
+  await app.waitUntil(() => app.texts().includes("Ln 4, Col 5"));
+
+  // Workspace Symbols palette (Mod+T) searches workspace symbols and jumps across files, with Back/Forward shortcuts.
+  await app.keyboard.press("mod+t");
+  await app.waitFor("id:palette-query");
+  await app.type("id:palette-query", "fast");
+  await app.waitFor("text:Function: calc_fast");
+  await app.submit("id:palette-query");
+  await app.waitUntil(() => app.value("id:file-view") === implText);
+  await app.waitUntil(() => app.texts().includes("Ln 1, Col 5"));
+
+  await app.keyboard.press("alt+[");
+  await app.waitUntil(() => app.value("id:file-view") === mainText && app.texts().includes("Ln 4, Col 5"));
+  await app.keyboard.press("alt+]");
+  await app.waitUntil(() => app.value("id:file-view") === implText && app.texts().includes("Ln 1, Col 5"));
+
+  // Mod+F12 jumps directly when a single workspace implementation is returned.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+f12");
+  await app.waitUntil(() => app.value("id:file-view") === mainText && app.texts().includes("Ln 3, Col 5"));
 });

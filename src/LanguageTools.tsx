@@ -21,7 +21,18 @@ import { IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
 
-type Feature = "diagnostics" | "hover" | "completion" | "signature_help" | "definition" | "formatting";
+import type { SymbolPaletteItem } from "./CommandPalette";
+
+type Feature =
+  | "diagnostics"
+  | "hover"
+  | "completion"
+  | "signature_help"
+  | "definition"
+  | "references"
+  | "implementation"
+  | "document_symbols"
+  | "formatting";
 type Server = { name: string; error: string | null; result: unknown };
 type Reply = { revision: number; servers: Server[] };
 type Position = { line: number; character: number };
@@ -74,7 +85,29 @@ type SignatureView = {
   index: number;
   count: number;
 };
-type Definition = { uri?: string; range?: Range; targetUri?: string; targetSelectionRange?: Range };
+type Definition = { uri?: string; range?: Range; targetUri?: string; targetSelectionRange?: Range; targetRange?: Range };
+type DocumentSymbol = {
+  name?: string;
+  detail?: string;
+  kind?: number;
+  range?: Range;
+  selectionRange?: Range;
+  children?: DocumentSymbol[];
+};
+type SymbolInformation = {
+  name?: string;
+  kind?: number;
+  containerName?: string;
+  location?: { uri?: string; range?: Range };
+};
+export type LocationEntry = {
+  uri: string;
+  path: string | null;
+  displayPath: string;
+  line: number;
+  column: number;
+  server: string;
+};
 export type WorkspaceProblemRelated = { uri: string; pathLabel: string; line: number; column: number; message: string };
 export type WorkspaceProblem = { path: string; item: EditorDiagnostic; related: WorkspaceProblemRelated[] };
 export type ProblemsScope = "workspace" | "file";
@@ -116,6 +149,28 @@ const completionKinds: ReadonlyArray<EditorCompletionKind | undefined> = [
   "snippet", "color", "file", "reference", "folder", "enumMember",
   "constant", "struct", "event", "operator", "typeParameter",
 ];
+const symbolKinds: ReadonlyArray<string> = [
+  "Symbol",
+  "File", "Module", "Namespace", "Package", "Class", "Method", "Property",
+  "Field", "Constructor", "Enum", "Interface", "Function", "Variable",
+  "Constant", "String", "Number", "Boolean", "Array", "Object", "Key",
+  "Null", "EnumMember", "Struct", "Event", "Operator", "TypeParameter",
+];
+
+function symbolKindLabel(kind: number | undefined): string {
+  return (typeof kind === "number" && symbolKinds[kind]) || "Symbol";
+}
+
+function displayUri(uri: string): string {
+  if (uri.startsWith("file://")) {
+    try {
+      return decodeURIComponent(uri.replace(/^file:\/\/(?:localhost)?/, ""));
+    } catch {
+      return uri;
+    }
+  }
+  return uri;
+}
 
 function lineOffsets(text: string): number[] {
   const starts = [0];
@@ -287,6 +342,8 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
   const errorsOnly = signal(false);
   const scope = signal<ProblemsScope>("workspace");
   const filterText = signal("");
+  const locationsPanel = signal<{ title: string; items: LocationEntry[]; emptyText: string } | null>(null);
+  const locationsFilter = signal("");
   const diagnostics = signal<{ path: string; revision: number; problems: WorkspaceProblem[]; errors: string[] } | null>(null);
   const workspaceReports = signal<Array<{ path: string; revision: number | null; problems: WorkspaceProblem[] }>>([]);
   const hoverCard = signal<{ path: string; text: string; bounds: Bounds } | null>(null);
@@ -640,30 +697,210 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     }
   }
 
+  async function resolveBatch(uris: string[]): Promise<Map<string, string | null>> {
+    const unique = Array.from(new Set(uris.filter(Boolean)));
+    const map = new Map<string, string | null>();
+    if (!unique.length) return map;
+    const reply: { paths: Array<string | null> } = JSON.parse(await WorkspaceHost.lspResolveMany(JSON.stringify(unique)));
+    unique.forEach((uri, index) => {
+      map.set(uri, reply.paths[index] ?? null);
+    });
+    return map;
+  }
+
+  async function collectLocations(servers: Server[]): Promise<LocationEntry[]> {
+    const raw: Array<{ uri: string; range: EditorRange; server: string }> = [];
+    const seen = new Set<string>();
+    for (const server of servers) {
+      const result = server.result as Definition | Definition[] | null;
+      for (const target of Array.isArray(result) ? result : result ? [result] : []) {
+        const uri = target?.targetUri ?? target?.uri;
+        const locRange = range(target?.targetSelectionRange ?? target?.range ?? target?.targetRange);
+        if (!uri || !locRange) continue;
+        const dedupeKey = `${uri}:${locRange.start.line}:${locRange.start.column}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        raw.push({ uri, range: locRange, server: server.name });
+      }
+    }
+    const resolved = await resolveBatch(raw.map((entry) => entry.uri));
+    return raw.map((entry) => {
+      const resolvedPath = resolved.get(entry.uri) ?? null;
+      return {
+        uri: entry.uri,
+        path: resolvedPath,
+        displayPath: resolvedPath ?? displayUri(entry.uri),
+        line: entry.range.start.line + 1,
+        column: entry.range.start.column + 1,
+        server: entry.server,
+      };
+    });
+  }
+
+  async function resolveActiveCursor(pathOverride?: string, positionOverride?: EditorPosition) {
+    const path = pathOverride ?? editor.selected();
+    if (!path) return null;
+    const position = positionOverride ?? (await editor.refs.get(path)?.selections())?.slice(-1)[0]?.head;
+    if (!position) return null;
+    return { path, position };
+  }
+
   async function definition(path: string, event: EditorDefinitionRequest) {
     try {
       const reply = await call(path, "definition", event.position);
       if (!reply) return;
-      for (const server of reply.servers) {
-        const result = server.result as Definition | Definition[] | null;
-        for (const target of Array.isArray(result) ? result : result ? [result] : []) {
-          const uri = target.targetUri ?? target.uri;
-          const location = range(target.targetSelectionRange ?? target.range);
-          if (!uri || !location) continue;
-          try {
-            const next = await WorkspaceHost.lspResolve(uri);
-            if (editor.active()?.path !== path || editor.active()?.revision !== reply.revision) return;
-            if (event.trigger === "hover") editor.refs.get(path)?.presentDefinitionLink(event.id, event.range);
-            else await editor.open(next, { path: next, line: location.start.line + 1, column: location.start.column + 1 });
-            return;
-          } catch (failure) {
-            if (event.trigger !== "hover") onError(failure);
-          }
-        }
+      const items = await collectLocations(reply.servers);
+      if (editor.active()?.path !== path || editor.active()?.revision !== reply.revision) return;
+      const workspaceItems = items.filter((item) => item.path !== null);
+      if (event.trigger === "hover") {
+        if (workspaceItems.length) editor.refs.get(path)?.presentDefinitionLink(event.id, event.range);
+        return;
       }
+      if (!workspaceItems.length) {
+        if (items.length) onError(new Error("Definition target is outside the open workspace"));
+        return;
+      }
+      if (workspaceItems.length === 1) {
+        const target = workspaceItems[0]!;
+        await editor.open(target.path!, { path: target.path!, line: target.line, column: target.column });
+        return;
+      }
+      locationsFilter.set("");
+      locationsPanel.set({ title: "Definitions", items, emptyText: "No definitions found" });
     } catch (failure) {
       if (event.trigger !== "hover") onError(failure);
     }
+  }
+
+  async function goToDefinitionAt(pathOverride?: string, positionOverride?: EditorPosition) {
+    const target = await resolveActiveCursor(pathOverride, positionOverride);
+    if (!target) return;
+    await definition(target.path, {
+      id: 0,
+      offset: 0,
+      position: target.position,
+      range: { start: target.position, end: target.position },
+      trigger: "key",
+    });
+  }
+
+  async function findLocations(
+    mode: "references" | "implementation",
+    pathOverride?: string,
+    positionOverride?: EditorPosition,
+  ) {
+    try {
+      const target = await resolveActiveCursor(pathOverride, positionOverride);
+      if (!target) return;
+      const reply = await call(target.path, mode, target.position);
+      if (!reply) return;
+      const items = await collectLocations(reply.servers);
+      const serverErrors = reply.servers.filter((s) => s.error).map((s) => `${s.name}: ${s.error}`);
+      if (!items.length && serverErrors.length) {
+        onError(new Error(serverErrors.join("; ")));
+        return;
+      }
+      if (mode === "implementation") {
+        const workspaceItems = items.filter((item) => item.path !== null);
+        if (items.length === 1 && workspaceItems.length === 1) {
+          const single = workspaceItems[0]!;
+          await editor.open(single.path!, { path: single.path!, line: single.line, column: single.column });
+          return;
+        }
+      }
+      locationsFilter.set("");
+      locationsPanel.set({
+        title: mode === "references" ? "References" : "Implementations",
+        items,
+        emptyText: mode === "references" ? "No references found" : "No implementations found",
+      });
+    } catch (failure) {
+      onError(failure);
+    }
+  }
+
+  async function documentSymbols(pathOverride?: string): Promise<SymbolPaletteItem[]> {
+    const path = pathOverride ?? editor.selected();
+    if (!path) throw new Error("Open a file to inspect its symbols");
+    if (!language(path)) return [];
+    const reply = await call(path, "document_symbols");
+    if (!reply) return [];
+    const output: SymbolPaletteItem[] = [];
+    const visitTree = (nodes: DocumentSymbol[], container: string) => {
+      for (const node of nodes) {
+        if (typeof node?.name !== "string" || !node.name) continue;
+        const sel = range(node.selectionRange ?? node.range);
+        if (sel) {
+          const kind = symbolKindLabel(node.kind);
+          const line = sel.start.line + 1;
+          const column = sel.start.column + 1;
+          output.push({
+            key: `doc-${output.length}-${node.name}-${line}:${column}`,
+            name: `${kind}: ${node.name}`,
+            detail: `${container ? `${container} · ` : ""}${node.detail ? `${node.detail} · ` : ""}${path}:${line}`,
+            location: { path, line, column },
+          });
+        }
+        if (Array.isArray(node.children) && node.children.length) {
+          visitTree(node.children, container ? `${container}.${node.name}` : node.name);
+        }
+      }
+    };
+    for (const server of reply.servers) {
+      if (!Array.isArray(server.result) || !server.result.length) continue;
+      const first = server.result[0] as DocumentSymbol & SymbolInformation;
+      if (first && "location" in first && first.location) {
+        for (const sym of (server.result as SymbolInformation[]).slice(0, 500)) {
+          if (typeof sym?.name !== "string" || !sym.name) continue;
+          const loc = range(sym.location?.range);
+          if (!loc) continue;
+          const kind = symbolKindLabel(sym.kind);
+          const line = loc.start.line + 1;
+          const column = loc.start.column + 1;
+          output.push({
+            key: `doc-${output.length}-${sym.name}-${line}:${column}`,
+            name: `${kind}: ${sym.name}`,
+            detail: `${sym.containerName ? `${sym.containerName} · ` : ""}${path}:${line}`,
+            location: { path, line, column },
+          });
+        }
+      } else {
+        visitTree((server.result as DocumentSymbol[]).slice(0, 500), "");
+      }
+    }
+    return output;
+  }
+
+  async function workspaceSymbols(query: string): Promise<SymbolPaletteItem[]> {
+    const reply: { servers: Server[] } = JSON.parse(await WorkspaceHost.lspWorkspaceSymbols(query, null));
+    const collected: Array<{ name: string; kind: string; container: string; uri: string; line: number; column: number }> = [];
+    for (const server of reply.servers) {
+      if (!Array.isArray(server.result)) continue;
+      for (const raw of (server.result as SymbolInformation[]).slice(0, 200)) {
+        const uri = raw?.location?.uri;
+        if (typeof raw?.name !== "string" || !raw.name || typeof uri !== "string" || !uri) continue;
+        const loc = range(raw.location?.range);
+        collected.push({
+          name: raw.name,
+          kind: symbolKindLabel(raw.kind),
+          container: typeof raw.containerName === "string" ? raw.containerName : "",
+          uri,
+          line: (loc?.start.line ?? 0) + 1,
+          column: (loc?.start.column ?? 0) + 1,
+        });
+      }
+    }
+    const resolved = await resolveBatch(collected.map((entry) => entry.uri));
+    return collected.map((entry, index) => {
+      const resolvedPath = resolved.get(entry.uri) ?? null;
+      const place = resolvedPath ?? displayUri(entry.uri);
+      return {
+        key: `ws-${index}-${entry.name}-${entry.line}:${entry.column}`,
+        name: `${entry.kind}: ${entry.name}`,
+        detail: `${entry.container ? `${entry.container} · ` : ""}${place}:${entry.line}`,
+        location: resolvedPath ? { path: resolvedPath, line: entry.line, column: entry.column } : null,
+      };
+    });
   }
 
   return {
@@ -681,6 +918,12 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     completion,
     acceptCompletion,
     definition,
+    goToDefinitionAt,
+    findLocations,
+    documentSymbols,
+    workspaceSymbols,
+    locationsPanel,
+    locationsFilter,
     problems,
     errorsOnly,
     scope,
@@ -708,6 +951,17 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
     });
   };
   const errors = () => tools.diagnostics()?.path === editor.selected() ? tools.diagnostics()?.errors ?? [] : [];
+  const locationRows = () => {
+    const panel = tools.locationsPanel();
+    if (!panel) return [];
+    const q = tools.locationsFilter().trim().toLowerCase();
+    if (!q) return panel.items;
+    return panel.items.filter((entry) =>
+      entry.displayPath.toLowerCase().includes(q)
+      || entry.server.toLowerCase().includes(q)
+      || `${entry.line}:${entry.column}`.includes(q),
+    );
+  };
   const hover = () => tools.hoverCard()?.path === editor.selected() ? tools.hoverCard() : null;
   const sigState = () => tools.signatureHelp()?.path === editor.selected() ? tools.signatureHelp() : null;
   const sigView = () => {
@@ -776,6 +1030,59 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                     )}
                   </Each>
                 </View>
+              )}
+            </Each>
+          </Scroll>
+        </View>
+      </If>
+      <If when={tools.locationsPanel()}>
+        <View testID="lsp-locations-panel" style={{ maxHeight: 195, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+          <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.base }}>
+            <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm }}>
+              {tools.locationsPanel()!.title} ({locationRows().length})
+            </Text>
+            <Input
+              testID="locations-filter"
+              value={tools.locationsFilter()}
+              placeholder="Filter locations…"
+              autoCorrect={false}
+              autoCapitalize="none"
+              onChange={({ value }) => tools.locationsFilter.set(value)}
+              style={{ flex: 1, minWidth: 100, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.base, paddingVertical: space.tight, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}
+            />
+            <IconButton testID="close-locations" icon="x" label="Close locations" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.locationsPanel.set(null)} />
+          </View>
+          <Scroll style={{ minHeight: 0 }}>
+            <If when={!locationRows().length}>
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>
+                {tools.locationsPanel()!.emptyText}
+              </Text>
+            </If>
+            <Each of={locationRows()} key={(entry) => `${entry.uri}:${entry.line}:${entry.column}:${entry.server}`}>
+              {(entry, index) => (
+                <Button
+                  testID={"lsp-location-" + index()}
+                  disabled={entry().path === null}
+                  onPress={() => {
+                    const item = entry();
+                    if (!item.path) return;
+                    const targetPath = item.path;
+                    void editor.open(targetPath, { path: targetPath, line: item.line, column: item.column })
+                      .then(() => setTimeout(() => {
+                        if (editor.selected() === targetPath) editor.refs.get(targetPath)?.focus();
+                      }, 35))
+                      .catch(tools.onError);
+                  }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, paddingVertical: space.tight }}
+                  hoverStyle={{ backgroundColor: colors.accent }}
+                >
+                  <Text style={{ color: entry().path ? colors.primary : colors.muted, fontSize: fontSize.sm }}>
+                    {entry().displayPath}:{entry().line}:{entry().column}
+                  </Text>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
+                    {entry().server}{entry().path ? "" : " (outside workspace)"}
+                  </Text>
+                </Button>
               )}
             </Each>
           </Scroll>

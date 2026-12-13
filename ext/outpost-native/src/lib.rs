@@ -763,6 +763,8 @@ async fn background_request(
         match response {
             Response::LspResult { .. }
             | Response::LspWorkspaceDiagnostics { .. }
+            | Response::LspWorkspaceSymbolResults { .. }
+            | Response::LspResolvedMany { .. }
             | Response::QuickOpenResults { .. }
             | Response::WorkspaceSearchResults { .. }
             | Response::GitStatus { .. }
@@ -1113,6 +1115,9 @@ impl WorkspaceHost {
             "completion" => LspFeature::Completion,
             "signature_help" => LspFeature::SignatureHelp,
             "definition" => LspFeature::Definition,
+            "references" => LspFeature::References,
+            "implementation" => LspFeature::Implementation,
+            "document_symbols" => LspFeature::DocumentSymbols,
             "formatting" => LspFeature::Formatting,
             _ => return Err("Unknown language server feature".into()),
         };
@@ -1140,6 +1145,25 @@ impl WorkspaceHost {
     /// Resolve a language-server file URI to a file in the open workspace.
     pub async fn lsp_resolve(uri: String) -> Result<String, String> {
         background_request(&LANGUAGE_CLIENT, Request::LspResolve { uri }).await
+    }
+
+    /// Resolve a JSON array of language-server file URIs against the open workspace.
+    pub async fn lsp_resolve_many(uris_json: String) -> Result<String, String> {
+        let uris: Vec<String> =
+            serde_json::from_str(&uris_json).map_err(|error| error.to_string())?;
+        background_request(&LANGUAGE_CLIENT, Request::LspResolveMany { uris }).await
+    }
+
+    /// Query matching workspace symbol providers across the open workspace.
+    pub async fn lsp_workspace_symbols(
+        query: String,
+        language: Option<String>,
+    ) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspWorkspaceSymbols { query, language },
+        )
+        .await
     }
 
     /// Find workspace paths by name or fuzzy path match.

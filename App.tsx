@@ -6,7 +6,7 @@ import { TerminalPane, type FileLocation, type PtySession } from "./src/Terminal
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import type { Sidebar } from "./src/session";
 import { createFileEditor, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
-import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPalette";
+import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem } from "./src/CommandPalette";
 import { FileIcon, isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
@@ -105,7 +105,16 @@ function App() {
   let terminalActions:
     | { spawn: () => Promise<void>; splitRight: () => Promise<void>; splitDown: () => Promise<void> }
     | undefined;
-  let editorToolActions: { toggleProblems: () => void; showSignatureHelp: () => Promise<void> } | undefined;
+  let editorToolActions:
+    | {
+        toggleProblems: () => void;
+        showSignatureHelp: () => Promise<void>;
+        findReferences: () => Promise<void>;
+        findImplementations: () => Promise<void>;
+        documentSymbols: (path?: string) => Promise<SymbolPaletteItem[]>;
+        workspaceSymbols: (query: string) => Promise<SymbolPaletteItem[]>;
+      }
+    | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
   let selectionAnchor = "";
   let selectionCursor = "";
@@ -941,6 +950,32 @@ function App() {
       case "signatureHelp":
         void editorToolActions?.showSignatureHelp();
         break;
+      case "references":
+        void editorToolActions?.findReferences();
+        break;
+      case "implementation":
+        void editorToolActions?.findImplementations();
+        break;
+      case "documentSymbols":
+        showPalette("documentSymbols");
+        break;
+      case "workspaceSymbols":
+        showPalette("workspaceSymbols");
+        break;
+      case "navigateBack":
+        void run(async () => {
+          activeDiff.set(null);
+          settingsOpen.set(null);
+          await editor.goBack();
+        });
+        break;
+      case "navigateForward":
+        void run(async () => {
+          activeDiff.set(null);
+          settingsOpen.set(null);
+          await editor.goForward();
+        });
+        break;
     }
   }
 
@@ -960,6 +995,20 @@ function App() {
     { id: "new-untitled", label: "New untitled file", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
     { id: "format", label: "Format document", shortcut: shortcut("format"), run: () => editor.format() },
     { id: "signature-help", label: "Show signature help", shortcut: shortcut("signatureHelp"), run: () => editorToolActions?.showSignatureHelp() },
+    { id: "references", label: "Find references", shortcut: shortcut("references"), run: () => editorToolActions?.findReferences() },
+    { id: "implementation", label: "Go to implementation", shortcut: shortcut("implementation"), run: () => editorToolActions?.findImplementations() },
+    { id: "document-symbols", label: "Go to symbol in editor", shortcut: shortcut("documentSymbols"), run: () => showPalette("documentSymbols") },
+    { id: "workspace-symbols", label: "Go to symbol in workspace", shortcut: shortcut("workspaceSymbols"), run: () => showPalette("workspaceSymbols") },
+    { id: "navigate-back", label: "Navigate back", shortcut: shortcut("navigateBack"), run: () => {
+      activeDiff.set(null);
+      settingsOpen.set(null);
+      return editor.goBack();
+    } },
+    { id: "navigate-forward", label: "Navigate forward", shortcut: shortcut("navigateForward"), run: () => {
+      activeDiff.set(null);
+      settingsOpen.set(null);
+      return editor.goForward();
+    } },
     { id: "problems", label: "Toggle Problems", run: () => editorToolActions?.toggleProblems() },
     { id: "wrap", label: "Toggle word wrap", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
     { id: "markdown-preview", label: "Toggle Markdown preview", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
@@ -1230,7 +1279,9 @@ function App() {
       </View>
       <Each of={palette() ? [palette()!] : []} key={(mode) => mode}>
         {(mode) => <CommandPalette mode={mode()} commands={commands()} openPaths={editor.files().map((file) => file.path)}
-          close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)} />}
+          close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)}
+          onDocumentSymbols={() => editorToolActions?.documentSymbols() ?? Promise.resolve([])}
+          onWorkspaceSymbols={(q) => editorToolActions?.workspaceSymbols(q) ?? Promise.resolve([])} />}
       </Each>
       <If when={serverNotice()}>
         <View testID="server-status-banner" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
@@ -1505,6 +1556,7 @@ function App() {
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
                     onFocusChange={(focused) => editorFocused.set(focused)}
                     onToolsReady={(actions) => { editorToolActions = actions; }}
+                    onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
                     onError={reportError} />
                 )}

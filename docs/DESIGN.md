@@ -20,7 +20,7 @@ Workspace-relative links open target files in the editor with `#L<line>` or `:li
 
 ## Language servers
 
-The daemon starts `tombi lsp` for TOML and `ruff server` for Python diagnostics and format. It starts `ty server` for Python diagnostics, hover, completion, signature help, and definitions. The daemon finds these tools on its `PATH`. You can edit them in **Settings → Daemon** or set `lsp.servers` in the daemon `config.json`. Then run `outpost reload`, or save in the Settings view, to restart only changed or removed servers and keep `outpostd` active. An empty list disables language servers.
+The daemon starts `tombi lsp` for TOML and `ruff server` for Python diagnostics and format. It starts `ty server` for Python diagnostics, hover, completion, signature help, definitions, references, implementations, and symbols. The daemon finds these tools on its `PATH`. You can edit them in **Settings → Daemon** or set `lsp.servers` in the daemon `config.json`. Then run `outpost reload`, or save in the Settings view, to restart only changed or removed servers and keep `outpostd` active. An empty list disables language servers.
 
 ```json
 {
@@ -31,7 +31,7 @@ The daemon starts `tombi lsp` for TOML and `ruff server` for Python diagnostics 
         "command": "/home/dev/.local/bin/ty",
         "args": ["server"],
         "languages": ["python"],
-        "features": ["diagnostics", "hover", "completion", "signature_help", "definition"]
+        "features": ["diagnostics", "hover", "completion", "signature_help", "definition", "references", "implementation", "document_symbols", "workspace_symbols"]
       }
     ]
   }
@@ -40,7 +40,7 @@ The daemon starts `tombi lsp` for TOML and `ruff server` for Python diagnostics 
 
 The Problems panel shows workspace push diagnostics and diagnostics for open files from pull servers. It supports scope (`All files` or `Current file`), severity, and text filters. The panel also displays related diagnostic locations and jumps to findings across files.
 
-Use **Format**, the **Format document** command, or `Alt+Shift+F` to format a document. Enable **Format on save** in **Settings** (`editor.formatOnSave` in local or workspace settings), and use **F12** or **Ctrl+click** for definitions. Completions expand snippets and apply additional edits such as imports. Type `(` or `,`, or press `Mod+Shift+Space`, to view signature help. The daemon supports both push and pull diagnostics, and push notifications without a document version apply to the server's current document.
+Use **Format**, the **Format document** command, or `Alt+Shift+F` to format a document. Enable **Format on save** in **Settings** (`editor.formatOnSave` in local or workspace settings), and use **F12** or **Ctrl+click** for definitions. Completions expand snippets and apply additional edits such as imports. Type `(` or `,`, or press `Mod+Shift+Space`, to view signature help. Press `Shift+F12` for references, `Mod+F12` for implementations, `Mod+Shift+O` for document symbols, and `Mod+T` for workspace symbols. Press `Alt+[` and `Alt+]` to move backward and forward in navigation history. The daemon supports both push and pull diagnostics, and push notifications without a document version apply to the server's current document.
 
 ## Settings and keybindings
 
