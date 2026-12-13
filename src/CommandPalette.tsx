@@ -260,7 +260,7 @@ export function CommandPalette(props: {
           right: 0,
           top: 0,
           bottom: 0,
-          backgroundColor: "rgba(0, 0, 0, 0.55)",
+          backgroundColor: "rgba(40, 42, 48, 0.28)",
         }}
       />
       <View
@@ -273,7 +273,7 @@ export function CommandPalette(props: {
           borderRadius: radius.lg,
           borderWidth: 1,
           borderColor: colors.border,
-          boxShadow: "0 16px 48px rgba(0, 0, 0, 0.65)",
+          boxShadow: "0 16px 48px rgba(0, 0, 0, 0.18)",
           overflow: "hidden",
         }}
       >

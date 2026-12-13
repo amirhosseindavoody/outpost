@@ -1621,7 +1621,7 @@ export function FileEditor(props: {
     const stages = props.mergeStages?.(path);
     if (stages) {
       items.push(...conflictDecorations(parseMergeConflicts(value), conflictIndex(), {
-        currentBg: "rgba(99, 143, 238, 0.16)",
+        currentBg: "rgba(65, 111, 210, 0.12)",
         currentBar: colors.primary,
         incomingBg: colors.warningBg,
         incomingBar: colors.warning,

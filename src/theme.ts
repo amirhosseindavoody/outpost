@@ -6,7 +6,37 @@ import "../assets/fonts/Geist-Italic.ttf";
 import geistMonoFamily from "../assets/fonts/GeistMono-Regular.ttf";
 import "../assets/fonts/GeistMono-Bold.ttf";
 
-export const colors = {
+export const lightColors = {
+  background: "#ffffff",
+  surface: "#f8f8fa",
+  elevated: "#ffffff",
+  accent: "#f0f0f3",
+  selected: "#e6e7ec",
+  border: "#e4e5e9",
+  foreground: "#282a30",
+  muted: "#555962",
+  subtle: "#6f737b",
+  primary: "#416fd2",
+  selection: "rgba(65, 111, 210, 0.18)",
+  destructive: "#c0392f",
+  success: "#1b7f55",
+  warning: "#8f5a12",
+  info: "#1667c9",
+  codeText: "#282a30",
+  destructiveBg: "rgba(192, 57, 47, 0.10)",
+  warningBg: "rgba(143, 90, 18, 0.12)",
+  primaryBg: "rgba(65, 111, 210, 0.12)",
+  git: {
+    modified: "#8f5a12",
+    modifiedStaged: "#a66c18",
+    added: "#1b7f55",
+    deleted: "#c0392f",
+    untracked: "#1667c9",
+    renamed: "#6b4ec7",
+  },
+};
+
+export const darkColors = {
   background: "#0f1011",
   surface: "#08090a",
   elevated: "#141518",
@@ -34,7 +64,9 @@ export const colors = {
     untracked: "#4ea7fc",
     renamed: "#b59aff",
   },
-} as const;
+};
+/** The active palette. Light is the default. */
+export const colors: typeof lightColors = lightColors;
 
 /** Maps a Git short status code to its Athas Dark semantic color. */
 export function gitStatusColor(status: string, staged = false): string {
@@ -107,7 +139,7 @@ export const styles = {
     borderRadius: radius.md,
     paddingHorizontal: space.base,
     paddingVertical: space.snug,
-    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.45)",
+    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.14)",
   },
   tooltipText: {
     color: colors.foreground,
@@ -120,7 +152,7 @@ export const styles = {
     borderRadius: radius.md,
     padding: space.cozy,
     gap: space.cozy,
-    boxShadow: "0 6px 18px rgba(0, 0, 0, 0.5)",
+    boxShadow: "0 6px 18px rgba(0, 0, 0, 0.16)",
   },
   input: {
     color: colors.foreground,

@@ -4,13 +4,41 @@
   "version": "0.5.0",
   "build": 1,
   "nsh": "0.9",
-  "appearance": "dark",
+  "appearance": "light",
   "theme": {
     "cssVars": {
       "theme": {
         "radius": "4px",
         "font-sans": "Geist, Inter, sans-serif",
         "font-mono": "Geist Mono, JetBrains Mono, monospace"
+      },
+      "light": {
+        "background": "#ffffff",
+        "foreground": "#282a30",
+        "card": "#f8f8fa",
+        "card-foreground": "#282a30",
+        "popover": "#ffffff",
+        "popover-foreground": "#282a30",
+        "primary": "#416fd2",
+        "primary-foreground": "#ffffff",
+        "secondary": "#f0f0f3",
+        "secondary-foreground": "#282a30",
+        "muted": "#f0f0f3",
+        "muted-foreground": "#555962",
+        "accent": "#f0f0f3",
+        "accent-foreground": "#282a30",
+        "destructive": "#c0392f",
+        "border": "#e4e5e9",
+        "input": "#e4e5e9",
+        "ring": "#416fd2",
+        "sidebar": "#f8f8fa",
+        "sidebar-foreground": "#282a30",
+        "sidebar-primary": "#416fd2",
+        "sidebar-primary-foreground": "#ffffff",
+        "sidebar-accent": "#f0f0f3",
+        "sidebar-accent-foreground": "#282a30",
+        "sidebar-border": "#e4e5e9",
+        "sidebar-ring": "#416fd2"
       },
       "dark": {
         "background": "#0f1011",
@@ -44,10 +72,18 @@
   },
   "window": {
     "title": "outpost",
-    "defaultSize": { "width": 1120, "height": 740 },
-    "minSize": { "width": 650, "height": 420 }
+    "defaultSize": {
+      "width": 1120,
+      "height": 740
+    },
+    "minSize": {
+      "width": 650,
+      "height": 420
+    }
   },
   "dependencies": {
-    "outpost-native": { "path": "ext/outpost-native" }
+    "outpost-native": {
+      "path": "ext/outpost-native"
+    }
   }
 }

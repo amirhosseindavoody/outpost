@@ -143,7 +143,7 @@ export function occurrenceDecorations(text: string, selections: EditorSelection[
             start: { line: rowIndex, column: index },
             end: { line: rowIndex, column: index + found.word.length },
           },
-          style: { backgroundColor: "rgba(99, 143, 238, 0.18)" },
+          style: { backgroundColor: "rgba(65, 111, 210, 0.16)" },
         });
         if (decorations.length >= MAX_OCCURRENCES) return decorations;
       }

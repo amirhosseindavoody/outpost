@@ -78,7 +78,7 @@ export function DiffPane(props: {
     editorLineHeight(),
     {
       added: colors.git.added,
-      addedBg: "rgba(76, 183, 130, 0.14)",
+      addedBg: "rgba(27, 127, 85, 0.12)",
       deleted: colors.git.deleted,
       deletedBg: colors.destructiveBg,
     },
