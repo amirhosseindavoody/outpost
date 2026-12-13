@@ -243,15 +243,18 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
-            Request::ExplorerRename { from, to } => {
+            Request::ExplorerRename { from, to, overwrite } => {
                 let workspace = self.workspace()?;
                 let mut buffers = buffers
                     .lock()
                     .map_err(|_| anyhow!("buffer state unavailable"))?;
-                buffers.ensure_no_drafts_under(workspace, &from)?;
-                buffers.ensure_no_drafts_under(workspace, &to)?;
-                if workspace.rename_entry(&from, &to)? {
-                    buffers.forget_under(workspace, &from)?;
+                if overwrite {
+                    buffers.discard_under(workspace, &to)?;
+                } else {
+                    buffers.ensure_no_drafts_under(workspace, &to)?;
+                }
+                if workspace.rename_entry_overwrite(&from, &to, overwrite)? {
+                    buffers.relocate(workspace, &from, &to)?;
                 }
                 Response::Ok
             }

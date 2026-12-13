@@ -6,11 +6,15 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
     true
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +35,8 @@ pub enum Request {
     ExplorerRename {
         from: String,
         to: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        overwrite: bool,
     },
     ExplorerDelete {
         path: String,
@@ -493,6 +499,9 @@ pub struct LspLogEntry {
 pub struct Entry {
     pub name: String,
     pub kind: EntryKind,
+    /// True when a gitignore rule matches this entry.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ignored: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

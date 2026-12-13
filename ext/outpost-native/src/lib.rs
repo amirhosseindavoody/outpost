@@ -1011,11 +1011,15 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
-    /// Rename a workspace entry without replacing an existing entry.
-    pub async fn explorer_rename(from: String, to: String) -> Result<(), String> {
+    /// Rename a workspace entry. `overwrite` replaces an existing file.
+    pub async fn explorer_rename(from: String, to: String, overwrite: bool) -> Result<(), String> {
         blocking(move || {
             with_client_request(
-                Request::ExplorerRename { from, to },
+                Request::ExplorerRename {
+                    from,
+                    to,
+                    overwrite,
+                },
                 |response| match response {
                     Response::Ok => Ok(()),
                     _ => Err("Unexpected rename response".into()),

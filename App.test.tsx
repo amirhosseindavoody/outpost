@@ -1057,6 +1057,76 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   expect(app.shows("id:entry-lib.rs")).toBe(true);
 });
 
+test("separates ignored files, previews a tab, and moves a cut entry", async () => {
+  const stubs = modules();
+  const rootEntries = [
+    { name: ".env", kind: "directory" },
+    { name: "src", kind: "directory" },
+    { name: "secret.txt", kind: "file", ignored: true },
+    { name: "NOTES.md", kind: "file" },
+    { name: "README.md", kind: "file" },
+  ];
+  const srcEntries = [{ name: "main.rs", kind: "file" }];
+  const renamed: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: rootEntries }),
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? srcEntries : rootEntries),
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+          path, text: path, revision: 0, dirty: false, conflict: false, exists: true,
+        }),
+        "WorkspaceHost.explorerRename": (from: string, to: string, overwrite: boolean) => {
+          renamed.push(`${from}->${to}:${overwrite}`);
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  const listed = () => app.texts().filter((text) => text === "src" || text === "NOTES.md" || text === "README.md");
+  expect(listed()[0]).toBe("src");
+  expect(app.shows("id:entry-.env")).toBe(false);
+  expect(app.shows("id:entry-secret.txt")).toBe(false);
+  await app.press("id:explorer-sort");
+  expect(listed()[0]).toBe("NOTES.md");
+  await app.press("id:explorer-show-hidden");
+  await app.waitFor("id:entry-.env");
+  expect(app.shows("id:entry-secret.txt")).toBe(false);
+  await app.press("id:explorer-show-ignored");
+  await app.waitFor("id:entry-secret.txt");
+
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:editor-preview-README.md");
+  await app.press("id:entry-NOTES.md");
+  await app.waitFor("id:editor-preview-NOTES.md");
+  expect(app.shows("id:editor-tab-README.md")).toBe(false);
+  await app.press("id:editor-pin-NOTES.md");
+  await app.waitUntil(() => !app.shows("id:editor-preview-NOTES.md"));
+  expect(app.shows("id:editor-tab-NOTES.md")).toBe(true);
+
+  await app.press("id:explorer-select-toggle");
+  await app.press("id:select-entry-README.md");
+  await app.press("id:explorer-cut");
+  await app.waitFor("id:explorer-cut-status");
+  expect(app.viewStyle("id:entry-README.md")?.effectiveOpacity).toBeLessThan(1);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:explorer-cut-status"));
+
+  await app.press("id:explorer-cut");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:explorer-paste");
+  await app.waitUntil(() => renamed.includes("README.md->src/README.md:false"));
+
+  await app.press("id:open-command-palette");
+  await app.press("id:palette-reveal-active-file");
+  await app.waitFor("id:entry-NOTES.md");
+  expect(app.texts()).toContain("Workspace root");
+});
+
 test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, and stages/commits", async () => {
   const stubs = modules();
   let repo = true;
@@ -1535,9 +1605,11 @@ test("persists and restores open tabs, active file, and explorer folder across a
 
   await app.waitFor("id:entry-README.md");
   await app.press("id:entry-README.md");
+  await app.press("id:entry-README.md");
   await app.waitFor("id:file-view");
   await app.press("id:entry-src");
   await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
   await app.press("id:entry-main.rs");
   await app.waitUntil(() => app.value("id:file-view") === "fn main() {}");
   await app.press("id:editor-tab-README.md");
@@ -1633,7 +1705,10 @@ test("supports editor tab pin, reorder, bulk close, dock splits, and persisted l
   // Open 3 files and verify reorder + pin + horizontal dock split.
   await app.waitFor("id:entry-a.txt");
   await app.press("id:entry-a.txt");
+  await app.press("id:entry-a.txt");
   await app.press("id:entry-b.txt");
+  await app.press("id:entry-b.txt");
+  await app.press("id:entry-c.txt");
   await app.press("id:entry-c.txt");
   await app.waitUntil(() => app.value("id:file-view") === "charlie");
 
@@ -2012,15 +2087,15 @@ test("selects explorer entries, copies paths, renames, and confirms batch deleti
   await app.waitFor("id:select-entry-renamed.txt");
   expect(renamed).toEqual(["a.txt:renamed.txt"]);
   await app.press("id:select-entry-renamed.txt");
-  await app.keyboard.press("shift+down");
+  await app.keyboard.press("shift+up");
   await app.press("id:explorer-copy-relative");
-  await app.waitUntil(() => app.clipboard() === "renamed.txt\nb.txt");
+  await app.waitUntil(() => app.clipboard() === "c.txt\nrenamed.txt");
   await app.press("id:explorer-delete");
   expect(removed).toEqual([]);
   dialogReply = "Delete";
   await app.press("id:explorer-delete");
   await app.waitUntil(() => removed.length === 2);
-  expect(removed).toEqual(["renamed.txt", "b.txt"]);
+  expect(removed).toEqual(["c.txt", "renamed.txt"]);
 });
 
 test("switches named workspaces, edits names and roots, and scopes state per target", async () => {

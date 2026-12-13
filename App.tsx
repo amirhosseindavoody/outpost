@@ -64,9 +64,15 @@ import {
 } from "./src/session";
 import type { PersistedEditorLayout } from "./src/dockLayout";
 import type { SavedTerminalScrollback } from "./src/terminalScroll";
+import {
+  defaultExplorerView,
+  normalizeExplorerView,
+  visibleExplorerEntries,
+  type ExplorerEntry,
+} from "./src/explorerOps";
 import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
 
-type Entry = { name: string; kind: "directory" | "file" | "other" };
+type Entry = ExplorerEntry;
 type Workspace = { root: string; host: string | null; entries: Entry[] };
 type RemoteUpgrade = { host: string; pid: number; version: string };
 
@@ -101,6 +107,11 @@ function App() {
   const multiSelecting = () => explorerSelectMode() || explorerSelection().length > 0;
   const renameName = signal("");
   const renaming = signal(false);
+  const showHidden = signal(false);
+  const showIgnored = signal(false);
+  const foldersFirst = signal(true);
+  const cutPaths = signal<string[]>([]);
+  let lastEntryPress = { path: "", time: 0 };
   const gitStatus = signal<GitStatusSnapshot | null>(null);
   const gitLoading = signal(false);
   const diffTabs = signal<DiffTabItem[]>([]);
@@ -289,6 +300,11 @@ function App() {
       initialTerminalScrollback = saved?.terminalScrollback ?? [];
       terminalScrollback.set(initialTerminalScrollback);
       savedTerminals.set(saved?.terminals ?? null);
+      const explorerView = saved?.explorer ?? defaultExplorerView();
+      showHidden.set(explorerView.showHidden);
+      showIgnored.set(explorerView.showIgnored);
+      foldersFirst.set(explorerView.foldersFirst);
+      cutPaths.set([]);
       if (!saved) return;
       if (saved.folder) {
         try {
@@ -355,6 +371,11 @@ function App() {
       return item;
     });
     const activeDiff = activeDiffId();
+    const explorer = normalizeExplorerView({
+      showHidden: showHidden(),
+      showIgnored: showIgnored(),
+      foldersFirst: foldersFirst(),
+    });
     const rail = workspaces();
     if (!ws || restoring || !restored()) return;
     persistWorkspaceState(ws, {
@@ -370,6 +391,7 @@ function App() {
       editorViews,
       diffTabs: persistedDiffs,
       activeDiffId: activeDiff,
+      explorer,
     }, rail);
   });
 
@@ -800,6 +822,7 @@ function App() {
         selectionAnchor = "";
         selectionCursor = "";
         renaming.set(false);
+        cutPaths.set([]);
         workspaceGeneration.set(workspaceGeneration() + 1);
         searchReplacePreview.set(null);
         diffTabs.set([]);
@@ -930,14 +953,20 @@ function App() {
     });
   }
 
-  const unhiddenEntries = () => {
-    const patterns = effective().hiddenPatterns;
-    return entries().filter((entry) => !isHiddenEntry(entry.name, patterns));
-  };
-  const visibleEntries = () => {
-    const query = explorerFilter().trim().toLowerCase();
-    return unhiddenEntries().filter((entry) => !query || entry.name.toLowerCase().includes(query));
-  };
+  const visibleEntries = () => visibleExplorerEntries(entries(), {
+    patterns: effective().hiddenPatterns,
+    query: explorerFilter(),
+    showHidden: showHidden(),
+    showIgnored: showIgnored(),
+    foldersFirst: foldersFirst(),
+  }, isHiddenEntry);
+  const unhiddenEntries = () => visibleExplorerEntries(entries(), {
+    patterns: effective().hiddenPatterns,
+    query: "",
+    showHidden: showHidden(),
+    showIgnored: showIgnored(),
+    foldersFirst: foldersFirst(),
+  }, isHiddenEntry);
 
   function toggleExplorerSelectMode() {
     if (multiSelecting()) {
@@ -1007,9 +1036,8 @@ function App() {
       return;
     }
     await run(async () => {
-      const affected = await saveOpenEntries(from);
-      await WorkspaceHost.explorerRename(from, to);
-      for (const path of affected) editor.close(path);
+      await WorkspaceHost.explorerRename(from, to, false);
+      editor.moveTree(from, to);
       explorerSelection.set([]);
       renaming.set(false);
       await listFolder(folder());
@@ -1042,6 +1070,68 @@ function App() {
     });
   }
 
+  function cutExplorerSelection() {
+    const paths = explorerSelection().slice();
+    if (!paths.length) return;
+    cutPaths.set(paths);
+    renaming.set(false);
+  }
+
+  async function pasteCutEntries() {
+    const items = cutPaths();
+    if (!items.length) return;
+    let overwriteAll = false;
+    let skipAll = false;
+    await run(async () => {
+      for (const from of items) {
+        const name = from.split("/").pop() ?? "";
+        if (!name || name === "." || name === "..") continue;
+        const to = folder() ? `${folder()}/${name}` : name;
+        if (to === from || to.startsWith(`${from}/`)) continue;
+        const exists = entries().some((entry) => entry.name === name);
+        let overwrite = overwriteAll;
+        if (exists && !overwriteAll && !skipAll) {
+          const result = await AlertDialog.show({
+            title: `Replace ${name}?`,
+            description: `${to} already exists.`,
+            actions: [
+              { id: "cancel", label: "Cancel", role: "cancel" },
+              { id: "skip", label: "Skip" },
+              { id: "overwrite", label: "Overwrite", role: "destructive" },
+              { id: "skip-all", label: "Skip remaining" },
+              { id: "overwrite-all", label: "Overwrite remaining", role: "destructive" },
+            ],
+          });
+          if (result.action === "cancel") break;
+          if (result.action === "skip" || result.action === "skip-all") {
+            if (result.action === "skip-all") skipAll = true;
+            continue;
+          }
+          if (result.action === "overwrite-all") overwriteAll = true;
+          overwrite = true;
+        } else if (exists && skipAll) {
+          continue;
+        }
+        await WorkspaceHost.explorerRename(from, to, overwrite);
+        editor.moveTree(from, to);
+      }
+      cutPaths.set([]);
+      explorerSelection.set([]);
+      await listFolder(folder());
+    });
+  }
+
+  async function revealActiveFile() {
+    const path = editor.selected();
+    if (!path || path.startsWith("untitled:")) return;
+    switchSidebar("explorer");
+    const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    await listFolder(parent);
+    explorerSelection.set([path]);
+    selectionAnchor = path;
+    selectionCursor = path;
+  }
+
   function copyExplorerPaths(absolute: boolean) {
     const root = workspace()?.root;
     const paths = explorerSelection();
@@ -1050,12 +1140,30 @@ function App() {
   }
 
   effect(() => {
-    const active = sidebar() === "explorer" && explorerSelection().length > 0 && !editorFocused() && !terminalFocused();
+    const active = sidebar() === "explorer" && !editorFocused() && !terminalFocused();
     if (!active) return;
-    return keymap.bind({
+    const disposers: Array<() => void> = [];
+    disposers.push(keymap.bind({
       "shift+down": () => extendExplorerSelection(1),
       "shift+up": () => extendExplorerSelection(-1),
-    }, { when: "notEditing", overFocused: true });
+      "enter": () => {
+        const path = explorerSelection()[0] || selectionAnchor;
+        if (!path) return;
+        const name = path.split("/").pop() ?? "";
+        const entry = entries().find((item) => item.name === name);
+        if (!entry || entry.kind === "other") return;
+        if (entry.kind === "directory") void navigate(path);
+        else void openFile(path);
+      },
+    }, { when: "notEditing", overFocused: true }));
+    return () => {
+      for (const dispose of disposers) dispose();
+    };
+  });
+
+  effect(() => {
+    if (!cutPaths().length || terminalCapture()) return;
+    return keymap.bind("escape", () => cutPaths.set([]), { when: "always", overFocused: true });
   });
 
   function followDirectory(cwd: string) {
@@ -1070,9 +1178,9 @@ function App() {
     void listFolder(relative).catch(reportError);
   }
 
-  function openFile(path: string, location?: FileLocation) {
+  function openFile(path: string, location?: FileLocation, preview = false) {
     return run(async () => {
-      await editor.open(path, location);
+      await editor.open(path, location, true, preview);
       activeDiffId.set(null);
       historyOpen.set(false);
       searchReplacePreview.set(null);
@@ -1503,6 +1611,9 @@ function App() {
     { id: "terminal-follow", label: "Toggle terminal output follow", detail: "Terminal", icon: "chevrons-up-down", run: () => terminalActions?.toggleFollow() },
     { id: "terminal-restart", label: "Restart terminal", detail: "Terminal", icon: "rotate-ccw", run: () => terminalActions?.restartFocused() },
     { id: "refresh", label: "Refresh explorer", detail: "Explorer", icon: "refresh-cw", shortcut: shortcut("refreshExplorer"), run: () => navigate(folder()) },
+    { id: "explorer-cut", label: "Cut explorer selection", detail: "Explorer", icon: "arrow-left-right", run: cutExplorerSelection },
+    { id: "explorer-paste", label: "Paste explorer cut", detail: "Explorer", icon: "save", run: () => { void pasteCutEntries(); } },
+    { id: "reveal-active-file", label: "Reveal active file", detail: "Explorer", icon: "folder-open", run: () => { void revealActiveFile(); } },
     { id: "filter-explorer", label: "Filter explorer", detail: "Explorer", icon: "filter", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
     { id: "explorer", label: "Show Explorer", detail: "View", icon: "files", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
     { id: "source-control", label: "Show Source Control", detail: "View", icon: "git-branch", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
@@ -1934,6 +2045,39 @@ function App() {
                 <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>EXPLORER</Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
                   <IconButton
+                    testID="explorer-show-hidden"
+                    icon="eye"
+                    label="Show hidden files"
+                    tooltip="Show hidden files"
+                    selected={showHidden()}
+                    size={layout.controlXs}
+                    iconSize={layout.iconSm}
+                    onPress={() => showHidden.set(!showHidden())}
+                  />
+                  <IconButton
+                    testID="explorer-show-ignored"
+                    icon="filter"
+                    label="Show ignored files"
+                    tooltip="Show ignored files"
+                    selected={showIgnored()}
+                    size={layout.controlXs}
+                    iconSize={layout.iconSm}
+                    onPress={() => showIgnored.set(!showIgnored())}
+                  />
+                  <IconButton
+                    testID="explorer-sort"
+                    icon="arrow-down"
+                    label="Sort folders first"
+                    tooltip={foldersFirst() ? "Sort by name" : "Sort folders first"}
+                    selected={foldersFirst()}
+                    size={layout.controlXs}
+                    iconSize={layout.iconSm}
+                    onPress={() => foldersFirst.set(!foldersFirst())}
+                  />
+                  <If when={cutPaths().length > 0}>
+                    <IconButton testID="explorer-paste" icon="save" label="Paste" tooltip="Paste cut items" size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void pasteCutEntries(); }} />
+                  </If>
+                  <IconButton
                     testID="explorer-select-toggle"
                     icon="list-checks"
                     label="Select"
@@ -1959,11 +2103,17 @@ function App() {
                     <IconButton testID="clear-explorer-filter" icon="x" label="Clear filter" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => explorerFilter.set("")} />
                   </If>
                 </View>
+                <If when={cutPaths().length > 0}>
+                  <Text testID="explorer-cut-status" style={{ color: colors.muted, fontSize: fontSize.label }}>
+                    {`${cutPaths().length} cut. Paste here. Escape cancels.`}
+                  </Text>
+                </If>
               </View>
               <If when={explorerSelection().length > 0}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.base, paddingVertical: space.cozy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
                   <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{explorerSelection().length} selected</Text>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+                    <IconButton testID="explorer-cut" icon="arrow-left-right" label="Cut" size={layout.controlXs} iconSize={layout.iconXs} onPress={cutExplorerSelection} />
                     <IconButton testID="explorer-copy-path" icon="copy" label="Copy path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(true)} />
                     <IconButton testID="explorer-copy-relative" icon="file-text" label="Copy relative path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(false)} />
                     <IconButton testID="explorer-rename" icon="pencil" label="Rename" disabled={explorerSelection().length !== 1} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { renameName.set(explorerSelection()[0].split("/").pop() ?? ""); renaming.set(true); }} />
@@ -2003,7 +2153,7 @@ function App() {
                       const isEntrySelected = () => explorerSelection().includes(path());
                       const isRowHighlighted = () => editor.selected() === path() || isEntrySelected();
                       return (
-                        <View style={{ flexDirection: "row", alignItems: "center", height: layout.treeRowHeight }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", height: layout.treeRowHeight, opacity: cutPaths().includes(path()) ? 0.45 : 1 }}>
                           <If when={multiSelecting()}>
                             <View
                               testID={"select-entry-" + entry().name}
@@ -2051,8 +2201,11 @@ function App() {
                               }
                               selectionAnchor = path();
                               selectionCursor = path();
+                              const now = Date.now();
+                              const double = lastEntryPress.path === path() && now - lastEntryPress.time < 1000;
+                              lastEntryPress = { path: path(), time: now };
                               if (isFolder()) void navigate(path());
-                              else void openFile(path());
+                              else void openFile(path(), undefined, !double);
                             }}
                             style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.snug, borderRadius: radius.base }}
                             hoverStyle={{ backgroundColor: colors.accent }}

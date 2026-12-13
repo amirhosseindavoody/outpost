@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use ignore::gitignore::GitignoreBuilder;
 use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions, OpenOptionsExt, Permissions, PermissionsExt},
@@ -222,6 +223,7 @@ impl Workspace {
 
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
         let path = file_path(path)?;
+        let matcher = self.ignore_matcher(path)?;
         let mut entries = Vec::new();
         for (index, entry) in self
             .dir
@@ -245,13 +247,47 @@ impl Workspace {
             } else {
                 EntryKind::Other
             };
-            entries.push(Entry { name, kind });
+            let child = if path == Path::new(".") {
+                PathBuf::from(&name)
+            } else {
+                path.join(&name)
+            };
+            let ignored = matcher
+                .matched_path_or_any_parents(&child, kind == EntryKind::Directory)
+                .is_ignore();
+            entries.push(Entry { name, kind, ignored });
         }
         entries.sort_unstable_by(|a, b| {
             (a.kind != EntryKind::Directory, &a.name)
                 .cmp(&(b.kind != EntryKind::Directory, &b.name))
         });
         Ok(entries)
+    }
+
+    fn ignore_matcher(&self, dir: &Path) -> Result<ignore::gitignore::Gitignore> {
+        let mut builder = GitignoreBuilder::new(&self.path);
+        let exclude = self.path.join(".git/info/exclude");
+        if exclude.is_file() {
+            let _ = builder.add(exclude);
+        }
+        let root_ignore = self.path.join(".gitignore");
+        if root_ignore.is_file() {
+            let _ = builder.add(root_ignore);
+        }
+        if dir != Path::new(".") && !dir.as_os_str().is_empty() {
+            let mut cursor = PathBuf::new();
+            for component in dir.components() {
+                if !matches!(component, Component::Normal(_)) {
+                    continue;
+                }
+                cursor.push(component);
+                let file = self.path.join(&cursor).join(".gitignore");
+                if file.is_file() {
+                    let _ = builder.add(file);
+                }
+            }
+        }
+        builder.build().context("read gitignore rules")
     }
 
     pub fn read(&self, path: &str) -> Result<String> {
@@ -460,12 +496,6 @@ impl Workspace {
             parent
         })?;
         Ok((dir, name.to_owned()))
-    }
-
-    /// Renames an entry without replacing an existing one.
-    /// Returns false when the normalized paths are the same.
-    pub fn rename_entry(&self, from: &str, to: &str) -> Result<bool> {
-        self.rename_entry_overwrite(from, to, false)
     }
 
     pub fn delete_entry(&self, path: &str) -> Result<()> {

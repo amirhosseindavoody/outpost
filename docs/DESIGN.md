@@ -10,6 +10,10 @@ The client reads OSC sequences from the PTY stream before the terminal draws the
 
 Find searches the saved scrollback and lists each match. Next and previous select another match. Native Shell 0.9 has no terminal scroll offset. The terminal view keeps its place. Hold output keeps new text until you choose Follow output. Keyboard capture sends keys to the shell. Escape leaves capture in the client. Restart replaces an exited shell in the same tab. The client stores at most 64 KiB and 4000 lines for each terminal. A daemon restart starts a new process. The saved scrollback is shown above that process.
 
+## Explorer
+
+Show hidden files and show ignored files are separate controls. A name that starts with a dot is hidden. A gitignore match is ignored. One click opens a preview tab. Enter, an edit, a pin, or a second press keeps that tab. Cut and paste move the selection. Escape cancels a cut. Overwrite and Skip resolve a name conflict. Reveal opens the parent folder and selects the active file.
+
 ## Built-in editor
 
 The TSX application uses the Rust-backed `Editor` widget from Native Shell (see [Native Shell Editor](https://nsh.dev/elements/editor.md)). It loads daemon-owned buffers and uses revision checks for edits and saves. Its built-in highlighter uses the file name to infer the language. The widget provides desktop text input, IME, selections, and code display as the editor grows. It runs multi-cursor edits, comments, and line operations. A column selection uses Alt+Shift drag. On Linux, use Control+Alt drag. The editor folds by indentation and can show whitespace, indent guides, and column rulers. It highlights other copies of the selected word. It keeps folds and those choices for each file. Language-server fold ranges are not requested.

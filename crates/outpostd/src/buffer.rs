@@ -19,6 +19,15 @@ pub fn is_untitled(path: &str) -> bool {
     })
 }
 
+fn remap_child(path: &str, from: &str, to: &str) -> Option<String> {
+    if path == from {
+        return Some(to.to_owned());
+    }
+    let prefix = format!("{from}/");
+    path.strip_prefix(&prefix)
+        .map(|rest| format!("{to}/{rest}"))
+}
+
 fn path_covers(root: &str, candidate: &str) -> bool {
     candidate == root
         || candidate
@@ -327,6 +336,72 @@ impl Buffers {
         self.open.retain(|(open_root, name), buffer| {
             open_root != root || buffer.untitled || !path_covers(&path, name)
         });
+        Ok(())
+    }
+
+    /// Drops open buffers and drafts under `path`.
+    pub fn discard_under(&mut self, workspace: &Workspace, path: &str) -> Result<()> {
+        let path = workspace.relative_entry(path)?;
+        let root = workspace.path().to_owned();
+        let names: Vec<String> = self
+            .open
+            .iter()
+            .filter_map(|((open_root, name), buffer)| {
+                if open_root == &root && !buffer.untitled && path_covers(&path, name) {
+                    Some(name.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for name in names {
+            self.checkpoints.remove(&root, false, &name)?;
+            self.open.remove(&(root.clone(), name));
+        }
+        let drafts = self.checkpoints.list(&root)?;
+        for name in drafts {
+            if !is_untitled(&name) && path_covers(&path, &name) {
+                self.checkpoints.remove(&root, false, &name)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves open buffers and drafts from `from` onto `to`.
+    pub fn relocate(&mut self, workspace: &Workspace, from: &str, to: &str) -> Result<()> {
+        let from = workspace.relative_entry(from)?;
+        let to = workspace.relative_entry(to)?;
+        let root = workspace.path().to_owned();
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for ((open_root, name), buffer) in &self.open {
+            if open_root == &root
+                && !buffer.untitled
+                && let Some(next) = remap_child(name, &from, &to)
+            {
+                pairs.push((name.clone(), next));
+            }
+        }
+        for name in self.checkpoints.list(&root)? {
+            if is_untitled(&name) {
+                continue;
+            }
+            if let Some(next) = remap_child(&name, &from, &to)
+                && !pairs.iter().any(|(old, _)| old == &name)
+            {
+                pairs.push((name, next));
+            }
+        }
+        for (old, next) in pairs {
+            if let Some(mut buffer) = self.open.remove(&(root.clone(), old.clone())) {
+                buffer.path = next.clone();
+                self.open.insert((root.clone(), next.clone()), buffer);
+            }
+            if let Some(mut draft) = self.checkpoints.load(&root, false, &old)? {
+                self.checkpoints.remove(&root, false, &old)?;
+                draft.path = next.clone();
+                self.checkpoints.save(&draft)?;
+            }
+        }
         Ok(())
     }
 

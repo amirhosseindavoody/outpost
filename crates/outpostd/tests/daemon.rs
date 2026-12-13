@@ -3412,13 +3412,27 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
     assert!(matches!(
         client.request(Request::ExplorerRename {
             from: "dir/file.txt".into(),
-            to: "occupied.txt".into()
+            to: "occupied.txt".into(),
+            overwrite: false,
         }),
         Response::Error { .. }
     ));
     assert_eq!(
         fs::read_to_string(root.join("occupied.txt")).unwrap(),
         "keep"
+    );
+    fs::write(root.join("source.txt"), "new").unwrap();
+    assert_eq!(
+        client.request(Request::ExplorerRename {
+            from: "source.txt".into(),
+            to: "occupied.txt".into(),
+            overwrite: true,
+        }),
+        Response::Ok
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("occupied.txt")).unwrap(),
+        "new"
     );
     assert!(matches!(
         client.request(Request::ExplorerDelete {
@@ -3450,27 +3464,31 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
         client.request(Request::ExplorerDelete { path: "dir".into() }),
         Response::Error { .. }
     ));
-    assert!(matches!(
-        client.request(Request::ExplorerRename {
-            from: "dir".into(),
-            to: "moved".into()
-        }),
-        Response::Error { .. }
-    ));
-    assert!(matches!(
-        client.request(Request::BufferSave {
-            path: "dir/file.txt".into(),
-            revision: 1
-        }),
-        Response::Buffer { .. }
-    ));
     assert_eq!(
         client.request(Request::ExplorerRename {
             from: "dir".into(),
-            to: "moved".into()
+            to: "moved".into(),
+            overwrite: false,
         }),
         Response::Ok
     );
+    match client.request(Request::BufferOpen {
+        path: "moved/file.txt".into(),
+    }) {
+        Response::Buffer { path, text, dirty, .. } => {
+            assert_eq!(path, "moved/file.txt");
+            assert_eq!(text, "draft");
+            assert!(dirty);
+        }
+        other => panic!("expected moved draft, got {other:?}"),
+    }
+    assert!(matches!(
+        client.request(Request::BufferSave {
+            path: "moved/file.txt".into(),
+            revision: 1,
+        }),
+        Response::Buffer { .. }
+    ));
     assert_eq!(
         client.request(Request::ExplorerDelete {
             path: "moved".into()
@@ -3494,6 +3512,37 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
         fs::read_to_string(outside.join("safe.txt")).unwrap(),
         "safe"
     );
+}
+
+#[test]
+fn list_marks_gitignored_entries() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::write(root.join(".gitignore"), "secret.txt\nbuild/\n").unwrap();
+    fs::write(root.join("secret.txt"), "x").unwrap();
+    fs::write(root.join("keep.txt"), "y").unwrap();
+    fs::create_dir(root.join("build")).unwrap();
+    fs::write(root.join("build/out.txt"), "z").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let Response::Listed { entries } = client.request(Request::List { path: ".".into() }) else {
+        panic!("expected a directory listing");
+    };
+    assert!(entries.iter().any(|entry| entry.name == "build" && entry.ignored));
+    assert!(entries
+        .iter()
+        .any(|entry| entry.name == "secret.txt" && entry.ignored));
+    assert!(entries
+        .iter()
+        .any(|entry| entry.name == "keep.txt" && !entry.ignored));
+    let Response::Listed { entries } = client.request(Request::List {
+        path: "build".into(),
+    }) else {
+        panic!("expected the ignored directory");
+    };
+    assert!(entries
+        .iter()
+        .any(|entry| entry.name == "out.txt" && entry.ignored));
 }
 
 #[test]

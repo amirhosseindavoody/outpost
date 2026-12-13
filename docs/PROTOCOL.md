@@ -1,4 +1,4 @@
-# Protocol v20
+# Protocol v21
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,14 +6,14 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":20}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":21}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
 | `open` | `path` | `opened` with canonical `root` |
-| `list` | `path` | `listed` with `entries`, each containing `name` and `kind` |
+| `list` | `path` | `listed` with `entries`. Each entry has `name`, `kind`, and optional `ignored`. |
 | `read` | `path` | `file` with `text` |
-| `explorer_rename` | `from`, `to` | `ok` |
+| `explorer_rename` | `from`, `to`, optional `overwrite` | `ok` |
 | `explorer_delete` | `path` | `ok` |
 | `daemon_status` | | `daemon_status` with `pid`, `version`, `protocol_version`, `uptime_secs`, `active_sessions`, and optional `config_path` |
 | `daemon_config` | | `daemon_config` with optional `path` and `json` |

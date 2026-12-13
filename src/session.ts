@@ -1,6 +1,7 @@
 import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
 import { sanitizeEditorViews, type EditorViewState } from "./editorView";
 import { sanitizeDiffTabs, type PersistedDiffTab } from "./gitReview";
+import { normalizeExplorerView, sanitizeExplorerView, type ExplorerViewOptions } from "./explorerOps";
 import { sanitizeTerminalScrollback, type SavedTerminalScrollback } from "./terminalScroll";
 
 export type Sidebar = "explorer" | "git" | "agents" | "search";
@@ -34,6 +35,7 @@ export type PersistedWorkspaceState = {
   activeDiffId?: string | null;
   editorViews?: Record<string, EditorViewState>;
   terminalScrollback?: SavedTerminalScrollback[];
+  explorer?: ExplorerViewOptions;
 };
 
 export type DaemonStatusPayload = {
@@ -163,6 +165,9 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
     const diffTabs = sanitizeDiffTabs(raw.diffTabs);
     const editorViews = sanitizeEditorViews(raw.editorViews);
     const terminalScrollback = sanitizeTerminalScrollback(raw.terminalScrollback);
+    const explorer = raw.explorer === undefined
+      ? undefined
+      : normalizeExplorerView(sanitizeExplorerView(raw.explorer));
     const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
       ? raw.activeDiffId
       : null;
@@ -179,6 +184,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       activeDiffId,
       editorViews,
       terminalScrollback: terminalScrollback.length ? terminalScrollback : undefined,
+      ...(explorer ? { explorer } : {}),
     };
   } catch {
     return null;
@@ -221,6 +227,8 @@ export function updateWorkspaceStateDoc(
   else delete next.editorViews;
   if (state.terminalScrollback?.length) next.terminalScrollback = state.terminalScrollback;
   else delete next.terminalScrollback;
+  if (state.explorer) next.explorer = state.explorer;
+  else delete next.explorer;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

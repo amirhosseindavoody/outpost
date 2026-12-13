@@ -20,6 +20,7 @@ import {
   type FindOptions,
   type PersistedSearchOptions,
 } from "./editorSearch";
+import { remapMovedPath } from "./explorerOps";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
@@ -140,6 +141,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const files = signal<FileBuffer[]>([]);
   const selected = signal<string | null>(null);
   const pinned = signal<string[]>([]);
+  const previewPath = signal<string | null>(null);
   const dockLayout = signal<DockAreaLayout | null>(null);
   const closing = signal<string | null>(null);
   const connected = signal(true);
@@ -401,7 +403,11 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }, 30);
   }
 
-  async function open(path: string, location?: FileLocation, recordHistory = true) {
+  function promotePreview(path: string | null) {
+    if (path && previewPath() === path) previewPath.set(null);
+  }
+
+  async function open(path: string, location?: FileLocation, recordHistory = true, preview = false) {
     const origin = recordHistory ? await currentLocation() : null;
     const existing = find(path);
     let targetPath = existing?.path;
@@ -414,6 +420,16 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
       const destLine = location?.line ?? cursors()[targetPath]?.line ?? 1;
       const destCol = location?.column ?? cursors()[targetPath]?.column ?? 1;
       nav.push(origin, { path: targetPath, line: destLine, column: destCol });
+    }
+    if (preview) {
+      const previous = previewPath();
+      if (previous && previous !== targetPath) {
+        const previousFile = find(previous);
+        if (previousFile && !dirty(previousFile) && !pinned().includes(previous)) remove(previous);
+      }
+      previewPath.set(targetPath);
+    } else {
+      promotePreview(targetPath);
     }
     select(targetPath, location);
   }
@@ -511,6 +527,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   function edit(path: string, value: string) {
     const file = find(path);
     if (!file || file.readOnly || file.value === value) return;
+    if (previewPath() === path) previewPath.set(null);
     store({ ...file, value });
     clearTimeout(timers.get(path));
     if (!file.stale) timers.set(path, setTimeout(() => {
@@ -757,6 +774,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 
   function togglePin(path = selected()) {
     if (!path || !find(path)) return;
+    promotePreview(path);
     const current = pinned();
     const next = current.includes(path)
       ? current.filter((item) => item !== path)
@@ -780,6 +798,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 
   function split(side: EditorSplitSide, path = selected()) {
     if (!path) return;
+    promotePreview(path);
     const next = splitPanelInLayout(dockLayout(), path, side);
     if (next && next !== dockLayout()) {
       dockLayout.set(next);
@@ -814,6 +833,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
         : remaining[Math.min(index, remaining.length - 1)]?.path ?? null;
     }
     pinned.set(nextPinned);
+    if (previewPath() === path) previewPath.set(null);
     files.set(remaining);
     if (selected() !== nextSelected) selected.set(nextSelected);
     syncLayout(remaining, nextSelected, nextPinned);
@@ -940,6 +960,45 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }
   }
 
+  function moveTree(from: string, to: string) {
+    const pairs = files()
+      .map((file) => ({ path: file.path, next: remapMovedPath(file.path, from, to) }))
+      .filter((item): item is { path: string; next: string } => Boolean(item.next));
+    if (!pairs.length) return;
+    const nextOf = new Map(pairs.map((item) => [item.path, item.next]));
+    files.set(files().map((file) => {
+      const next = nextOf.get(file.path);
+      return next ? { ...file, path: next } : file;
+    }));
+    pinned.set(pinned().map((item) => nextOf.get(item) ?? item));
+    const mappedSelected = selected() ? nextOf.get(selected()!) ?? selected() : null;
+    if (mappedSelected !== selected()) selected.set(mappedSelected);
+    const mappedPreview = previewPath() ? nextOf.get(previewPath()!) ?? previewPath() : null;
+    if (mappedPreview !== previewPath()) previewPath.set(mappedPreview);
+    let layout = dockLayout();
+    for (const item of pairs) layout = replacePanelInLayout(layout, item.path, item.next);
+    if (layout !== dockLayout()) dockLayout.set(layout);
+    function moveMap<T>(source: Map<string, T>) {
+      for (const item of pairs) {
+        const value = source.get(item.path);
+        if (value === undefined) continue;
+        source.delete(item.path);
+        source.set(item.next, value);
+      }
+    }
+    moveMap(refs);
+    moveMap(timers);
+    moveMap(operations);
+    function moveRecord<T>(current: Record<string, T>): Record<string, T> {
+      const next: Record<string, T> = {};
+      for (const [key, value] of Object.entries(current)) next[nextOf.get(key) ?? key] = value;
+      return next;
+    }
+    cursors.set(moveRecord(cursors()));
+    selectionMap.set(moveRecord(selectionMap()));
+    views.set(moveRecord(views()));
+  }
+
   function clearWorkspace() {
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
@@ -948,6 +1007,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     files.set([]);
     selected.set(null);
     pinned.set([]);
+    previewPath.set(null);
     dockLayout.set(null);
     closing.set(null);
     savePathRequest.set(null);
@@ -1205,7 +1265,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
       trimTrailingWhitespace = policy.trimTrailingWhitespace;
       insertFinalNewline = policy.insertFinalNewline;
     },
-    pinned, isPinned, togglePin, moveTab, canSplit, split,
+    pinned, isPinned, togglePin, moveTab, canSplit, split, previewPath, isPreview: (path: string | null) => Boolean(path && previewPath() === path), moveTree,
     dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
     closeDraft, cancelClose, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
     markdownMode, setMarkdownMode, toggleMarkdownPreview,
@@ -1847,7 +1907,7 @@ export function FileEditor(props: {
                 <If when={pinActive()}>
                   <Icon testID={"editor-tab-pin-" + tab.panel} name="pin" size={layout.iconXs} color={colors.primary} />
                 </If>
-                <Text class="truncate" style={{ color: isActiveTab() ? colors.foreground : colors.muted, fontSize: fontSize.sm, maxWidth: 132 }}>
+                <Text class="truncate" testID={editor.isPreview(tab.panel) ? "editor-preview-" + tab.panel : undefined} style={{ color: isActiveTab() ? colors.foreground : colors.muted, fontSize: fontSize.sm, maxWidth: 132, fontStyle: editor.isPreview(tab.panel) ? "italic" : "normal" }}>
                   {tabLabel(tab.panel)}
                 </Text>
                 <If when={tabFile() && dirty(tabFile()!)}>
