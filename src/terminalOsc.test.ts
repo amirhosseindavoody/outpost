@@ -1,0 +1,50 @@
+import { expect, test } from "nsh/test";
+import { OSC52_MAX_BYTES, parseOsc7Path, scanTerminalOsc } from "./terminalOsc";
+
+function encodeBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  const table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const group = (a << 16) | (b << 8) | c;
+    out += table[(group >> 18) & 63] + table[(group >> 12) & 63];
+    out += i + 1 < bytes.length ? table[(group >> 6) & 63] : "=";
+    out += i + 2 < bytes.length ? table[group & 63] : "=";
+  }
+  return out;
+}
+
+test("reads OSC titles, clipboard copies, and file URLs", () => {
+  const payload = encodeBase64("hello");
+  const scanned = scanTerminalOsc("", `\x1b]0;build job\x07ready\x1b]52;c;${payload}\x1b\\`);
+  expect(scanned.visible).toBe("ready");
+  expect(scanned.actions).toEqual([
+    { type: "title", title: "build job" },
+    { type: "clipboard", text: "hello" },
+  ]);
+  expect(parseOsc7Path("file://host/home/dev/my%20proj")).toBe("/home/dev/my proj");
+  const cwd = scanTerminalOsc("", "\x1b]7;file://localhost/home/dev/project/src\x07");
+  expect(cwd.actions).toEqual([{ type: "cwd", path: "/home/dev/project/src" }]);
+});
+
+test("keeps mode sequences and joins a split OSC", () => {
+  const first = scanTerminalOsc("", "\x1b[?1049h\x1b]2;partial");
+  expect(first.visible).toBe("\x1b[?1049h");
+  expect(first.actions).toEqual([]);
+  expect(first.pending.startsWith("\x1b]2;")).toBe(true);
+  const second = scanTerminalOsc(first.pending, " title\x07");
+  expect(second.visible).toBe("");
+  expect(second.actions).toEqual([{ type: "title", title: "partial title" }]);
+});
+
+test("drops OSC 52 queries and copies over the size cap", () => {
+  const query = scanTerminalOsc("", "\x1b]52;c;?\x07");
+  expect(query.actions).toEqual([]);
+  expect(query.visible).toBe("");
+  const huge = "A".repeat(Math.ceil((OSC52_MAX_BYTES + 1) / 3) * 4);
+  const dropped = scanTerminalOsc("", `\x1b]52;;${huge}\x07`);
+  expect(dropped.actions).toEqual([]);
+});

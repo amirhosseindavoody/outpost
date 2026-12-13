@@ -3,6 +3,7 @@ import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
 import { Button, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { isDisconnectError, type TerminalAxis, type TerminalLayout } from "./session";
+import { scanTerminalOsc, type OscAction } from "./terminalOsc";
 import { Icon, IconButton } from "./Icon";
 import { colors, font as themeFont, fontSize, layout, radius, space } from "./theme";
 
@@ -220,6 +221,7 @@ export function TerminalPane(props: {
   const focused = signal<string | null>(null);
   const spawning = signal(false);
   const directories = new Map<string, string>();
+  const titles = signal<Record<string, string>>({});
   const closedLocally = new Set<string>();
   const activeInputs = new Set<string>();
   let history: string[] = [];
@@ -443,6 +445,11 @@ export function TerminalPane(props: {
   async function close(id: string) {
     closedLocally.add(id);
     directories.delete(id);
+    if (titles()[id]) {
+      const nextTitles = { ...titles() };
+      delete nextTitles[id];
+      titles.set(nextTitles);
+    }
     setInputFocus(id, false);
     history = history.filter((item) => item !== id);
     let next = panes()
@@ -470,6 +477,19 @@ export function TerminalPane(props: {
       directories.set(id, cwd);
       if (focused() === id) props.onDirectory(cwd);
     }
+  }
+
+  function terminalTitle(id: string, title: string) {
+    const current = titles();
+    if ((current[id] ?? "") === title) return;
+    const next = { ...current };
+    if (title) next[id] = title;
+    else delete next[id];
+    titles.set(next);
+  }
+
+  function tabLabel(tab: PtySession): string {
+    return titles()[tab.id] || `${tab.command.split("/").pop()} ${tab.id}`;
   }
 
   const open = () => panes().some((pane) => pane.tabs.length > 0) || Boolean(props.agent);
@@ -523,7 +543,7 @@ export function TerminalPane(props: {
                       {(tab) => (
                         <View style={{ flexDirection: "row", alignItems: "center", paddingRight: space.tight, borderRadius: radius.base, backgroundColor: pane().active === tab().id ? colors.selected : "transparent" }}>
                           <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)} style={buttonStyle}>
-                            <Text style={{ color: pane().active === tab().id ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{tab().command.split("/").pop()} {tab().id}</Text>
+                            <Text testID={"terminal-tab-label-" + tab().id} style={{ color: pane().active === tab().id ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{tabLabel(tab())}</Text>
                           </Button>
                           <IconButton testID={"close-terminal-" + tab().id} icon="x" label="Close terminal" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void close(tab().id); }} />
                         </View>
@@ -544,6 +564,7 @@ export function TerminalPane(props: {
                       onActivate={() => activate(tab().id)}
                       onRestart={() => { void close(tab().id).then(spawn); }}
                       onFocusChange={(isFocused) => setInputFocus(tab().id, isFocused)}
+                      onTitle={(title) => terminalTitle(tab().id, title)}
                       onDirectory={(cwd) => terminalDirectory(tab().id, cwd)}
                       onFile={props.onFile}
                       onError={props.onError}
@@ -583,6 +604,7 @@ function TerminalSession(props: {
   onActivate?: () => void;
   onRestart?: () => void;
   onFocusChange?: (focused: boolean) => void;
+  onTitle?: (title: string) => void;
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
@@ -612,6 +634,8 @@ function TerminalSession(props: {
   let scrolled = false;
   let mouseDown: Point | undefined;
   let partialEscape = "";
+  let oscPending = "";
+  let oscDirectory: string | undefined;
   let pressedButton: number | null = null;
   let lastMotionKey = "";
   let wheelCarry = 0;
@@ -695,8 +719,23 @@ function TerminalSession(props: {
     schedule(0);
   }
 
+  function applyOsc(action: OscAction) {
+    if (action.type === "title") props.onTitle?.(action.title);
+    else if (action.type === "cwd") {
+      oscDirectory = action.path;
+      props.onDirectory(action.path);
+    } else if (action.type === "clipboard") {
+      void Clipboard.writeText(action.text).then((result) => {
+        status.set(result === "failed" ? "Clipboard write failed" : "Copied from shell");
+      }).catch(props.onError);
+    }
+  }
+
   function write(text: string) {
-    const combined = partialEscape + text;
+    const scanned = scanTerminalOsc(oscPending, text);
+    oscPending = scanned.pending;
+    for (const action of scanned.actions) applyOsc(action);
+    const combined = partialEscape + scanned.visible;
     let cursor = partialEscape.length;
     for (const match of combined.matchAll(/\x1bc|\x1b\[\?([\d;]+)([hl])/g)) {
       const end = (match.index ?? 0) + match[0].length;
@@ -744,6 +783,8 @@ function TerminalSession(props: {
         flushSyncBuffer();
         terminal?.reset();
         partialEscape = "";
+        oscPending = "";
+        oscDirectory = undefined;
         Object.assign(modes, createTerminalModeState());
         syncModeSignals();
         scrolled = false;
@@ -751,7 +792,7 @@ function TerminalSession(props: {
       }
       if (update.text) write(update.text);
       if (update.offset !== undefined) offset = update.offset;
-      if (update.cwd) props.onDirectory(update.cwd);
+      if (update.cwd && !oscDirectory) props.onDirectory(update.cwd);
       if (update.eof) {
         flushSyncBuffer();
         status.set(props.onRestart ? "Shell exited" : "Session exited");

@@ -271,6 +271,32 @@ test("keeps PTYs in tabs and follows the selected shell directory", async () => 
   expect(closed).toEqual(["1"]);
 });
 
+test("uses OSC title and OSC 7 directory ahead of the tracked cwd", async () => {
+  const stubs = modules();
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": (_id: string, offset: number) => JSON.stringify({
+          text: offset ? "" : "\x1b]0;build job\x07\x1b]7;file://host/home/dev/project/src\x07",
+          offset: 64,
+          dropped: 0,
+          eof: false,
+          cwd: "/home/dev/project",
+        }),
+      },
+    },
+  });
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-tab-label-1");
+  await app.waitUntil(() => app.texts().includes("build job"));
+  await app.waitFor("id:entry-main.rs");
+  expect(app.texts().some((text) => text.includes("\x1b]0;"))).toBe(false);
+});
+
 test("recognizes a path and its one-based location at the clicked column", async () => {
   const log = 'error: "some folder/main.rs":28:9: details';
   expect(terminalLocationAt(log, 16)).toEqual({ path: "some folder/main.rs", line: 28, column: 9 });
