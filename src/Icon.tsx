@@ -155,7 +155,9 @@ export function IconButton(props: {
   testID?: string;
   role?: AccessibilityRole | null;
   hitSlop?: number;
-  onPress: () => void;
+  hasPopup?: boolean;
+  expanded?: boolean | null;
+  onPress?: () => void;
   style?: StyleProp<ViewStyle>;
   hoverStyle?: StyleProp<ViewStyle>;
   selectedStyle?: StyleProp<ViewStyle>;
@@ -175,6 +177,8 @@ export function IconButton(props: {
       role={props.role}
       selected={props.selected}
       disabled={props.disabled}
+      hasPopup={props.hasPopup}
+      expanded={props.expanded}
       hitSlop={props.hitSlop}
       onPress={props.onPress}
       tooltip={

@@ -477,9 +477,11 @@ export function TerminalPane(props: {
         <If when={props.agent}>
           <Button testID="hide-agent-terminal" accessibilityLabel="Hide agent terminal" onPress={props.onHideAgent}
             hoverStyle={{ backgroundColor: colors.accent }}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.cozy, height: layout.controlXs, borderRadius: radius.base, backgroundColor: colors.selected }}>
+            style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, height: layout.controlXs, borderRadius: radius.base, backgroundColor: colors.selected }}>
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.success }} />
             <Icon name="bot" size={layout.iconXs} color={colors.foreground} />
-            <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>{props.agent?.agent}</Text>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.label, fontWeight: 500 }}>{props.agent?.agent}</Text>
+            <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{props.agent?.command}</Text>
             <Icon name="x" size={layout.iconXs} color={colors.muted} />
           </Button>
         </If>

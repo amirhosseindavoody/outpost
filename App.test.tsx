@@ -124,6 +124,9 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
   await app.waitFor("id:tab-agents");
   await app.press("id:tab-agents");
   await app.waitFor("id:agent-session-existing");
+  expect(app.shows("id:agent-status-existing")).toBe(true);
+  expect(app.texts()).toContain("AGENTS");
+  expect(app.texts().some((text) => text.includes("/usr/bin/test-agent"))).toBe(true);
   await app.press("id:agent-session-existing");
   await app.waitFor("id:terminal-surface-existing");
   await app.waitUntil(() => exchanged.some(([id, offset]) => id === "existing" && offset === 12));
@@ -132,10 +135,19 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
   const exchangesBeforeResume = exchanged.length;
   await app.waitUntil(() => exchanged.length > exchangesBeforeResume);
   expect(exchanged[exchangesBeforeResume]).toEqual(["existing", 12]);
+  await app.press("id:new-agent");
+  await app.waitFor("id:start-agent-Test Agent");
   await app.press("id:start-agent-Test Agent");
   await app.waitFor("id:terminal-surface-started");
   await app.press("id:close-agent-started");
   await app.waitUntil(() => daemonSessions.length === 1);
+  await app.press("id:close-agent-existing");
+  await app.waitFor("id:agents-empty");
+  expect(app.shows("id:agents-empty-icon")).toBe(true);
+  expect(app.shows("id:start-agent-Test Agent")).toBe(true);
+  await app.press("id:start-agent-Test Agent");
+  await app.waitUntil(() => daemonSessions.length === 1);
+  await app.waitFor("id:agent-session-started");
 });
 
 test("keeps the previous file open if another file cannot be read", async () => {
