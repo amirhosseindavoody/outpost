@@ -82,7 +82,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| Agent sessions per workspace | open issue #163 | M1 | planned | Launch supported coding-agent CLIs on the daemon with explicit user approval settings. |
+| Agent sessions per workspace | open issue #163 | M1 | done | Agents panel explicitly launches configured CLIs on the daemon. Sessions and bounded output history are scoped to the workspace and survive client reconnects. |
 | Ask overlay and editor context | partial (#49, #107) | M2 | planned | fresh-gui ships Ask Copilot through its CLI. |
 | Resume agent conversations and show background status | open issue #163 | M2 | planned | Track provider session IDs and restore where supported. |
 | Extensions, commands, virtual buffers and native surfaces | open issue #158 | M3 | planned | Outpost extension API with workspace permissions. |

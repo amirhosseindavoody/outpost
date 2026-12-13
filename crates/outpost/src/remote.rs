@@ -7,7 +7,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const EXPECTED_VERSION: &str = concat!("outpostd ", env!("CARGO_PKG_VERSION"));
+fn expected_version() -> String {
+    format!(
+        "outpostd {} (protocol {})",
+        env!("CARGO_PKG_VERSION"),
+        outpost_protocol::VERSION
+    )
+}
 
 // The lock owner is verified against its open descriptor as inode numbers can
 // overlap between filesystems. Only the owner of outpostd.lock is considered.
@@ -286,11 +292,11 @@ pub fn prepare(host: &str, approved: Option<&RunningDaemon>) -> Result<Preparati
     // Use the same validation as user-provided SSH targets.
     super::Target::ssh(host, ".".into())?;
     let probe = parse_probe(&run(host, PROBE)?)?;
-    if probe.installed_version == EXPECTED_VERSION
+    if probe.installed_version == expected_version()
         && probe
             .running
             .as_ref()
-            .is_none_or(|running| running.version == EXPECTED_VERSION)
+            .is_none_or(|running| running.version == expected_version())
     {
         return Ok(Preparation::Ready);
     }
@@ -335,7 +341,7 @@ pub fn prepare(host: &str, approved: Option<&RunningDaemon>) -> Result<Preparati
         "sh -c {} sh {} {} {} {} {}",
         quote(INSTALL),
         quote(&temp),
-        quote(EXPECTED_VERSION),
+        quote(&expected_version()),
         quote(&pid),
         quote(version),
         quote(&start)
@@ -404,7 +410,7 @@ mod tests {
                     INSTALL,
                     "sh",
                     uploaded.to_str().unwrap(),
-                    EXPECTED_VERSION,
+                    &expected_version(),
                     "",
                     "",
                     "",
@@ -418,7 +424,7 @@ mod tests {
         assert!(!install().status.success());
         assert_eq!(std::fs::read_to_string(&installed).unwrap(), "old binary");
         assert!(!uploaded.exists());
-        write_upload(EXPECTED_VERSION);
+        write_upload(&expected_version());
         let result = install();
         assert!(
             result.status.success(),
@@ -428,7 +434,7 @@ mod tests {
         assert!(
             std::fs::read_to_string(&installed)
                 .unwrap()
-                .contains(EXPECTED_VERSION)
+                .contains(&expected_version())
         );
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -490,7 +496,7 @@ mod tests {
         let write_upload = || {
             std::fs::write(
                 &uploaded,
-                format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", EXPECTED_VERSION),
+                format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", expected_version()),
             )
             .unwrap();
             std::fs::set_permissions(&uploaded, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -502,7 +508,7 @@ mod tests {
                     INSTALL,
                     "sh",
                     uploaded.to_str().unwrap(),
-                    EXPECTED_VERSION,
+                    &expected_version(),
                     approved_pid,
                     approved_version,
                     approved_start,
@@ -531,7 +537,7 @@ mod tests {
         assert!(
             std::fs::read_to_string(&installed)
                 .unwrap()
-                .contains(EXPECTED_VERSION)
+                .contains(&expected_version())
         );
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -562,7 +568,7 @@ mod tests {
         let uploaded = bin.join(".outpostd.test");
         std::fs::write(
             &uploaded,
-            format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", EXPECTED_VERSION),
+            format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", expected_version()),
         )
         .unwrap();
         std::fs::set_permissions(&uploaded, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -572,7 +578,7 @@ mod tests {
                 INSTALL,
                 "sh",
                 uploaded.to_str().unwrap(),
-                EXPECTED_VERSION,
+                &expected_version(),
                 "",
                 "",
                 "",

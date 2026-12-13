@@ -417,6 +417,10 @@ fn validate_workspace_config(json: &str) -> Result<()> {
         !obj.contains_key("lsp"),
         "language servers cannot be configured in workspace settings; use daemon settings"
     );
+    ensure!(
+        !obj.contains_key("agents"),
+        "agents cannot be configured in workspace settings; use daemon settings"
+    );
     if let Some(terminal) = obj.get("terminal") {
         let terminal = terminal
             .as_object()

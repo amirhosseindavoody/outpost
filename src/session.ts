@@ -1,8 +1,10 @@
+export type Sidebar = "explorer" | "git" | "agents";
+
 export type PersistedWorkspaceState = {
   tabs: string[];
   activeFile: string | null;
   folder: string;
-  sidebar?: "explorer" | "git";
+  sidebar?: Sidebar;
 };
 
 export type DaemonStatusPayload = {
@@ -49,7 +51,8 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ? raw.activeFile
       : null;
     const folder = typeof raw.folder === "string" ? raw.folder : "";
-    const sidebar = raw.sidebar === "git" ? "git" : raw.sidebar === "explorer" ? "explorer" : undefined;
+    const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents"
+      ? raw.sidebar : undefined;
     return { tabs, activeFile, folder, sidebar };
   } catch {
     return null;

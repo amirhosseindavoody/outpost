@@ -30,6 +30,8 @@ Use Ctrl+P for **Quick open**, Ctrl+Shift+P for **Commands**, and Ctrl+Shift+F t
 
 Use **+ Terminal** to start a shell. Drag to copy terminal text, paste with Ctrl+Shift+V, or Ctrl+click a workspace file path such as `src/main.rs:12:4`. The explorer follows the selected shell inside the workspace.
 
+Open **Agents** to start or reattach to Codex, Claude, or Cursor Agent installed on the daemon host. Agent sessions survive client disconnects. Edit the launch list in **Settings → Daemon → Coding Agents**.
+
 The daemon's default shell and language servers live in `~/.config/outpost/config.json` on the daemon host (`OUTPOST_CONFIG` or `$XDG_CONFIG_HOME/outpost/config.json`). Local UI preferences and keybindings live in `~/.config/outpost/client.json` (`OUTPOST_CLIENT_CONFIG`, `$XDG_CONFIG_HOME/outpost/client.json`, or `%APPDATA%\outpost\client.json`), and per-workspace UI overrides live in `<workspace>/.outpost/settings.json`. Open **Settings** (Ctrl+,) in the app to edit shell, font size, word wrap, Tombi/Ruff/ty server paths, explorer hidden patterns, and context-aware keybindings. Run `outpost reload [ssh <[user@]host[:path] | name>]` or use **Reload daemon config** to reload `config.json` without restarting `outpostd`. If a configured shell fails to start, outpost falls back to `$SHELL` and then `/bin/sh`. Run `outpost restart` (or **Restart server** in **Commands**) after upgrading a local daemon.
 
 ## Portable Windows client

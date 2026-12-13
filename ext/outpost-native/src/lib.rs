@@ -259,8 +259,8 @@ fn write_json_file_at(path: Option<&Path>, json: &str, label: &str) -> Result<()
 
 fn read_client_state_at(path: Option<&Path>) -> Result<String, String> {
     let text = read_json_file_at(path, "Client state")?;
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|error| format!("Invalid client state JSON: {error}"))?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| format!("Invalid client state JSON: {error}"))?;
     if !value.is_object() {
         return Err("Client state must be a JSON object".into());
     }
@@ -268,8 +268,8 @@ fn read_client_state_at(path: Option<&Path>) -> Result<String, String> {
 }
 
 fn write_client_state_at(path: Option<&Path>, json: String) -> Result<String, String> {
-    let incoming: serde_json::Value =
-        serde_json::from_str(&json).map_err(|error| format!("Invalid client state JSON: {error}"))?;
+    let incoming: serde_json::Value = serde_json::from_str(&json)
+        .map_err(|error| format!("Invalid client state JSON: {error}"))?;
     let mut incoming_obj = incoming
         .as_object()
         .ok_or("Client state must be a JSON object")?
@@ -303,7 +303,8 @@ fn save_last_target_at(path: Option<&Path>, target: &Target, canonical_root: &st
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
-    if let Ok(encoded) = serde_json::to_value(PersistedTarget::from_target(target, canonical_root)) {
+    if let Ok(encoded) = serde_json::to_value(PersistedTarget::from_target(target, canonical_root))
+    {
         map.insert("lastTarget".into(), encoded);
     }
     if let Ok(serialized) = serde_json::to_string(&map) {
@@ -352,9 +353,7 @@ fn validate_client_config(json: &str) -> Result<(), String> {
         if let Some(size) = editor.get("fontSize")
             && !size.is_null()
         {
-            let size = size
-                .as_f64()
-                .ok_or("editor.fontSize must be a number")?;
+            let size = size.as_f64().ok_or("editor.fontSize must be a number")?;
             if !size.is_finite() || !(8.0..=72.0).contains(&size) {
                 return Err("editor.fontSize must be between 8 and 72".into());
             }
@@ -373,9 +372,7 @@ fn validate_client_config(json: &str) -> Result<(), String> {
         if let Some(size) = terminal.get("fontSize")
             && !size.is_null()
         {
-            let size = size
-                .as_f64()
-                .ok_or("terminal.fontSize must be a number")?;
+            let size = size.as_f64().ok_or("terminal.fontSize must be a number")?;
             if !size.is_finite() || !(8.0..=72.0).contains(&size) {
                 return Err("terminal.fontSize must be between 8 and 72".into());
             }
@@ -455,7 +452,10 @@ fn read_client_config_at(path: Option<&Path>) -> Result<ConfigPayload, String> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err(format!("Client config {} must be a regular file", path.display()));
+                return Err(format!(
+                    "Client config {} must be a regular file",
+                    path.display()
+                ));
             }
             if meta.len() > CONFIG_LIMIT as u64 {
                 return Err(format!("Client config {} exceeds 1 MiB", path.display()));
@@ -492,7 +492,10 @@ fn write_client_config_at(path: Option<&Path>, json: String) -> Result<ConfigPay
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err(format!("Client config {} must be a regular file", path.display()));
+                return Err(format!(
+                    "Client config {} must be a regular file",
+                    path.display()
+                ));
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -785,13 +788,10 @@ impl WorkspaceHost {
     pub async fn connection_status() -> Result<String, String> {
         blocking(move || {
             let connected = connection()?.is_some();
-            let host = LAST_TARGET
-                .lock()
-                .ok()
-                .and_then(|t| match t.as_ref()? {
-                    Target::Ssh { host, .. } => Some(host.clone()),
-                    Target::Local(_) => None,
-                });
+            let host = LAST_TARGET.lock().ok().and_then(|t| match t.as_ref()? {
+                Target::Ssh { host, .. } => Some(host.clone()),
+                Target::Local(_) => None,
+            });
             let reason = DISCONNECT_REASON.lock().ok().and_then(|r| r.clone());
             serde_json::to_string(&ConnectionSnapshot {
                 connected,
@@ -859,8 +859,8 @@ impl WorkspaceHost {
                     {
                         DaemonStatusPayload::stopped(Some(h.clone()))
                     } else {
-                        let mut client = Client::connect_daemon_ssh(h)
-                            .map_err(|error| format!("{error:#}"))?;
+                        let mut client =
+                            Client::connect_daemon_ssh(h).map_err(|error| format!("{error:#}"))?;
                         let info = client
                             .daemon_status()
                             .map_err(|error| format!("{error:#}"))?;
@@ -1142,17 +1142,105 @@ impl WorkspaceHost {
             .map(|_| ())
     }
 
+    /// List daemon-owned PTYs in the current workspace.
+    pub async fn pty_list() -> Result<String, String> {
+        blocking(|| {
+            with_client_request(Request::PtyList, |response| match response {
+                Response::PtyList { sessions } => {
+                    serde_json::to_string(&sessions).map_err(|e| e.to_string())
+                }
+                _ => Err("Unexpected PTY list response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Launch a shell or configured coding agent on the daemon host.
+    pub async fn pty_spawn(agent: Option<String>, rows: u16, cols: u16) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::PtySpawn {
+                    agent,
+                    size: TerminalSize { rows, cols },
+                },
+                |response| match response {
+                    Response::PtySpawned { session } => {
+                        serde_json::to_string(&session).map_err(|e| e.to_string())
+                    }
+                    _ => Err("Unexpected PTY spawn response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Exchange input and replay output from the client's cursor.
+    pub async fn pty_exchange(
+        id: String,
+        offset: u64,
+        input: String,
+        rows: u16,
+        cols: u16,
+    ) -> Result<String, String> {
+        blocking(move || with_client_request(
+            Request::PtyExchange {
+                id, offset, data: input.into_bytes(),
+                size: (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
+            },
+            |response| match response {
+                Response::PtyUpdate { data, offset, dropped, eof, cwd } => {
+                    // An incomplete UTF-8 sequence stays in daemon history for the next read.
+                    let mut tail = Vec::new();
+                    let text = terminal_text(&mut tail, data, eof);
+                    let offset = offset - tail.len() as u64;
+                    Ok(serde_json::json!({ "text": text, "offset": offset, "dropped": dropped, "eof": eof, "cwd": cwd }).to_string())
+                }
+                _ => Err("Unexpected PTY exchange response".into()),
+            }
+        )).await.map_err(|error| error.to_string())?
+    }
+
+    /// Resolve a path relative to a daemon-owned PTY.
+    pub async fn pty_resolve(id: String, path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::PtyResolve { id, path },
+                |response| match response {
+                    Response::TerminalResolved { path } => Ok(path),
+                    _ => Err("Unexpected PTY path response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// End a daemon-owned PTY and release its transcript.
+    pub async fn pty_close(id: String) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(Request::PtyClose { id }, |response| match response {
+                Response::Ok => Ok(()),
+                _ => Err("Unexpected PTY close response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Create a PTY in the open workspace.
     pub async fn terminal_spawn(rows: u16, cols: u16) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::TerminalSpawn { rows, cols }, |response| {
-                match response {
+            with_client_request(
+                Request::TerminalSpawn { rows, cols },
+                |response| match response {
                     Response::TerminalSpawned { id, shell } => {
                         Ok(serde_json::json!({"id": id, "shell": shell}).to_string())
                     }
                     _ => Err("Unexpected terminal spawn response".into()),
-                }
-            })
+                },
+            )
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1238,13 +1326,11 @@ impl WorkspaceHost {
                     Ok(Response::Ok) => Ok(()),
                     Ok(_) => Err("Unexpected terminal close response".into()),
                     Err(error) => {
-                        let (transport, message) =
-                            tag_request_error(describe_request_error(error));
+                        let (transport, message) = tag_request_error(describe_request_error(error));
                         if transport {
                             *conn = None;
-                            dropped_reason = Some(
-                                message.trim_start_matches(DISCONNECT_PREFIX).to_owned(),
-                            );
+                            dropped_reason =
+                                Some(message.trim_start_matches(DISCONNECT_PREFIX).to_owned());
                         }
                         Err(message)
                     }

@@ -17,12 +17,37 @@ const READ_LIMIT: usize = 64 * 1024;
 const CONFIG_LIMIT: usize = 1024 * 1024;
 static NEXT_CONFIG_TEMP: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Config {
     #[serde(default)]
     terminal: TerminalConfig,
     #[serde(default)]
     pub lsp: crate::lsp::Config,
+    #[serde(default = "default_agents")]
+    pub agents: Vec<AgentConfig>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct AgentConfig {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+fn default_agents() -> Vec<AgentConfig> {
+    [
+        ("Codex", "codex"),
+        ("Claude", "claude"),
+        ("Cursor Agent", "cursor-agent"),
+    ]
+    .into_iter()
+    .map(|(name, command)| AgentConfig {
+        name: name.into(),
+        command: command.into(),
+        args: Vec::new(),
+    })
+    .collect()
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -57,7 +82,7 @@ impl ConfigState {
         });
         let Some(path) = path.as_ref() else {
             let json = "{}".to_owned();
-            let config = Config::default();
+            let config = Self::parse(&json)?;
             return Ok(Self {
                 path,
                 required,
@@ -91,7 +116,7 @@ impl ConfigState {
     pub fn reload(&mut self) -> Result<()> {
         let Some(path) = self.path.as_ref() else {
             self.json = "{}".to_owned();
-            self.config = Config::default();
+            self.config = Self::parse(&self.json)?;
             return Ok(());
         };
         let (json, config) = Self::read_file(path, self.required)?;
@@ -165,7 +190,7 @@ impl ConfigState {
                 );
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound && !required => {
-                return Ok(("{}".to_owned(), Config::default()));
+                return Ok(("{}".to_owned(), Self::parse("{}")?));
             }
             Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
         }
@@ -195,23 +220,37 @@ impl ConfigState {
         );
         let value: serde_json::Value =
             serde_json::from_str(json).context("invalid configuration JSON")?;
-        ensure!(
-            value.is_object(),
-            "configuration must be a JSON object"
-        );
+        ensure!(value.is_object(), "configuration must be a JSON object");
         let config: Config = serde_json::from_value(value).context("parse configuration")?;
         if let Some(shell) = &config.terminal.shell {
             ensure!(!shell.is_empty(), "terminal shell cannot be empty");
-            ensure!(
-                !shell.contains('\0'),
-                "terminal shell must not contain NUL"
-            );
+            ensure!(!shell.contains('\0'), "terminal shell must not contain NUL");
         }
         ensure!(
             config.terminal.args.iter().all(|arg| !arg.contains('\0')),
             "terminal shell args must not contain NUL"
         );
         config.lsp.validate()?;
+        ensure!(
+            config.agents.len() <= 32,
+            "at most 32 agents may be configured"
+        );
+        let mut names = std::collections::HashSet::new();
+        for agent in &config.agents {
+            ensure!(
+                !agent.name.trim().is_empty()
+                    && !agent.name.contains('\0')
+                    && names.insert(&agent.name),
+                "agent names must be nonempty and unique"
+            );
+            ensure!(
+                !agent.command.trim().is_empty()
+                    && !agent.command.contains('\0')
+                    && agent.args.iter().all(|arg| !arg.contains('\0')),
+                "invalid command or arguments for agent {}",
+                agent.name
+            );
+        }
         Ok(config)
     }
 }
@@ -228,6 +267,7 @@ pub struct Shell {
 struct Output {
     bytes: VecDeque<u8>,
     dropped: u64,
+    start: u64,
     eof: bool,
 }
 
@@ -246,12 +286,36 @@ impl Shell {
             programs.push((program, &[]));
         }
         programs.push(("/bin/sh".to_owned(), &[]));
+        Self::spawn_programs(workspace, programs, rows, cols)
+    }
 
+    pub fn spawn_agent(
+        workspace: &Workspace,
+        agent: &AgentConfig,
+        rows: u16,
+        cols: u16,
+    ) -> Result<(Self, String)> {
+        Self::spawn_programs(
+            workspace,
+            vec![(agent.command.clone(), &agent.args)],
+            rows,
+            cols,
+        )
+        .with_context(|| format!("launch {}", agent.name))
+    }
+
+    fn spawn_programs(
+        workspace: &Workspace,
+        programs: Vec<(String, &[String])>,
+        rows: u16,
+        cols: u16,
+    ) -> Result<(Self, String)> {
         let pair = native_pty_system().openpty(size(rows, cols)?)?;
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
         let mut child = None;
-        for (program, args) in programs {
+        let mut programs = programs.into_iter().peekable();
+        while let Some((program, args)) = programs.next() {
             let mut command = CommandBuilder::new(&program);
             command.args(args);
             command.cwd(workspace.path());
@@ -261,10 +325,10 @@ impl Shell {
                     child = Some((process, program));
                     break;
                 }
-                Err(error) if program != "/bin/sh" => {
+                Err(error) if programs.peek().is_some() => {
                     eprintln!("cannot start shell {program}: {error:#}")
                 }
-                Err(error) => return Err(error).context("start /bin/sh"),
+                Err(error) => return Err(error).with_context(|| format!("start {program}")),
             }
         }
         let (child, program) = child.context("no shell could be started")?;
@@ -291,6 +355,7 @@ impl Shell {
                             let excess = (output.bytes.len() + count).saturating_sub(OUTPUT_LIMIT);
                             output.bytes.drain(..excess);
                             output.dropped += excess as u64;
+                            output.start += excess as u64;
                             output.bytes.extend(&chunk[..count]);
                         }
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -314,10 +379,39 @@ impl Shell {
         let mut output = self.output.lock().unwrap();
         let count = output.bytes.len().min(READ_LIMIT);
         let data = output.bytes.drain(..count).collect();
+        output.start += count as u64;
         Ok(Response::TerminalOutput {
             data,
             dropped: mem::take(&mut output.dropped),
             eof: output.eof && output.bytes.is_empty(),
+        })
+    }
+
+    pub fn read_from(&mut self, offset: u64) -> Result<Response> {
+        let cwd = self
+            .cwd()?
+            .to_str()
+            .context("terminal cwd must be UTF-8")?
+            .to_owned();
+        let output = self.output.lock().unwrap();
+        let end = output.start + output.bytes.len() as u64;
+        ensure!(offset <= end, "terminal output offset exceeds transcript");
+        let start = offset.max(output.start);
+        let offset_in_buffer = (start - output.start) as usize;
+        let data: Vec<_> = output
+            .bytes
+            .iter()
+            .skip(offset_in_buffer)
+            .take(READ_LIMIT)
+            .copied()
+            .collect();
+        let next = start + data.len() as u64;
+        Ok(Response::PtyUpdate {
+            data,
+            offset: next,
+            dropped: start - offset,
+            eof: output.eof && next == end,
+            cwd,
         })
     }
 

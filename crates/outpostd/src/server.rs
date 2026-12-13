@@ -22,6 +22,15 @@ struct ServerState {
     started_at: Instant,
     active_sessions: AtomicUsize,
     socket_path: PathBuf,
+    ptys: Mutex<crate::pty::Sessions>,
+}
+
+impl ServerState {
+    fn ptys(&self) -> Result<std::sync::MutexGuard<'_, crate::pty::Sessions>> {
+        self.ptys
+            .lock()
+            .map_err(|_| anyhow!("workspace PTY state unavailable"))
+    }
 }
 
 struct SessionGuard<'a>(&'a AtomicUsize);
@@ -62,6 +71,7 @@ pub fn listen() -> Result<()> {
         started_at: Instant::now(),
         active_sessions: AtomicUsize::new(0),
         socket_path: path,
+        ptys: Mutex::new(crate::pty::Sessions::new()),
     });
     for connection in listener.incoming() {
         let stream = connection?;
@@ -373,8 +383,7 @@ impl Session {
                     .map_err(|_| anyhow!("daemon configuration unavailable"))?
                     .config()
                     .clone();
-                let (shell, program) =
-                    Shell::spawn(self.workspace()?, &spawn_config, rows, cols)?;
+                let (shell, program) = Shell::spawn(self.workspace()?, &spawn_config, rows, cols)?;
                 self.shells.insert(id, shell);
                 self.next_id = next_id;
                 Response::TerminalSpawned { id, shell: program }
@@ -430,6 +439,55 @@ impl Session {
                 self.shells
                     .remove(&id)
                     .ok_or_else(|| anyhow!("unknown terminal {id}"))?;
+                Response::Ok
+            }
+            Request::PtyList => Response::PtyList {
+                sessions: state.ptys()?.list(self.workspace()?),
+            },
+            Request::PtySpawn { agent, size } => {
+                let config = config
+                    .lock()
+                    .map_err(|_| anyhow!("daemon configuration unavailable"))?
+                    .config()
+                    .clone();
+                Response::PtySpawned {
+                    session: state
+                        .ptys()?
+                        .spawn(self.workspace()?, &config, agent, size)?,
+                }
+            }
+            Request::PtyExchange {
+                id,
+                offset,
+                data,
+                size,
+            } => {
+                ensure!(data.len() <= 65536, "terminal input must fit in 64 KiB");
+                let shell = state.ptys()?.get(self.workspace()?, &id)?;
+                let mut shell = shell
+                    .lock()
+                    .map_err(|_| anyhow!("workspace PTY unavailable"))?;
+                if let Some(size) = size {
+                    shell.resize(size.rows, size.cols)?;
+                }
+                if !data.is_empty() {
+                    shell.write(&data)?;
+                }
+                shell.read_from(offset)?
+            }
+            Request::PtyResolve { id, path } => {
+                let workspace = self.workspace()?;
+                let shell = state.ptys()?.get(workspace, &id)?;
+                let mut shell = shell
+                    .lock()
+                    .map_err(|_| anyhow!("workspace PTY unavailable"))?;
+                Response::TerminalResolved {
+                    path: workspace.resolve_terminal_path(shell.cwd()?, &path)?,
+                }
+            }
+            Request::PtyClose { id } => {
+                let shell = state.ptys()?.remove(self.workspace()?, &id)?;
+                drop(shell);
                 Response::Ok
             }
         })

@@ -6,7 +6,8 @@ import { isDisconnectError } from "./session";
 export type FileLocation = { path: string; line?: number; column?: number };
 
 type TerminalTab = { id: number; shell: string };
-type TerminalUpdate = { text: string; eof: boolean; dropped: number; cwd: string };
+export type PtySession = { id: string; command: string; agent: string | null };
+type TerminalUpdate = { text: string; eof: boolean; dropped: number; cwd: string; offset?: number };
 type Size = { rows: number; cols: number };
 
 const font = "monospace";
@@ -38,6 +39,8 @@ export function terminalLocationAt(text: string, index: number): FileLocation | 
 export function TerminalPane(props: {
   fontSize?: () => number;
   connected?: () => boolean;
+  agent?: PtySession | null;
+  onHideAgent?: () => void;
   onFocusChange?: (focused: boolean) => void;
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
@@ -56,6 +59,7 @@ export function TerminalPane(props: {
   function select(id: number | null) {
     active.set(id);
     if (id === null) return;
+    props.onHideAgent?.();
     recent = [id, ...recent.filter((old) => old !== id)];
     const cwd = directories.get(id);
     if (cwd) props.onDirectory(cwd);
@@ -108,11 +112,16 @@ export function TerminalPane(props: {
   props.onSpawnReady(spawn);
 
   return (
-    <View style={{ height: tabs().length ? "39%" : 36, minHeight: tabs().length ? 130 : 36, backgroundColor: "#11151b", borderTopWidth: 1, borderColor: "#2e3947" }}>
+    <View style={{ height: tabs().length || props.agent ? "39%" : 36, minHeight: tabs().length || props.agent ? 130 : 36, backgroundColor: "#11151b", borderTopWidth: 1, borderColor: "#2e3947" }}>
       <View style={{ height: 35, flexDirection: "row", alignItems: "center", backgroundColor: "#191f28", paddingHorizontal: 6, gap: 5 }}>
         <Button testID="new-terminal" disabled={spawning()} onPress={spawn} style={buttonStyle}>
           <Text style={buttonText}>+ Terminal</Text>
         </Button>
+        <If when={props.agent}>
+          <Button testID="hide-agent-terminal" onPress={props.onHideAgent} style={buttonStyle}>
+            <Text style={buttonText}>{props.agent?.agent} ×</Text>
+          </Button>
+        </If>
         <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
             <Each of={tabs()} key={(tab) => tab.id}>
@@ -132,11 +141,16 @@ export function TerminalPane(props: {
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
         <Each of={tabs()} key={(tab) => tab.id}>
-          {(tab) => <TerminalSession id={tab().id} active={active() === tab().id}
+          {(tab) => <TerminalSession id={tab().id} active={!props.agent && active() === tab().id}
             fontSize={props.fontSize} connected={props.connected}
             onRestart={() => void restartSession(tab().id)}
             onFocusChange={props.onFocusChange}
-            onDirectory={terminalDirectory} onFile={props.onFile} onError={props.onError} />}
+            onDirectory={(cwd) => terminalDirectory(tab().id, cwd)} onFile={props.onFile} onError={props.onError} />}
+        </Each>
+        <Each of={props.agent ? [props.agent] : []} key={(agent) => agent.id}>
+          {(agent) => <TerminalSession id={agent().id} active fontSize={props.fontSize}
+            connected={props.connected} onFocusChange={props.onFocusChange}
+            onDirectory={() => {}} onFile={props.onFile} onError={props.onError} />}
         </Each>
       </View>
     </View>
@@ -144,13 +158,13 @@ export function TerminalPane(props: {
 }
 
 function TerminalSession(props: {
-  id: number;
+  id: string | number;
   active: boolean;
   fontSize?: () => number;
   connected?: () => boolean;
-  onRestart: () => void;
+  onRestart?: () => void;
   onFocusChange?: (focused: boolean) => void;
-  onDirectory: (id: number, cwd: string) => void;
+  onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
 }) {
@@ -168,6 +182,7 @@ function TerminalSession(props: {
   let timer: number | undefined;
   let stopped = false;
   let inFlight = false;
+  let offset = 0;
   let scrolled = false;
   let mouseDown: { x: number; y: number } | undefined;
   let bracketedPaste = false;
@@ -180,11 +195,17 @@ function TerminalSession(props: {
   });
 
   effect(() => {
-    if (props.connected && !props.connected() && !stopped) {
-      stopped = true;
-      ended.set(true);
+    if (props.connected && !props.connected()) {
       clearTimeout(timer);
-      status.set("Terminal disconnected");
+      if (typeof props.id === "number") {
+        stopped = true;
+        ended.set(true);
+      }
+      if (!ended() || typeof props.id === "number") status.set("Terminal disconnected");
+    } else if (!stopped) {
+      if (status() === "Terminal disconnected") status.set("");
+      if (typeof props.id === "string") pendingSize = size;
+      schedule(0);
     }
   });
 
@@ -212,7 +233,7 @@ function TerminalSession(props: {
   }
 
   function send(data: string) {
-    if (!data || stopped) return;
+    if (!data || stopped || props.connected?.() === false) return;
     scrolled = false;
     queued += data;
     schedule(0);
@@ -229,13 +250,13 @@ function TerminalSession(props: {
   }
 
   function schedule(delay: number) {
-    if (stopped || inFlight || !terminal) return;
+    if (stopped || inFlight || !terminal || props.connected?.() === false) return;
     clearTimeout(timer);
     timer = setTimeout(exchange, delay);
   }
 
   async function exchange() {
-    if (stopped || inFlight) return;
+    if (stopped || inFlight || props.connected?.() === false) return;
     inFlight = true;
     // At most 32 KiB of UTF-8, always ending on a complete character.
     let end = Math.min(queued.length, 8192);
@@ -247,7 +268,12 @@ function TerminalSession(props: {
     pendingSize = undefined;
     let delay = props.active ? 32 : 180;
     try {
-      const update: TerminalUpdate = JSON.parse(await WorkspaceHost.terminalExchange(props.id, input, resize?.rows ?? 0, resize?.cols ?? 0));
+      const rows = resize?.rows ?? 0;
+      const cols = resize?.cols ?? 0;
+      const raw = typeof props.id === "string"
+        ? await WorkspaceHost.ptyExchange(props.id, offset, input, rows, cols)
+        : await WorkspaceHost.terminalExchange(props.id, input, rows, cols);
+      const update: TerminalUpdate = JSON.parse(raw);
       if (stopped) return;
       if (update.dropped) {
         terminal?.reset();
@@ -256,9 +282,10 @@ function TerminalSession(props: {
         write(`[${update.dropped} bytes of terminal output were dropped]\r\n`);
       }
       if (update.text) write(update.text);
-      if (update.cwd) props.onDirectory(props.id, update.cwd);
+      if (update.offset !== undefined) offset = update.offset;
+      if (update.cwd) props.onDirectory(update.cwd);
       if (update.eof) {
-        status.set("Shell exited");
+        status.set(props.onRestart ? "Shell exited" : "Session exited");
         stopped = true;
         ended.set(true);
       }
@@ -266,8 +293,10 @@ function TerminalSession(props: {
     } catch (failure) {
       if (stopped) return;
       status.set("Terminal disconnected");
-      stopped = true;
-      ended.set(true);
+      if (typeof props.id === "number" || !isDisconnectError(failure)) {
+        stopped = true;
+        ended.set(true);
+      }
       if (isDisconnectError(failure) || !props.connected || props.connected()) {
         props.onError(failure);
       }
@@ -280,7 +309,9 @@ function TerminalSession(props: {
   async function open(location: FileLocation | undefined) {
     if (!location) return;
     try {
-      const path = await WorkspaceHost.terminalResolve(props.id, location.path);
+      const path = typeof props.id === "string"
+        ? await WorkspaceHost.ptyResolve(props.id, location.path)
+        : await WorkspaceHost.terminalResolve(props.id, location.path);
       if (props.active) props.onFile({ ...location, path });
     } catch (failure) {
       if (props.active) props.onError(failure);
@@ -332,7 +363,7 @@ function TerminalSession(props: {
       <If when={status() || selection() || ended()}>
         <View style={{ height: 25, paddingHorizontal: 7, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#191f28" }}>
           <Text testID={"terminal-status-" + props.id} style={{ color: "#a4b3c4", fontSize: 11 }}>{status()}</Text>
-          <If when={ended() && (!props.connected || props.connected())}>
+          <If when={props.onRestart && ended() && (!props.connected || props.connected())}>
             <Button testID={"terminal-restart-" + props.id} onPress={props.onRestart}>
               <Text style={buttonText}>Restart shell</Text>
             </Button>

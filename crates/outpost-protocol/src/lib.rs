@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +121,31 @@ pub enum Request {
     TerminalClose {
         id: u32,
     },
+    PtyList,
+    PtySpawn {
+        agent: Option<String>,
+        size: TerminalSize,
+    },
+    PtyExchange {
+        id: String,
+        offset: u64,
+        data: Vec<u8>,
+        size: Option<TerminalSize>,
+    },
+    PtyResolve {
+        id: String,
+        path: String,
+    },
+    PtyClose {
+        id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtySession {
+    pub id: String,
+    pub command: String,
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,6 +306,19 @@ pub enum Response {
     },
     TerminalResolved {
         path: String,
+    },
+    PtyList {
+        sessions: Vec<PtySession>,
+    },
+    PtySpawned {
+        session: PtySession,
+    },
+    PtyUpdate {
+        data: Vec<u8>,
+        offset: u64,
+        dropped: u64,
+        eof: bool,
+        cwd: String,
     },
     Ok,
     Error {

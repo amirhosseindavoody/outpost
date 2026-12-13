@@ -158,6 +158,74 @@ impl Drop for StdioDaemon {
 }
 
 #[test]
+fn configured_agent_sessions_survive_disconnect_and_replay_in_the_same_workspace() {
+    let project = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start_with_config(project, serde_json::json!({
+        "agents": [{
+            "name": "Test Agent", "command": "/bin/sh",
+            "args": ["-c", "printf 'agent:%s:%s\\n' \"$PWD\" \"$1\"; read line; printf 'reply:%s\\n' \"$line\"", "agent", "argument with spaces"]
+        }]
+    }));
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let size = || TerminalSize { rows: 24, cols: 80 };
+    assert!(matches!(client.request(Request::PtySpawn {
+        agent: Some("missing".into()), size: size()
+    }), Response::Error { .. }));
+    let Response::PtySpawned { session } = client.request(Request::PtySpawn {
+        agent: Some("Test Agent".into()), size: size()
+    }) else { panic!("expected agent PTY"); };
+    let id = session.id.clone();
+    let exchange = |client: &mut StdioDaemon, offset, data: &[u8]| {
+        client.request(Request::PtyExchange { id: id.clone(), offset, data: data.to_vec(), size: None })
+    };
+    let mut initial = Vec::new();
+    let mut cursor = 0;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !initial.ends_with(b"\n") {
+        assert!(Instant::now() < deadline, "agent did not print its startup output");
+        let Response::PtyUpdate { data, offset, dropped: 0, eof: false, .. } = exchange(&mut client, cursor, b"")
+        else { panic!("expected live output"); };
+        initial.extend(data);
+        cursor = offset;
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(String::from_utf8(initial.clone()).unwrap(), format!("agent:{}:argument with spaces\r\n", workspace.display()));
+    drop(client);
+
+    let other_root = daemon.temp.path().join("other");
+    fs::create_dir(&other_root).unwrap();
+    let mut other = daemon.stdio();
+    other.open(&other_root);
+    assert_eq!(other.request(Request::PtyList), Response::PtyList { sessions: vec![] });
+    assert!(matches!(exchange(&mut other, 0, b""), Response::Error { .. }));
+
+    let mut resumed = daemon.stdio();
+    resumed.open(&workspace);
+    assert_eq!(resumed.request(Request::PtyList), Response::PtyList { sessions: vec![session] });
+    let Response::PtyUpdate { data, offset, .. } = exchange(&mut resumed, 0, b"") else { panic!("expected replay"); };
+    assert_eq!(data, initial);
+    assert_eq!(offset, cursor);
+    let mut output = Vec::new();
+    let mut input = b"hello again\n".as_slice();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        assert!(Instant::now() < deadline, "agent did not exit");
+        let Response::PtyUpdate { data, offset, eof, .. } = exchange(&mut resumed, cursor, input)
+        else { panic!("expected agent output"); };
+        input = b"";
+        cursor = offset;
+        output.extend(data);
+        if eof { break; }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(String::from_utf8(output).unwrap().contains("reply:hello again"));
+    assert_eq!(resumed.request(Request::PtyClose { id }), Response::Ok);
+    assert_eq!(resumed.request(Request::PtyList), Response::PtyList { sessions: vec![] });
+}
+
+#[test]
 fn stdio_lists_and_reads_workspace_files() {
     let daemon = Daemon::start(None);
     let workspace = daemon.workspace();

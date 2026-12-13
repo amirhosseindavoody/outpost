@@ -7,6 +7,8 @@ mod git;
 #[cfg(unix)]
 mod lsp;
 #[cfg(unix)]
+mod pty;
+#[cfg(unix)]
 mod search;
 #[cfg(unix)]
 mod server;
@@ -23,7 +25,11 @@ fn main() -> anyhow::Result<()> {
         [flag] if flag == "--socket" => server::listen(),
         [flag] if flag == "--stdio" => server::stdio(),
         [flag] if flag == "--version" => {
-            println!("outpostd {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "outpostd {} (protocol {})",
+                env!("CARGO_PKG_VERSION"),
+                outpost_protocol::VERSION
+            );
             Ok(())
         }
         [flag] if flag == "--help" => {

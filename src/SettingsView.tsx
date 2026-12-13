@@ -96,6 +96,7 @@ export function SettingsView(props: {
   // Daemon settings state
   const daemonShell = signal("");
   const daemonArgs = signal("");
+  const daemonAgents = signal("");
   const lspEntries = signal<LspUiEntry[]>([]);
   const customServers = signal<LspServerConfig[]>([]);
 
@@ -124,6 +125,7 @@ export function SettingsView(props: {
     daemonArgs.set(Array.isArray(term.args)
       ? formatArgs(term.args.filter((x): x is string => typeof x === "string"))
       : "");
+    daemonAgents.set(Array.isArray(doc.agents) ? JSON.stringify(doc.agents) : "");
     const lsp = parseLspUi(doc);
     lspEntries.set(lsp.builtIn);
     customServers.set(lsp.custom);
@@ -202,6 +204,14 @@ export function SettingsView(props: {
       setOrDelete(terminal, "args", args.length > 0 ? args : undefined);
       pruneEmptySection(doc, "terminal");
       applyLspUi(doc, lspEntries(), customServers());
+      const agents = daemonAgents().trim();
+      if (agents) {
+        const parsed: unknown = JSON.parse(agents);
+        if (!Array.isArray(parsed)) throw new Error("Coding agents must be a JSON array");
+        doc.agents = parsed;
+      } else {
+        delete doc.agents;
+      }
       return formatJsonObject(doc);
     }
 
@@ -553,6 +563,14 @@ export function SettingsView(props: {
                     autoCorrect={false} autoCapitalize="none"
                     onChange={({ value }) => daemonArgs.set(value)} style={inputStyle} />
                 </View>
+              </View>
+
+              <View style={sectionStyle}>
+                <Text style={{ color: color.text, fontSize: 13, fontWeight: 700 }}>Coding Agents</Text>
+                <Text style={{ color: color.muted, fontSize: 12 }}>JSON list of name, command, and optional args. Blank uses Codex, Claude, and Cursor Agent.</Text>
+                <Input testID="settings-daemon-agents" value={daemonAgents()} placeholder={'[{"name":"Codex","command":"codex"}]'}
+                  autoCorrect={false} autoCapitalize="none"
+                  onChange={({ value }) => daemonAgents.set(value)} style={inputStyle} />
               </View>
 
               <View style={sectionStyle}>

@@ -48,6 +48,47 @@ test("browses folders and opens a daemon file", async () => {
   expect(app.value("id:file-view")).toBe("# Outpost");
 });
 
+test("launches, reattaches, and ends daemon agent sessions", async () => {
+  const daemonSessions = [{ id: "existing", agent: "Test Agent", command: "/usr/bin/test-agent" }];
+  const exchanged: Array<[string, number]> = [];
+  let connected = true;
+  let reopened = 0;
+  const stubs = modules()["outpost-native"];
+  Object.assign(stubs, {
+    "WorkspaceHost.open": () => { reopened++; connected = true; return stubsOpen(); },
+    "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/config", json: '{"agents":[{"name":"Test Agent","command":"test-agent"}]}' }),
+    "WorkspaceHost.ptyList": () => JSON.stringify(daemonSessions),
+    "WorkspaceHost.ptySpawn": (agent: string) => {
+      const session = { id: "started", agent, command: "test-agent" };
+      daemonSessions.push(session);
+      return JSON.stringify(session);
+    },
+    "WorkspaceHost.ptyExchange": (id: string, offset: number) => {
+      exchanged.push([id, offset]);
+      if (!connected) throw new Error("Disconnected from outpostd: closed");
+      return JSON.stringify({ text: offset ? "" : "agent output", offset: 12, dropped: 0, eof: false, cwd: "/home/dev/project" });
+    },
+    "WorkspaceHost.ptyClose": (id: string) => { daemonSessions.splice(daemonSessions.findIndex((session) => session.id === id), 1); },
+  });
+  const stubsOpen = modules()["outpost-native"]["WorkspaceHost.open"];
+  const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": stubs } });
+  await app.waitFor("id:tab-agents");
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-session-existing");
+  await app.press("id:agent-session-existing");
+  await app.waitFor("id:terminal-surface-existing");
+  await app.waitUntil(() => exchanged.some(([id, offset]) => id === "existing" && offset === 12));
+  connected = false;
+  await app.waitUntil(() => reopened === 2);
+  const exchangesBeforeResume = exchanged.length;
+  await app.waitUntil(() => exchanged.length > exchangesBeforeResume);
+  expect(exchanged[exchangesBeforeResume]).toEqual(["existing", 12]);
+  await app.press("id:start-agent-Test Agent");
+  await app.waitFor("id:terminal-surface-started");
+  await app.press("id:close-agent-started");
+  await app.waitUntil(() => daemonSessions.length === 1);
+});
+
 test("keeps the previous file open if another file cannot be read", async () => {
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");

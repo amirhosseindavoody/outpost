@@ -2,7 +2,9 @@ import { batch, cleanup, effect, keymap, mount, Scroll, signal, Text, View } fro
 import { AlertDialog, Button, Input, Tab, Tabs } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
-import { TerminalPane, type FileLocation } from "./src/TerminalPane";
+import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
+import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
+import type { Sidebar } from "./src/session";
 import { createFileEditor, FileEditor } from "./src/FileEditor";
 import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPalette";
 import { entryGlyph } from "./src/fileGlyphs";
@@ -53,7 +55,11 @@ const color = {
 
 function App() {
   const workspace = signal<Workspace | null>(null);
-  const sidebar = signal<"explorer" | "git">("explorer");
+  const sidebar = signal<Sidebar>("explorer");
+  const agentSessions = signal<PtySession[]>([]);
+  const selectedAgent = signal<PtySession | null>(null);
+  const agentBusy = signal(false);
+  let agentRequest = 0;
   const folder = signal("");
   const entries = signal<Entry[]>([]);
   const explorerFilter = signal("");
@@ -149,7 +155,7 @@ function App() {
     });
   }
 
-  function persistWorkspaceState(ws: Workspace, tabs: string[], activeFile: string | null, currentFolder: string, activeSidebar: "explorer" | "git") {
+  function persistWorkspaceState(ws: Workspace, tabs: string[], activeFile: string | null, currentFolder: string, activeSidebar: Sidebar) {
     const key = workspaceStateKey(ws.root, ws.host);
     stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
       if (disposed) return;
@@ -190,9 +196,7 @@ function App() {
       if (saved.activeFile && editor.files().some((file) => file.path === saved.activeFile)) {
         editor.select(saved.activeFile);
       }
-      if (saved.sidebar === "git") {
-        switchSidebar("git");
-      }
+      if (saved.sidebar) switchSidebar(saved.sidebar);
     } finally {
       restoring = false;
       restored.set(true);
@@ -246,6 +250,8 @@ function App() {
         explorerFilter.set("");
         gitStatus.set(null);
         activeDiff.set(null);
+        agentSessions.set([]);
+        selectedAgent.set(null);
       }
       connectionState.set("connected");
       reconnectAttempt.set(0);
@@ -407,9 +413,60 @@ function App() {
     }
   }
 
-  function switchSidebar(tab: "explorer" | "git") {
+  function switchSidebar(tab: Sidebar) {
     sidebar.set(tab);
     if (tab === "git") void runGit(loadGitStatus);
+  }
+
+  async function loadAgents() {
+    const request = ++agentRequest;
+    try {
+      const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
+      if (disposed || request !== agentRequest) return;
+      agentSessions.set(sessions.filter((session) => session.agent !== null));
+      const selected = selectedAgent();
+      if (selected && !sessions.some((session) => session.id === selected.id)) selectedAgent.set(null);
+    } catch (failure) {
+      if (!disposed && request === agentRequest) reportError(failure);
+    }
+  }
+
+  effect(() => {
+    const active = sidebar() === "agents" || selectedAgent() !== null;
+    if (active && connectionState() === "connected") void loadAgents();
+  });
+
+  async function changeAgent(change: () => Promise<void>) {
+    if (agentBusy() || connectionState() !== "connected") return;
+    ++agentRequest;
+    agentBusy.set(true);
+    try {
+      await change();
+    } catch (failure) {
+      if (!disposed) reportError(failure);
+    } finally {
+      if (!disposed) agentBusy.set(false);
+    }
+  }
+
+  function startAgent(name: string) {
+    return changeAgent(async () => {
+      const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(name, 24, 80));
+      if (!disposed) {
+        agentSessions.set([...agentSessions(), session]);
+        selectedAgent.set(session);
+      }
+    });
+  }
+
+  function closeAgent(id: string) {
+    return changeAgent(async () => {
+      await WorkspaceHost.ptyClose(id);
+      if (!disposed) {
+        agentSessions.set(agentSessions().filter((session) => session.id !== id));
+        if (selectedAgent()?.id === id) selectedAgent.set(null);
+      }
+    });
   }
 
   function connect(approveUpgrade = false) {
@@ -616,6 +673,7 @@ function App() {
     { id: "filter-explorer", label: "Filter explorer", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
     { id: "explorer", label: "Show Explorer", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
     { id: "source-control", label: "Show Source Control", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
+    { id: "agents", label: "Show Agents", run: () => switchSidebar("agents") },
     { id: "git-refresh", label: "Refresh Source Control", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
   ];
 
@@ -775,6 +833,11 @@ function App() {
                   {gitStatus()?.entries.length ? `Source Control (${gitStatus()!.entries.length})` : "Source Control"}
                 </Text>
               </Tab>
+              <Tab testID="tab-agents" selected={sidebar() === "agents"} onPress={() => switchSidebar("agents")}
+                selectedStyle={{ backgroundColor: color.selected }}
+                style={{ paddingVertical: 6, paddingHorizontal: 8, borderRadius: 4 }}>
+                <Text style={{ color: sidebar() === "agents" ? color.accent : color.text, fontSize: 12, fontWeight: 700 }}>Agents</Text>
+              </Tab>
             </Tabs>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "explorer" ? "flex" : "none" }}>
               <View style={{ padding: 13, gap: 7, borderBottomWidth: 1, borderColor: color.border }}>
@@ -840,6 +903,12 @@ function App() {
                 onRevert={revertEntry} onRemoveUntracked={removeUntrackedEntry}
                 onCommit={commitChanges} />
             </View>
+            <If when={sidebar() === "agents"}>
+              <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agentSessions()}
+                selected={selectedAgent()?.id ?? null} busy={agentBusy() || connectionState() !== "connected"}
+                onStart={startAgent} onSelect={(session) => selectedAgent.set(session)} onClose={closeAgent}
+                onRefresh={loadAgents} onSettings={() => settingsOpen.set("daemon")} />
+            </If>
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
             <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || activeDiff() ? "none" : "flex" }}>
@@ -868,6 +937,7 @@ function App() {
             </Each>
             <TerminalPane fontSize={() => effective().terminalFontSize}
               connected={() => connectionState() === "connected"}
+              agent={selectedAgent()} onHideAgent={() => selectedAgent.set(null)}
               onFocusChange={(focused) => terminalFocused.set(focused)}
               onDirectory={followDirectory} onError={reportError} onSpawnReady={(spawn) => { startTerminal = spawn; }}
               onFile={(location) => openFile(location.path, location)} />
