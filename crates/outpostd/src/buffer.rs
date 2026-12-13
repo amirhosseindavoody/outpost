@@ -3,7 +3,7 @@ use crate::{
     workspace::Workspace,
 };
 use anyhow::{Context, Result, ensure};
-use outpost_protocol::{BufferRefreshAction, Response};
+use outpost_protocol::{BufferRefreshAction, Response, WorkspaceEditBufferUpdate};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -306,5 +306,273 @@ impl Buffers {
         }
         buffer.update(workspace, action)?;
         self.store(workspace, buffer)
+    }
+
+    /// Inspects buffer state (in memory, checkpoint, or disk) without mutating `Buffers` or requiring existing parent dirs on absent targets.
+    pub fn inspect_for_edit(
+        &self,
+        workspace: &Workspace,
+        normalized_path: &str,
+    ) -> Result<Option<BufferInspect>> {
+        let key = (workspace.path().to_owned(), normalized_path.to_owned());
+        if let Some(buffer) = self.open.get(&key) {
+            let disk = read_optional_disk_text(workspace, normalized_path)?;
+            let conflict = buffer.dirty() && disk != buffer.baseline;
+            return Ok(Some(BufferInspect {
+                text: buffer.text.clone(),
+                revision: buffer.revision,
+                dirty: buffer.dirty(),
+                conflict,
+                exists_on_disk: disk.is_some(),
+            }));
+        }
+        if let Some(draft) = self
+            .checkpoints
+            .load(workspace.path(), false, normalized_path)?
+        {
+            let disk = read_optional_disk_text(workspace, normalized_path)?;
+            if disk.as_deref() == Some(draft.text.as_str()) {
+                return Ok(None);
+            }
+            let dirty = draft.baseline.as_deref() != Some(draft.text.as_str());
+            let conflict = dirty && disk != draft.baseline;
+            return Ok(Some(BufferInspect {
+                text: draft.text,
+                revision: draft.revision,
+                dirty,
+                conflict,
+                exists_on_disk: disk.is_some(),
+            }));
+        }
+        Ok(None)
+    }
+
+    /// Opens or reads the live revision of a clean buffer when tracked as an open editor tab.
+    pub fn inspect_open_or_clean(
+        &self,
+        workspace: &Workspace,
+        normalized_path: &str,
+    ) -> Result<BufferInspect> {
+        if let Some(inspected) = self.inspect_for_edit(workspace, normalized_path)? {
+            return Ok(inspected);
+        }
+        let disk = read_optional_disk_text(workspace, normalized_path)?;
+        Ok(BufferInspect {
+            text: disk.clone().unwrap_or_default(),
+            revision: 0,
+            dirty: false,
+            conflict: false,
+            exists_on_disk: disk.is_some(),
+        })
+    }
+
+    /// Applies open-buffer mutations and clean-cache updates atomically, rolling back `Buffers` and draft checkpoints on error.
+    pub fn apply_workspace_mutations(
+        &mut self,
+        workspace: &Workspace,
+        mutations: &[BufferMutation],
+    ) -> Result<Vec<WorkspaceEditBufferUpdate>> {
+        let root = workspace.path().to_owned();
+        let mut snapshots: Vec<(String, Option<Buffer>, Option<Draft>)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for mutation in mutations {
+            for path in mutation.paths() {
+                if seen.insert(path.to_owned()) {
+                    let key = (root.clone(), path.to_owned());
+                    let prev_open = self.open.get(&key).cloned();
+                    let prev_draft = self.checkpoints.load(workspace.path(), false, path)?;
+                    snapshots.push((path.to_owned(), prev_open, prev_draft));
+                }
+            }
+        }
+
+        let result = self.commit_workspace_mutations(workspace, mutations);
+        if result.is_err() {
+            for (path, prev_open, prev_draft) in snapshots.into_iter().rev() {
+                let key = (root.clone(), path.clone());
+                if let Some(buffer) = prev_open {
+                    self.open.insert(key, buffer);
+                } else {
+                    self.open.remove(&key);
+                }
+                if let Some(draft) = prev_draft {
+                    let _ = self.checkpoints.save(&draft);
+                } else {
+                    let _ = self.checkpoints.remove(workspace.path(), false, &path);
+                }
+            }
+        }
+        result
+    }
+
+    fn commit_workspace_mutations(
+        &mut self,
+        workspace: &Workspace,
+        mutations: &[BufferMutation],
+    ) -> Result<Vec<WorkspaceEditBufferUpdate>> {
+        let mut updates = Vec::new();
+        for mutation in mutations {
+            match mutation {
+                BufferMutation::EditOpen { path, text } => {
+                    ensure!(text.len() <= BUFFER_LIMIT, "buffer is larger than 1 MiB");
+                    ensure!(!text.contains('\0'), "binary content cannot be edited");
+                    let mut buffer = self.get(workspace, path)?;
+                    buffer.update(workspace, BufferRefreshAction::Check)?;
+                    ensure!(
+                        !buffer.conflict,
+                        "file changed externally; reload or keep the draft before editing"
+                    );
+                    if &buffer.text != text {
+                        buffer.revision = buffer
+                            .revision
+                            .checked_add(1)
+                            .context("buffer revision exhausted")?;
+                        buffer.text = text.clone();
+                    }
+                    let dirty = buffer.dirty();
+                    let exists = buffer.baseline.is_some();
+                    let conflict = buffer.conflict;
+                    let rev = buffer.revision;
+                    let canonical_path = buffer.path.clone();
+                    let updated_text = buffer.text.clone();
+                    self.store(workspace, buffer)?;
+                    updates.push(WorkspaceEditBufferUpdate {
+                        path: canonical_path,
+                        old_path: None,
+                        text: updated_text,
+                        revision: rev,
+                        dirty,
+                        conflict,
+                        exists,
+                        deleted: false,
+                    });
+                }
+                BufferMutation::SyncRenamedOpen { old_path, new_path } => {
+                    let disk = read_optional_disk_text(workspace, new_path)?;
+                    let old_key = (workspace.path().to_owned(), old_path.clone());
+                    let prev_rev = self.open.get(&old_key).map_or(0, |b| b.revision);
+                    self.open.remove(&old_key);
+                    self.checkpoints.remove(workspace.path(), false, old_path)?;
+                    let rev = prev_rev
+                        .checked_add(1)
+                        .context("buffer revision exhausted")?;
+                    let text = disk.clone().unwrap_or_default();
+                    let buffer = Buffer {
+                        path: new_path.clone(),
+                        untitled: false,
+                        text: text.clone(),
+                        baseline: disk.clone(),
+                        revision: rev,
+                        conflict: false,
+                    };
+                    self.open
+                        .insert((workspace.path().to_owned(), new_path.clone()), buffer);
+                    self.checkpoints.remove(workspace.path(), false, new_path)?;
+                    updates.push(WorkspaceEditBufferUpdate {
+                        path: new_path.clone(),
+                        old_path: Some(old_path.clone()),
+                        text,
+                        revision: rev,
+                        dirty: false,
+                        conflict: false,
+                        exists: disk.is_some(),
+                        deleted: false,
+                    });
+                }
+                BufferMutation::SyncDeletedOpen { path } => {
+                    let key = (workspace.path().to_owned(), path.clone());
+                    let prev_rev = self.open.get(&key).map_or(0, |b| b.revision);
+                    self.open.remove(&key);
+                    self.checkpoints.remove(workspace.path(), false, path)?;
+                    updates.push(WorkspaceEditBufferUpdate {
+                        path: path.clone(),
+                        old_path: None,
+                        text: String::new(),
+                        revision: prev_rev.saturating_add(1),
+                        dirty: false,
+                        conflict: false,
+                        exists: false,
+                        deleted: true,
+                    });
+                }
+                BufferMutation::RefreshDiskOpen { path } => {
+                    let disk = read_optional_disk_text(workspace, path)?;
+                    let key = (workspace.path().to_owned(), path.clone());
+                    let prev_rev = self.open.get(&key).map_or(0, |b| b.revision);
+                    let rev = prev_rev
+                        .checked_add(1)
+                        .context("buffer revision exhausted")?;
+                    let text = disk.clone().unwrap_or_default();
+                    let buffer = Buffer {
+                        path: path.clone(),
+                        untitled: false,
+                        text: text.clone(),
+                        baseline: disk.clone(),
+                        revision: rev,
+                        conflict: false,
+                    };
+                    self.open.insert(key, buffer);
+                    self.checkpoints.remove(workspace.path(), false, path)?;
+                    updates.push(WorkspaceEditBufferUpdate {
+                        path: path.clone(),
+                        old_path: None,
+                        text,
+                        revision: rev,
+                        dirty: false,
+                        conflict: false,
+                        exists: disk.is_some(),
+                        deleted: false,
+                    });
+                }
+                BufferMutation::InvalidateCleanCache { path } => {
+                    let key = (workspace.path().to_owned(), path.clone());
+                    if self.open.get(&key).is_some_and(|b| !b.dirty()) {
+                        self.open.remove(&key);
+                    }
+                    self.checkpoints.remove(workspace.path(), false, path)?;
+                }
+            }
+        }
+        Ok(updates)
+    }
+}
+
+pub struct BufferInspect {
+    pub text: String,
+    pub revision: u64,
+    pub dirty: bool,
+    pub conflict: bool,
+    pub exists_on_disk: bool,
+}
+
+pub enum BufferMutation {
+    EditOpen { path: String, text: String },
+    SyncRenamedOpen { old_path: String, new_path: String },
+    SyncDeletedOpen { path: String },
+    RefreshDiskOpen { path: String },
+    InvalidateCleanCache { path: String },
+}
+
+impl BufferMutation {
+    fn paths(&self) -> Vec<&str> {
+        match self {
+            Self::EditOpen { path, .. }
+            | Self::SyncDeletedOpen { path }
+            | Self::RefreshDiskOpen { path }
+            | Self::InvalidateCleanCache { path } => vec![path.as_str()],
+            Self::SyncRenamedOpen { old_path, new_path } => {
+                vec![old_path.as_str(), new_path.as_str()]
+            }
+        }
+    }
+}
+
+fn read_optional_disk_text(workspace: &Workspace, path: &str) -> Result<Option<String>> {
+    match workspace.read_entry_snapshot(path)? {
+        crate::workspace::WorkspaceEntrySnapshot::Absent => Ok(None),
+        crate::workspace::WorkspaceEntrySnapshot::File { text, .. } => Ok(Some(text)),
+        crate::workspace::WorkspaceEntrySnapshot::Directory => {
+            anyhow::bail!("only regular files can be edited")
+        }
     }
 }

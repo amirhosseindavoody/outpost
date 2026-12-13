@@ -6,7 +6,7 @@ import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import type { SymbolPaletteItem } from "./CommandPalette";
 import { createNavigationHistory, type NavLocation } from "./navigation";
-import { createLanguageTools, LanguagePanels, language, languageLabel } from "./LanguageTools";
+import { createLanguageTools, LanguagePanels, WorkspaceEditPreviewPane, language, languageLabel } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
 import { FileIcon } from "./fileIcons";
@@ -30,6 +30,17 @@ import {
 
 type Snapshot = { path: string; text: string; revision: number; dirty: boolean; conflict: boolean; exists: boolean };
 export type FileBuffer = Snapshot & { value: string; stale?: boolean };
+export type BufferRevision = { path: string; revision: number };
+export type WorkspaceEditBufferUpdate = {
+  path: string;
+  old_path?: string | null;
+  text: string;
+  revision: number;
+  dirty: boolean;
+  conflict: boolean;
+  exists: boolean;
+  deleted: boolean;
+};
 type CloseAction = "save" | "discard" | "keep";
 const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
 const iconBtn = { paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base };
@@ -410,7 +421,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     if (untitled) savePathRequest.set({ path: untitled.path, closeAfter: false });
   }
 
-  function replaceBufferPath(oldPath: string, nextFile: FileBuffer) {
+  function replaceBufferPath(oldPath: string, nextFile: FileBuffer, selectReplaced = true) {
     clearTimeout(timers.get(oldPath));
     timers.delete(oldPath);
     refs.delete(oldPath);
@@ -421,8 +432,8 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     pinned.set(nextPinned);
     const replaced = replacePanelInLayout(dockLayout(), oldPath, nextFile.path);
     if (replaced) dockLayout.set(replaced);
-    else syncLayout(updated, nextFile.path, nextPinned);
-    selected.set(nextFile.path);
+    else syncLayout(updated, selectReplaced ? nextFile.path : selected(), nextPinned);
+    if (selectReplaced) selected.set(nextFile.path);
   }
 
   async function saveAs(path: string, sourcePath = selected(), closeAfter = false) {
@@ -703,6 +714,49 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     nav.clear();
   }
 
+  async function knownRevisions(): Promise<BufferRevision[]> {
+    const out: BufferRevision[] = [];
+    for (const entry of [...files()]) {
+      if (isUntitledPath(entry.path)) continue;
+      const synced = await synchronize(entry.path);
+      if (!synced) {
+        throw new Error(`Resolve conflicting or unsynchronized changes in ${entry.path} before editing`);
+      }
+      out.push({ path: synced.path, revision: synced.revision });
+    }
+    return out;
+  }
+
+  function applyBufferUpdates(updates: WorkspaceEditBufferUpdate[]) {
+    for (const update of updates) {
+      const targetKey = update.old_path ?? update.path;
+      clearTimeout(timers.get(targetKey));
+      timers.delete(targetKey);
+      if (update.deleted) {
+        if (find(update.path)) remove(update.path);
+        continue;
+      }
+      const nextFile: FileBuffer = {
+        path: update.path,
+        text: update.text,
+        value: update.text,
+        revision: update.revision,
+        dirty: update.dirty,
+        conflict: update.conflict,
+        exists: update.exists,
+        stale: false,
+      };
+      if (update.old_path && find(update.old_path)) {
+        const keepSelected = selected() === update.old_path;
+        replaceBufferPath(update.old_path, nextFile, keepSelected);
+        continue;
+      }
+      if (find(update.path)) {
+        store(nextFile);
+      }
+    }
+  }
+
   return {
     active, files, selected, select, open, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
     nav, cursors, recordCursor, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format,
@@ -711,7 +765,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
     closeDraft, cancelClose, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
     markdownMode, setMarkdownMode, toggleMarkdownPreview,
-    synchronize, syncExternal, prepareWorkspaceSwitch, clearWorkspace, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
+    synchronize, syncExternal, knownRevisions, applyBufferUpdates, prepareWorkspaceSwitch, clearWorkspace, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
   };
 }
 
@@ -756,13 +810,18 @@ export function FileEditor(props: {
     findImplementations: () => Promise<void>;
     documentSymbols: (path?: string) => Promise<SymbolPaletteItem[]>;
     workspaceSymbols: (query: string) => Promise<SymbolPaletteItem[]>;
+    renameSymbol: () => Promise<void>;
+    showCodeActions: () => Promise<void>;
   }) => void;
+  onWorkspaceFilesMutated?: (paths: string[]) => void;
   onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
   onStatusChange?: (status: EditorStatusInfo) => void;
   onError: (failure: unknown) => void;
 }) {
   const { editor } = props;
-  const tools = createLanguageTools(editor, props.onError);
+  const tools = createLanguageTools(editor, props.onError, {
+    onWorkspaceFilesMutated: props.onWorkspaceFilesMutated,
+  });
   props.onToolsReady?.({
     toggleProblems: () => tools.problems.set(!tools.problems()),
     showSignatureHelp: () => tools.triggerSignatureHelp(),
@@ -770,6 +829,8 @@ export function FileEditor(props: {
     findImplementations: () => tools.findLocations("implementation"),
     documentSymbols: (path?: string) => tools.documentSymbols(path),
     workspaceSymbols: (query: string) => tools.workspaceSymbols(query),
+    renameSymbol: () => tools.startRename(),
+    showCodeActions: () => tools.triggerCodeActions(),
   });
   const form = signal<"new" | "save-as" | null>(null);
   const formSource = signal<{ path: string | null; closeAfter: boolean }>({ path: null, closeAfter: false });
@@ -912,6 +973,9 @@ export function FileEditor(props: {
       { label: "Find References", onSelect: () => { void tools.findLocations("references", path, position); } },
       { label: "Go to Implementation", onSelect: () => { void tools.findLocations("implementation", path, position); } },
       { type: "separator" },
+      { label: "Rename Symbol...", onSelect: () => { void tools.startRename(path, position); } },
+      { label: "Code Actions...", onSelect: () => { void tools.requestCodeActionsAt(path, position, { origin: at, size: { width: 1, height: 1 } }); } },
+      { type: "separator" },
       { label: "Go to Symbol in Editor...", onSelect: () => props.onOpenPalette?.("documentSymbols") },
       { label: "Go to Symbol in Workspace...", onSelect: () => props.onOpenPalette?.("workspaceSymbols") },
       { type: "separator" },
@@ -1019,7 +1083,10 @@ export function FileEditor(props: {
             />
           </View>
         </If>
-        <View style={{ flex: 1, minHeight: 0, display: activeCompare() ? "none" : "flex" }}>
+        <If when={tools.editPreview()}>
+          <WorkspaceEditPreviewPane tools={tools} />
+        </If>
+        <View style={{ flex: 1, minHeight: 0, display: activeCompare() || tools.editPreview() ? "none" : "flex" }}>
         <DockArea
           compact={false}
           layout={editor.dockLayout()}
@@ -1172,6 +1239,7 @@ export function FileEditor(props: {
                         onCompletionRequest={(event) => tools.completion(panel.id, event)}
                         onCompletionAccept={(event) => { void tools.acceptCompletion(panel.id, event); }}
                         onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
+                        onCodeActionRequest={(event) => { void tools.codeActions(panel.id, event); }}
                         onSelectionChange={({ selections }) => {
                           const head = selections[selections.length - 1]?.head;
                           if (head) editor.recordCursor(panel.id, head.line + 1, head.column + 1);

@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +108,55 @@ pub enum Request {
         language: Option<String>,
     },
     LspWorkspaceDiagnostics,
+    LspPrepareRename {
+        path: String,
+        language: String,
+        revision: u64,
+        position: LspPosition,
+    },
+    LspRename {
+        path: String,
+        language: String,
+        revision: u64,
+        position: LspPosition,
+        new_name: String,
+    },
+    LspCodeActions {
+        path: String,
+        language: String,
+        revision: u64,
+        start: LspPosition,
+        end: LspPosition,
+        #[serde(default)]
+        diagnostics: Vec<serde_json::Value>,
+    },
+    LspCodeActionResolve {
+        server: String,
+        action: serde_json::Value,
+    },
+    LspExecuteCommand {
+        server: String,
+        command: String,
+        #[serde(default)]
+        arguments: Vec<serde_json::Value>,
+        #[serde(default)]
+        known_revisions: Vec<BufferRevision>,
+    },
+    LspWorkspaceEditPreview {
+        #[serde(default)]
+        title: Option<String>,
+        edit: serde_json::Value,
+        #[serde(default)]
+        known_revisions: Vec<BufferRevision>,
+    },
+    LspWorkspaceEditApply {
+        proposal_id: String,
+        #[serde(default)]
+        known_revisions: Vec<BufferRevision>,
+    },
+    LspWorkspaceEditCancel {
+        proposal_id: String,
+    },
     TerminalSpawn {
         rows: u16,
         cols: u16,
@@ -192,7 +241,52 @@ pub enum LspFeature {
     Implementation,
     DocumentSymbols,
     WorkspaceSymbols,
+    Rename,
+    CodeActions,
     Formatting,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BufferRevision {
+    pub path: String,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceEditKind {
+    Edit,
+    Create,
+    Rename,
+    Delete,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceEditFilePreview {
+    pub kind: WorkspaceEditKind,
+    pub path: String,
+    #[serde(default)]
+    pub new_path: Option<String>,
+    pub old_text: String,
+    pub new_text: String,
+    pub old_exists: bool,
+    pub new_exists: bool,
+    pub open_buffer: bool,
+    pub dirty_before: bool,
+    pub edit_count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceEditBufferUpdate {
+    pub path: String,
+    #[serde(default)]
+    pub old_path: Option<String>,
+    pub text: String,
+    pub revision: u64,
+    pub dirty: bool,
+    pub conflict: bool,
+    pub exists: bool,
+    pub deleted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,6 +423,32 @@ pub enum Response {
         revision: u64,
         servers: Vec<LspServerResult>,
     },
+    LspPrepareRenameResult {
+        can_rename: bool,
+        range: Option<serde_json::Value>,
+        placeholder: Option<String>,
+        fallback: bool,
+        error: Option<String>,
+    },
+    LspCodeActionResolved {
+        server: String,
+        action: serde_json::Value,
+    },
+    LspCommandExecuted {
+        result: serde_json::Value,
+        applied_files: Vec<String>,
+        buffers: Vec<WorkspaceEditBufferUpdate>,
+    },
+    LspWorkspaceEditPreviewed {
+        proposal_id: String,
+        title: String,
+        files: Vec<WorkspaceEditFilePreview>,
+    },
+    LspWorkspaceEditApplied {
+        proposal_id: String,
+        applied_files: Vec<String>,
+        buffers: Vec<WorkspaceEditBufferUpdate>,
+    },
     TerminalSpawned {
         id: u32,
         shell: String,
@@ -432,6 +552,70 @@ mod tests {
                 language: Some("python".into()),
             },
             Request::LspWorkspaceDiagnostics,
+            Request::LspPrepareRename {
+                path: "src/main.py".into(),
+                language: "python".into(),
+                revision: 2,
+                position: LspPosition {
+                    line: 1,
+                    character: 4,
+                },
+            },
+            Request::LspRename {
+                path: "src/main.py".into(),
+                language: "python".into(),
+                revision: 2,
+                position: LspPosition {
+                    line: 1,
+                    character: 4,
+                },
+                new_name: "hello".into(),
+            },
+            Request::LspCodeActions {
+                path: "src/main.py".into(),
+                language: "python".into(),
+                revision: 2,
+                start: LspPosition {
+                    line: 1,
+                    character: 0,
+                },
+                end: LspPosition {
+                    line: 1,
+                    character: 8,
+                },
+                diagnostics: vec![serde_json::json!({"message": "unused"})],
+            },
+            Request::LspCodeActionResolve {
+                server: "ty".into(),
+                action: serde_json::json!({"title": "Fix import"}),
+            },
+            Request::LspExecuteCommand {
+                server: "ty".into(),
+                command: "ty.organizeImports".into(),
+                arguments: vec![serde_json::json!("file:///home/dev/project/src/main.py")],
+                known_revisions: vec![BufferRevision {
+                    path: "src/main.py".into(),
+                    revision: 2,
+                }],
+            },
+            Request::LspWorkspaceEditPreview {
+                title: Some("Rename symbol".into()),
+                edit: serde_json::json!({"changes": {}}),
+                known_revisions: vec![BufferRevision {
+                    path: "src/main.py".into(),
+                    revision: 2,
+                }],
+            },
+            Request::LspWorkspaceEditApply {
+                proposal_id: "edit-1".into(),
+                known_revisions: vec![BufferRevision {
+                    path: "src/main.py".into(),
+                    revision: 2,
+                }],
+            },
+            Request::LspWorkspaceEditCancel {
+                proposal_id: "edit-1".into(),
+            },
             Request::TerminalWrite {
                 id: 42,
                 data: vec![0, 27, 255],
@@ -527,6 +711,64 @@ mod tests {
                     name: "ty".into(),
                     result: Some(serde_json::json!([{"name": "greet"}])),
                     error: None,
+                }],
+            },
+            Response::LspPrepareRenameResult {
+                can_rename: true,
+                range: Some(serde_json::json!({
+                    "start": {"line": 1, "character": 4},
+                    "end": {"line": 1, "character": 9}
+                })),
+                placeholder: Some("greet".into()),
+                fallback: false,
+                error: None,
+            },
+            Response::LspCodeActionResolved {
+                server: "ty".into(),
+                action: serde_json::json!({"title": "Fix import", "edit": {"changes": {}}}),
+            },
+            Response::LspCommandExecuted {
+                result: serde_json::json!({"applied": true}),
+                applied_files: vec!["src/main.py".into()],
+                buffers: vec![WorkspaceEditBufferUpdate {
+                    path: "src/main.py".into(),
+                    old_path: None,
+                    text: "def hello():\n    pass\n".into(),
+                    revision: 3,
+                    dirty: true,
+                    conflict: false,
+                    exists: true,
+                    deleted: false,
+                }],
+            },
+            Response::LspWorkspaceEditPreviewed {
+                proposal_id: "edit-1".into(),
+                title: "Rename symbol".into(),
+                files: vec![WorkspaceEditFilePreview {
+                    kind: WorkspaceEditKind::Edit,
+                    path: "src/main.py".into(),
+                    new_path: None,
+                    old_text: "def greet():\n".into(),
+                    new_text: "def hello():\n".into(),
+                    old_exists: true,
+                    new_exists: true,
+                    open_buffer: true,
+                    dirty_before: false,
+                    edit_count: 1,
+                }],
+            },
+            Response::LspWorkspaceEditApplied {
+                proposal_id: "edit-1".into(),
+                applied_files: vec!["src/main.py".into()],
+                buffers: vec![WorkspaceEditBufferUpdate {
+                    path: "src/main.py".into(),
+                    old_path: Some("src/old.py".into()),
+                    text: String::new(),
+                    revision: 0,
+                    dirty: false,
+                    conflict: false,
+                    exists: false,
+                    deleted: true,
                 }],
             },
         ] {

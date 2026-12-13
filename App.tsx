@@ -116,6 +116,8 @@ function App() {
         findImplementations: () => Promise<void>;
         documentSymbols: (path?: string) => Promise<SymbolPaletteItem[]>;
         workspaceSymbols: (query: string) => Promise<SymbolPaletteItem[]>;
+        renameSymbol: () => Promise<void>;
+        showCodeActions: () => Promise<void>;
       }
     | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
@@ -997,6 +999,9 @@ function App() {
       case "signatureHelp":
         void editorToolActions?.showSignatureHelp();
         break;
+      case "rename":
+        void editorToolActions?.renameSymbol();
+        break;
       case "references":
         void editorToolActions?.findReferences();
         break;
@@ -1041,6 +1046,8 @@ function App() {
     { id: "save-all", label: "Save all files", detail: "File", icon: "save", shortcut: shortcut("saveAll"), run: editor.saveAll },
     { id: "new-untitled", label: "New untitled file", detail: "File", icon: "file-plus", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
     { id: "format", label: "Format document", detail: "Editor", icon: "sparkles", shortcut: shortcut("format"), run: () => editor.format() },
+    { id: "rename", label: "Rename symbol", detail: "Editor", icon: "pencil", shortcut: shortcut("rename"), run: () => editorToolActions?.renameSymbol() },
+    { id: "code-actions", label: "Show code actions", detail: "Editor", icon: "sparkles", shortcut: "Ctrl+.", run: () => editorToolActions?.showCodeActions() },
     { id: "signature-help", label: "Show signature help", detail: "Editor", icon: "info", shortcut: shortcut("signatureHelp"), run: () => editorToolActions?.showSignatureHelp() },
     { id: "references", label: "Find references", detail: "Navigation", icon: "search", shortcut: shortcut("references"), run: () => editorToolActions?.findReferences() },
     { id: "implementation", label: "Go to implementation", detail: "Navigation", icon: "code", shortcut: shortcut("implementation"), run: () => editorToolActions?.findImplementations() },
@@ -1658,6 +1665,10 @@ function App() {
                     }}
                     onFocusChange={(focused) => editorFocused.set(focused)}
                     onToolsReady={(actions) => { editorToolActions = actions; }}
+                    onWorkspaceFilesMutated={() => {
+                      if (workspace()) void listFolder(folder()).catch(reportError);
+                      if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
+                    }}
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
                     onError={reportError} />

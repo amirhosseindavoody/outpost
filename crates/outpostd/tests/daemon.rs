@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    BufferRefreshAction, EntryKind, LspFeature, LspPosition, Request, Response, TerminalSize,
-    VERSION, read_frame, write_frame,
+    BufferRefreshAction, BufferRevision, EntryKind, LspFeature, LspPosition, Request, Response,
+    TerminalSize, VERSION, WorkspaceEditKind, read_frame, write_frame,
 };
 use std::fs;
 use std::io::{self, BufReader};
@@ -1144,6 +1144,434 @@ while True:
         position: None,
     });
     assert!(matches!(response, Response::Error { .. }));
+}
+
+#[test]
+fn rename_code_actions_and_transactional_workspace_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("fake-lsp-edits.py");
+    let apply_log = temp.path().join("apply.log");
+    fs::write(
+        &script,
+        r#"import json, sys, urllib.parse
+log_path = sys.argv[1]
+docs = {}
+next_id = 100
+def send(msg):
+    body = json.dumps(msg).encode('utf-8')
+    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode('ascii') + body)
+    sys.stdout.buffer.flush()
+def read():
+    headers = b''
+    while not headers.endswith(b'\r\n\r\n'):
+        b = sys.stdin.buffer.read(1)
+        if not b:
+            return None
+        headers += b
+    length = 0
+    for line in headers.decode('ascii').split('\r\n'):
+        if line.lower().startswith('content-length:'):
+            length = int(line.split(':', 1)[1].strip())
+    return json.loads(sys.stdin.buffer.read(length))
+def root_uri_from(doc_uri):
+    return doc_uri.rsplit('/', 1)[0]
+while True:
+    msg = read()
+    if msg is None:
+        break
+    method = msg.get('method')
+    params = msg.get('params', {})
+    if method == 'initialize':
+        caps = params['capabilities']
+        assert caps['textDocument']['rename']['prepareSupport'] is True
+        assert 'edit' in caps['textDocument']['codeAction']['resolveSupport']['properties']
+        assert caps['workspace']['applyEdit'] is True
+        assert caps['workspace']['workspaceEdit']['documentChanges'] is True
+        assert caps['workspace']['workspaceEdit']['resourceOperations'] == ['create', 'rename', 'delete']
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {
+            'capabilities': {
+                'positionEncoding': 'utf-16',
+                'textDocumentSync': 1,
+                'renameProvider': {'prepareProvider': True},
+                'codeActionProvider': {'resolveProvider': True},
+                'executeCommandProvider': {'commands': ['fake.applyEdit']},
+            }
+        }})
+    elif method == 'textDocument/didOpen':
+        doc = params['textDocument']
+        docs[doc['uri']] = {'version': doc['version'], 'text': doc['text']}
+    elif method == 'textDocument/didChange':
+        doc = params['textDocument']
+        docs[doc['uri']] = {'version': doc['version'], 'text': params['contentChanges'][0]['text']}
+    elif method == 'textDocument/prepareRename':
+        pos = params['position']
+        if pos['line'] == 0 and pos['character'] == 0:
+            send({'jsonrpc': '2.0', 'id': msg['id'], 'result': None})
+        else:
+            send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {
+                'range': {'start': {'line': 0, 'character': 4}, 'end': {'line': 0, 'character': 9}},
+                'placeholder': 'greet'
+            }})
+    elif method == 'textDocument/rename':
+        uri = params['textDocument']['uri']
+        base = root_uri_from(uri)
+        new_name = params['newName']
+        ver = docs[uri]['version']
+        other_uri = base + '/other.py'
+        created_uri = base + '/sub/added.py'
+        legacy_uri = base + '/legacy.py'
+        moved_uri = base + '/moved.py'
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {
+            'documentChanges': [
+                {
+                    'textDocument': {'uri': uri, 'version': ver},
+                    'edits': [{'range': {'start': {'line': 0, 'character': 4}, 'end': {'line': 0, 'character': 9}}, 'newText': new_name}],
+                },
+                {
+                    'textDocument': {'uri': other_uri, 'version': None},
+                    'edits': [{'range': {'start': {'line': 0, 'character': 0}, 'end': {'line': 0, 'character': 5}}, 'newText': new_name}],
+                },
+                {'kind': 'create', 'uri': created_uri},
+                {
+                    'textDocument': {'uri': created_uri, 'version': None},
+                    'edits': [{'range': {'start': {'line': 0, 'character': 0}, 'end': {'line': 0, 'character': 0}}, 'newText': f'def {new_name}():\n    return 1\n'}],
+                },
+                {'kind': 'rename', 'oldUri': legacy_uri, 'newUri': moved_uri},
+            ]
+        }})
+    elif method == 'textDocument/codeAction':
+        uri = params['textDocument']['uri']
+        assert len(params['context']['diagnostics']) == 1
+        assert params['context']['diagnostics'][0]['message'] == 'use hello'
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': [
+            {
+                'title': 'Fix greet',
+                'kind': 'quickfix',
+                'isPreferred': True,
+                'data': {'uri': uri},
+            },
+            {
+                'title': 'Server command edit',
+                'kind': 'source.organizeImports',
+                'command': {'title': 'Server command edit', 'command': 'fake.applyEdit', 'arguments': [uri]},
+            }
+        ]})
+    elif method == 'codeAction/resolve':
+        uri = params['data']['uri']
+        ver = docs[uri]['version']
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {
+            'title': params['title'],
+            'kind': 'quickfix',
+            'edit': {
+                'documentChanges': [{
+                    'textDocument': {'uri': uri, 'version': ver},
+                    'edits': [{'range': {'start': {'line': 0, 'character': 0}, 'end': {'line': 0, 'character': 0}}, 'newText': '# fixed\n'}],
+                }]
+            }
+        }})
+    elif method == 'workspace/executeCommand':
+        target_uri = params['arguments'][0]
+        ver = docs[target_uri]['version']
+        req_id = next_id
+        next_id += 1
+        send({'jsonrpc': '2.0', 'id': req_id, 'method': 'workspace/applyEdit', 'params': {
+            'label': 'Command cleanup',
+            'edit': {
+                'documentChanges': [{
+                    'textDocument': {'uri': target_uri, 'version': ver},
+                    'edits': [{'range': {'start': {'line': 0, 'character': 0}, 'end': {'line': 0, 'character': 0}}, 'newText': '# organized\n'}],
+                }]
+            }
+        }})
+        reply = read()
+        with open(log_path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(reply['result']) + '\n')
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'ok': True}})
+"#,
+    )
+    .unwrap();
+    let config = serde_json::json!({"lsp": {"servers": [
+        {"name": "fake", "command": "python3", "args": [script, apply_log], "languages": ["python"], "features": ["diagnostics", "rename", "code_actions"]}
+    ]}});
+    let daemon = Daemon::start_with_config(temp, config);
+    let workspace = daemon.workspace();
+    fs::write(workspace.join("main.py"), "def greet():\n    pass\n").unwrap();
+    fs::write(workspace.join("other.py"), "greet()\n").unwrap();
+    fs::set_permissions(workspace.join("other.py"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(workspace.join("legacy.py"), "old_helper = 1\n").unwrap();
+
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+
+    // Open main.py and make a dirty uncommitted buffer edit so main.py is dirty in Buffers.
+    assert!(matches!(
+        client.request(Request::BufferOpen { path: "main.py".into() }),
+        Response::Buffer { revision: 0, .. }
+    ));
+    let dirty_main = "def greet():\n    return 42\n";
+    let Response::Buffer { revision: 1, dirty: true, .. } = client.request(Request::BufferEdit {
+        path: "main.py".into(),
+        revision: 0,
+        text: dirty_main.into(),
+    }) else {
+        panic!("expected dirty revision 1");
+    };
+
+    // prepareRename rejects keyword position (line 0 col 0) and succeeds on identifier (line 0 col 4).
+    let Response::LspPrepareRenameResult { can_rename, .. } = client.request(Request::LspPrepareRename {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 1,
+        position: LspPosition { line: 0, character: 0 },
+    }) else {
+        panic!("prepareRename result expected");
+    };
+    assert!(!can_rename);
+    let Response::LspPrepareRenameResult {
+        can_rename: true,
+        placeholder,
+        fallback: false,
+        ..
+    } = client.request(Request::LspPrepareRename {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 1,
+        position: LspPosition { line: 0, character: 4 },
+    })
+    else {
+        panic!("valid prepareRename expected");
+    };
+    assert_eq!(placeholder.as_deref(), Some("greet"));
+
+    // Rename produces multi-file WorkspaceEdit across dirty buffer, closed disk file, new file, and renamed file.
+    let Response::LspResult { servers, .. } = client.request(Request::LspRename {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 1,
+        position: LspPosition { line: 0, character: 4 },
+        new_name: "hello".into(),
+    }) else {
+        panic!("rename result expected");
+    };
+    let rename_edit = servers[0].result.clone().unwrap();
+    let known_rev1 = vec![BufferRevision {
+        path: "main.py".into(),
+        revision: 1,
+    }];
+    let Response::LspWorkspaceEditPreviewed {
+        proposal_id,
+        files,
+        ..
+    } = client.request(Request::LspWorkspaceEditPreview {
+        title: Some("Rename greet to hello".into()),
+        edit: rename_edit.clone(),
+        known_revisions: known_rev1.clone(),
+    })
+    else {
+        panic!("preview expected");
+    };
+    assert_eq!(files.len(), 4);
+    assert_eq!(files[0].kind, WorkspaceEditKind::Edit);
+    assert!(files[0].open_buffer);
+    assert!(files[0].dirty_before);
+    assert_eq!(files[0].new_text, "def hello():\n    return 42\n");
+    assert_eq!(files[1].kind, WorkspaceEditKind::Edit);
+    assert!(!files[1].open_buffer);
+    assert_eq!(files[1].new_text, "hello()\n");
+    assert_eq!(files[2].kind, WorkspaceEditKind::Create);
+    assert_eq!(files[2].path, "sub/added.py");
+    assert_eq!(files[3].kind, WorkspaceEditKind::Rename);
+    assert_eq!(files[3].path, "legacy.py");
+    assert_eq!(files[3].new_path.as_deref(), Some("moved.py"));
+
+    // Stale revision at Apply fails BEFORE modifying any buffer or disk file.
+    let Response::Error { message } = client.request(Request::LspWorkspaceEditApply {
+        proposal_id: proposal_id.clone(),
+        known_revisions: vec![BufferRevision {
+            path: "main.py".into(),
+            revision: 99,
+        }],
+    }) else {
+        panic!("stale revision apply must fail");
+    };
+    assert!(message.contains("revision"));
+    assert_eq!(fs::read_to_string(workspace.join("other.py")).unwrap(), "greet()\n");
+    assert!(!workspace.join("sub/added.py").exists());
+
+    // Re-preview and Apply succeeds: updates open buffer in memory, updates closed disk files, preserves 0o755 mode.
+    let Response::LspWorkspaceEditPreviewed { proposal_id, .. } =
+        client.request(Request::LspWorkspaceEditPreview {
+            title: Some("Rename greet to hello".into()),
+            edit: rename_edit,
+            known_revisions: known_rev1.clone(),
+        })
+    else {
+        panic!("re-preview expected");
+    };
+    let Response::LspWorkspaceEditApplied {
+        applied_files,
+        buffers,
+        ..
+    } = client.request(Request::LspWorkspaceEditApply {
+        proposal_id,
+        known_revisions: known_rev1,
+    })
+    else {
+        panic!("apply expected");
+    };
+    assert_eq!(applied_files.len(), 4);
+    assert_eq!(buffers.len(), 1);
+    assert_eq!(buffers[0].path, "main.py");
+    assert_eq!(buffers[0].revision, 2);
+    assert!(buffers[0].dirty);
+    assert_eq!(buffers[0].text, "def hello():\n    return 42\n");
+    // Open dirty buffer stays unsaved on disk; closed files are updated on disk atomically.
+    assert_eq!(
+        fs::read_to_string(workspace.join("main.py")).unwrap(),
+        "def greet():\n    pass\n"
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.join("other.py")).unwrap(),
+        "hello()\n"
+    );
+    assert_eq!(
+        fs::metadata(workspace.join("other.py"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o755
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.join("sub/added.py")).unwrap(),
+        "def hello():\n    return 1\n"
+    );
+    assert!(!workspace.join("legacy.py").exists());
+    assert_eq!(
+        fs::read_to_string(workspace.join("moved.py")).unwrap(),
+        "old_helper = 1\n"
+    );
+
+    // Code actions + resolve + executeCommand with incoming workspace/applyEdit.
+    let Response::LspResult { servers, .. } = client.request(Request::LspCodeActions {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 2,
+        start: LspPosition { line: 0, character: 4 },
+        end: LspPosition { line: 0, character: 9 },
+        diagnostics: vec![serde_json::json!({
+            "range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 9}},
+            "message": "use hello"
+        })],
+    }) else {
+        panic!("code actions expected");
+    };
+    let actions = servers[0].result.as_ref().unwrap().as_array().unwrap();
+    assert_eq!(actions.len(), 2);
+    let Response::LspCodeActionResolved { action: resolved, .. } =
+        client.request(Request::LspCodeActionResolve {
+            server: "fake".into(),
+            action: actions[0].clone(),
+        })
+    else {
+        panic!("codeAction/resolve expected");
+    };
+    assert!(resolved["edit"]["documentChanges"][0]["edits"][0]["newText"] == "# fixed\n");
+
+    let cmd = &actions[1]["command"];
+    let Response::LspCommandExecuted { buffers: cmd_bufs, .. } =
+        client.request(Request::LspExecuteCommand {
+            server: "fake".into(),
+            command: cmd["command"].as_str().unwrap().into(),
+            arguments: cmd["arguments"].as_array().unwrap().clone(),
+            known_revisions: vec![BufferRevision {
+                path: "main.py".into(),
+                revision: 2,
+            }],
+        })
+    else {
+        panic!("executeCommand expected");
+    };
+    assert_eq!(cmd_bufs.len(), 1);
+    assert_eq!(cmd_bufs[0].revision, 3);
+    assert!(cmd_bufs[0].text.starts_with("# organized\ndef hello():"));
+    assert_eq!(fs::read_to_string(&apply_log).unwrap().trim(), r#"{"applied": true}"#);
+
+    // Reject external URI escape and reject external disk modification between preview and apply.
+    let escape_uri = "file:///etc/passwd";
+    assert!(matches!(
+        client.request(Request::LspWorkspaceEditPreview {
+            title: Some("Escape".into()),
+            edit: serde_json::json!({
+                "changes": { escape_uri: [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "x"}] }
+            }),
+            known_revisions: vec![],
+        }),
+        Response::Error { .. }
+    ));
+
+    let other_uri = format!("file://{}/other.py", workspace.display());
+    let ro_dir = workspace.join("ro_dir");
+    fs::create_dir(&ro_dir).unwrap();
+    fs::write(ro_dir.join("target.py"), "target\n").unwrap();
+    let ro_uri = format!("file://{}/ro_dir/target.py", workspace.display());
+
+    // Simulate external disk edit after preview -> Apply rejects safely without touching files or buffers.
+    let Response::LspWorkspaceEditPreviewed { proposal_id: stale_disk_id, .. } =
+        client.request(Request::LspWorkspaceEditPreview {
+            title: Some("Stale disk check".into()),
+            edit: serde_json::json!({
+                "changes": {
+                    other_uri.clone(): [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 5}}, "newText": "world"}]
+                }
+            }),
+            known_revisions: vec![BufferRevision { path: "main.py".into(), revision: 3 }],
+        })
+    else {
+        panic!("preview expected");
+    };
+    fs::write(workspace.join("other.py"), "external change\n").unwrap();
+    let Response::Error { message } = client.request(Request::LspWorkspaceEditApply {
+        proposal_id: stale_disk_id,
+        known_revisions: vec![BufferRevision { path: "main.py".into(), revision: 3 }],
+    }) else {
+        panic!("stale disk change must fail");
+    };
+    assert!(message.contains("disk"));
+    assert_eq!(fs::read_to_string(workspace.join("other.py")).unwrap(), "external change\n");
+
+    // Mid-apply permission failure rolls back ALL prior disk changes AND leaves open buffers intact.
+    let main_uri = format!("file://{}/main.py", workspace.display());
+    let Response::LspWorkspaceEditPreviewed { proposal_id: rollback_id, .. } =
+        client.request(Request::LspWorkspaceEditPreview {
+            title: Some("Multi-file rollback".into()),
+            edit: serde_json::json!({
+                "changes": {
+                    other_uri: [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 8}}, "newText": "mutated"}],
+                    ro_uri: [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 6}}, "newText": "changed"}],
+                    main_uri: [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "# bump\n"}]
+                }
+            }),
+            known_revisions: vec![BufferRevision { path: "main.py".into(), revision: 3 }],
+        })
+    else {
+        panic!("rollback preview expected");
+    };
+    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let rollback_apply = client.request(Request::LspWorkspaceEditApply {
+        proposal_id: rollback_id,
+        known_revisions: vec![BufferRevision { path: "main.py".into(), revision: 3 }],
+    });
+    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(rollback_apply, Response::Error { .. }));
+    assert_eq!(fs::read_to_string(workspace.join("other.py")).unwrap(), "external change\n");
+    let Response::Buffer { revision: final_rev, text: final_text, .. } =
+        client.request(Request::BufferOpen { path: "main.py".into() })
+    else {
+        panic!("buffer open expected");
+    };
+    assert_eq!(final_rev, 3);
+    assert!(final_text.starts_with("# organized\ndef hello():"));
 }
 
 #[test]

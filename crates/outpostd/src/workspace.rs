@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use cap_std::{
     ambient_authority,
-    fs::{Dir, OpenOptions, OpenOptionsExt},
+    fs::{Dir, OpenOptions, OpenOptionsExt, Permissions},
 };
 use outpost_protocol::{Entry, EntryKind};
 use rustix::fs::OFlags;
@@ -128,11 +128,37 @@ impl Workspace {
     pub fn buffer_save(&self, path: &str, text: &str, create_only: bool) -> Result<()> {
         ensure!(text.len() <= FILE_LIMIT, "file is larger than 1 MiB");
         ensure!(!text.contains('\0'), "binary files cannot be saved");
-        let target = file_path(path)?;
+        self.write_atomic(file_path(path)?, text.as_bytes(), create_only, None)
+            .with_context(|| format!("save buffer {path}"))
+    }
+
+    /// Writes `bytes` to a workspace-relative regular file atomically, preserving or applying `permissions`.
+    pub fn write_file_bytes(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        create_only: bool,
+        permissions: Option<Permissions>,
+    ) -> Result<()> {
+        ensure!(bytes.len() <= FILE_LIMIT, "file is larger than 1 MiB");
+        self.write_atomic(file_path(path)?, bytes, create_only, permissions)
+            .with_context(|| format!("write file {path}"))
+    }
+
+    fn write_atomic(
+        &self,
+        target: &Path,
+        bytes: &[u8],
+        create_only: bool,
+        explicit_permissions: Option<Permissions>,
+    ) -> Result<()> {
         let parent = target.parent().unwrap_or(Path::new(""));
-        let mode = match self.dir.metadata(target) {
+        let mode = match self.dir.symlink_metadata(target) {
             Ok(metadata) => {
-                ensure!(metadata.is_file(), "only regular files can be saved");
+                ensure!(
+                    !metadata.file_type().is_symlink() && metadata.is_file(),
+                    "only regular files can be saved"
+                );
                 Some(metadata.permissions())
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -147,10 +173,10 @@ impl Workspace {
             .dir
             .open_with(&temp, OpenOptions::new().write(true).create_new(true))?;
         let result = (|| -> Result<()> {
-            if let Some(permissions) = mode {
+            if let Some(permissions) = explicit_permissions.or(mode) {
                 file.set_permissions(permissions)?;
             }
-            file.write_all(text.as_bytes())?;
+            file.write_all(bytes)?;
             file.sync_all()?;
             if create_only {
                 self.dir.hard_link(&temp, &self.dir, target)?;
@@ -163,7 +189,7 @@ impl Workspace {
         if result.is_err() {
             let _ = self.dir.remove_file(&temp);
         }
-        result.with_context(|| format!("save buffer {path}"))
+        result
     }
 
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
@@ -411,26 +437,7 @@ impl Workspace {
     /// Renames an entry without replacing an existing one.
     /// Returns false when the normalized paths are the same.
     pub fn rename_entry(&self, from: &str, to: &str) -> Result<bool> {
-        let from = self.relative_entry(from)?;
-        let to = self.relative_entry(to)?;
-        if from == to {
-            return Ok(false);
-        }
-        ensure!(
-            !to.starts_with(&format!("{from}/")),
-            "cannot move an entry into itself"
-        );
-        let (source, source_name) = self.entry_parent(&from)?;
-        let (target, target_name) = self.entry_parent(&to)?;
-        rustix::fs::renameat_with(
-            &source,
-            source_name,
-            &target,
-            target_name,
-            rustix::fs::RenameFlags::NOREPLACE,
-        )
-        .context("rename workspace entry")?;
-        Ok(true)
+        self.rename_entry_overwrite(from, to, false)
     }
 
     pub fn delete_entry(&self, path: &str) -> Result<()> {
@@ -459,6 +466,276 @@ impl Workspace {
             .remove_file(path)
             .with_context(|| format!("remove {}", path.display()))
     }
+
+    /// Resolves an existing or future path inside the workspace, rejecting symlinks and escapes.
+    pub fn resolve_edit_path(&self, candidate: &Path) -> Result<String> {
+        ensure!(
+            candidate.is_absolute(),
+            "workspace edit path must be absolute"
+        );
+        let mut prefix = PathBuf::new();
+        for component in candidate.components() {
+            prefix.push(component);
+            if matches!(component, Component::Normal(_)) {
+                match fs::symlink_metadata(&prefix) {
+                    Ok(meta) => ensure!(
+                        !meta.file_type().is_symlink(),
+                        "workspace edit path cannot traverse symlinks"
+                    ),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+                    Err(error) => return Err(error).context("inspect workspace edit path"),
+                }
+            }
+        }
+        let mut suffix: Vec<String> = Vec::new();
+        let mut cursor = candidate;
+        loop {
+            match fs::canonicalize(cursor) {
+                Ok(existing) => {
+                    let base = existing
+                        .strip_prefix(&self.path)
+                        .context("workspace edit path is outside the workspace")?;
+                    let mut parts: Vec<String> = base
+                        .components()
+                        .filter_map(|c| match c {
+                            Component::Normal(part) => part.to_str().map(str::to_owned),
+                            _ => None,
+                        })
+                        .collect();
+                    suffix.reverse();
+                    parts.extend(suffix);
+                    ensure!(!parts.is_empty(), "workspace edit path must name an entry");
+                    return Ok(parts.join("/"));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    let name = cursor
+                        .file_name()
+                        .and_then(|part| part.to_str())
+                        .context("invalid workspace edit file name")?;
+                    ensure!(
+                        name != "." && name != "..",
+                        "invalid workspace edit path component"
+                    );
+                    suffix.push(name.to_owned());
+                    cursor = cursor
+                        .parent()
+                        .context("workspace edit path is outside the workspace")?;
+                }
+                Err(error) => return Err(error).context("resolve workspace edit path"),
+            }
+        }
+    }
+
+    /// Inspects a workspace entry without following symlinks and reads regular files up to 1 MiB.
+    pub fn read_entry_snapshot(&self, path: &str) -> Result<WorkspaceEntrySnapshot> {
+        let rel = file_path(path)?;
+        let meta = match self.dir.symlink_metadata(rel) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(WorkspaceEntrySnapshot::Absent);
+            }
+            Err(error) => return Err(error).with_context(|| format!("inspect {path}")),
+        };
+        ensure!(
+            !meta.file_type().is_symlink(),
+            "workspace edit cannot modify symlink {path}"
+        );
+        if meta.is_dir() {
+            return Ok(WorkspaceEntrySnapshot::Directory);
+        }
+        ensure!(
+            meta.is_file(),
+            "workspace edit only supports regular files and directories"
+        );
+        ensure!(
+            meta.len() <= FILE_LIMIT as u64,
+            "file is larger than 1 MiB"
+        );
+        let file = self
+            .dir
+            .open_with(
+                rel,
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .with_context(|| format!("open {path}"))?;
+        let mut bytes = Vec::new();
+        file.take(FILE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= FILE_LIMIT, "file is larger than 1 MiB");
+        ensure!(!bytes.contains(&0), "binary files cannot be edited");
+        let text = String::from_utf8(bytes.clone()).context("file is not UTF-8")?;
+        Ok(WorkspaceEntrySnapshot::File {
+            bytes,
+            text,
+            permissions: meta.permissions(),
+        })
+    }
+
+    /// Ensures parent directories for `path` exist and returns those newly created for rollback.
+    pub fn ensure_parent_dirs(&self, path: &str) -> Result<Vec<String>> {
+        let rel = file_path(path)?;
+        let Some(parent) = rel.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let mut current = PathBuf::new();
+        let mut created = Vec::new();
+        for part in parent.components() {
+            let Component::Normal(name) = part else {
+                continue;
+            };
+            current.push(name);
+            match self.dir.symlink_metadata(&current) {
+                Ok(meta) => {
+                    ensure!(
+                        !meta.file_type().is_symlink() && meta.is_dir(),
+                        "parent {} must be a directory",
+                        current.display()
+                    );
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    self.dir
+                        .create_dir(&current)
+                        .with_context(|| format!("create directory {}", current.display()))?;
+                    created.push(current.to_string_lossy().into_owned());
+                }
+                Err(error) => return Err(error).context("inspect parent directory"),
+            }
+        }
+        Ok(created)
+    }
+
+    /// Creates an empty directory at `path` (recreating during rollback).
+    pub fn create_dir_exact(&self, path: &str, permissions: Option<Permissions>) -> Result<()> {
+        let rel = file_path(path)?;
+        self.dir
+            .create_dir(rel)
+            .with_context(|| format!("create directory {path}"))?;
+        if let Some(perms) = permissions {
+            self.dir.set_permissions(rel, perms)?;
+        }
+        Ok(())
+    }
+
+    /// Sets permissions on an existing workspace-relative directory or file.
+    pub fn set_entry_permissions(&self, path: &str, permissions: Permissions) -> Result<()> {
+        self.dir
+            .set_permissions(file_path(path)?, permissions)
+            .with_context(|| format!("set permissions on {path}"))
+    }
+
+    /// Removes `path` directory if empty during rollback.
+    pub fn remove_dir_if_empty(&self, path: &str) {
+        if let Ok(rel) = file_path(path) {
+            let _ = self.dir.remove_dir(rel);
+        }
+    }
+
+    /// Lists files and subdirectories under `path` recursively (without following symlinks) for rollback backup.
+    pub fn backup_dir_tree(&self, path: &str, max_total_bytes: usize) -> Result<DirTreeBackup> {
+        let root_meta = self.dir.symlink_metadata(file_path(path)?)?;
+        ensure!(
+            !root_meta.file_type().is_symlink() && root_meta.is_dir(),
+            "{path} is not a directory"
+        );
+        let mut backup = DirTreeBackup {
+            root_path: path.to_owned(),
+            root_permissions: root_meta.permissions(),
+            dirs: Vec::new(),
+            files: Vec::new(),
+        };
+        let mut total_bytes = 0usize;
+        let mut stack = vec![path.to_owned()];
+        while let Some(dir_rel) = stack.pop() {
+            let dir_handle = self
+                .dir
+                .open_dir(file_path(&dir_rel)?)
+                .with_context(|| format!("open {dir_rel}"))?;
+            for (idx, entry) in dir_handle.entries()?.enumerate() {
+                ensure!(
+                    idx < ENTRY_LIMIT,
+                    "directory {dir_rel} exceeds entry limit"
+                );
+                let entry = entry?;
+                let name = entry
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("non-UTF-8 entry under {dir_rel}"))?;
+                let child_rel = format!("{dir_rel}/{name}");
+                let meta = entry.metadata()?;
+                ensure!(
+                    !meta.file_type().is_symlink(),
+                    "cannot backup symlink {child_rel}"
+                );
+                if meta.is_dir() {
+                    backup.dirs.push((child_rel.clone(), meta.permissions()));
+                    stack.push(child_rel);
+                } else if meta.is_file() {
+                    ensure!(
+                        meta.len() <= FILE_LIMIT as u64,
+                        "file {child_rel} exceeds size limit"
+                    );
+                    let file = entry.open()?;
+                    let mut bytes = Vec::new();
+                    file.take(FILE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+                    total_bytes = total_bytes
+                        .checked_add(bytes.len())
+                        .context("directory backup exceeds size limit")?;
+                    ensure!(
+                        total_bytes <= max_total_bytes,
+                        "directory tree exceeds rollback limit"
+                    );
+                    backup
+                        .files
+                        .push((child_rel, bytes, meta.permissions()));
+                } else {
+                    anyhow::bail!("unsupported entry type at {child_rel}");
+                }
+            }
+        }
+        backup.dirs.sort_by_key(|(dir, _)| dir.matches('/').count());
+        Ok(backup)
+    }
+
+    /// Renames `from` to `to`, optionally replacing an existing target file.
+    pub fn rename_entry_overwrite(&self, from: &str, to: &str, overwrite: bool) -> Result<bool> {
+        let from = self.relative_entry(from)?;
+        let to = self.relative_entry(to)?;
+        if from == to {
+            return Ok(false);
+        }
+        ensure!(
+            !to.starts_with(&format!("{from}/")),
+            "cannot move an entry into itself"
+        );
+        let (source, source_name) = self.entry_parent(&from)?;
+        let (target, target_name) = self.entry_parent(&to)?;
+        let flags = if overwrite {
+            rustix::fs::RenameFlags::empty()
+        } else {
+            rustix::fs::RenameFlags::NOREPLACE
+        };
+        rustix::fs::renameat_with(&source, source_name, &target, target_name, flags)
+            .context("rename workspace entry")?;
+        Ok(true)
+    }
+}
+
+pub enum WorkspaceEntrySnapshot {
+    Absent,
+    Directory,
+    File {
+        bytes: Vec<u8>,
+        text: String,
+        permissions: Permissions,
+    },
+}
+
+pub struct DirTreeBackup {
+    pub root_path: String,
+    pub root_permissions: Permissions,
+    pub dirs: Vec<(String, Permissions)>,
+    pub files: Vec<(String, Vec<u8>, Permissions)>,
 }
 
 fn file_path(path: &str) -> Result<&Path> {

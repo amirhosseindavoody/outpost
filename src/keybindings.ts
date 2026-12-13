@@ -10,6 +10,7 @@ export type KeyAction =
   | "saveAll"
   | "newUntitled"
   | "format"
+  | "rename"
   | "signatureHelp"
   | "references"
   | "implementation"
@@ -43,6 +44,7 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "saveAll", label: "Save all files" },
   { id: "newUntitled", label: "New untitled file" },
   { id: "format", label: "Format document" },
+  { id: "rename", label: "Rename symbol" },
   { id: "signatureHelp", label: "Show signature help" },
   { id: "references", label: "Find references" },
   { id: "implementation", label: "Go to implementation" },
@@ -85,6 +87,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+m", action: "toggleMarkdownPreview", context: "global" },
   { key: "alt+z", action: "toggleWrap", context: "editor" },
   { key: "alt+shift+f", action: "format", context: "editor" },
+  { key: "f2", action: "rename", context: "editor" },
   { key: "mod+shift+space", action: "signatureHelp", context: "editor" },
   { key: "shift+f12", action: "references", context: "editor" },
   { key: "mod+f12", action: "implementation", context: "editor" },

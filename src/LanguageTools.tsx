@@ -1,7 +1,9 @@
-import { Overlay, Scroll, Text, View, cleanup, signal } from "nsh";
+import { Overlay, Scroll, Text, View, cleanup, effect, keymap, signal } from "nsh";
 import {
   Button,
+  DiffView,
   Input,
+  type EditorCodeActionRequest,
   type EditorCompletionAcceptEvent,
   type EditorCompletionItem,
   type EditorCompletionKind,
@@ -15,9 +17,9 @@ import {
   type EditorSelection,
 } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
-import type { FileEditorState } from "./FileEditor";
+import type { BufferRevision, FileEditorState, WorkspaceEditBufferUpdate } from "./FileEditor";
 import { isDisconnectError } from "./session";
-import { IconButton } from "./Icon";
+import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
 
@@ -109,8 +111,42 @@ export type LocationEntry = {
   server: string;
 };
 export type WorkspaceProblemRelated = { uri: string; pathLabel: string; line: number; column: number; message: string };
-export type WorkspaceProblem = { path: string; item: EditorDiagnostic; related: WorkspaceProblemRelated[] };
+export type WorkspaceProblem = { path: string; item: EditorDiagnostic; related: WorkspaceProblemRelated[]; raw?: Diagnostic };
 export type ProblemsScope = "workspace" | "file";
+
+type LspCommand = { title?: string; command: string; arguments?: unknown[] };
+type LspCodeAction = {
+  title?: string;
+  kind?: string;
+  isPreferred?: boolean;
+  disabled?: { reason?: string };
+  edit?: unknown;
+  command?: LspCommand | string;
+  arguments?: unknown[];
+  data?: unknown;
+};
+type StoredCodeAction = {
+  id: number;
+  server: string;
+  title: string;
+  kind?: string;
+  isPreferred: boolean;
+  disabledReason?: string;
+  raw: LspCodeAction;
+};
+export type WorkspaceEditFilePreview = {
+  kind: "edit" | "create" | "rename" | "delete";
+  path: string;
+  new_path?: string | null;
+  old_text: string;
+  new_text: string;
+  old_exists: boolean;
+  new_exists: boolean;
+  open_buffer: boolean;
+  dirty_before: boolean;
+  edit_count: number;
+};
+type FollowUpCommand = { server: string; command: string; arguments: unknown[] };
 
 const aliases: Record<string, string> = { py: "python", pyi: "python", rs: "rust", js: "javascript", jsx: "javascriptreact", ts: "typescript", tsx: "typescriptreact", md: "markdown", yml: "yaml", sh: "shellscript", cs: "csharp", cpp: "cpp", hpp: "cpp" };
 const languageNames: Record<string, string> = {
@@ -200,6 +236,59 @@ function offsetToPos(text: string, offset: number): EditorPosition {
     else high = mid - 1;
   }
   return { line: low, column: clamped - starts[low]! };
+}
+
+function wordAtPosition(text: string, pos: EditorPosition): string {
+  const offset = posToOffset(text, { line: pos.line, character: pos.column });
+  if (offset === null) return "";
+  const isWord = (ch: string) => /[A-Za-z0-9_$]/.test(ch);
+  let start = offset;
+  let end = offset;
+  if (start > 0 && !isWord(text[start] ?? "") && isWord(text[start - 1] ?? "")) {
+    start--;
+    end--;
+  }
+  while (start > 0 && isWord(text[start - 1] ?? "")) start--;
+  while (end < text.length && isWord(text[end] ?? "")) end++;
+  return text.slice(start, end);
+}
+
+function sliceLspRange(text: string, span: Range): string {
+  const start = posToOffset(text, span.start);
+  const end = posToOffset(text, span.end);
+  if (start === null || end === null || end < start) return "";
+  return text.slice(start, end);
+}
+
+function posCompare(aLine: number, aCol: number, bLine: number, bCol: number): number {
+  return aLine !== bLine ? aLine - bLine : aCol - bCol;
+}
+
+function diagnosticOverlapsRange(diag: Range, selection: EditorRange): boolean {
+  return posCompare(diag.end.line, diag.end.character, selection.start.line, selection.start.column) >= 0
+    && posCompare(selection.end.line, selection.end.column, diag.start.line, diag.start.character) >= 0;
+}
+
+function parseFollowUpCommand(server: string, action: LspCodeAction): FollowUpCommand | undefined {
+  if (typeof action.command === "string") {
+    return {
+      server,
+      command: action.command,
+      arguments: Array.isArray(action.arguments) ? action.arguments : [],
+    };
+  }
+  if (action.command && typeof action.command === "object" && typeof action.command.command === "string") {
+    return {
+      server,
+      command: action.command.command,
+      arguments: Array.isArray(action.command.arguments) ? action.command.arguments : [],
+    };
+  }
+  return undefined;
+}
+
+function errorMessage(failure: unknown): string {
+  return failure instanceof Error ? failure.message : String(failure);
 }
 
 /** Scans backwards to determine whether an unclosed call parenthesis encloses `offset`. */
@@ -314,7 +403,7 @@ function parseRelated(items: RelatedInfo[] | undefined): WorkspaceProblemRelated
   return parsed;
 }
 
-function convertDiagnostic(raw: Diagnostic, fallbackSource: string): { item: EditorDiagnostic; related: WorkspaceProblemRelated[] } | undefined {
+function convertDiagnostic(raw: Diagnostic, fallbackSource: string): { item: EditorDiagnostic; related: WorkspaceProblemRelated[]; raw: Diagnostic } | undefined {
   const location = range(raw.range);
   if (!location || typeof raw.message !== "string") return;
   const related = parseRelated(raw.relatedInformation);
@@ -334,10 +423,14 @@ function convertDiagnostic(raw: Diagnostic, fallbackSource: string): { item: Edi
         }))
       : undefined,
   };
-  return { item, related };
+  return { item, related, raw };
 }
 
-export function createLanguageTools(editor: FileEditorState, onError: (failure: unknown) => void) {
+export function createLanguageTools(
+  editor: FileEditorState,
+  onError: (failure: unknown) => void,
+  options?: { onWorkspaceFilesMutated?: (paths: string[]) => void },
+) {
   const problems = signal(false);
   const errorsOnly = signal(false);
   const scope = signal<ProblemsScope>("workspace");
@@ -354,6 +447,36 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     bounds: Bounds | null;
     cursor: EditorPosition;
   } | null>(null);
+  const renamePrompt = signal<{
+    path: string;
+    language: string;
+    revision: number;
+    position: EditorPosition;
+    initialName: string;
+    value: string;
+    submitting: boolean;
+    error: string | null;
+  } | null>(null);
+  const codeActionsMenu = signal<{
+    path: string;
+    language: string;
+    revision: number;
+    actions: StoredCodeAction[];
+    anchor: Bounds | null;
+    snapshotRevisions: BufferRevision[];
+    busy: boolean;
+  } | null>(null);
+  const editPreview = signal<{
+    proposalId: string;
+    title: string;
+    files: WorkspaceEditFilePreview[];
+    selectedIndex: number;
+    layout: "split" | "unified";
+    applying: boolean;
+    error: string | null;
+    consumed: boolean;
+    followUp?: FollowUpCommand;
+  } | null>(null);
   const completionSessions = new Map<string, { originalText: string; items: Map<string, StoredCompletion> }>();
   let tooltipSequence = 0;
   let completionSequence = 0;
@@ -368,6 +491,20 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     clearTimeout(completionTimer);
     clearTimeout(signatureTimer);
     clearTimeout(pollTimer);
+    const activePreview = editPreview();
+    if (activePreview && !activePreview.consumed) {
+      void WorkspaceHost.lspWorkspaceEditCancel(activePreview.proposalId).catch(() => {});
+    }
+  });
+
+  effect(() => {
+    if (!editPreview()) return;
+    return keymap.bind({ escape: () => { void cancelEditPreview(); } }, { when: "always", overFocused: true });
+  });
+
+  effect(() => {
+    if (!renamePrompt() || editPreview()) return;
+    return keymap.bind({ escape: cancelRename }, { when: "always", overFocused: true });
   });
 
   async function call(path: string, feature: Feature, position?: EditorPosition) {
@@ -903,6 +1040,383 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     });
   }
 
+  function refocusEditor(pathOverride?: string) {
+    const targetPath = pathOverride ?? editor.selected();
+    if (!targetPath) return;
+    setTimeout(() => {
+      if (!disposed && editor.selected() === targetPath) editor.refs.get(targetPath)?.focus();
+    }, 20);
+  }
+
+  async function openPreview(
+    title: string,
+    edit: unknown,
+    knownRevisions: BufferRevision[],
+    followUp?: FollowUpCommand,
+  ) {
+    const previous = editPreview();
+    if (previous && !previous.consumed) {
+      void WorkspaceHost.lspWorkspaceEditCancel(previous.proposalId).catch(() => {});
+    }
+    const reply: {
+      proposal_id: string;
+      title: string;
+      files: WorkspaceEditFilePreview[];
+    } = JSON.parse(
+      await WorkspaceHost.lspWorkspaceEditPreview(title, JSON.stringify(edit), JSON.stringify(knownRevisions)),
+    );
+    if (!reply.files.length) {
+      void WorkspaceHost.lspWorkspaceEditCancel(reply.proposal_id).catch(() => {});
+      onError(new Error("No file changes were produced for this operation"));
+      return;
+    }
+    editPreview.set({
+      proposalId: reply.proposal_id,
+      title: reply.title || title,
+      files: reply.files,
+      selectedIndex: 0,
+      layout: "split",
+      applying: false,
+      error: null,
+      consumed: false,
+      followUp,
+    });
+  }
+
+  async function executeServerCommand(
+    server: string,
+    command: string,
+    args: unknown[],
+    knownRevisions: BufferRevision[],
+  ) {
+    const res: {
+      result: unknown;
+      applied_files: string[];
+      buffers: WorkspaceEditBufferUpdate[];
+    } = JSON.parse(
+      await WorkspaceHost.lspExecuteCommand(
+        server,
+        command,
+        JSON.stringify(args),
+        JSON.stringify(knownRevisions),
+      ),
+    );
+    if (res.buffers?.length) editor.applyBufferUpdates(res.buffers);
+    if (res.applied_files?.length) options?.onWorkspaceFilesMutated?.(res.applied_files);
+    return res;
+  }
+
+  async function startRename(pathOverride?: string, positionOverride?: EditorPosition) {
+    try {
+      const target = await resolveActiveCursor(pathOverride, positionOverride);
+      if (!target) return;
+      const lang = language(target.path);
+      if (!lang) {
+        onError(new Error("Rename is unavailable for this file type"));
+        return;
+      }
+      const file = await editor.synchronize(target.path);
+      if (!file || disposed) return;
+      const prep: {
+        can_rename: boolean;
+        range?: Range | null;
+        placeholder?: string | null;
+        fallback: boolean;
+        error?: string | null;
+      } = JSON.parse(
+        await WorkspaceHost.lspPrepareRename(
+          target.path,
+          lang,
+          file.revision,
+          target.position.line,
+          target.position.column,
+        ),
+      );
+      if (disposed || editor.active()?.path !== target.path || editor.active()?.revision !== file.revision) return;
+      if (!prep.can_rename) {
+        onError(new Error(prep.error ?? "This symbol cannot be renamed"));
+        return;
+      }
+      const initialName =
+        (prep.placeholder && prep.placeholder.trim())
+        || (prep.range ? sliceLspRange(file.value, prep.range) : "")
+        || wordAtPosition(file.value, target.position);
+      codeActionsMenu.set(null);
+      renamePrompt.set({
+        path: target.path,
+        language: lang,
+        revision: file.revision,
+        position: target.position,
+        initialName,
+        value: initialName,
+        submitting: false,
+        error: null,
+      });
+    } catch (failure) {
+      onError(failure);
+    }
+  }
+
+  function cancelRename() {
+    renamePrompt.set(null);
+    refocusEditor();
+  }
+
+  async function submitRename() {
+    const state = renamePrompt();
+    if (!state || state.submitting) return;
+    const newName = state.value.trim();
+    if (!newName) {
+      renamePrompt.set({ ...state, error: "Enter a new symbol name" });
+      return;
+    }
+    renamePrompt.set({ ...state, submitting: true, error: null });
+    try {
+      const knownRevs = await editor.knownRevisions();
+      const current = editor.active();
+      if (!current || current.path !== state.path || current.revision !== state.revision) {
+        throw new Error("Document changed before rename; try again");
+      }
+      const reply: Reply = JSON.parse(
+        await WorkspaceHost.lspRename(
+          state.path,
+          state.language,
+          state.revision,
+          state.position.line,
+          state.position.column,
+          newName,
+        ),
+      );
+      const match = reply.servers.find((entry) => entry.result && typeof entry.result === "object");
+      if (!match?.result) {
+        const err = reply.servers.find((entry) => entry.error)?.error;
+        throw new Error(err ?? "Language server returned no rename edits");
+      }
+      renamePrompt.set(null);
+      await openPreview(`Rename "${state.initialName || newName}" to "${newName}"`, match.result, knownRevs);
+    } catch (failure) {
+      const latest = renamePrompt();
+      if (latest) renamePrompt.set({ ...latest, submitting: false, error: errorMessage(failure) });
+      onError(failure);
+    }
+  }
+
+  function diagnosticsForRange(path: string, span: EditorRange): Diagnostic[] {
+    const rawItems: Diagnostic[] = [];
+    const seen = new Set<string>();
+    const addProblems = (list: WorkspaceProblem[]) => {
+      for (const entry of list) {
+        if (entry.path !== path || !entry.raw) continue;
+        if (!diagnosticOverlapsRange(entry.raw.range, span)) continue;
+        const key = `${entry.raw.range.start.line}:${entry.raw.range.start.character}:${entry.raw.message}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          rawItems.push(entry.raw);
+        }
+      }
+    };
+    const activeOut = diagnostics();
+    if (activeOut?.path === path) addProblems(activeOut.problems);
+    for (const report of workspaceReports()) {
+      if (report.path === path) addProblems(report.problems);
+    }
+    return rawItems;
+  }
+
+  async function requestCodeActionsAt(
+    pathOverride?: string,
+    positionOverride?: EditorPosition,
+    anchorOverride?: Bounds | null,
+    rangeOverride?: EditorRange,
+  ) {
+    try {
+      const target = await resolveActiveCursor(pathOverride, positionOverride);
+      if (!target) return;
+      const lang = language(target.path);
+      if (!lang) {
+        onError(new Error("Code actions are unavailable for this file type"));
+        return;
+      }
+      const span: EditorRange = rangeOverride ?? { start: target.position, end: target.position };
+      const file = await editor.synchronize(target.path);
+      if (!file || disposed) return;
+      const snapshotRevisions = await editor.knownRevisions();
+      const matching = diagnosticsForRange(target.path, span);
+      const reply: Reply = JSON.parse(
+        await WorkspaceHost.lspCodeActions(
+          target.path,
+          lang,
+          file.revision,
+          span.start.line,
+          span.start.column,
+          span.end.line,
+          span.end.column,
+          JSON.stringify(matching),
+        ),
+      );
+      if (disposed || editor.active()?.path !== target.path || editor.active()?.revision !== file.revision) return;
+      const actions: StoredCodeAction[] = [];
+      for (const server of reply.servers) {
+        if (!Array.isArray(server.result)) continue;
+        for (const rawItem of server.result as Array<LspCodeAction & { command?: LspCommand | string }>) {
+          if (!rawItem || typeof rawItem.title !== "string" || !rawItem.title) continue;
+          const normalized: LspCodeAction =
+            typeof rawItem.command === "string" && !rawItem.edit && !rawItem.kind
+              ? {
+                  title: rawItem.title,
+                  command: {
+                    title: rawItem.title,
+                    command: rawItem.command,
+                    arguments: Array.isArray(rawItem.arguments) ? rawItem.arguments : [],
+                  },
+                }
+              : rawItem;
+          actions.push({
+            id: actions.length,
+            server: server.name,
+            title: rawItem.title,
+            kind: typeof rawItem.kind === "string" ? rawItem.kind : undefined,
+            isPreferred: Boolean(rawItem.isPreferred),
+            disabledReason: rawItem.disabled?.reason,
+            raw: normalized,
+          });
+        }
+      }
+      actions.sort((a, b) => {
+        if (a.isPreferred !== b.isPreferred) return a.isPreferred ? -1 : 1;
+        const aFix = a.kind?.startsWith("quickfix") ? 0 : 1;
+        const bFix = b.kind?.startsWith("quickfix") ? 0 : 1;
+        return aFix - bFix;
+      });
+      if (!actions.length) {
+        const err = reply.servers.find((s) => s.error)?.error;
+        if (err) {
+          onError(new Error(err));
+          return;
+        }
+      }
+      renamePrompt.set(null);
+      codeActionsMenu.set({
+        path: target.path,
+        language: lang,
+        revision: file.revision,
+        actions,
+        anchor: anchorOverride ?? null,
+        snapshotRevisions,
+        busy: false,
+      });
+    } catch (failure) {
+      onError(failure);
+    }
+  }
+
+  async function codeActions(path: string, event: EditorCodeActionRequest) {
+    await requestCodeActionsAt(path, event.position, event.bounds?.pageBounds ?? null, event.range);
+  }
+
+  async function triggerCodeActions() {
+    const active = editor.selected();
+    if (!active) return;
+    const ref = editor.refs.get(active);
+    if (ref) {
+      try {
+        ref.run("showCodeActions");
+        return;
+      } catch {
+        // Fallback below if editor ref is not yet laid out.
+      }
+    }
+    await requestCodeActionsAt(active);
+  }
+
+  function cancelCodeActions() {
+    codeActionsMenu.set(null);
+    refocusEditor();
+  }
+
+  async function selectCodeAction(index: number) {
+    const menu = codeActionsMenu();
+    const item = menu?.actions[index];
+    if (!menu || !item || item.disabledReason || menu.busy) return;
+    codeActionsMenu.set(null);
+    try {
+      let resolved = item.raw;
+      if (!resolved.edit && !resolved.command) {
+        const resolvedReply: { server: string; action: LspCodeAction } = JSON.parse(
+          await WorkspaceHost.lspCodeActionResolve(item.server, JSON.stringify(resolved)),
+        );
+        resolved = resolvedReply.action;
+      }
+      const followUp = parseFollowUpCommand(item.server, resolved);
+      if (resolved.edit && typeof resolved.edit === "object") {
+        await openPreview(item.title, resolved.edit, menu.snapshotRevisions, followUp);
+        return;
+      }
+      if (followUp) {
+        await executeServerCommand(
+          followUp.server,
+          followUp.command,
+          followUp.arguments,
+          menu.snapshotRevisions,
+        );
+        refocusEditor(menu.path);
+        return;
+      }
+      onError(new Error("Selected code action has no edit or command"));
+    } catch (failure) {
+      onError(failure);
+    }
+  }
+
+  async function applyEditPreview() {
+    const preview = editPreview();
+    if (!preview || preview.applying || preview.consumed) return;
+    editPreview.set({ ...preview, applying: true, error: null });
+    try {
+      const currentRevs = await editor.knownRevisions();
+      const applied: {
+        proposal_id: string;
+        applied_files: string[];
+        buffers: WorkspaceEditBufferUpdate[];
+      } = JSON.parse(
+        await WorkspaceHost.lspWorkspaceEditApply(preview.proposalId, JSON.stringify(currentRevs)),
+      );
+      if (applied.buffers?.length) editor.applyBufferUpdates(applied.buffers);
+      if (applied.applied_files?.length) options?.onWorkspaceFilesMutated?.(applied.applied_files);
+      const followUp = preview.followUp;
+      editPreview.set(null);
+      if (followUp) {
+        await executeServerCommand(
+          followUp.server,
+          followUp.command,
+          followUp.arguments,
+          await editor.knownRevisions(),
+        );
+      }
+      refocusEditor();
+    } catch (failure) {
+      const message = errorMessage(failure);
+      const current = editPreview();
+      if (current && current.proposalId === preview.proposalId) {
+        editPreview.set({ ...current, applying: false, error: message, consumed: true });
+      }
+      onError(failure);
+    }
+  }
+
+  async function cancelEditPreview() {
+    const preview = editPreview();
+    editPreview.set(null);
+    if (preview && !preview.consumed) {
+      try {
+        await WorkspaceHost.lspWorkspaceEditCancel(preview.proposalId);
+      } catch {
+        // Proposal may already be closed on disconnect.
+      }
+    }
+    refocusEditor();
+  }
+
   return {
     items,
     allProblems,
@@ -922,6 +1436,19 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     findLocations,
     documentSymbols,
     workspaceSymbols,
+    startRename,
+    submitRename,
+    cancelRename,
+    renamePrompt,
+    codeActions,
+    requestCodeActionsAt,
+    triggerCodeActions,
+    selectCodeAction,
+    cancelCodeActions,
+    codeActionsMenu,
+    editPreview,
+    applyEditPreview,
+    cancelEditPreview,
     locationsPanel,
     locationsFilter,
     problems,
@@ -932,6 +1459,141 @@ export function createLanguageTools(editor: FileEditorState, onError: (failure: 
     workspaceReports,
     onError,
   };
+}
+
+function previewKindBadge(kind: WorkspaceEditFilePreview["kind"]): { label: string; color: string } {
+  switch (kind) {
+    case "create":
+      return { label: "A", color: colors.success };
+    case "delete":
+      return { label: "D", color: colors.destructive };
+    case "rename":
+      return { label: "R", color: colors.warning };
+    default:
+      return { label: "M", color: colors.primary };
+  }
+}
+
+export function WorkspaceEditPreviewPane(props: { tools: ReturnType<typeof createLanguageTools> }) {
+  const { tools } = props;
+  const preview = () => tools.editPreview();
+  const files = () => preview()?.files ?? [];
+  const selectedFile = () => {
+    const list = files();
+    const index = Math.min(preview()?.selectedIndex ?? 0, Math.max(0, list.length - 1));
+    return list[index] ?? null;
+  };
+  const diffLanguage = () => {
+    const target = selectedFile();
+    const raw = target?.new_path ?? target?.path ?? "";
+    return raw.split("/").pop() || "plaintext";
+  };
+
+  return (
+    <If when={preview()}>
+      <View testID="lsp-workspace-edit-preview" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, height: 36, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Icon name="pencil" size={layout.iconXs} color={colors.primary} />
+          <Text testID="lsp-edit-title" class="truncate" style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm, flex: 1 }}>
+            {preview()!.title} ({files().length} {files().length === 1 ? "file" : "files"})
+          </Text>
+          <Button
+            testID="lsp-edit-layout"
+            onPress={() => {
+              const current = preview();
+              if (current) {
+                tools.editPreview.set({
+                  ...current,
+                  layout: current.layout === "split" ? "unified" : "split",
+                });
+              }
+            }}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected }}
+          >
+            <Icon name={preview()!.layout === "split" ? "columns-2" : "rows-2"} size={layout.iconXs} color={colors.foreground} />
+            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>
+              {preview()!.layout === "split" ? "Split" : "Unified"}
+            </Text>
+          </Button>
+          <Button
+            testID="lsp-edit-cancel"
+            onPress={() => { void tools.cancelEditPreview(); }}
+            style={{ paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base }}
+            hoverStyle={{ backgroundColor: colors.accent }}
+          >
+            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text>
+          </Button>
+          <Button
+            testID="lsp-edit-apply"
+            disabled={preview()!.applying || preview()!.consumed}
+            onPress={() => { void tools.applyEditPreview(); }}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: preview()!.consumed ? colors.elevated : colors.primary }}
+          >
+            <Icon name="check" size={layout.iconXs} color={colors.background} />
+            <Text style={{ color: colors.background, fontWeight: 600, fontSize: fontSize.sm }}>
+              {preview()!.applying ? "Applying…" : "Apply"}
+            </Text>
+          </Button>
+        </View>
+        <If when={preview()!.error}>
+          <View style={{ paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.destructiveBg, borderBottomWidth: 1, borderColor: colors.border }}>
+            <Text testID="lsp-edit-error" style={{ color: colors.destructive, fontSize: fontSize.sm }}>
+              {preview()!.error}
+            </Text>
+          </View>
+        </If>
+        <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+          <Scroll style={{ width: 220, borderRightWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+            <Each of={files()} key={(item) => `${item.kind}:${item.path}:${item.new_path ?? ""}`}>
+              {(item, index) => {
+                const badge = () => previewKindBadge(item().kind);
+                const selected = () => index() === (preview()?.selectedIndex ?? 0);
+                const title = () => item().kind === "rename" && item().new_path ? `${item().path} -> ${item().new_path}` : item().path;
+                const sourceState = () => item().open_buffer ? (item().dirty_before ? "Open (unsaved)" : "Open buffer") : "On disk";
+                return (
+                  <Button
+                    testID={"lsp-edit-file-" + index()}
+                    selected={selected()}
+                    onPress={() => {
+                      const current = preview();
+                      if (current) tools.editPreview.set({ ...current, selectedIndex: index() });
+                    }}
+                    style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: 2, borderBottomWidth: 1, borderColor: colors.border }}
+                    selectedStyle={{ backgroundColor: colors.selected }}
+                    hoverStyle={{ backgroundColor: colors.accent }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+                      <Text style={{ color: badge().color, fontFamily: font.mono, fontSize: fontSize.label, fontWeight: 700 }}>
+                        {badge().label}
+                      </Text>
+                      <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
+                        {title()}
+                      </Text>
+                    </View>
+                    <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
+                      {sourceState()}{item().edit_count ? ` · ${item().edit_count} ${item().edit_count === 1 ? "edit" : "edits"}` : ""}
+                    </Text>
+                  </Button>
+                );
+              }}
+            </Each>
+          </Scroll>
+          <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+            <If when={selectedFile()}>
+              <DiffView
+                testID="lsp-edit-diff"
+                oldValue={selectedFile()!.old_text}
+                newValue={selectedFile()!.new_text}
+                language={diffLanguage()}
+                layout={preview()!.layout}
+                style={{ flex: 1, minHeight: 0 }}
+              />
+            </If>
+          </View>
+        </View>
+      </View>
+    </If>
+  );
 }
 
 export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageTools>; editor: FileEditorState }) {
@@ -980,6 +1642,95 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
 
   return (
     <>
+      <If when={tools.renamePrompt()}>
+        <View testID="lsp-rename-modal" style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.base, paddingVertical: space.cozy, backgroundColor: colors.elevated, borderTopWidth: 1, borderColor: colors.border }}>
+          <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm }}>
+            Rename {tools.renamePrompt()!.initialName || "symbol"}
+          </Text>
+          <Input
+            testID="lsp-rename-input"
+            autoFocus
+            value={tools.renamePrompt()!.value}
+            placeholder="New symbol name"
+            autoCorrect={false}
+            autoCapitalize="none"
+            onChange={({ value }) => {
+              const current = tools.renamePrompt();
+              if (current) tools.renamePrompt.set({ ...current, value, error: null });
+            }}
+            onSubmit={() => { void tools.submitRename(); }}
+            style={{ flex: 1, minWidth: 120, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.base, paddingVertical: space.tight, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}
+          />
+          <If when={tools.renamePrompt()!.error}>
+            <Text testID="lsp-rename-error" style={{ color: colors.destructive, fontSize: fontSize.label }}>
+              {tools.renamePrompt()!.error}
+            </Text>
+          </If>
+          <Button
+            testID="lsp-rename-submit"
+            disabled={tools.renamePrompt()!.submitting}
+            onPress={() => { void tools.submitRename(); }}
+            style={{ paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.primary }}
+          >
+            <Text style={{ color: colors.background, fontWeight: 600, fontSize: fontSize.sm }}>
+              {tools.renamePrompt()!.submitting ? "Preparing…" : "Rename"}
+            </Text>
+          </Button>
+          <Button testID="lsp-rename-cancel" onPress={tools.cancelRename} style={{ paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base }}>
+            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text>
+          </Button>
+        </View>
+      </If>
+      <If when={tools.codeActionsMenu()}>
+        <Overlay
+          anchor={tools.codeActionsMenu()?.anchor ?? undefined}
+          placement="bottom"
+          offset={4}
+          margin={8}
+          align="start"
+          onCancel={tools.cancelCodeActions}
+          onPressOutside={tools.cancelCodeActions}
+          style={{ width: 340, maxHeight: 240, padding: space.cozy, backgroundColor: colors.elevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}
+        >
+          <View testID="lsp-code-actions-menu" style={{ gap: space.tight }}>
+            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.tight, paddingBottom: space.tight, borderBottomWidth: 1, borderColor: colors.border }}>
+              <Icon name="sparkles" size={layout.iconXs} color={colors.primary} />
+              <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.label, flex: 1, marginLeft: space.snug }}>
+                Code Actions
+              </Text>
+              <IconButton testID="close-code-actions" icon="x" label="Close code actions" size={layout.controlXs} iconSize={layout.iconXs} onPress={tools.cancelCodeActions} />
+            </View>
+            <If when={!tools.codeActionsMenu()!.actions.length}>
+              <Text testID="lsp-code-actions-empty" style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>
+                No code actions available
+              </Text>
+            </If>
+            <Scroll style={{ maxHeight: 185, minHeight: 0 }}>
+              <Each of={tools.codeActionsMenu()!.actions} key={(action) => action.id}>
+                {(action, index) => (
+                  <Button
+                    testID={"lsp-code-action-" + index()}
+                    disabled={Boolean(action().disabledReason)}
+                    onPress={() => { void tools.selectCodeAction(index()); }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}
+                    hoverStyle={{ backgroundColor: colors.accent }}
+                  >
+                    <Text class="truncate" style={{ color: action().disabledReason ? colors.muted : colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
+                      {action().title}
+                    </Text>
+                    <If when={action().isPreferred}>
+                      <Text style={{ color: colors.primary, fontSize: fontSize.label, fontWeight: 600 }}>Preferred</Text>
+                    </If>
+                    <If when={action().kind}>
+                      <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{action().kind}</Text>
+                    </If>
+                  </Button>
+                )}
+              </Each>
+            </Scroll>
+          </View>
+        </Overlay>
+      </If>
       <If when={tools.problems()}>
         <View testID="problems-panel" style={{ maxHeight: 195, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
           <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.base }}>

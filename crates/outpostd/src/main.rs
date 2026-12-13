@@ -16,6 +16,8 @@ mod server;
 mod shell;
 #[cfg(unix)]
 mod workspace;
+#[cfg(unix)]
+mod workspace_edit;
 
 #[cfg(unix)]
 fn main() -> anyhow::Result<()> {

@@ -59,6 +59,8 @@ export const DEFAULT_LSP_SERVERS: Record<BuiltInLspName, LspServerConfig> = {
       "implementation",
       "document_symbols",
       "workspace_symbols",
+      "rename",
+      "code_actions",
       "formatting",
     ],
   },
@@ -67,7 +69,7 @@ export const DEFAULT_LSP_SERVERS: Record<BuiltInLspName, LspServerConfig> = {
     command: "ruff",
     args: ["server"],
     languages: ["python"],
-    features: ["diagnostics", "formatting"],
+    features: ["diagnostics", "code_actions", "formatting"],
   },
   ty: {
     name: "ty",
@@ -84,6 +86,8 @@ export const DEFAULT_LSP_SERVERS: Record<BuiltInLspName, LspServerConfig> = {
       "implementation",
       "document_symbols",
       "workspace_symbols",
+      "rename",
+      "code_actions",
     ],
   },
 };

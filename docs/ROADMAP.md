@@ -75,7 +75,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the issue arch
 | Problems, diagnostic filters, and formatting | shipped (#113, #152) | M1 | done | The Problems panel lists workspace push diagnostics and open-file pull diagnostics. It supports `All files` or `Current file` scope, `Errors only` or `All severities`, text filters, clickable related locations, and cross-file jumps. The editor includes the `Format document` command (`Alt+Shift+F`) and configurable `editor.formatOnSave`. |
 | Completion, hover, and signature help | partial (#145) | M2 | done | The editor shows revision-checked hover and completions with snippets and additional edits. Typing arguments or pressing `Mod+Shift+Space` shows signature help. |
 | Definitions, references, implementations, and symbols | shipped (#146) | M2 | done | The editor opens definitions, references, and implementations across workspace files. It searches document and workspace symbols and keeps per-workspace navigation history. |
-| Rename, code actions, and workspace edits | partial (#147) | M2 | planned | The client previews and revision-checks open-file and disk changes, with rollback on failure. |
+| Rename, code actions, and workspace edits | partial (#147) | M2 | done | Press F2 or Mod+. to prepare renames and code actions across open buffers and disk files. The daemon previews diffs, checks revisions and disk snapshots before apply, and rolls back on failure. |
 | Server status, logs, and lifecycle controls | shipped (#152) | M2 | planned | You can inspect, start, stop, and restart individual servers. |
 
 ## Agents/AI integration

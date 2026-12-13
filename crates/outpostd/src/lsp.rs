@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
@@ -92,6 +92,8 @@ fn defaults() -> Vec<ServerConfig> {
         Implementation,
         DocumentSymbols,
         WorkspaceSymbols,
+        Rename,
+        CodeActions,
         Formatting,
     ];
     vec![
@@ -107,7 +109,7 @@ fn defaults() -> Vec<ServerConfig> {
             command: "ruff".into(),
             args: vec!["server".into()],
             languages: vec!["python".into()],
-            features: vec![Diagnostics, Formatting],
+            features: vec![Diagnostics, CodeActions, Formatting],
         },
         ServerConfig {
             name: "ty".into(),
@@ -124,6 +126,8 @@ fn defaults() -> Vec<ServerConfig> {
                 Implementation,
                 DocumentSymbols,
                 WorkspaceSymbols,
+                Rename,
+                CodeActions,
             ],
         },
     ]
@@ -150,7 +154,27 @@ struct Server {
     diagnostic_versions: HashMap<String, i64>,
     incremental: bool,
     pull_diagnostics: bool,
+    rename_prepare_disabled: bool,
 }
+
+type ApplyEditHandler<'a> = &'a mut dyn FnMut(&Value) -> Result<()>;
+
+#[derive(Debug)]
+struct RpcError {
+    code: Option<i64>,
+    message: String,
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.code {
+            Some(code) => write!(f, "language server error ({code}): {}", self.message),
+            None => write!(f, "language server error: {}", self.message),
+        }
+    }
+}
+
+impl std::error::Error for RpcError {}
 
 impl Drop for Server {
     fn drop(&mut self) {
@@ -243,6 +267,37 @@ impl Servers {
         }
     }
 
+    /// Returns tracked LSP document revisions and versions indexed by document URI.
+    pub fn document_versions(&self) -> HashMap<String, (u64, i64)> {
+        let mut versions = HashMap::new();
+        for server in self.servers.values() {
+            for (uri, doc) in &server.documents {
+                versions.insert(uri.clone(), (doc.revision, doc.lsp_version));
+            }
+        }
+        versions
+    }
+
+    /// Ensures the active server exists, synchronizes a document revision, and returns a URI.
+    #[allow(clippy::too_many_arguments)]
+    fn validate_doc_request(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        path: &str,
+        text: &str,
+    ) -> Result<String> {
+        ensure!(text.len() <= 1024 * 1024, "document is larger than 1 MiB");
+        ensure!(
+            !text.contains('\0'),
+            "binary content cannot be sent to a language server"
+        );
+        config.validate()?;
+        self.retain_configured(config);
+        let document = workspace.path().join(workspace.buffer_path(path)?);
+        file_uri(&document)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn request(
         &mut self,
@@ -255,16 +310,14 @@ impl Servers {
         feature: LspFeature,
         position: Option<LspPosition>,
     ) -> Result<Response> {
-        ensure!(text.len() <= 1024 * 1024, "document is larger than 1 MiB");
-        ensure!(
-            !text.contains('\0'),
-            "binary content cannot be sent to a language server"
-        );
         ensure!(
             feature != LspFeature::WorkspaceSymbols,
             "use workspace symbols request for workspace symbol queries"
         );
-        config.validate()?;
+        ensure!(
+            !matches!(feature, LspFeature::Rename | LspFeature::CodeActions),
+            "use dedicated rename and code actions requests"
+        );
         if matches!(
             feature,
             LspFeature::Hover
@@ -279,9 +332,7 @@ impl Servers {
                 "a position is required for this language feature"
             );
         }
-        self.retain_configured(config);
-        let document = workspace.path().join(workspace.buffer_path(&path)?);
-        let uri = file_uri(&document)?;
+        let uri = self.validate_doc_request(workspace, config, &path, &text)?;
         let mut results = Vec::new();
         for server_config in &config.servers {
             if !server_config.languages.contains(&language)
@@ -297,6 +348,360 @@ impl Servers {
         Ok(Response::LspResult {
             revision,
             servers: results,
+        })
+    }
+
+    /// Queries `textDocument/prepareRename` for the cursor position across matching servers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_rename(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        path: String,
+        language: String,
+        text: String,
+        revision: u64,
+        position: LspPosition,
+    ) -> Result<Response> {
+        let uri = self.validate_doc_request(workspace, config, &path, &text)?;
+        let mut saw_fallback = false;
+        let mut saw_rejected = false;
+        let mut last_error = None;
+        let mut matched_server = false;
+
+        for server_config in &config.servers {
+            if !server_config.languages.contains(&language)
+                || !server_config.features.contains(&LspFeature::Rename)
+            {
+                continue;
+            }
+            matched_server = true;
+            if !self.servers.contains_key(&server_config.name) {
+                match Server::start(server_config, workspace.path()) {
+                    Ok(server) => {
+                        self.servers.insert(server_config.name.clone(), server);
+                    }
+                    Err(error) => {
+                        last_error = Some(format!("{error:#}"));
+                        continue;
+                    }
+                }
+            }
+            let call_result = {
+                let server = self
+                    .servers
+                    .get_mut(&server_config.name)
+                    .context("language server not found")?;
+                if let Err(err) = server.sync_document(&uri, &language, &text, revision) {
+                    self.servers.remove(&server_config.name);
+                    last_error = Some(format!("{err:#}"));
+                    continue;
+                }
+                if server.rename_prepare_disabled {
+                    saw_fallback = true;
+                    continue;
+                }
+                server.call(
+                    "textDocument/prepareRename",
+                    json!({
+                        "textDocument": {"uri": uri},
+                        "position": {"line": position.line, "character": position.character},
+                    }),
+                )
+            };
+            match call_result {
+                Ok(Value::Null) => {
+                    saw_rejected = true;
+                }
+                Ok(val) => {
+                    if val
+                        .get("defaultBehavior")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                    {
+                        return Ok(Response::LspPrepareRenameResult {
+                            can_rename: true,
+                            range: None,
+                            placeholder: None,
+                            fallback: true,
+                            error: None,
+                        });
+                    }
+                    let range = val.get("range").cloned().or_else(|| {
+                        (val.get("start").is_some() && val.get("end").is_some()).then_some(val.clone())
+                    });
+                    let placeholder = val
+                        .get("placeholder")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    return Ok(Response::LspPrepareRenameResult {
+                        can_rename: true,
+                        range,
+                        placeholder,
+                        fallback: false,
+                        error: None,
+                    });
+                }
+                Err(error) => {
+                    if let Some(rpc) = error.downcast_ref::<RpcError>() {
+                        if rpc.code == Some(-32601) {
+                            saw_fallback = true;
+                        } else {
+                            last_error = Some(rpc.message.clone());
+                        }
+                    } else {
+                        self.servers.remove(&server_config.name);
+                        last_error = Some(format!("{error:#}"));
+                    }
+                }
+            }
+        }
+
+        if !matched_server {
+            return Ok(Response::LspPrepareRenameResult {
+                can_rename: false,
+                range: None,
+                placeholder: None,
+                fallback: false,
+                error: Some("no language server supports rename for this file".into()),
+            });
+        }
+        if saw_rejected || last_error.is_some() {
+            return Ok(Response::LspPrepareRenameResult {
+                can_rename: false,
+                range: None,
+                placeholder: None,
+                fallback: false,
+                error: last_error,
+            });
+        }
+        Ok(Response::LspPrepareRenameResult {
+            can_rename: saw_fallback,
+            range: None,
+            placeholder: None,
+            fallback: saw_fallback,
+            error: None,
+        })
+    }
+
+    /// Requests a symbol rename edit across servers configured for `LspFeature::Rename`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rename(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        path: String,
+        language: String,
+        text: String,
+        revision: u64,
+        position: LspPosition,
+        new_name: String,
+    ) -> Result<Response> {
+        ensure!(
+            !new_name.is_empty() && !new_name.contains('\0'),
+            "invalid new symbol name"
+        );
+        let uri = self.validate_doc_request(workspace, config, &path, &text)?;
+        let mut results = Vec::new();
+        for server_config in &config.servers {
+            if !server_config.languages.contains(&language)
+                || !server_config.features.contains(&LspFeature::Rename)
+            {
+                continue;
+            }
+            results.push(self.run_server_call(workspace, server_config, |server| {
+                server.sync_document(&uri, &language, &text, revision)?;
+                server.call(
+                    "textDocument/rename",
+                    json!({
+                        "textDocument": {"uri": uri},
+                        "position": {"line": position.line, "character": position.character},
+                        "newName": new_name,
+                    }),
+                )
+            }));
+        }
+        Ok(Response::LspResult {
+            revision,
+            servers: results,
+        })
+    }
+
+    /// Requests code actions for a range and diagnostics across servers configured for `LspFeature::CodeActions`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn code_actions(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        path: String,
+        language: String,
+        text: String,
+        revision: u64,
+        start: LspPosition,
+        end: LspPosition,
+        diagnostics: Vec<Value>,
+    ) -> Result<Response> {
+        ensure!(diagnostics.len() <= 200, "too many diagnostics in code action request");
+        let uri = self.validate_doc_request(workspace, config, &path, &text)?;
+        let mut results = Vec::new();
+        for server_config in &config.servers {
+            if !server_config.languages.contains(&language)
+                || !server_config.features.contains(&LspFeature::CodeActions)
+            {
+                continue;
+            }
+            results.push(self.run_server_call(workspace, server_config, |server| {
+                server.sync_document(&uri, &language, &text, revision)?;
+                server.call(
+                    "textDocument/codeAction",
+                    json!({
+                        "textDocument": {"uri": uri},
+                        "range": {
+                            "start": {"line": start.line, "character": start.character},
+                            "end": {"line": end.line, "character": end.character},
+                        },
+                        "context": {"diagnostics": diagnostics},
+                    }),
+                )
+            }));
+        }
+        Ok(Response::LspResult {
+            revision,
+            servers: results,
+        })
+    }
+
+    /// Resolves a deferred code action via `codeAction/resolve` on `server_name`.
+    pub fn code_action_resolve(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        server_name: String,
+        action: Value,
+    ) -> Result<Response> {
+        config.validate()?;
+        self.retain_configured(config);
+        let server_config = config
+            .servers
+            .iter()
+            .find(|cfg| cfg.name == server_name && cfg.features.contains(&LspFeature::CodeActions))
+            .with_context(|| format!("language server {server_name} does not support code actions"))?;
+        let res = self.run_server_call(workspace, server_config, |server| {
+            server.call("codeAction/resolve", action)
+        });
+        if let Some(error) = res.error {
+            bail!("{error}");
+        }
+        Ok(Response::LspCodeActionResolved {
+            server: server_name,
+            action: res.result.unwrap_or(Value::Null),
+        })
+    }
+
+    /// Executes `workspace/executeCommand` on `server_name` and applies any server-sent `workspace/applyEdit` atomically.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_command(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        buffers: &std::sync::Mutex<crate::buffer::Buffers>,
+        server_name: String,
+        command: String,
+        arguments: Vec<Value>,
+        known_revisions: Vec<outpost_protocol::BufferRevision>,
+    ) -> Result<Response> {
+        config.validate()?;
+        self.retain_configured(config);
+        let server_config = config
+            .servers
+            .iter()
+            .find(|cfg| cfg.name == server_name)
+            .with_context(|| format!("language server {server_name} is not configured"))?;
+        if !self.servers.contains_key(&server_name) {
+            let server = Server::start(server_config, workspace.path())?;
+            self.servers.insert(server_name.clone(), server);
+        }
+
+        let mut applied_files = Vec::new();
+        let mut buffer_updates = Vec::new();
+        let mut current_known = known_revisions;
+        let lsp_docs: HashMap<String, (u64, i64)> = self
+            .servers
+            .get(&server_name)
+            .map(|server| {
+                server
+                    .documents
+                    .iter()
+                    .map(|(uri, doc)| (uri.clone(), (doc.revision, doc.lsp_version)))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let call_outcome = {
+            let server = self
+                .servers
+                .get_mut(&server_name)
+                .context("language server not found")?;
+            let mut apply_handler = |edit: &Value| -> Result<()> {
+                let mut guard = buffers
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("buffer state unavailable"))?;
+                let prepared = crate::workspace_edit::prepare_workspace_edit(
+                    workspace,
+                    &guard,
+                    &lsp_docs,
+                    edit,
+                    &current_known,
+                )?;
+                let (files, updates) =
+                    prepared
+                        .pending
+                        .execute(workspace, &mut guard, &current_known)?;
+                for update in &updates {
+                    if let Some(old_path) = &update.old_path {
+                        current_known.retain(|entry| entry.path != *old_path);
+                    }
+                    if update.deleted {
+                        current_known.retain(|entry| entry.path != update.path);
+                    } else if let Some(entry) =
+                        current_known.iter_mut().find(|entry| entry.path == update.path)
+                    {
+                        entry.revision = update.revision;
+                    } else {
+                        current_known.push(outpost_protocol::BufferRevision {
+                            path: update.path.clone(),
+                            revision: update.revision,
+                        });
+                    }
+                }
+                applied_files.extend(files);
+                buffer_updates.extend(updates);
+                Ok(())
+            };
+            server.call_with_apply(
+                "workspace/executeCommand",
+                json!({
+                    "command": command,
+                    "arguments": arguments,
+                }),
+                &mut apply_handler,
+            )
+        };
+
+        let result = match call_outcome {
+            Ok(val) => val,
+            Err(error) => {
+                if error.downcast_ref::<RpcError>().is_none() {
+                    self.servers.remove(&server_name);
+                }
+                return Err(error);
+            }
+        };
+
+        Ok(Response::LspCommandExecuted {
+            result,
+            applied_files,
+            buffers: buffer_updates,
         })
     }
 
@@ -380,6 +785,7 @@ impl Server {
             diagnostic_versions: HashMap::new(),
             incremental: false,
             pull_diagnostics: false,
+            rename_prepare_disabled: false,
         };
         let uri = file_uri(root)?;
         let result = server.call("initialize", json!({
@@ -407,9 +813,38 @@ impl Server {
                     "definition": {"linkSupport": true},
                     "implementation": {"linkSupport": true},
                     "references": {},
-                    "documentSymbol": {"hierarchicalDocumentSymbolSupport": true}
+                    "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
+                    "rename": {"prepareSupport": true, "prepareSupportDefaultBehavior": 1},
+                    "codeAction": {
+                        "codeActionLiteralSupport": {
+                            "codeActionKind": {
+                                "valueSet": [
+                                    "",
+                                    "quickfix",
+                                    "refactor",
+                                    "refactor.extract",
+                                    "refactor.inline",
+                                    "refactor.rewrite",
+                                    "source",
+                                    "source.organizeImports"
+                                ]
+                            }
+                        },
+                        "isPreferredSupport": true,
+                        "dataSupport": true,
+                        "resolveSupport": {"properties": ["edit"]}
+                    }
                 },
-                "workspace": {"configuration": true, "workspaceFolders": true, "symbol": {}}
+                "workspace": {
+                    "configuration": true,
+                    "workspaceFolders": true,
+                    "symbol": {},
+                    "applyEdit": true,
+                    "workspaceEdit": {
+                        "documentChanges": true,
+                        "resourceOperations": ["create", "rename", "delete"]
+                    }
+                }
             }
         }))?;
         let encoding = result
@@ -427,6 +862,10 @@ impl Server {
         server.pull_diagnostics = result
             .pointer("/capabilities/diagnosticProvider")
             .is_some_and(Value::is_object);
+        server.rename_prepare_disabled = result
+            .pointer("/capabilities/renameProvider/prepareProvider")
+            .and_then(Value::as_bool)
+            == Some(false);
         server.notify("initialized", json!({}))?;
         Ok(server)
     }
@@ -447,6 +886,18 @@ impl Server {
         self.send(json!({"jsonrpc":"2.0", "method": method, "params": params}))
     }
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let mut reject_apply = |_: &Value| -> Result<()> {
+            bail!("workspace edits from {method} are not permitted")
+        };
+        self.call_with_apply(method, params, &mut reject_apply)
+    }
+
+    fn call_with_apply(
+        &mut self,
+        method: &str,
+        params: Value,
+        apply_edit: ApplyEditHandler<'_>,
+    ) -> Result<Value> {
         let id = self.next_id;
         self.next_id = self
             .next_id
@@ -465,14 +916,29 @@ impl Server {
                 && message.get("method").is_none()
             {
                 if let Some(error) = message.get("error") {
-                    bail!("language server error: {error}");
+                    let code = error.get("code").and_then(Value::as_i64);
+                    let msg = error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| error.to_string());
+                    return Err(RpcError { code, message: msg }.into());
                 }
                 return Ok(message.get("result").cloned().unwrap_or(Value::Null));
             }
-            self.dispatch(message)?;
+            self.dispatch_with_apply(message, Some(apply_edit))?;
         }
     }
+
     fn dispatch(&mut self, message: Value) -> Result<()> {
+        self.dispatch_with_apply(message, None)
+    }
+
+    fn dispatch_with_apply(
+        &mut self,
+        message: Value,
+        apply_edit: Option<ApplyEditHandler<'_>>,
+    ) -> Result<()> {
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             return Ok(());
         };
@@ -486,7 +952,16 @@ impl Server {
                         .map_or(0, Vec::len)
                 ])
             } else if method == "workspace/applyEdit" {
-                json!({"applied": false})
+                match (apply_edit, message.pointer("/params/edit")) {
+                    (Some(handler), Some(edit)) => match handler(edit) {
+                        Ok(()) => json!({"applied": true}),
+                        Err(error) => json!({
+                            "applied": false,
+                            "failureReason": format!("{error:#}")
+                        }),
+                    },
+                    _ => json!({"applied": false}),
+                }
             } else {
                 Value::Null
             };
@@ -637,7 +1112,10 @@ impl Server {
             LspFeature::Implementation => "textDocument/implementation",
             LspFeature::DocumentSymbols => "textDocument/documentSymbol",
             LspFeature::Formatting => "textDocument/formatting",
-            LspFeature::Diagnostics | LspFeature::WorkspaceSymbols => unreachable!(),
+            LspFeature::Diagnostics
+            | LspFeature::WorkspaceSymbols
+            | LspFeature::Rename
+            | LspFeature::CodeActions => unreachable!(),
         };
         let mut params = json!({"textDocument":{"uri":uri}});
         if let Some(position) = position {
@@ -653,7 +1131,7 @@ impl Server {
     }
 }
 
-pub fn resolve_uri(workspace: &Workspace, uri: &str) -> Result<String> {
+pub(crate) fn decode_file_uri(uri: &str) -> Result<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let rest = uri
         .strip_prefix("file://")
@@ -693,7 +1171,11 @@ pub fn resolve_uri(workspace: &Workspace, uri: &str) -> Result<String> {
         }
     }
     ensure!(!bytes.contains(&0), "file URI contains a NUL byte");
-    let path = std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes));
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
+pub fn resolve_uri(workspace: &Workspace, uri: &str) -> Result<String> {
+    let path = decode_file_uri(uri)?;
     let text = path.to_str().context("file URI path must be UTF-8")?;
     workspace.resolve_terminal_path(workspace.path(), text)
 }

@@ -1,4 +1,4 @@
-# Protocol v14
+# Protocol v15
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":14}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":15}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -43,6 +43,14 @@ The client sends one request at a time and receives one reply before it sends th
 | `lsp_resolve` | `uri` | `lsp_resolved` with a workspace-relative `path` |
 | `lsp_resolve_many` | `uris` | `lsp_resolved_many` with optional workspace-relative `paths` |
 | `lsp_workspace_symbols` | `query`, optional `language` | `lsp_workspace_symbol_results` with per-server `servers` |
+| `lsp_prepare_rename` | `path`, `language`, `revision`, `position` | `lsp_prepare_rename_result` with `can_rename`, optional `range`, optional `placeholder`, `fallback`, optional `error` |
+| `lsp_rename` | `path`, `language`, `revision`, `position`, `new_name` | `lsp_result` with `revision` and per-server `servers` |
+| `lsp_code_actions` | `path`, `language`, `revision`, `start`, `end`, `diagnostics` | `lsp_result` with `revision` and per-server `servers` |
+| `lsp_code_action_resolve` | `server`, `action` | `lsp_code_action_resolved` with `server` and `action` |
+| `lsp_execute_command` | `server`, `command`, `arguments`, optional `known_revisions` | `lsp_command_executed` with `result`, `applied_files`, and `buffers` |
+| `lsp_workspace_edit_preview` | optional `title`, `edit`, optional `known_revisions` | `lsp_workspace_edit_previewed` with `proposal_id`, `title`, and `files` |
+| `lsp_workspace_edit_apply` | `proposal_id`, optional `known_revisions` | `lsp_workspace_edit_applied` with `proposal_id`, `applied_files`, and `buffers` |
+| `lsp_workspace_edit_cancel` | `proposal_id` | `ok` |
 | `terminal_spawn` | `rows`, `cols` | `terminal_spawned` with `id` and `shell` |
 | `terminal_write` | `id`, `data` | `ok` |
 | `terminal_read` | `id` | `terminal_output` with `data`, `dropped`, `eof` |
@@ -77,6 +85,6 @@ Clients that open the same canonical workspace share buffers. Edits replace the 
 
 Both conflict choices require the current revision. The daemon checkpoints dirty drafts and pathless untitled buffers (`untitled:<id>`) separately in its private XDG state directory. To save an untitled buffer, promote it to a workspace path first.
 
-Language requests use the daemon buffer at the requested revision. Supported features are `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, `workspace_symbols`, and `formatting`. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive.
+Language requests use the daemon buffer at the requested revision. Supported features are `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, `workspace_symbols`, `rename`, `code_actions`, and `formatting`. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error.
 
 Quick Open ranks case-insensitive path matches. Workspace search finds literal, case-sensitive matches and reports one-based lines and UTF-16 columns. Both respect ignore files and bound traversal and results.

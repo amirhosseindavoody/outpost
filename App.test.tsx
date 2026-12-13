@@ -45,6 +45,14 @@ function modules() {
             : null),
       }),
       "WorkspaceHost.lspWorkspaceSymbols": () => JSON.stringify({ servers: [] }),
+      "WorkspaceHost.lspPrepareRename": () => JSON.stringify({ can_rename: false, fallback: false, error: "Unsupported" }),
+      "WorkspaceHost.lspRename": (_p: string, _l: string, revision: number) => JSON.stringify({ revision, servers: [] }),
+      "WorkspaceHost.lspCodeActions": (_p: string, _l: string, revision: number) => JSON.stringify({ revision, servers: [] }),
+      "WorkspaceHost.lspCodeActionResolve": (server: string, actionJson: string) => JSON.stringify({ server, action: JSON.parse(actionJson) }),
+      "WorkspaceHost.lspExecuteCommand": () => JSON.stringify({ result: null, applied_files: [], buffers: [] }),
+      "WorkspaceHost.lspWorkspaceEditPreview": () => JSON.stringify({ proposal_id: "edit-1", title: "Preview", files: [] }),
+      "WorkspaceHost.lspWorkspaceEditApply": () => JSON.stringify({ proposal_id: "edit-1", applied_files: [], buffers: [] }),
+      "WorkspaceHost.lspWorkspaceEditCancel": () => "",
       "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: "{}" }),
       "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" }),
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
@@ -2465,4 +2473,389 @@ test("supports references, implementations, document and workspace symbols, and 
   await app.type("id:file-view", "");
   await app.keyboard.press("mod+f12");
   await app.waitUntil(() => app.value("id:file-view") === mainText && app.texts().includes("Ln 3, Col 5"));
+});
+
+test("renames symbols and applies code actions with diff preview across open and closed files", async () => {
+  const disk = new Map<string, string>([
+    ["main.py", "def greet():\n    return greet_helper()\n"],
+    ["helpers.py", "def greet_helper():\n    return 1\n"],
+  ]);
+  const buffers = new Map<string, { text: string; baseline: string; revision: number }>([
+    ["main.py", { text: disk.get("main.py")!, baseline: disk.get("main.py")!, revision: 0 }],
+    ["helpers.py", { text: disk.get("helpers.py")!, baseline: disk.get("helpers.py")!, revision: 0 }],
+  ]);
+  const proposals = new Map<string, {
+    title: string;
+    failApply?: string;
+    openTarget: { path: string; newText: string };
+    diskTarget?: { path: string; newText: string };
+  }>();
+  let nextProposal = 1;
+  let canceledProposals = 0;
+
+  const bufferJson = (path: string) => {
+    const b = buffers.get(path);
+    if (!b) throw new Error(`missing buffer ${path}`);
+    return JSON.stringify({
+      path,
+      text: b.text,
+      revision: b.revision,
+      dirty: b.text !== b.baseline,
+      conflict: false,
+      exists: true,
+    });
+  };
+
+  const base = modules()["outpost-native"];
+  const mainUri = "file:///home/dev/project/main.py";
+  const helpersUri = "file:///home/dev/project/helpers.py";
+  const diag = {
+    range: { start: { line: 0, character: 4 }, end: { line: 0, character: 9 } },
+    message: "Missing greeting docstring",
+    source: "fake",
+    severity: 2,
+  };
+
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...base,
+        "WorkspaceHost.open": () => JSON.stringify({
+          root: "/home/dev/project",
+          host: "dev@lab",
+          entries: [
+            { name: "main.py", kind: "file" },
+            { name: "helpers.py", kind: "file" },
+          ],
+        }),
+        "WorkspaceHost.openTarget": () => JSON.stringify({
+          root: "/home/dev/project",
+          host: "dev@lab",
+          entries: [
+            { name: "main.py", kind: "file" },
+            { name: "helpers.py", kind: "file" },
+          ],
+        }),
+        "WorkspaceHost.list": () => JSON.stringify([
+          { name: "main.py", kind: "file" },
+          { name: "helpers.py", kind: "file" },
+        ]),
+        "WorkspaceHost.read": (path: string) => disk.get(path) ?? "",
+        "WorkspaceHost.bufferOpen": bufferJson,
+        "WorkspaceHost.bufferRefresh": bufferJson,
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          const entry = buffers.get(path)!;
+          if (entry.revision !== revision) throw new Error("buffer revision changed; refresh before editing");
+          if (entry.text !== text) {
+            entry.revision += 1;
+            entry.text = text;
+          }
+          return bufferJson(path);
+        },
+        "WorkspaceHost.lspRequest": (path: string, _lang: string, revision: number, feature: string) => {
+          if (feature === "diagnostics" && path === "main.py") {
+            return JSON.stringify({ revision, servers: [{ name: "fake", error: null, result: [diag] }] });
+          }
+          return JSON.stringify({ revision, servers: [] });
+        },
+        "WorkspaceHost.lspPrepareRename": () => JSON.stringify({
+          can_rename: true,
+          range: { start: { line: 0, character: 4 }, end: { line: 0, character: 9 } },
+          placeholder: "greet",
+          fallback: false,
+          error: null,
+        }),
+        "WorkspaceHost.lspRename": (_path: string, _lang: string, revision: number, _l: number, _c: number, newName: string) => {
+          if (newName === "stale_fail") {
+            return JSON.stringify({
+              revision,
+              servers: [{
+                name: "fake",
+                error: null,
+                result: { __mode: "fail", newName },
+              }],
+            });
+          }
+          return JSON.stringify({
+            revision,
+            servers: [{
+              name: "fake",
+              error: null,
+              result: {
+                changes: {
+                  [mainUri]: [{ range: { start: { line: 0, character: 4 }, end: { line: 0, character: 9 } }, newText: newName }],
+                  [helpersUri]: [{ range: { start: { line: 0, character: 4 }, end: { line: 0, character: 16 } }, newText: `${newName}_helper` }],
+                },
+              },
+            }],
+          });
+        },
+        "WorkspaceHost.lspCodeActions": (_path: string, _lang: string, revision: number) => JSON.stringify({
+          revision,
+          servers: [{
+            name: "fake",
+            error: null,
+            result: [
+              {
+                title: "Add greeting comment",
+                kind: "quickfix",
+                isPreferred: true,
+                data: { step: "resolve-me" },
+              },
+              {
+                title: "Organize imports command",
+                kind: "source.organizeImports",
+                command: { title: "Organize imports", command: "fake.organize", arguments: [mainUri] },
+              },
+            ],
+          }],
+        }),
+        "WorkspaceHost.lspCodeActionResolve": (server: string, actionJson: string) => {
+          const parsed = JSON.parse(actionJson);
+          return JSON.stringify({
+            server,
+            action: {
+              ...parsed,
+              edit: {
+                __mode: "fix",
+              },
+            },
+          });
+        },
+        "WorkspaceHost.lspExecuteCommand": () => {
+          const entry = buffers.get("main.py")!;
+          entry.revision += 1;
+          entry.text = "# imports organized\n" + entry.text;
+          return JSON.stringify({
+            result: { ok: true },
+            applied_files: ["main.py"],
+            buffers: [{
+              path: "main.py",
+              text: entry.text,
+              revision: entry.revision,
+              dirty: entry.text !== entry.baseline,
+              conflict: false,
+              exists: true,
+              deleted: false,
+            }],
+          });
+        },
+        "WorkspaceHost.lspWorkspaceEditPreview": (title: string | null, editJson: string) => {
+          const id = `edit-${nextProposal++}`;
+          const parsed = JSON.parse(editJson);
+          const openMain = buffers.get("main.py")!;
+          if (parsed.__mode === "fix") {
+            const nextMain = "# fixed\n" + openMain.text;
+            proposals.set(id, {
+              title: title ?? "Fix",
+              openTarget: { path: "main.py", newText: nextMain },
+            });
+            return JSON.stringify({
+              proposal_id: id,
+              title: title ?? "Fix",
+              files: [{
+                kind: "edit",
+                path: "main.py",
+                old_text: openMain.text,
+                new_text: nextMain,
+                old_exists: true,
+                new_exists: true,
+                open_buffer: true,
+                dirty_before: openMain.text !== openMain.baseline,
+                edit_count: 1,
+              }],
+            });
+          }
+          if (parsed.__mode === "fail") {
+            proposals.set(id, {
+              title: title ?? "Stale failure",
+              failApply: "File helpers.py modified on disk since preview",
+              openTarget: { path: "main.py", newText: openMain.text.replace("hello", "stale_fail") },
+            });
+            return JSON.stringify({
+              proposal_id: id,
+              title: title ?? "Stale failure",
+              files: [{
+                kind: "edit",
+                path: "main.py",
+                old_text: openMain.text,
+                new_text: openMain.text.replace("hello", "stale_fail"),
+                old_exists: true,
+                new_exists: true,
+                open_buffer: true,
+                dirty_before: true,
+                edit_count: 1,
+              }],
+            });
+          }
+          const newMain = openMain.text.replace("def greet():", "def hello():");
+          const oldHelper = disk.get("helpers.py")!;
+          const newHelper = oldHelper.replace("greet_helper", "hello_helper");
+          proposals.set(id, {
+            title: title ?? "Rename",
+            openTarget: { path: "main.py", newText: newMain },
+            diskTarget: { path: "helpers.py", newText: newHelper },
+          });
+          return JSON.stringify({
+            proposal_id: id,
+            title: title ?? "Rename",
+            files: [
+              {
+                kind: "edit",
+                path: "main.py",
+                old_text: openMain.text,
+                new_text: newMain,
+                old_exists: true,
+                new_exists: true,
+                open_buffer: true,
+                dirty_before: openMain.text !== openMain.baseline,
+                edit_count: 1,
+              },
+              {
+                kind: "edit",
+                path: "helpers.py",
+                old_text: oldHelper,
+                new_text: newHelper,
+                old_exists: true,
+                new_exists: true,
+                open_buffer: false,
+                dirty_before: false,
+                edit_count: 1,
+              },
+            ],
+          });
+        },
+        "WorkspaceHost.lspWorkspaceEditApply": (proposalId: string) => {
+          const prop = proposals.get(proposalId);
+          proposals.delete(proposalId);
+          if (!prop) throw new Error("proposal missing");
+          if (prop.failApply) throw new Error(prop.failApply);
+          const openEntry = buffers.get(prop.openTarget.path)!;
+          openEntry.revision += 1;
+          openEntry.text = prop.openTarget.newText;
+          const applied = [prop.openTarget.path];
+          if (prop.diskTarget) {
+            disk.set(prop.diskTarget.path, prop.diskTarget.newText);
+            const helperBuf = buffers.get(prop.diskTarget.path)!;
+            helperBuf.baseline = prop.diskTarget.newText;
+            helperBuf.text = prop.diskTarget.newText;
+            applied.push(prop.diskTarget.path);
+          }
+          return JSON.stringify({
+            proposal_id: proposalId,
+            applied_files: applied,
+            buffers: [{
+              path: prop.openTarget.path,
+              text: openEntry.text,
+              revision: openEntry.revision,
+              dirty: openEntry.text !== openEntry.baseline,
+              conflict: false,
+              exists: true,
+              deleted: false,
+            }],
+          });
+        },
+        "WorkspaceHost.lspWorkspaceEditCancel": (proposalId: string) => {
+          proposals.delete(proposalId);
+          canceledProposals++;
+          return "";
+        },
+      },
+    },
+  });
+
+  // Open main.py and make an unsaved buffer edit so Rename exercises open dirty buffer + closed disk file.
+  await app.waitFor("id:entry-main.py");
+  await app.press("id:entry-main.py");
+  await app.waitFor("id:file-view");
+  await app.type("id:file-view", "");
+  await app.keyboard.press("down");
+  await app.keyboard.press("end");
+  await app.keyboard.press("enter");
+  for (const ch of "x = 1") {
+    await app.keyboard.press(ch === " " ? "space" : ch);
+    await app.wait(15);
+  }
+  await app.waitUntil(() => app.texts().includes("Unsaved"));
+
+  const setRenameInput = async (name: string) => {
+    await app.type("id:lsp-rename-input", "");
+    await app.keyboard.press("mod+a");
+    await app.keyboard.press("backspace");
+    await app.type("id:lsp-rename-input", name);
+  };
+
+  // Move to `greet` and press F2 -> prepareRename fills placeholder, submit opens preview.
+  await app.keyboard.press("up");
+  await app.keyboard.press("up");
+  await app.keyboard.press("home");
+  for (let i = 0; i < 4; i++) await app.keyboard.press("right");
+  await app.keyboard.press("f2");
+  await app.waitFor("id:lsp-rename-modal");
+  expect(app.value("id:lsp-rename-input")).toBe("greet");
+  await setRenameInput("hello");
+  await app.submit("id:lsp-rename-input");
+  await app.waitFor("id:lsp-workspace-edit-preview");
+  expect(app.shows("id:lsp-edit-diff")).toBe(true);
+  expect(app.shows("id:lsp-edit-file-0")).toBe(true);
+  expect(app.shows("id:lsp-edit-file-1")).toBe(true);
+
+  // Switch preview file & toggle unified/split, then Cancel leaves buffers & disk unchanged.
+  await app.press("id:lsp-edit-file-1");
+  await app.press("id:lsp-edit-layout");
+  await app.waitFor("text:Unified");
+  await app.press("id:lsp-edit-cancel");
+  await app.waitUntil(() => !app.shows("id:lsp-workspace-edit-preview"));
+  expect(canceledProposals).toBe(1);
+  expect(app.value("id:file-view")).toContain("def greet():");
+  expect(disk.get("helpers.py")).toContain("def greet_helper():");
+
+  // Re-trigger F2, submit, and Apply: updates dirty main.py buffer AND closed helpers.py on disk.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("f2");
+  await app.waitFor("id:lsp-rename-modal");
+  await setRenameInput("hello");
+  await app.press("id:lsp-rename-submit");
+  await app.waitFor("id:lsp-workspace-edit-preview");
+  await app.press("id:lsp-edit-apply");
+  await app.waitUntil(() => !app.shows("id:lsp-workspace-edit-preview"));
+  await app.waitUntil(() => app.value("id:file-view")!.includes("def hello():"));
+  expect(app.texts()).toContain("Unsaved");
+  expect(disk.get("helpers.py")).toContain("def hello_helper():");
+
+  // Trigger Code Actions (Mod+.) -> deferred resolve + preview -> Apply.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+.");
+  await app.waitFor("id:lsp-code-actions-menu");
+  expect(app.texts()).toContain("Add greeting comment");
+  expect(app.texts()).toContain("Preferred");
+  await app.press("id:lsp-code-action-0");
+  await app.waitFor("id:lsp-workspace-edit-preview");
+  await app.press("id:lsp-edit-apply");
+  await app.waitUntil(() => !app.shows("id:lsp-workspace-edit-preview"));
+  await app.waitUntil(() => app.value("id:file-view")!.startsWith("# fixed\n"));
+
+  // Command code action runs lspExecuteCommand and applies server-pushed buffer update directly.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+.");
+  await app.waitFor("id:lsp-code-actions-menu");
+  await app.press("id:lsp-code-action-1");
+  await app.waitUntil(() => app.value("id:file-view")!.startsWith("# imports organized\n"));
+
+  // Failed Apply keeps buffer content intact and surfaces the error inside preview until cancelled.
+  const beforeFail = app.value("id:file-view")!;
+  await app.type("id:file-view", "");
+  await app.keyboard.press("f2");
+  await app.waitFor("id:lsp-rename-modal");
+  await setRenameInput("stale_fail");
+  await app.submit("id:lsp-rename-input");
+  await app.waitFor("id:lsp-workspace-edit-preview");
+  await app.press("id:lsp-edit-apply");
+  await app.waitFor("id:lsp-edit-error");
+  expect(app.texts().join(" ")).toContain("modified on disk");
+  await app.press("id:lsp-edit-cancel");
+  await app.waitUntil(() => !app.shows("id:lsp-workspace-edit-preview"));
+  expect(app.value("id:file-view")).toBe(beforeFail);
 });

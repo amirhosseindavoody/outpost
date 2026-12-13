@@ -160,6 +160,44 @@ struct Session {
     shells: HashMap<u32, Shell>,
     next_id: u32,
     lsp: crate::lsp::Servers,
+    proposals: crate::workspace_edit::Proposals,
+}
+
+fn read_lsp_config(config: &Mutex<ConfigState>) -> Result<crate::lsp::Config> {
+    Ok(config
+        .lock()
+        .map_err(|_| anyhow!("daemon configuration unavailable"))?
+        .config()
+        .lsp
+        .clone())
+}
+
+fn checked_lsp_document(
+    workspace: &Workspace,
+    buffers: &Mutex<Buffers>,
+    config: &Mutex<ConfigState>,
+    path: &str,
+    revision: u64,
+) -> Result<(String, String, crate::lsp::Config)> {
+    ensure!(
+        !crate::buffer::is_untitled(path),
+        "language features require a saved workspace path"
+    );
+    let snapshot = buffers
+        .lock()
+        .map_err(|_| anyhow!("buffer state unavailable"))?
+        .open(workspace, path)?;
+    let Response::Buffer {
+        path,
+        text,
+        revision: current,
+        ..
+    } = snapshot
+    else {
+        unreachable!("buffer open always returns a snapshot")
+    };
+    ensure!(current == revision, "stale language request revision");
+    Ok((path, text, read_lsp_config(config)?))
 }
 
 impl Session {
@@ -344,12 +382,7 @@ impl Session {
             },
             Request::LspWorkspaceSymbols { query, language } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
-                let lsp_config = config
-                    .lock()
-                    .map_err(|_| anyhow!("daemon configuration unavailable"))?
-                    .config()
-                    .lsp
-                    .clone();
+                let lsp_config = read_lsp_config(config)?;
                 self.lsp.workspace_symbols(
                     workspace,
                     &lsp_config,
@@ -364,31 +397,9 @@ impl Session {
                 feature,
                 position,
             } => {
-                ensure!(
-                    !crate::buffer::is_untitled(&path),
-                    "language features require a saved workspace path"
-                );
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
-                let snapshot = buffers
-                    .lock()
-                    .map_err(|_| anyhow!("buffer state unavailable"))?
-                    .open(workspace, &path)?;
-                let Response::Buffer {
-                    path,
-                    text,
-                    revision: current,
-                    ..
-                } = snapshot
-                else {
-                    unreachable!("buffer open always returns a snapshot")
-                };
-                ensure!(current == revision, "stale language request revision");
-                let lsp_config = config
-                    .lock()
-                    .map_err(|_| anyhow!("daemon configuration unavailable"))?
-                    .config()
-                    .lsp
-                    .clone();
+                let (path, text, lsp_config) =
+                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
                 self.lsp.request(
                     workspace,
                     &lsp_config,
@@ -399,6 +410,138 @@ impl Session {
                     feature,
                     position,
                 )?
+            }
+            Request::LspPrepareRename {
+                path,
+                language,
+                revision,
+                position,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let (path, text, lsp_config) =
+                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                self.lsp.prepare_rename(
+                    workspace,
+                    &lsp_config,
+                    path,
+                    language,
+                    text,
+                    revision,
+                    position,
+                )?
+            }
+            Request::LspRename {
+                path,
+                language,
+                revision,
+                position,
+                new_name,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let (path, text, lsp_config) =
+                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                self.lsp.rename(
+                    workspace,
+                    &lsp_config,
+                    path,
+                    language,
+                    text,
+                    revision,
+                    position,
+                    new_name,
+                )?
+            }
+            Request::LspCodeActions {
+                path,
+                language,
+                revision,
+                start,
+                end,
+                diagnostics,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let (path, text, lsp_config) =
+                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                self.lsp.code_actions(
+                    workspace,
+                    &lsp_config,
+                    path,
+                    language,
+                    text,
+                    revision,
+                    start,
+                    end,
+                    diagnostics,
+                )?
+            }
+            Request::LspCodeActionResolve { server, action } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_config = read_lsp_config(config)?;
+                self.lsp
+                    .code_action_resolve(workspace, &lsp_config, server, action)?
+            }
+            Request::LspExecuteCommand {
+                server,
+                command,
+                arguments,
+                known_revisions,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_config = read_lsp_config(config)?;
+                self.lsp.execute_command(
+                    workspace,
+                    &lsp_config,
+                    buffers,
+                    server,
+                    command,
+                    arguments,
+                    known_revisions,
+                )?
+            }
+            Request::LspWorkspaceEditPreview {
+                title,
+                edit,
+                known_revisions,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_docs = self.lsp.document_versions();
+                let guard = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?;
+                let prepared = crate::workspace_edit::prepare_workspace_edit(
+                    workspace,
+                    &guard,
+                    &lsp_docs,
+                    &edit,
+                    &known_revisions,
+                )?;
+                let proposal_id = self.proposals.store(prepared.pending)?;
+                Response::LspWorkspaceEditPreviewed {
+                    proposal_id,
+                    title: title.unwrap_or_else(|| "Workspace edit".into()),
+                    files: prepared.previews,
+                }
+            }
+            Request::LspWorkspaceEditApply {
+                proposal_id,
+                known_revisions,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let proposal = self.proposals.take(&proposal_id)?;
+                let mut guard = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?;
+                let (applied_files, updates) =
+                    proposal.execute(workspace, &mut guard, &known_revisions)?;
+                Response::LspWorkspaceEditApplied {
+                    proposal_id,
+                    applied_files,
+                    buffers: updates,
+                }
+            }
+            Request::LspWorkspaceEditCancel { proposal_id } => {
+                self.proposals.cancel(&proposal_id);
+                Response::Ok
             }
             Request::BufferOpen { path } => buffers
                 .lock()

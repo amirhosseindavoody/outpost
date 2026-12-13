@@ -7,7 +7,8 @@ use outpost::{
     restart_ssh_daemon, stop_local_daemon, stop_ssh_daemon,
 };
 use outpost_protocol::{
-    BufferRefreshAction, Entry, LspFeature, LspPosition, Request, Response, TerminalSize,
+    BufferRefreshAction, BufferRevision, Entry, LspFeature, LspPosition, Request, Response,
+    TerminalSize,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -762,6 +763,11 @@ async fn background_request(
         };
         match response {
             Response::LspResult { .. }
+            | Response::LspPrepareRenameResult { .. }
+            | Response::LspCodeActionResolved { .. }
+            | Response::LspCommandExecuted { .. }
+            | Response::LspWorkspaceEditPreviewed { .. }
+            | Response::LspWorkspaceEditApplied { .. }
             | Response::LspWorkspaceDiagnostics { .. }
             | Response::LspWorkspaceSymbolResults { .. }
             | Response::LspResolvedMany { .. }
@@ -1162,6 +1168,166 @@ impl WorkspaceHost {
         background_request(
             &LANGUAGE_CLIENT,
             Request::LspWorkspaceSymbols { query, language },
+        )
+        .await
+    }
+
+    /// Ask matching language servers whether rename is allowed and get its range/placeholder.
+    pub async fn lsp_prepare_rename(
+        path: String,
+        language: String,
+        revision: u64,
+        line: u32,
+        character: u32,
+    ) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspPrepareRename {
+                path,
+                language,
+                revision,
+                position: LspPosition { line, character },
+            },
+        )
+        .await
+    }
+
+    /// Ask matching language servers to compute a workspace edit renaming the symbol at `(line, character)`.
+    pub async fn lsp_rename(
+        path: String,
+        language: String,
+        revision: u64,
+        line: u32,
+        character: u32,
+        new_name: String,
+    ) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspRename {
+                path,
+                language,
+                revision,
+                position: LspPosition { line, character },
+                new_name,
+            },
+        )
+        .await
+    }
+
+    /// Ask matching language servers for code actions at a range and diagnostics JSON array.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn lsp_code_actions(
+        path: String,
+        language: String,
+        revision: u64,
+        start_line: u32,
+        start_character: u32,
+        end_line: u32,
+        end_character: u32,
+        diagnostics_json: String,
+    ) -> Result<String, String> {
+        let diagnostics: Vec<serde_json::Value> =
+            serde_json::from_str(&diagnostics_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspCodeActions {
+                path,
+                language,
+                revision,
+                start: LspPosition {
+                    line: start_line,
+                    character: start_character,
+                },
+                end: LspPosition {
+                    line: end_line,
+                    character: end_character,
+                },
+                diagnostics,
+            },
+        )
+        .await
+    }
+
+    /// Resolve a deferred code action on `server`.
+    pub async fn lsp_code_action_resolve(
+        server: String,
+        action_json: String,
+    ) -> Result<String, String> {
+        let action: serde_json::Value =
+            serde_json::from_str(&action_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspCodeActionResolve { server, action },
+        )
+        .await
+    }
+
+    /// Execute a language server command on `server`, applying any server-sent workspace edits transactionally.
+    pub async fn lsp_execute_command(
+        server: String,
+        command: String,
+        arguments_json: String,
+        known_revisions_json: String,
+    ) -> Result<String, String> {
+        let arguments: Vec<serde_json::Value> =
+            serde_json::from_str(&arguments_json).map_err(|error| error.to_string())?;
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspExecuteCommand {
+                server,
+                command,
+                arguments,
+                known_revisions,
+            },
+        )
+        .await
+    }
+
+    /// Validate a WorkspaceEdit JSON against open buffer revisions and disk state and generate per-file diff previews.
+    pub async fn lsp_workspace_edit_preview(
+        title: Option<String>,
+        edit_json: String,
+        known_revisions_json: String,
+    ) -> Result<String, String> {
+        let edit: serde_json::Value =
+            serde_json::from_str(&edit_json).map_err(|error| error.to_string())?;
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspWorkspaceEditPreview {
+                title,
+                edit,
+                known_revisions,
+            },
+        )
+        .await
+    }
+
+    /// Apply a previously previewed workspace edit transactionally after re-checking open buffer revisions and disk state.
+    pub async fn lsp_workspace_edit_apply(
+        proposal_id: String,
+        known_revisions_json: String,
+    ) -> Result<String, String> {
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspWorkspaceEditApply {
+                proposal_id,
+                known_revisions,
+            },
+        )
+        .await
+    }
+
+    /// Discard a pending workspace edit proposal.
+    pub async fn lsp_workspace_edit_cancel(proposal_id: String) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspWorkspaceEditCancel { proposal_id },
         )
         .await
     }
