@@ -253,3 +253,64 @@ test("opens a fuzzy path and runs a project search from the command palette", as
   await app.submit("id:palette-query");
   await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
 });
+
+test("hides .git, filters explorer live, and renders file type glyphs", async () => {
+  const stubs = modules();
+  const rootEntries = [
+    { name: ".git", kind: "directory" },
+    { name: "src", kind: "directory" },
+    { name: "Cargo.toml", kind: "file" },
+    { name: "README.md", kind: "file" },
+    { name: "app.tsx", kind: "file" },
+    { name: "unknown.xyz", kind: "file" },
+  ];
+  const srcEntries = [
+    { name: ".git", kind: "directory" },
+    { name: "main.rs", kind: "file" },
+    { name: "lib.rs", kind: "file" },
+  ];
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: null, entries: rootEntries }),
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? srcEntries : rootEntries),
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  expect(app.shows("id:entry-.git")).toBe(false);
+  expect(app.shows("id:entry-src >> text:▸")).toBe(true);
+  expect(app.shows("id:entry-Cargo.toml >> text:::")).toBe(true);
+  expect(app.shows("id:entry-README.md >> text:md")).toBe(true);
+  expect(app.shows("id:entry-app.tsx >> text:ts")).toBe(true);
+  expect(app.shows("id:entry-unknown.xyz >> text:·")).toBe(true);
+  expect(app.spanStyle("id:entry-glyph-Cargo.toml >> text:::").color).not.toBe(app.spanStyle("id:entry-glyph-README.md >> text:md").color);
+
+  await app.type("id:explorer-filter", "read");
+  expect(app.shows("id:entry-README.md")).toBe(true);
+  expect(app.shows("id:entry-Cargo.toml")).toBe(false);
+  expect(app.shows("id:entry-src")).toBe(false);
+
+  await app.press("id:refresh-explorer");
+  await app.waitFor("id:entry-README.md");
+  expect(app.value("id:explorer-filter")).toBe("read");
+  expect(app.shows("id:entry-Cargo.toml")).toBe(false);
+
+  await app.type("id:explorer-filter", "zzz");
+  await app.waitFor("text:No matching files or folders");
+
+  await app.press("id:clear-explorer-filter");
+  await app.waitFor("id:entry-src");
+
+  await app.type("id:explorer-filter", "SR");
+  expect(app.shows("id:entry-src")).toBe(true);
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  expect(app.shows("id:entry-.git")).toBe(false);
+  expect(app.value("id:explorer-filter")).toBe("");
+  expect(app.shows("id:entry-main.rs >> text:rs")).toBe(true);
+  expect(app.shows("id:entry-lib.rs")).toBe(true);
+});

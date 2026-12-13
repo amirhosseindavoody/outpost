@@ -1,10 +1,11 @@
 import { batch, keymap, mount, Scroll, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 import { createFileEditor, FileEditor } from "./src/FileEditor";
 import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPalette";
+import { entryGlyph } from "./src/fileGlyphs";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -26,11 +27,13 @@ function App() {
   const workspace = signal<Workspace | null>(null);
   const folder = signal("");
   const entries = signal<Entry[]>([]);
+  const explorerFilter = signal("");
   const error = signal("");
   const busy = signal(false);
   const upgrade = signal<RemoteUpgrade | null>(null);
   const palette = signal<PaletteMode | null>(null);
   let startTerminal: (() => Promise<void>) | undefined;
+  let explorerFilterInput: { focus(): void } | undefined;
   let navigation = 0;
   const editor = createFileEditor(reportError, (path) => {
     const parent = path.split("/").slice(0, -1).join("/");
@@ -65,6 +68,7 @@ function App() {
       workspace.set(opened);
       entries.set(opened.entries);
       folder.set("");
+      explorerFilter.set("");
     });
   }
 
@@ -74,12 +78,20 @@ function App() {
 
   async function listFolder(path: string) {
     const request = ++navigation;
+    const changedFolder = path !== folder();
     const listed: Entry[] = JSON.parse(await WorkspaceHost.list(path || "."));
     if (request === navigation) batch(() => {
       entries.set(listed);
       folder.set(path);
+      if (changedFolder) explorerFilter.set("");
     });
   }
+
+  const nonGitEntries = () => entries().filter((entry) => entry.name !== ".git");
+  const visibleEntries = () => {
+    const query = explorerFilter().trim().toLowerCase();
+    return nonGitEntries().filter((entry) => !query || entry.name.toLowerCase().includes(query));
+  };
 
   function followDirectory(cwd: string) {
     const root = workspace()?.root;
@@ -109,6 +121,7 @@ function App() {
     { id: "wrap", label: "Toggle word wrap", run: editor.toggleWrap },
     { id: "terminal", label: "New terminal", run: () => startTerminal?.() },
     { id: "refresh", label: "Refresh explorer", run: () => navigate(folder()) },
+    { id: "filter-explorer", label: "Filter explorer", run: () => { setTimeout(() => explorerFilterInput?.focus(), 0); } },
   ];
   keymap.bind("mod+p", () => showPalette("files"));
   keymap.bind("mod+shift+p", () => showPalette("commands"), { when: "always" });
@@ -175,13 +188,24 @@ function App() {
             <View style={{ padding: 13, gap: 7, borderBottomWidth: 1, borderColor: color.border }}>
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                 <Text style={{ color: color.text, fontSize: 13, fontWeight: 700 }}>Explorer</Text>
-                <Button onPress={() => navigate(folder())} disabled={busy()} style={{ padding: 4 }}>
+                <Button testID="refresh-explorer" onPress={() => navigate(folder())} disabled={busy()} style={{ padding: 4 }}>
                   <Text style={{ color: color.accent, fontSize: 12 }}>Refresh</Text>
                 </Button>
               </View>
               <Text testID="folder-path" class="truncate" style={{ color: color.muted, fontSize: 12 }}>
                 {folder() || "Workspace root"}
               </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
+                  value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
+                  onChange={({ value }) => explorerFilter.set(value)}
+                  style={{ flex: 1, color: color.text, fontSize: 12, paddingHorizontal: 7, paddingVertical: 5, backgroundColor: color.canvas, borderRadius: 4 }} />
+                <If when={explorerFilter()}>
+                  <Button testID="clear-explorer-filter" onPress={() => explorerFilter.set("")} style={{ padding: 4 }}>
+                    <Text style={{ color: color.muted, fontSize: 12 }}>×</Text>
+                  </Button>
+                </If>
+              </View>
             </View>
             <Scroll style={{ flex: 1, minHeight: 0 }}>
               <View style={{ padding: 7, gap: 2 }}>
@@ -191,26 +215,29 @@ function App() {
                     <Text style={{ color: color.accent, fontSize: 13 }}>↑ Parent folder</Text>
                   </Button>
                 </If>
-                <Each of={entries()} key={(entry) => entry.name}>
+                <Each of={visibleEntries()} key={(entry) => entry.name}>
                   {(entry) => {
                     const path = () => folder() ? folder() + "/" + entry().name : entry().name;
                     const isFolder = () => entry().kind === "directory";
+                    const glyph = () => entryGlyph(entry().name, entry().kind);
                     return (
                       <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
                         disabled={busy() || entry().kind === "other"}
                         onPress={() => isFolder() ? navigate(path()) : openFile(path())}
                         style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 4 }}
                         hoverStyle={{ backgroundColor: color.bar }} selectedStyle={{ backgroundColor: color.selected }}>
-                        <Text style={{ width: 18, color: isFolder() ? color.accent : color.muted, fontSize: 13 }}>
-                          {isFolder() ? "▸" : "·"}
+                        <Text testID={"entry-glyph-" + entry().name} style={{ width: 22, color: glyph().color, fontSize: 12, fontWeight: 700, fontFamily: "monospace" }}>
+                          {glyph().glyph}
                         </Text>
                         <Text class="truncate" style={{ flex: 1, color: color.text, fontSize: 13 }}>{entry().name}</Text>
                       </Button>
                     );
                   }}
                 </Each>
-                <If when={!entries().length}>
-                  <Text style={{ color: color.muted, padding: 8, fontSize: 13 }}>This folder is empty</Text>
+                <If when={!visibleEntries().length}>
+                  <Text style={{ color: color.muted, padding: 8, fontSize: 13 }}>
+                    {nonGitEntries().length ? "No matching files or folders" : "This folder is empty"}
+                  </Text>
                 </If>
               </View>
             </Scroll>
