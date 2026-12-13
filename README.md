@@ -2,7 +2,7 @@
 
 outpost is an open-source agentic development environment with a native desktop application and a headless daemon. Open local workspaces on Linux, or connect over SSH to a Linux host.
 
-![The outpost Windows client connected over SSH to a Linux daemon, with Source Control, a Markdown file, and a terminal](docs/screenshot.png)
+![outpost with the Explorer, an open Markdown file, tabs, and the status bar](docs/screenshot.png)
 
 ## Features
 
