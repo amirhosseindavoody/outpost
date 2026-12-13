@@ -18,6 +18,11 @@ export type KeyAction =
   | "workspaceSymbols"
   | "navigateBack"
   | "navigateForward"
+  | "find"
+  | "replace"
+  | "queryReplace"
+  | "findNext"
+  | "findPrevious"
   | "explorer"
   | "sourceControl"
   | "toggleWrap"
@@ -52,6 +57,11 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "workspaceSymbols", label: "Go to symbol in workspace" },
   { id: "navigateBack", label: "Navigate back" },
   { id: "navigateForward", label: "Navigate forward" },
+  { id: "find", label: "Find in file" },
+  { id: "replace", label: "Replace in file" },
+  { id: "queryReplace", label: "Query replace in file" },
+  { id: "findNext", label: "Find next match" },
+  { id: "findPrevious", label: "Find previous match" },
   { id: "explorer", label: "Show Explorer" },
   { id: "sourceControl", label: "Show Source Control" },
   { id: "toggleWrap", label: "Toggle word wrap" },
@@ -95,6 +105,11 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+t", action: "workspaceSymbols", context: "global" },
   { key: "alt+[", action: "navigateBack", context: "global" },
   { key: "alt+]", action: "navigateForward", context: "global" },
+  { key: "mod+f", action: "find", context: "editor" },
+  { key: "mod+alt+f", action: "replace", context: "editor" },
+  { key: "mod+shift+h", action: "queryReplace", context: "editor" },
+  { key: "f3", action: "findNext", context: "editor" },
+  { key: "shift+f3", action: "findPrevious", context: "editor" },
   { key: "ctrl+shift+t", action: "newTerminal", context: "terminal" },
 ];
 

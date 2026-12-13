@@ -15,7 +15,7 @@ outpost is an open-source agentic development environment with a native desktop 
 - **Problems and format:** The Problems panel filters findings across the workspace and open files. You can format documents with `Alt+Shift+F` and enable optional format on save.
 - **Agents panel:** You can start and reattach to coding agent CLIs (such as Codex, Claude, or Cursor Agent) on the daemon host. These sessions stay active when a client disconnects.
 - **Source Control:** You can inspect diffs against `HEAD`. You can also stage, unstage, commit, pull, push, revert, or delete changed files.
-- **Navigation and search:** You can use Quick Open (`Ctrl+P`), the Command Palette (`Ctrl+Shift+P`), and file-content search (`Ctrl+Shift+F`).
+- **Navigation and search:** You can use Quick Open (`Ctrl+P`), the Command Palette (`Ctrl+Shift+P`), in-buffer find and replace (`Ctrl+F`), and file-content search (`Ctrl+Shift+F`).
 - **Settings and keybindings:** outpost uses layered local, daemon, and per-workspace JSON settings (`Ctrl+,`). It supports live daemon config reloads and context-aware keybindings.
 - **Platforms:** outpost provides a native Linux desktop application and a headless Linux daemon. A portable Windows client connects over SSH to a Linux daemon.
 

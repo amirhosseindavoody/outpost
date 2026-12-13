@@ -12,6 +12,12 @@ export type TerminalLayout = {
   axis?: TerminalAxis;
 };
 
+export type EditorSearchOptions = {
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+};
+
 export type PersistedWorkspaceState = {
   tabs: string[];
   activeFile: string | null;
@@ -20,6 +26,7 @@ export type PersistedWorkspaceState = {
   terminals?: TerminalLayout;
   editorLayout?: PersistedEditorLayout;
   pinnedTabs?: string[];
+  editorSearch?: EditorSearchOptions;
 };
 
 export type DaemonStatusPayload = {
@@ -114,6 +121,15 @@ export function updateWorkspaceRailDoc(baseJson: string, rail: NamedWorkspace[])
   return JSON.stringify(doc);
 }
 
+function extractEditorSearchOptions(value: unknown): EditorSearchOptions | undefined {
+  if (!isRecord(value)) return undefined;
+  return {
+    caseSensitive: value.caseSensitive === true,
+    wholeWord: value.wholeWord === true,
+    regex: value.regex === true,
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -136,6 +152,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
     const pinnedTabs = Array.isArray(raw.pinnedTabs)
       ? Array.from(new Set(raw.pinnedTabs.filter((item): item is string => typeof item === "string" && item.length > 0)))
       : undefined;
+    const editorSearch = extractEditorSearchOptions(raw.editorSearch);
     return {
       tabs,
       activeFile,
@@ -144,6 +161,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       terminals: terminalLayout(raw.terminals),
       editorLayout: editorLayout(raw.editorLayout),
       pinnedTabs,
+      editorSearch,
     };
   } catch {
     return null;
@@ -176,6 +194,8 @@ export function updateWorkspaceStateDoc(
   else delete next.editorLayout;
   if (state.pinnedTabs && state.pinnedTabs.length) next.pinnedTabs = state.pinnedTabs;
   else delete next.pinnedTabs;
+  if (state.editorSearch) next.editorSearch = state.editorSearch;
+  else delete next.editorSearch;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

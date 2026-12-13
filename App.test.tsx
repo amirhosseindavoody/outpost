@@ -12,6 +12,7 @@ import { pathBreadcrumbSegments } from "./src/FileEditor";
 import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
 import { fileIconAsset } from "./src/fileIcons";
 import { createNavigationHistory } from "./src/navigation";
+import { formatEditorSearchStatus, previewReplacementText } from "./src/editorSearch";
 import { colors } from "./src/theme";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
@@ -2980,4 +2981,155 @@ test("inspects language server status, views logs, and controls start/stop/resta
 
   await app.press("id:close-servers");
   await app.waitUntil(() => !app.shows("id:lsp-servers-panel"));
+});
+
+test("supports in-buffer find, replace, query replace, search options, and terminal Ctrl+F isolation", async () => {
+  expect(formatEditorSearchStatus("x", { count: 10000, current: 0 })).toEqual({
+    text: "1 of 10000+",
+    isError: false,
+    bounded: true,
+  });
+  expect(formatEditorSearchStatus("x", { count: 0, error: "bad regex" })).toEqual({
+    text: "bad regex",
+    isError: true,
+    bounded: false,
+  });
+  expect(previewReplacementText("foo_1", "foo_(\\d+)", "bar_$1", {
+    caseSensitive: true,
+    wholeWord: false,
+    regex: true,
+  })).toBe("bar_1");
+
+  const stubs = modules()["outpost-native"];
+  let stateJson = "{}";
+  const initialSource = "foo Foo foobar\nfoo_1 foo_2\nend";
+  let currentText = initialSource;
+  let revision = 0;
+  const ptyInputs: string[] = [];
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 750,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs,
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+          path,
+          text: path === "src/main.rs" ? currentText : "# Outpost",
+          revision,
+          dirty: false,
+          conflict: false,
+          exists: true,
+        }),
+        "WorkspaceHost.bufferEdit": (path: string, rev: number, text: string) => {
+          currentText = text;
+          revision = rev + 1;
+          return JSON.stringify({
+            path, text, revision, dirty: text !== initialSource, conflict: false, exists: true,
+          });
+        },
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": (_id: string, offset: number, input: string) => {
+          if (input) ptyInputs.push(input);
+          return JSON.stringify({ cwd: "/home/dev/project", text: "", offset, dropped: 0, eof: false });
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.waitFor("id:file-view");
+
+  // Open find bar via mod+f in editor focus.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+f");
+  await app.waitFor("id:find-query");
+  await app.type("id:find-query", "foo");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("5 matches") || text.includes("of 5")));
+
+  // Toggle case-sensitive and whole-word filters.
+  await app.press("id:find-case");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("4 matches") || text.includes("of 4")));
+  await app.press("id:find-word");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("1 match") || text.includes("1 of 1")));
+
+  // Toggle off word & switch to regex; test invalid regex error safely.
+  await app.press("id:find-word");
+  await app.press("id:find-regex");
+  await app.clear("id:find-query");
+  await app.type("id:find-query", "[unclosed");
+  await app.waitFor("id:find-error");
+
+  // Valid regex capture group search + Query Replace match-by-match review (skip first, accept second).
+  await app.clear("id:find-query");
+  await app.type("id:find-query", "foo_(\\d+)");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("2 matches") || text.includes("of 2")));
+  await app.press("id:find-toggle-replace");
+  await app.waitFor("id:find-replace-input");
+  await app.type("id:find-replace-input", "bar_$1");
+  await app.press("id:find-query-replace-toggle");
+  await app.waitFor("id:query-replace-review");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Match 1/2")));
+  expect(app.texts().some((text) => text.includes("→ \"bar_1\""))).toBe(true);
+
+  // Skip first match (foo_1), then accept second match (foo_2 -> bar_2).
+  await app.press("id:query-replace-skip");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Match 2/2")));
+  await app.press("id:query-replace-accept");
+  await app.waitUntil(() => app.value("id:file-view") === "foo Foo foobar\nfoo_1 bar_2\nend");
+
+  // Replace All as one edit on remaining literal matches.
+  await app.press("id:find-regex");
+  await app.press("id:find-case");
+  await app.clear("id:find-query");
+  await app.type("id:find-query", "foo");
+  await app.clear("id:find-replace-input");
+  await app.type("id:find-replace-input", "baz");
+  await app.press("id:query-replace-all");
+  await app.waitFor("id:find-replace-notice");
+  await app.waitUntil(() => app.value("id:file-view") === "baz baz bazbar\nbaz_1 bar_2\nend");
+
+  // Undo reverts Replace All as one edit.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => app.value("id:file-view") === "foo Foo foobar\nfoo_1 bar_2\nend");
+  await app.keyboard.press("mod+shift+z");
+  await app.waitUntil(() => app.value("id:file-view") === "baz baz bazbar\nbaz_1 bar_2\nend");
+
+  // Close find bar with Escape when find bar input has focus.
+  await app.type("id:find-query", "");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:editor-find-bar"));
+
+  // Check selection-scoped search via Select Line on line 1.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("ctrl+home");
+  await app.keyboard.press("mod+l");
+  await app.keyboard.press("mod+f");
+  await app.waitFor("id:find-query");
+  await app.clear("id:find-query");
+  await app.type("id:find-query", "baz");
+  await app.press("id:find-in-selection");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("3 matches") || text.includes("of 3")));
+  await app.press("id:find-close");
+
+  // Verify terminal Ctrl+F is not stolen when terminal has focus.
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-surface-1");
+  await app.type("id:terminal-surface-1", " ");
+  await app.keyboard.press("ctrl+f");
+  expect(app.shows("id:editor-find-bar")).toBe(false);
+  await app.waitUntil(() => ptyInputs.includes("\x06"));
+
+  // Persisted workspace search options survive state persistence.
+  await app.waitUntil(() => stateJson.includes("editorSearch"));
 });

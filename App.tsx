@@ -240,6 +240,7 @@ function App() {
         }
       }
       editor.restoreLayout(saved.editorLayout, saved.pinnedTabs, saved.activeFile);
+      editor.applyPersistedSearchOptions(saved.editorSearch);
       if (saved.sidebar) switchSidebar(saved.sidebar);
     } finally {
       restoring = false;
@@ -256,9 +257,10 @@ function App() {
     const terminals = terminalLayout();
     const editorLayout: PersistedEditorLayout | undefined = editor.persistedLayout();
     const pinnedTabs = editor.pinned();
+    const editorSearch = editor.persistedSearchOptions();
     const rail = workspaces();
     if (!ws || restoring || !restored()) return;
-    persistWorkspaceState(ws, { tabs, activeFile, folder: currentFolder, sidebar: activeSidebar, terminals, editorLayout, pinnedTabs }, rail);
+    persistWorkspaceState(ws, { tabs, activeFile, folder: currentFolder, sidebar: activeSidebar, terminals, editorLayout, pinnedTabs, editorSearch }, rail);
   });
 
   function clearReconnectTimer() {
@@ -1033,6 +1035,21 @@ function App() {
           await editor.goForward();
         });
         break;
+      case "find":
+        void editor.openFind("find");
+        break;
+      case "replace":
+        void editor.openFind("replace");
+        break;
+      case "queryReplace":
+        void editor.openFind("queryReplace");
+        break;
+      case "findNext":
+        editor.findNext();
+        break;
+      case "findPrevious":
+        editor.findPrevious();
+        break;
     }
   }
 
@@ -1042,6 +1059,9 @@ function App() {
   const commands = (): Command[] => [
     { id: "quick-open", label: "Quick open", detail: "Navigation", icon: "folder-open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
     { id: "search", label: "Search in files", detail: "Search", icon: "search", shortcut: shortcut("search"), run: () => showPalette("search") },
+    { id: "editor-find", label: "Find in file", detail: "Search", icon: "search", shortcut: shortcut("find"), run: () => editor.openFind("find") },
+    { id: "editor-replace", label: "Replace in file", detail: "Search", icon: "search", shortcut: shortcut("replace"), run: () => editor.openFind("replace") },
+    { id: "editor-query-replace", label: "Query replace in file", detail: "Search", icon: "search", shortcut: shortcut("queryReplace"), run: () => editor.openFind("queryReplace") },
     { id: "settings", label: "Open Settings", detail: "Preferences", icon: "settings", shortcut: shortcut("settings"), run: () => openSettings("local") },
     { id: "server-status", label: "Server status", detail: "Daemon", icon: "server", run: checkServerStatus },
     { id: "server-stop", label: "Stop server", detail: "Daemon", icon: "server", run: stopServer },
@@ -1096,13 +1116,18 @@ function App() {
 
   effect(() => {
     const activeBindings = resolveBindingsForContext(effective().keybindings, focusContext());
-    const disposers = activeBindings.map(({ key, action }) =>
-      keymap.bind(
-        key,
-        () => runKeyAction(action),
-        usesModifierOrFunctionKey(key) ? { when: "always", overFocused: true } : { when: "notEditing" },
-      )
-    );
+    const disposers: Array<() => void> = [];
+    for (const { key, action } of activeBindings) {
+      try {
+        disposers.push(keymap.bind(
+          key,
+          () => runKeyAction(action),
+          usesModifierOrFunctionKey(key) ? { when: "always", overFocused: true } : { when: "notEditing" },
+        ));
+      } catch (failure) {
+        reportError(failure);
+      }
+    }
     return () => {
       for (const dispose of disposers) dispose();
     };

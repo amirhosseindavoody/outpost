@@ -105,7 +105,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the issue arch
 | --- | --- | --- | --- | --- |
 | Quick open and path completion | shipped (#117, #126, #128, #131, #150) | M1 | done | Quick Open provides ranked case-insensitive path matches, open buffers, keyboard selection, and `path:line:column` jumps. |
 | Command palette and command registry | shipped (#117, #150) | M1 | done | The Command Palette provides shared actions for navigation, save, wrap, terminal creation, and explorer refresh. |
-| In-buffer find, replace, and query replace | partial (#148) | M2 | planned | This item adds case, word, regex, selection scope, match-by-match review, and bounded paged search. |
+| In-buffer find, replace, and query replace | partial (#148) | M2 | done | The find bar supports case, whole-word, regex, capture groups, and selection scope. Query replace reviews matches one by one inside 1 MiB buffers, capped at 10,000 matches. |
 | Workspace search and replace | partial (#149) | M2 | in progress | The daemon runs bounded literal search, follows project ignore files, and opens files at each match. Replace, include filters, and daemon cancellation remain planned. |
 
 ## Settings

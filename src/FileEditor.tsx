@@ -1,7 +1,7 @@
-import { Scroll, Storage, Text, View, cleanup, effect, signal } from "nsh";
+import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal } from "nsh";
 import type { Point } from "nsh";
 import { Menu } from "nsh/desktop";
-import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorRef } from "nsh/base";
+import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorRef, type EditorSearchResult } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import type { SymbolPaletteItem } from "./CommandPalette";
@@ -9,6 +9,14 @@ import { createNavigationHistory, type NavLocation } from "./navigation";
 import { createLanguageTools, LanguagePanels, WorkspaceEditPreviewPane, language, languageLabel } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
+import {
+  defaultFindOptions,
+  formatEditorSearchStatus,
+  isSingleLineSelection,
+  previewReplacementText,
+  type FindOptions,
+  type PersistedSearchOptions,
+} from "./editorSearch";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
@@ -101,6 +109,17 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const wraps = signal<Record<string, boolean>>({});
   const markdownModes = signal<Record<string, MarkdownViewMode>>({});
   const savePathRequest = signal<{ path: string; closeAfter: boolean } | null>(null);
+  const findOpen = signal(false);
+  const replaceOpen = signal(false);
+  const queryReplaceMode = signal(false);
+  const findQuery = signal("");
+  const replaceText = signal("");
+  const findOptions = signal<FindOptions>(defaultFindOptions());
+  const findResult = signal<EditorSearchResult>({ count: 0 });
+  const currentMatchText = signal("");
+  const replaceNotice = signal("");
+  const findFocusSeq = signal(0);
+  let searchOptionsCustomized = false;
   let wrapChanged = false;
   let formatOnSave = false;
   let closeQueue: string[] = [];
@@ -708,10 +727,176 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     dockLayout.set(null);
     closing.set(null);
     savePathRequest.set(null);
+    findOpen.set(false);
+    replaceOpen.set(false);
+    queryReplaceMode.set(false);
+    findQuery.set("");
+    replaceText.set("");
+    findOptions.set(defaultFindOptions());
+    findResult.set({ count: 0 });
+    currentMatchText.set("");
+    replaceNotice.set("");
+    searchOptionsCustomized = false;
     wraps.set({});
     markdownModes.set({});
     cursors.set({});
     nav.clear();
+  }
+
+  function applyPersistedSearchOptions(saved?: PersistedSearchOptions) {
+    if (saved) {
+      searchOptionsCustomized = true;
+      findOptions.set({ ...defaultFindOptions(saved), inSelection: findOptions().inSelection });
+    } else {
+      searchOptionsCustomized = false;
+      findOptions.set({ ...defaultFindOptions(), inSelection: findOptions().inSelection });
+    }
+  }
+
+  function persistedSearchOptions(): PersistedSearchOptions | undefined {
+    const opts = findOptions();
+    if (!searchOptionsCustomized && !opts.caseSensitive && !opts.wholeWord && !opts.regex) {
+      return undefined;
+    }
+    return { caseSensitive: opts.caseSensitive, wholeWord: opts.wholeWord, regex: opts.regex };
+  }
+
+  async function refreshCurrentMatchText() {
+    const path = selected();
+    const ref = path ? refs.get(path) : undefined;
+    if (!path || !ref || !findOpen()) {
+      currentMatchText.set("");
+      return;
+    }
+    try {
+      currentMatchText.set(await ref.selectedText());
+    } catch {
+      currentMatchText.set("");
+    }
+  }
+
+  async function openFind(mode: "find" | "replace" | "queryReplace" = "find") {
+    const path = selected();
+    if (!path) return;
+    replaceNotice.set("");
+    const ref = refs.get(path);
+    if (ref) {
+      try {
+        const picked = await ref.selectedText();
+        if (isSingleLineSelection(picked)) {
+          findQuery.set(picked);
+        }
+      } catch {
+        // Keep previous findQuery when selection read is unavailable.
+      }
+    }
+    findOpen.set(true);
+    if (mode === "replace" || mode === "queryReplace") replaceOpen.set(true);
+    else if (mode === "find" && !replaceOpen()) replaceOpen.set(false);
+    queryReplaceMode.set(mode === "queryReplace");
+    findFocusSeq.set(findFocusSeq() + 1);
+    if (mode === "queryReplace" && findQuery()) {
+      setTimeout(() => {
+        if (selected() === path && findOpen() && queryReplaceMode()) {
+          if (findResult().current === null || findResult().current === undefined) {
+            refs.get(path)?.run("findNext");
+          }
+          void refreshCurrentMatchText();
+        }
+      }, 25);
+    } else {
+      void refreshCurrentMatchText();
+    }
+  }
+
+  function closeFind() {
+    findOpen.set(false);
+    queryReplaceMode.set(false);
+    replaceNotice.set("");
+    const path = selected();
+    if (path) refs.get(path)?.focus();
+  }
+
+  function updateFindQuery(next: string) {
+    replaceNotice.set("");
+    findQuery.set(next);
+    if (!next) {
+      findResult.set({ count: 0 });
+      currentMatchText.set("");
+    }
+  }
+
+  function toggleFindOption(key: keyof FindOptions) {
+    const current = findOptions();
+    if (key !== "inSelection") searchOptionsCustomized = true;
+    findOptions.set({ ...current, [key]: !current[key] });
+    replaceNotice.set("");
+  }
+
+  function findNext() {
+    const path = selected();
+    if (!path || !findQuery()) return;
+    replaceNotice.set("");
+    refs.get(path)?.run("findNext");
+    setTimeout(() => { void refreshCurrentMatchText(); }, 15);
+  }
+
+  function findPrevious() {
+    const path = selected();
+    if (!path || !findQuery()) return;
+    replaceNotice.set("");
+    refs.get(path)?.run("findPrevious");
+    setTimeout(() => { void refreshCurrentMatchText(); }, 15);
+  }
+
+  async function replaceCurrent() {
+    const path = selected();
+    const ref = path ? refs.get(path) : undefined;
+    if (!path || !ref || !findQuery() || findResult().error) return;
+    replaceNotice.set("");
+    if (findResult().current === null || findResult().current === undefined) {
+      ref.run("findNext");
+      await refreshCurrentMatchText();
+      return;
+    }
+    ref.replace(replaceText());
+    const nextValue = await ref.value();
+    const currentFile = find(path);
+    if (currentFile && nextValue !== currentFile.value) {
+      edit(path, nextValue);
+    }
+    setTimeout(() => { void refreshCurrentMatchText(); }, 15);
+  }
+
+  function skipMatch() {
+    findNext();
+  }
+
+  async function replaceAllMatches() {
+    const path = selected();
+    const ref = path ? refs.get(path) : undefined;
+    if (!path || !ref || !findQuery() || findResult().error) return;
+    const outcome = await ref.replaceAll(replaceText());
+    const nextValue = await ref.value();
+    const currentFile = find(path);
+    if (currentFile && nextValue !== currentFile.value) {
+      edit(path, nextValue);
+    }
+    replaceNotice.set(`Replaced ${outcome.count} ${outcome.count === 1 ? "match" : "matches"}`);
+    if (queryReplaceMode()) queryReplaceMode.set(false);
+    setTimeout(() => { void refreshCurrentMatchText(); }, 15);
+  }
+
+  function startQueryReplace() {
+    if (!selected()) return;
+    replaceOpen.set(true);
+    queryReplaceMode.set(!queryReplaceMode());
+    replaceNotice.set("");
+    if (queryReplaceMode() && findQuery() && (findResult().current === null || findResult().current === undefined)) {
+      findNext();
+    } else {
+      void refreshCurrentMatchText();
+    }
   }
 
   async function knownRevisions(): Promise<BufferRevision[]> {
@@ -765,6 +950,9 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
     closeDraft, cancelClose, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
     markdownMode, setMarkdownMode, toggleMarkdownPreview,
+    findOpen, replaceOpen, queryReplaceMode, findQuery, replaceText, findOptions, findResult, currentMatchText, replaceNotice, findFocusSeq,
+    applyPersistedSearchOptions, persistedSearchOptions, openFind, closeFind, updateFindQuery, toggleFindOption,
+    findNext, findPrevious, replaceCurrent, skipMatch, replaceAllMatches, startQueryReplace, refreshCurrentMatchText,
     synchronize, syncExternal, knownRevisions, applyBufferUpdates, prepareWorkspaceSwitch, clearWorkspace, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
   };
 }
@@ -844,8 +1032,26 @@ export function FileEditor(props: {
   const pathText = signal("");
   const drafts = signal<string[] | null>(null);
   const comparing = signal<ConflictCompareState | null>(null);
+  const findBarFocused = signal(false);
+  let findInputRef: { focus(): void } | undefined;
   const editorFontSize = () => props.fontSize ? props.fontSize() : 13;
   const editorLineHeight = () => Math.round(editorFontSize() * 1.54);
+
+  effect(() => {
+    const seq = editor.findFocusSeq();
+    if (seq > 0 && editor.findOpen()) {
+      setTimeout(() => findInputRef?.focus(), 20);
+    }
+  });
+
+  effect(() => {
+    if (!editor.findOpen() || !findBarFocused()) return;
+    return keymap.bind({
+      escape: () => editor.closeFind(),
+      f3: () => editor.findNext(),
+      "shift+f3": () => editor.findPrevious(),
+    }, { when: "always", overFocused: true });
+  });
 
   effect(() => {
     const active = editor.active();
@@ -992,6 +1198,10 @@ export function FileEditor(props: {
 
   function openEditorMenu(path: string, position: { line: number; column: number }, at: Point) {
     void Menu.popup([
+      { label: "Find in File...", onSelect: () => { void editor.openFind("find"); } },
+      { label: "Replace in File...", onSelect: () => { void editor.openFind("replace"); } },
+      { label: "Query Replace...", onSelect: () => { void editor.openFind("queryReplace"); } },
+      { type: "separator" },
       { label: "Go to Definition", onSelect: () => { void tools.goToDefinitionAt(path, position); } },
       { label: "Find References", onSelect: () => { void tools.findLocations("references", path, position); } },
       { label: "Go to Implementation", onSelect: () => { void tools.findLocations("implementation", path, position); } },
@@ -1037,6 +1247,7 @@ export function FileEditor(props: {
         </Button>
         <IconButton testID="lsp-servers" icon="server" label="Language servers" tooltip="Language servers" selected={tools.serversOpen()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void tools.toggleServers(); }} />
         <If when={editor.active()}>
+          <IconButton testID="editor-find" icon="search" label="Find in file" tooltip="Find in file (Ctrl+F)" selected={editor.findOpen()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void editor.openFind("find"); }} />
           <IconButton testID="save-file" icon="save" label="Save" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.save())} />
           <IconButton testID="save-file-as" icon="copy" label="Save As" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("save-as")} />
           <IconButton testID="editor-wrap" icon="wrap-text" label="Toggle word wrap" selected={editor.wrap()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.toggleWrap())} />
@@ -1067,6 +1278,156 @@ export function FileEditor(props: {
           <Button testID="close-discard" onPress={() => perform(editor.closeDraft("discard"))} style={button}><Text style={accent}>Discard draft</Text></Button>
           <Button testID="close-cancel" onPress={editor.cancelClose} style={button}><Text style={muted}>Cancel</Text></Button>
         </View>
+      </If>
+      <If when={editor.findOpen() && editor.active()}>
+        {(() => {
+          const status = () => formatEditorSearchStatus(editor.findQuery(), editor.findResult());
+          const opts = () => editor.findOptions();
+          const hasMatch = () => {
+            const res = editor.findResult();
+            return !res.error && res.count > 0 && res.current !== null && res.current !== undefined;
+          };
+          const replacementPreview = () => previewReplacementText(
+            editor.currentMatchText(),
+            editor.findQuery(),
+            editor.replaceText(),
+            opts(),
+          );
+          const chipStyle = (active: boolean) => ({
+            height: layout.controlXs,
+            paddingHorizontal: space.cozy,
+            borderRadius: radius.base,
+            borderWidth: 1,
+            borderColor: active ? colors.primary : colors.border,
+            backgroundColor: active ? colors.selected : colors.background,
+            alignItems: "center" as const,
+            justifyContent: "center" as const,
+          });
+          return (
+            <View testID="editor-find-bar" style={{ paddingHorizontal: space.comfy, paddingVertical: space.cozy, gap: space.snug, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+                <IconButton
+                  testID="find-toggle-replace"
+                  icon={editor.replaceOpen() ? "chevron-down" : "chevron-right"}
+                  label={editor.replaceOpen() ? "Hide replace" : "Show replace"}
+                  size={layout.controlXs}
+                  iconSize={layout.iconXs}
+                  onPress={() => editor.replaceOpen.set(!editor.replaceOpen())}
+                />
+                <Input
+                  testID="find-query"
+                  ref={(ref) => { findInputRef = ref; }}
+                  autoFocus
+                  value={editor.findQuery()}
+                  placeholder="Find in file"
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  onFocus={() => findBarFocused.set(true)}
+                  onBlur={() => findBarFocused.set(false)}
+                  onChange={({ value }) => editor.updateFindQuery(value)}
+                  onSubmit={() => editor.findNext()}
+                  style={[styles.compactInput, { flex: 1, minWidth: 120, height: layout.controlSm }]}
+                />
+                <Button testID="find-case" accessibilityLabel="Match case" accessibilityState={{ selected: opts().caseSensitive }}
+                  onPress={() => editor.toggleFindOption("caseSensitive")} style={chipStyle(opts().caseSensitive)}>
+                  <Text style={{ color: opts().caseSensitive ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>Aa</Text>
+                </Button>
+                <Button testID="find-word" accessibilityLabel="Match whole word" accessibilityState={{ selected: opts().wholeWord }}
+                  onPress={() => editor.toggleFindOption("wholeWord")} style={chipStyle(opts().wholeWord)}>
+                  <Text style={{ color: opts().wholeWord ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>W</Text>
+                </Button>
+                <Button testID="find-regex" accessibilityLabel="Use regular expression" accessibilityState={{ selected: opts().regex }}
+                  onPress={() => editor.toggleFindOption("regex")} style={chipStyle(opts().regex)}>
+                  <Text style={{ color: opts().regex ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>.*</Text>
+                </Button>
+                <Button testID="find-in-selection" accessibilityLabel="Find in selection" accessibilityState={{ selected: opts().inSelection }}
+                  onPress={() => editor.toggleFindOption("inSelection")} style={chipStyle(opts().inSelection)}>
+                  <Text style={{ color: opts().inSelection ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Sel</Text>
+                </Button>
+                <If when={status().text}>
+                  <Text testID={status().isError ? "find-error" : "find-status"} style={{ color: status().isError ? colors.destructive : colors.muted, fontSize: fontSize.label, minWidth: 64 }}>
+                    {status().text}
+                  </Text>
+                </If>
+                <IconButton testID="find-prev" icon="chevron-up" label="Previous match" disabled={!editor.findQuery() || Boolean(editor.findResult().error)} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.findPrevious()} />
+                <IconButton testID="find-next" icon="chevron-down" label="Next match" disabled={!editor.findQuery() || Boolean(editor.findResult().error)} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.findNext()} />
+                <IconButton testID="find-close" icon="x" label="Close find" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.closeFind()} />
+              </View>
+              <If when={editor.replaceOpen()}>
+                <View testID="find-replace-row" style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: layout.controlXs + space.snug }}>
+                  <Input
+                    testID="find-replace-input"
+                    value={editor.replaceText()}
+                    placeholder="Replace with ($1 for regex groups)"
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                    onFocus={() => findBarFocused.set(true)}
+                    onBlur={() => findBarFocused.set(false)}
+                    onChange={({ value }) => {
+                      editor.replaceNotice.set("");
+                      editor.replaceText.set(value);
+                    }}
+                    onSubmit={() => perform(editor.replaceCurrent())}
+                    style={[styles.compactInput, { flex: 1, minWidth: 120, height: layout.controlSm }]}
+                  />
+                  <Button
+                    testID="find-query-replace-toggle"
+                    accessibilityLabel="Query replace review"
+                    accessibilityState={{ selected: editor.queryReplaceMode() }}
+                    onPress={() => editor.startQueryReplace()}
+                    style={chipStyle(editor.queryReplaceMode())}
+                  >
+                    <Text style={{ color: editor.queryReplaceMode() ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Review</Text>
+                  </Button>
+                  <Button
+                    testID="find-replace-one"
+                    disabled={!editor.findQuery() || Boolean(editor.findResult().error)}
+                    onPress={() => perform(editor.replaceCurrent())}
+                    style={{ ...button, backgroundColor: colors.selected }}
+                  >
+                    <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Replace</Text>
+                  </Button>
+                  <Button
+                    testID="find-replace-all"
+                    disabled={!editor.findQuery() || Boolean(editor.findResult().error)}
+                    onPress={() => perform(editor.replaceAllMatches())}
+                    style={{ ...button, backgroundColor: colors.selected }}
+                  >
+                    <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>All</Text>
+                  </Button>
+                </View>
+              </If>
+              <If when={editor.replaceOpen() && editor.queryReplaceMode()}>
+                <View testID="query-replace-review" style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingLeft: layout.controlXs + space.snug, paddingVertical: space.tight, backgroundColor: colors.elevated, borderRadius: radius.base, paddingHorizontal: space.base }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label, flex: 1 }} class="truncate">
+                    {hasMatch()
+                      ? `Match ${editor.findResult().current! + 1}/${editor.findResult().count}: "${editor.currentMatchText()}" → "${replacementPreview()}"`
+                      : editor.findResult().count > 0
+                        ? `${editor.findResult().count} matches — press Accept or Next to review`
+                        : "No matches to review"}
+                  </Text>
+                  <Button testID="query-replace-accept" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => perform(editor.replaceCurrent())} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.primary }}>
+                    <Text style={{ color: colors.background, fontSize: fontSize.label, fontWeight: 600 }}>Accept</Text>
+                  </Button>
+                  <Button testID="query-replace-skip" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => editor.skipMatch()} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.selected }}>
+                    <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Skip</Text>
+                  </Button>
+                  <Button testID="query-replace-all" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => perform(editor.replaceAllMatches())} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.selected }}>
+                    <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Replace All</Text>
+                  </Button>
+                  <Button testID="query-replace-cancel" onPress={() => editor.closeFind()} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm }}>
+                    <Text style={{ color: colors.muted, fontSize: fontSize.label }}>Cancel</Text>
+                  </Button>
+                </View>
+              </If>
+              <If when={editor.replaceNotice()}>
+                <Text testID="find-replace-notice" style={{ color: colors.success, fontSize: fontSize.label, paddingLeft: layout.controlXs + space.snug }}>
+                  {editor.replaceNotice()}
+                </Text>
+              </If>
+            </View>
+          );
+        })()}
       </If>
       <If when={editor.files().length > 0 && editor.dockLayout()} else={
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
@@ -1256,6 +1617,17 @@ export function FileEditor(props: {
                         onBlur={() => props.onFocusChange?.(false)}
                         diagnostics={tools.items(panel.id)}
                         decorations={logDecorations(panel.id, file()!.value)}
+                        search={isSelected() && editor.findOpen() && editor.findQuery() ? { query: editor.findQuery(), ...editor.findOptions() } : undefined}
+                        onSearchChange={({ result }) => {
+                          if (isSelected()) {
+                            editor.findResult.set(result);
+                            void editor.refreshCurrentMatchText();
+                          }
+                        }}
+                        onFindWithSelection={({ query }) => {
+                          if (query) editor.updateFindQuery(query);
+                          void editor.openFind("find");
+                        }}
                         completion
                         completionTriggerCharacters={[".", ":"]}
                         onHover={(event) => { void tools.hover(panel.id, event); }}
@@ -1268,6 +1640,7 @@ export function FileEditor(props: {
                           const head = selections[selections.length - 1]?.head;
                           if (head) editor.recordCursor(panel.id, head.line + 1, head.column + 1);
                           tools.onSelectionChange(panel.id, selections);
+                          if (isSelected() && editor.findOpen()) void editor.refreshCurrentMatchText();
                         }}
                         onContextMenu={(event) => openEditorMenu(panel.id, event.position, { x: event.x, y: event.y })}
                         onChange={({ value }) => {
