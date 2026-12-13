@@ -1,0 +1,16 @@
+{
+  "name": "outpost",
+  "id": "com.amirhosseindavoody.outpost",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": "0.9",
+  "appearance": "dark",
+  "window": {
+    "title": "outpost",
+    "defaultSize": { "width": 1120, "height": 740 },
+    "minSize": { "width": 650, "height": 420 }
+  },
+  "dependencies": {
+    "outpost-native": { "path": "ext/outpost-native" }
+  }
+}

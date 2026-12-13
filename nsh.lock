@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "outpost-native",
+      "version": "0.1.0",
+      "path": "ext/outpost-native",
+      "module": "outpost-native"
+    }
+  ]
+}

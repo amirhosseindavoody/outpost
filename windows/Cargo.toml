@@ -1,0 +1,25 @@
+[package]
+name = "outpost-portable"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "outpost"
+path = "src/main.rs"
+
+[dependencies]
+nsh-base = { version = "=0.9.0", default-features = false, features = ["editor", "highlight"] }
+nsh-core = "=0.9.0"
+nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["js"] }
+outpost = { path = "../crates/outpost" }
+outpost-native = { path = "../ext/outpost-native" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+strip = true
