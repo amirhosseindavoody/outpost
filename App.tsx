@@ -28,6 +28,7 @@ import {
 } from "./src/keybindings";
 import {
   extractWorkspaceState,
+  type TerminalLayout,
   formatServerStatus,
   isDisconnectError,
   reconnectDelayMs,
@@ -84,7 +85,11 @@ function App() {
   const reconnectDelay = signal(0);
   const serverNotice = signal("");
   const restored = signal(false);
-  let startTerminal: (() => Promise<void>) | undefined;
+  const savedTerminals = signal<TerminalLayout | null>(null);
+  const terminalLayout = signal<TerminalLayout | undefined>(undefined);
+  let terminalActions:
+    | { spawn: () => Promise<void>; splitRight: () => Promise<void>; splitDown: () => Promise<void> }
+    | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
   let selectionAnchor = "";
   let selectionCursor = "";
@@ -160,7 +165,7 @@ function App() {
     });
   }
 
-  function persistWorkspaceState(ws: Workspace, tabs: string[], activeFile: string | null, currentFolder: string, activeSidebar: Sidebar) {
+  function persistWorkspaceState(ws: Workspace, tabs: string[], activeFile: string | null, currentFolder: string, activeSidebar: Sidebar, terminals?: TerminalLayout) {
     const key = workspaceStateKey(ws.root, ws.host);
     stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
       if (disposed) return;
@@ -169,6 +174,7 @@ function App() {
         activeFile,
         folder: currentFolder,
         sidebar: activeSidebar,
+        terminals,
       });
       await WorkspaceHost.clientStateUpdate(cachedClientState);
     }).catch(() => {});
@@ -183,6 +189,7 @@ function App() {
     }
     try {
       const saved = extractWorkspaceState(cachedClientState, workspaceStateKey(opened.root, opened.host));
+      savedTerminals.set(saved?.terminals ?? null);
       if (!saved) return;
       if (saved.folder) {
         try {
@@ -214,8 +221,9 @@ function App() {
     const activeFile = editor.selected();
     const currentFolder = folder();
     const activeSidebar = sidebar();
+    const terminals = terminalLayout();
     if (!ws || restoring || !restored()) return;
-    persistWorkspaceState(ws, tabs, activeFile, currentFolder, activeSidebar);
+    persistWorkspaceState(ws, tabs, activeFile, currentFolder, activeSidebar, terminals);
   });
 
   function clearReconnectTimer() {
@@ -737,7 +745,13 @@ function App() {
         editor.toggleMarkdownPreview("preview");
         break;
       case "newTerminal":
-        void startTerminal?.();
+        void terminalActions?.spawn();
+        break;
+      case "splitTerminal":
+        void terminalActions?.splitRight();
+        break;
+      case "splitTerminalDown":
+        void terminalActions?.splitDown();
         break;
       case "refreshExplorer":
         if (workspace()) void navigate(folder());
@@ -764,7 +778,9 @@ function App() {
     { id: "wrap", label: "Toggle word wrap", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
     { id: "markdown-preview", label: "Toggle Markdown preview", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
     { id: "markdown-split", label: "Toggle Markdown split preview", run: () => editor.toggleMarkdownPreview("split") },
-    { id: "terminal", label: "New terminal", shortcut: shortcut("newTerminal"), run: () => startTerminal?.() },
+    { id: "terminal", label: "New terminal", shortcut: shortcut("newTerminal"), run: () => terminalActions?.spawn() },
+    { id: "terminal-split-right", label: "Split terminal right", shortcut: shortcut("splitTerminal"), run: () => terminalActions?.splitRight() },
+    { id: "terminal-split-down", label: "Split terminal down", shortcut: shortcut("splitTerminalDown"), run: () => terminalActions?.splitDown() },
     { id: "refresh", label: "Refresh explorer", shortcut: shortcut("refreshExplorer"), run: () => navigate(folder()) },
     { id: "filter-explorer", label: "Filter explorer", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
     { id: "explorer", label: "Show Explorer", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
@@ -1055,9 +1071,10 @@ function App() {
             </Each>
             <TerminalPane fontSize={() => effective().terminalFontSize}
               connected={() => connectionState() === "connected"}
+              restored={restored} savedTerminals={savedTerminals} onLayout={terminalLayout.set}
               agent={selectedAgent()} onHideAgent={() => selectedAgent.set(null)}
               onFocusChange={(focused) => terminalFocused.set(focused)}
-              onDirectory={followDirectory} onError={reportError} onSpawnReady={(spawn) => { startTerminal = spawn; }}
+              onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
               onFile={(location) => openFile(location.path, location)} />
           </View>
         </View>

@@ -13,6 +13,8 @@ export type KeyAction =
   | "toggleWrap"
   | "toggleMarkdownPreview"
   | "newTerminal"
+  | "splitTerminal"
+  | "splitTerminalDown"
   | "refreshExplorer"
   | "gitRefresh";
 
@@ -28,6 +30,8 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "toggleWrap", label: "Toggle word wrap" },
   { id: "toggleMarkdownPreview", label: "Toggle Markdown preview" },
   { id: "newTerminal", label: "New terminal" },
+  { id: "splitTerminal", label: "Split terminal right" },
+  { id: "splitTerminalDown", label: "Split terminal down" },
   { id: "refreshExplorer", label: "Refresh explorer" },
   { id: "gitRefresh", label: "Refresh Source Control" },
 ];

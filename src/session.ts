@@ -1,10 +1,19 @@
 export type Sidebar = "explorer" | "git" | "agents";
 
+export type TerminalAxis = "row" | "column";
+
+export type TerminalLayout = {
+  panes: string[][];
+  active: (string | null)[];
+  axis?: TerminalAxis;
+};
+
 export type PersistedWorkspaceState = {
   tabs: string[];
   activeFile: string | null;
   folder: string;
   sidebar?: Sidebar;
+  terminals?: TerminalLayout;
 };
 
 export type DaemonStatusPayload = {
@@ -53,7 +62,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
     const folder = typeof raw.folder === "string" ? raw.folder : "";
     const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents"
       ? raw.sidebar : undefined;
-    return { tabs, activeFile, folder, sidebar };
+    return { tabs, activeFile, folder, sidebar, terminals: terminalLayout(raw.terminals) };
   } catch {
     return null;
   }
@@ -72,9 +81,42 @@ export function updateWorkspaceStateDoc(
     doc = {};
   }
   const workspaces = isRecord(doc.workspaces) ? { ...doc.workspaces } : {};
-  workspaces[key] = state;
+  const previous = isRecord(workspaces[key]) ? workspaces[key] : {};
+  const next: Record<string, unknown> = {
+    ...previous,
+    tabs: state.tabs,
+    activeFile: state.activeFile,
+    folder: state.folder,
+    sidebar: state.sidebar,
+  };
+  if (state.terminals) next.terminals = state.terminals;
+  workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);
+}
+
+function terminalLayout(value: unknown): TerminalLayout | undefined {
+  if (!isRecord(value) || !Array.isArray(value.panes)) return;
+  const seen = new Set<string>();
+  const panes: string[][] = [];
+  for (const pane of value.panes) {
+    if (panes.length >= 2 || !Array.isArray(pane)) return;
+    const ids: string[] = [];
+    for (const id of pane) {
+      if (typeof id !== "string" || !id || seen.has(id)) return;
+      seen.add(id);
+      ids.push(id);
+    }
+    panes.push(ids);
+  }
+  if (!panes.length) return;
+  const rawActive = Array.isArray(value.active) ? value.active : [];
+  const active = panes.map((ids, index) => {
+    const id = rawActive[index];
+    return typeof id === "string" && ids.includes(id) ? id : ids[0] ?? null;
+  });
+  const axis = value.axis === "column" ? "column" : value.axis === "row" ? "row" : undefined;
+  return axis ? { panes, active, axis } : { panes, active };
 }
 
 export function formatServerStatus(status: DaemonStatusPayload): string {

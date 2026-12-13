@@ -1,33 +1,179 @@
 import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, signal } from "nsh";
+import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
 import { Button, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
-import { isDisconnectError } from "./session";
+import { isDisconnectError, type TerminalAxis, type TerminalLayout } from "./session";
 
 export type FileLocation = { path: string; line?: number; column?: number };
 
-type TerminalTab = { id: number; shell: string };
 export type PtySession = { id: string; command: string; agent: string | null };
+type ShellPane = { key: number; tabs: PtySession[]; active: string | null };
 type TerminalUpdate = { text: string; eof: boolean; dropped: number; cwd: string; offset?: number };
 type Size = { rows: number; cols: number };
+export type TerminalMouseMode = 0 | 1000 | 1002 | 1003;
+export type TerminalMouseEncoding = "x10" | "utf8" | "sgr";
+
+export type TerminalModeState = {
+  bracketedPaste: boolean;
+  altScreen: boolean;
+  appCursor: boolean;
+  mouseMode: TerminalMouseMode;
+  mouseEncoding: TerminalMouseEncoding;
+  alternateScroll: boolean;
+  inSyncUpdate: boolean;
+};
 
 const font = "monospace";
 const defaultFontSize = 13;
+const scrollbackLines = 4000;
+const syncTimeoutMs = 150;
+const maxSyncBufferChars = 256 * 1024;
 const buttonStyle = { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 4 };
 const buttonText = { color: "#8be0c2", fontSize: 12 };
 
+export function createTerminalModeState(): TerminalModeState {
+  return {
+    bracketedPaste: false,
+    altScreen: false,
+    appCursor: false,
+    mouseMode: 0,
+    mouseEncoding: "x10",
+    alternateScroll: true,
+    inSyncUpdate: false,
+  };
+}
+
+export function applyTerminalModeSequence(state: TerminalModeState, sequence: string) {
+  if (sequence === "\x1bc") {
+    Object.assign(state, createTerminalModeState());
+    return;
+  }
+  const match = /^\x1b\[\?([\d;]+)([hl])$/.exec(sequence);
+  if (!match) return;
+  const enable = match[2] === "h";
+  for (const rawCode of match[1].split(";")) {
+    switch (Number(rawCode)) {
+      case 1:
+        state.appCursor = enable;
+        break;
+      case 47:
+      case 1047:
+      case 1049:
+        state.altScreen = enable;
+        break;
+      case 1000:
+        if (enable) state.mouseMode = 1000;
+        else if (state.mouseMode === 1000) state.mouseMode = 0;
+        break;
+      case 1002:
+        if (enable) state.mouseMode = 1002;
+        else if (state.mouseMode === 1002) state.mouseMode = 0;
+        break;
+      case 1003:
+        if (enable) state.mouseMode = 1003;
+        else if (state.mouseMode === 1003) state.mouseMode = 0;
+        break;
+      case 1005:
+        if (enable) state.mouseEncoding = "utf8";
+        else if (state.mouseEncoding === "utf8") state.mouseEncoding = "x10";
+        break;
+      case 1006:
+        if (enable) state.mouseEncoding = "sgr";
+        else if (state.mouseEncoding === "sgr") state.mouseEncoding = "x10";
+        break;
+      case 1007:
+        state.alternateScroll = enable;
+        break;
+      case 2004:
+        state.bracketedPaste = enable;
+        break;
+      case 2026:
+        state.inSyncUpdate = enable;
+        break;
+    }
+  }
+}
+
+export function mouseModifierBits(modifiers: Pick<Modifiers, "shift" | "alt" | "control">): number {
+  return (modifiers.shift ? 4 : 0) | (modifiers.alt ? 8 : 0) | (modifiers.control ? 16 : 0);
+}
+
+export function encodeMouseReport(
+  encoding: TerminalMouseEncoding,
+  buttonCode: number,
+  col: number,
+  row: number,
+  release: boolean,
+): string {
+  const c = Math.max(1, Math.floor(col));
+  const r = Math.max(1, Math.floor(row));
+  if (encoding === "sgr") {
+    return `\x1b[<${buttonCode};${c};${r}${release ? "m" : "M"}`;
+  }
+  const encodedButton = release ? (buttonCode & ~3) | 3 : buttonCode;
+  if (encoding === "utf8") {
+    return `\x1b[M${String.fromCodePoint(32 + encodedButton, 32 + Math.min(2015, c), 32 + Math.min(2015, r))}`;
+  }
+  if (c > 223 || r > 223 || encodedButton > 223) return "";
+  return `\x1b[M${String.fromCharCode(32 + encodedButton, 32 + c, 32 + r)}`;
+}
+
+function unwrapOuterDelimiters(raw: string): string {
+  let token = raw.trim().replace(/^[<"'`[{]+|[>"'`}]+$/g, "");
+  token = token.replace(/^\[(.*)\]$/, "$1").replace(/[,;:]+$/, "");
+  if (token.startsWith("(") && token.endsWith(")")) {
+    token = token.slice(1, -1);
+  } else {
+    token = token.replace(/^\(+/, "");
+    if (!/\(\d+(?:,\d+)?\)$/.test(token)) {
+      token = token.replace(/\)+$/, "");
+    }
+  }
+  token = token.replace(/[\]]+$/, "");
+  return token.trim();
+}
+
 export function parseTerminalLocation(value: string): FileLocation | undefined {
-  const token = value.trim().replace(/^[([{<"'`]+|[)\]}>,;"'`]+$/g, "");
-  const match = /^(.+?):(\d+)(?::(\d+))?[:.]?$/.exec(token);
-  const path = match ? match[1] : token;
-  if (!path || /^\w+:\/\//.test(path) || /[\r\n]/.test(path)) return;
-  const line = match ? Number(match[2]) : undefined;
-  const column = match?.[3] ? Number(match[3]) : undefined;
+  let token = unwrapOuterDelimiters(value);
+  if (!token) return;
+
+  let path = token;
+  let line: number | undefined;
+  let column: number | undefined;
+
+  const fragmentMatch = /^(.+?)#L(\d+)(?:C(\d+))?(?:-L\d+(?:C\d+)?)?$/.exec(token);
+  const parenMatch = fragmentMatch ? null : /^(.+?)\((\d+)(?:,(\d+))?\)$/.exec(token);
+  const colonMatch = fragmentMatch || parenMatch ? null : /^(.+?):(\d+)(?::(\d+))?[:.]?$/.exec(token);
+
+  if (fragmentMatch) {
+    path = fragmentMatch[1];
+    line = Number(fragmentMatch[2]);
+    column = fragmentMatch[3] ? Number(fragmentMatch[3]) : undefined;
+  } else if (parenMatch) {
+    path = parenMatch[1];
+    line = Number(parenMatch[2]);
+    column = parenMatch[3] ? Number(parenMatch[3]) : undefined;
+  } else if (colonMatch) {
+    path = colonMatch[1];
+    line = Number(colonMatch[2]);
+    column = colonMatch[3] ? Number(colonMatch[3]) : undefined;
+  } else if (token !== "." && token !== "..") {
+    path = token.replace(/([^.])\.+$/, "$1");
+  }
+
+  const fileUri = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(path);
+  if (fileUri) path = fileUri[1];
+  else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return;
+
+  if (!path || /[\r\n]/.test(path)) return;
   if ([line, column].some((part) => part !== undefined && (!Number.isSafeInteger(part) || part < 1))) return;
   return { path, line, column };
 }
 
 export function terminalLocationAt(text: string, index: number): FileLocation | undefined {
-  for (const match of text.matchAll(/"[^"\r\n]+"(?::\d+){0,2}|'[^'\r\n]+'(?::\d+){0,2}|[^\s<>"'`]+/g)) {
+  const pattern =
+    /"[^"\r\n]+"(?:\(\d+(?:,\d+)?\)|#L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?|(?::\d+){0,2})|'[^'\r\n]+'(?:\(\d+(?:,\d+)?\)|#L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?|(?::\d+){0,2})|[^\s<>"'`]+/g;
+  for (const match of text.matchAll(pattern)) {
     const start = match.index ?? 0;
     if (index >= start && index < start + match[0].length) {
       const unquoted = match[0].replace(/^(["'])(.*?)\1/, "$2");
@@ -39,43 +185,184 @@ export function terminalLocationAt(text: string, index: number): FileLocation | 
 export function TerminalPane(props: {
   fontSize?: () => number;
   connected?: () => boolean;
+  restored?: () => boolean;
+  savedTerminals?: () => TerminalLayout | null | undefined;
+  onLayout?: (layout: TerminalLayout) => void;
   agent?: PtySession | null;
   onHideAgent?: () => void;
   onFocusChange?: (focused: boolean) => void;
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
-  onSpawnReady: (spawn: () => Promise<void>) => void;
+  onActionsReady?: (actions: {
+    spawn: () => Promise<void>;
+    splitRight: () => Promise<void>;
+    splitDown: () => Promise<void>;
+  }) => void;
 }) {
-  const tabs = signal<TerminalTab[]>([]);
-  const active = signal<number | null>(null);
+  const panes = signal<ShellPane[]>([{ key: 1, tabs: [], active: null }]);
+  const axis = signal<TerminalAxis>("row");
+  const focused = signal<string | null>(null);
   const spawning = signal(false);
-  const directories = new Map<number, string>();
-  let recent: number[] = [];
+  const directories = new Map<string, string>();
+  const closedLocally = new Set<string>();
+  const activeInputs = new Set<string>();
+  let history: string[] = [];
+  let paneKey = 1;
+  let placed = false;
+  let attachGeneration = 0;
   let disposed = false;
 
-  cleanup(() => { disposed = true; });
+  cleanup(() => {
+    disposed = true;
+    activeInputs.clear();
+  });
 
-  function select(id: number | null) {
-    active.set(id);
-    if (id === null) return;
+  function setInputFocus(id: string, isFocused: boolean) {
+    if (isFocused) activeInputs.add(id);
+    else activeInputs.delete(id);
+    props.onFocusChange?.(activeInputs.size > 0);
+  }
+
+  function layoutOf(next = panes(), nextAxis = axis()): TerminalLayout {
+    return {
+      panes: next.map((pane) => pane.tabs.map((tab) => tab.id)),
+      active: next.map((pane) => pane.active),
+      axis: nextAxis,
+    };
+  }
+
+  function touchHistory(id: string) {
+    history = history.filter((item) => item !== id);
+    history.push(id);
+  }
+
+  function mruCandidate(tabs: PtySession[]): string | null {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (tabs.some((tab) => tab.id === history[i])) return history[i];
+    }
+    return tabs[0]?.id ?? null;
+  }
+
+  function remember(id: string | null) {
+    focused.set(id);
+    if (!id) return;
+    touchHistory(id);
     props.onHideAgent?.();
-    recent = [id, ...recent.filter((old) => old !== id)];
     const cwd = directories.get(id);
     if (cwd) props.onDirectory(cwd);
   }
 
-  async function spawn() {
-    if (spawning()) return;
+  function activate(id: string) {
+    const current = panes();
+    const needsSwitch = current.some((pane) => pane.tabs.some((tab) => tab.id === id) && pane.active !== id);
+    if (needsSwitch) {
+      panes.set(current.map((pane) => (pane.tabs.some((tab) => tab.id === id) ? { ...pane, active: id } : pane)));
+    }
+    if (focused() !== id || needsSwitch) remember(id);
+  }
+
+  function shellSessions(sessions: PtySession[]) {
+    const byId = new Map(
+      sessions
+        .filter((session) => session.agent == null && !closedLocally.has(session.id))
+        .map((session) => [session.id, session]),
+    );
+    for (const pane of panes()) {
+      for (const tab of pane.tabs) {
+        if (!closedLocally.has(tab.id) && !byId.has(tab.id)) byId.set(tab.id, tab);
+      }
+    }
+    return [...byId.values()];
+  }
+
+  function placeShells(shells: PtySession[], saved: TerminalLayout | null | undefined) {
+    const byId = new Map(shells.map((shell) => [shell.id, shell]));
+    const used = new Set<string>();
+    const next: ShellPane[] = [];
+    const savedPanes = saved?.panes ?? [];
+    for (let index = 0; index < savedPanes.length && next.length < 2; index++) {
+      const tabs = savedPanes[index].map((id) => byId.get(id)).filter((shell): shell is PtySession => Boolean(shell));
+      if (!tabs.length) continue;
+      tabs.forEach((tab) => used.add(tab.id));
+      const wanted = saved?.active[index] ?? null;
+      next.push({ key: ++paneKey, tabs, active: tabs.some((tab) => tab.id === wanted) ? wanted : tabs[0].id });
+    }
+    const extra = shells.filter((shell) => !used.has(shell.id));
+    if (!next.length) next.push({ key: ++paneKey, tabs: extra, active: extra[0]?.id ?? null });
+    else if (extra.length) next[0] = { ...next[0], tabs: [...extra, ...next[0].tabs] };
+    axis.set(saved?.axis === "column" ? "column" : "row");
+    history = next.flatMap((pane) => pane.tabs.map((tab) => tab.id));
+    panes.set(next);
+    remember(next.find((pane) => pane.active)?.active ?? null);
+  }
+
+  function reconcile(shells: PtySession[]) {
+    const byId = new Map(shells.map((shell) => [shell.id, shell]));
+    let next = panes()
+      .map((pane) => {
+        const tabs = pane.tabs.filter((tab) => byId.has(tab.id)).map((tab) => byId.get(tab.id)!);
+        return { ...pane, tabs, active: tabs.some((tab) => tab.id === pane.active) ? pane.active : mruCandidate(tabs) };
+      })
+      .filter((pane) => pane.tabs.length);
+    const seen = new Set(next.flatMap((pane) => pane.tabs.map((tab) => tab.id)));
+    const extra = shells.filter((shell) => !seen.has(shell.id));
+    if (extra.length) {
+      if (!next.length) next = [{ key: ++paneKey, tabs: extra, active: extra[0].id }];
+      else next[0] = { ...next[0], tabs: [...extra, ...next[0].tabs], active: next[0].active ?? extra[0].id };
+      for (const session of extra) touchHistory(session.id);
+    }
+    if (!next.length) next = [{ key: ++paneKey, tabs: [], active: null }];
+    const remainingIds = new Set(next.flatMap((pane) => pane.tabs.map((tab) => tab.id)));
+    history = history.filter((id) => remainingIds.has(id));
+    panes.set(next);
+    if (!next.some((pane) => pane.tabs.some((tab) => tab.id === focused()))) {
+      remember(mruCandidate(next.flatMap((pane) => pane.tabs)));
+    }
+  }
+
+  effect(() => {
+    if (!props.connected?.() || props.restored?.() === false) return;
+    const generation = ++attachGeneration;
+    void (async () => {
+      const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
+      if (disposed || generation !== attachGeneration) return;
+      const shells = shellSessions(sessions);
+      if (!placed) {
+        placed = true;
+        placeShells(shells, props.savedTerminals?.());
+      } else reconcile(shells);
+    })().catch((failure) => {
+      if (!disposed) props.onError(failure);
+    });
+  });
+
+  effect(() => {
+    const layout = layoutOf();
+    if (!placed) return;
+    props.onLayout?.(layout);
+  });
+
+  function addSession(paneIndex: number, session: PtySession) {
+    const current = panes();
+    const index = Math.max(0, Math.min(paneIndex, current.length - 1));
+    const pane = current[index];
+    const next = current.slice();
+    next[index] = { ...pane, tabs: [...pane.tabs, session], active: session.id };
+    panes.set(next);
+    remember(session.id);
+  }
+
+  async function createShell() {
+    if (spawning() || props.connected?.() === false) return;
     spawning.set(true);
     try {
-      const tab: TerminalTab = JSON.parse(await WorkspaceHost.terminalSpawn(24, 80));
+      const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(null, 24, 80));
       if (disposed) {
-        await WorkspaceHost.terminalClose(tab.id);
+        await WorkspaceHost.ptyClose(session.id);
         return;
       }
-      tabs.set([...tabs(), tab]);
-      select(tab.id);
+      return session;
     } catch (failure) {
       if (!disposed) props.onError(failure);
     } finally {
@@ -83,74 +370,189 @@ export function TerminalPane(props: {
     }
   }
 
-  async function close(id: number) {
-    const remaining = tabs().filter((tab) => tab.id !== id);
+  async function spawn() {
+    const session = await createShell();
+    if (!session) return;
+    const index = Math.max(0, panes().findIndex((pane) => pane.active === focused() || pane.tabs.some((tab) => tab.id === focused())));
+    addSession(index, session);
+  }
+
+  async function split(targetAxis: TerminalAxis = "row") {
+    axis.set(targetAxis);
+    const session = await createShell();
+    if (!session) return;
+    const current = panes();
+    if (current.length >= 2) {
+      const focusedIndex = current.findIndex((pane) => pane.active === focused() || pane.tabs.some((tab) => tab.id === focused()));
+      addSession(focusedIndex === 1 ? 0 : 1, session);
+    } else {
+      panes.set([...current, { key: ++paneKey, tabs: [session], active: session.id }]);
+      remember(session.id);
+    }
+  }
+
+  function moveToSplit() {
+    const targetId = focused();
+    if (!targetId) return;
+    const current = panes();
+    const sourceIndex = current.findIndex((pane) => pane.tabs.some((tab) => tab.id === targetId));
+    if (sourceIndex < 0) return;
+    const tab = current[sourceIndex].tabs.find((item) => item.id === targetId);
+    if (!tab) return;
+
+    if (current.length < 2) {
+      if (current[sourceIndex].tabs.length < 2) return;
+      const remaining = current[sourceIndex].tabs.filter((item) => item.id !== targetId);
+      panes.set([
+        { ...current[sourceIndex], tabs: remaining, active: mruCandidate(remaining) },
+        { key: ++paneKey, tabs: [tab], active: tab.id },
+      ]);
+      remember(tab.id);
+      return;
+    }
+
+    const destIndex = sourceIndex === 0 ? 1 : 0;
+    const next = current
+      .map((pane, idx) => {
+        if (idx === sourceIndex) {
+          const tabs = pane.tabs.filter((item) => item.id !== targetId);
+          return { ...pane, tabs, active: pane.active === targetId ? mruCandidate(tabs) : pane.active };
+        }
+        return { ...pane, tabs: [...pane.tabs, tab], active: tab.id };
+      })
+      .filter((pane) => pane.tabs.length > 0);
+    panes.set(next);
+    remember(tab.id);
+  }
+
+  async function close(id: string) {
+    closedLocally.add(id);
     directories.delete(id);
-    recent = recent.filter((old) => old !== id);
-    if (active() === id) select(recent[0] ?? null);
-    tabs.set(remaining);
+    setInputFocus(id, false);
+    history = history.filter((item) => item !== id);
+    let next = panes()
+      .map((pane) => {
+        if (!pane.tabs.some((tab) => tab.id === id)) return pane;
+        const tabs = pane.tabs.filter((tab) => tab.id !== id);
+        return { ...pane, tabs, active: pane.active === id ? mruCandidate(tabs) : pane.active };
+      })
+      .filter((pane) => pane.tabs.length);
+    if (!next.length) next = [{ key: ++paneKey, tabs: [], active: null }];
+    panes.set(next);
+    if (focused() === id) {
+      remember(mruCandidate(next.flatMap((pane) => pane.tabs)));
+    }
     if (props.connected && !props.connected()) return;
     try {
-      await WorkspaceHost.terminalClose(id);
+      await WorkspaceHost.ptyClose(id);
     } catch (failure) {
       if (!disposed) props.onError(failure);
     }
   }
 
-  async function restartSession(deadId: number) {
-    await close(deadId);
-    await spawn();
-  }
-
-  function terminalDirectory(id: number, cwd: string) {
+  function terminalDirectory(id: string, cwd: string) {
     if (directories.get(id) !== cwd) {
       directories.set(id, cwd);
-      if (active() === id) props.onDirectory(cwd);
+      if (focused() === id) props.onDirectory(cwd);
     }
   }
 
-  props.onSpawnReady(spawn);
+  const open = () => panes().some((pane) => pane.tabs.length > 0) || Boolean(props.agent);
+  const canMove = () => !props.agent && (panes().length > 1 || (panes()[0]?.tabs.length ?? 0) > 1);
+  props.onActionsReady?.({
+    spawn,
+    splitRight: () => split("row"),
+    splitDown: () => split("column"),
+  });
 
   return (
-    <View style={{ height: tabs().length || props.agent ? "39%" : 36, minHeight: tabs().length || props.agent ? 130 : 36, backgroundColor: "#11151b", borderTopWidth: 1, borderColor: "#2e3947" }}>
+    <View style={{ height: open() ? "39%" : 36, minHeight: open() ? 130 : 36, backgroundColor: "#11151b", borderTopWidth: 1, borderColor: "#2e3947" }}>
       <View style={{ height: 35, flexDirection: "row", alignItems: "center", backgroundColor: "#191f28", paddingHorizontal: 6, gap: 5 }}>
-        <Button testID="new-terminal" disabled={spawning()} onPress={spawn} style={buttonStyle}>
+        <Button testID="new-terminal" disabled={spawning()} onPress={() => { void spawn(); }} style={buttonStyle}>
           <Text style={buttonText}>+ Terminal</Text>
         </Button>
+        <Button testID="split-terminal" disabled={spawning()} onPress={() => { void split("row"); }} style={buttonStyle}>
+          <Text style={buttonText}>Split right</Text>
+        </Button>
+        <Button testID="split-terminal-down" disabled={spawning()} onPress={() => { void split("column"); }} style={buttonStyle}>
+          <Text style={buttonText}>Split down</Text>
+        </Button>
+        <If when={canMove()}>
+          <Button testID="move-terminal-split" onPress={moveToSplit} style={buttonStyle}>
+            <Text style={buttonText}>Move split</Text>
+          </Button>
+        </If>
         <If when={props.agent}>
           <Button testID="hide-agent-terminal" onPress={props.onHideAgent} style={buttonStyle}>
             <Text style={buttonText}>{props.agent?.agent} ×</Text>
           </Button>
         </If>
-        <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
-            <Each of={tabs()} key={(tab) => tab.id}>
-              {(tab) => (
-                <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 4, backgroundColor: active() === tab().id ? "#263d3c" : "transparent" }}>
-                  <Button testID={"terminal-tab-" + tab().id} selected={active() === tab().id} onPress={() => select(tab().id)} style={buttonStyle}>
-                    <Text style={{ color: "#eaf0f6", fontSize: 12 }}>{tab().shell.split("/").pop()} {tab().id}</Text>
-                  </Button>
-                  <Button testID={"close-terminal-" + tab().id} accessibilityLabel="Close terminal" onPress={() => close(tab().id)} style={buttonStyle}>
-                    <Text style={buttonText}>×</Text>
-                  </Button>
-                </View>
-              )}
-            </Each>
-          </View>
-        </Scroll>
       </View>
-      <View style={{ flex: 1, minHeight: 0 }}>
-        <Each of={tabs()} key={(tab) => tab.id}>
-          {(tab) => <TerminalSession id={tab().id} active={!props.agent && active() === tab().id}
-            fontSize={props.fontSize} connected={props.connected}
-            onRestart={() => void restartSession(tab().id)}
-            onFocusChange={props.onFocusChange}
-            onDirectory={(cwd) => terminalDirectory(tab().id, cwd)} onFile={props.onFile} onError={props.onError} />}
+      <View style={{ flex: 1, minHeight: 0, flexDirection: axis() }}>
+        <Each of={panes()} key={(pane) => pane.key}>
+          {(pane, index) => (
+            <View testID={"terminal-pane-" + index()} style={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              borderLeftWidth: index() && axis() === "row" ? 1 : 0,
+              borderTopWidth: index() && axis() === "column" ? 1 : 0,
+              borderColor: "#2e3947",
+            }}>
+              <If when={pane().tabs.length > 0}>
+                <Scroll horizontal style={{ height: 32, minWidth: 0 }}>
+                  <View style={{ flexDirection: "row", gap: 4, alignItems: "center", paddingHorizontal: 4 }}>
+                    <Each of={pane().tabs} key={(tab) => tab.id}>
+                      {(tab) => (
+                        <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 4, backgroundColor: pane().active === tab().id ? "#263d3c" : "transparent" }}>
+                          <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)} style={buttonStyle}>
+                            <Text style={{ color: "#eaf0f6", fontSize: 12 }}>{tab().command.split("/").pop()} {tab().id}</Text>
+                          </Button>
+                          <Button testID={"close-terminal-" + tab().id} accessibilityLabel="Close terminal" onPress={() => { void close(tab().id); }} style={buttonStyle}>
+                            <Text style={buttonText}>×</Text>
+                          </Button>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </Scroll>
+              </If>
+              <View style={{ flex: 1, minHeight: 0 }}>
+                <Each of={pane().tabs} key={(tab) => tab.id}>
+                  {(tab) => (
+                    <TerminalSession
+                      id={tab().id}
+                      visible={!props.agent && pane().active === tab().id}
+                      focused={focused() === tab().id}
+                      fontSize={props.fontSize}
+                      connected={props.connected}
+                      onActivate={() => activate(tab().id)}
+                      onRestart={() => { void close(tab().id).then(spawn); }}
+                      onFocusChange={(isFocused) => setInputFocus(tab().id, isFocused)}
+                      onDirectory={(cwd) => terminalDirectory(tab().id, cwd)}
+                      onFile={props.onFile}
+                      onError={props.onError}
+                    />
+                  )}
+                </Each>
+              </View>
+            </View>
+          )}
         </Each>
         <Each of={props.agent ? [props.agent] : []} key={(agent) => agent.id}>
-          {(agent) => <TerminalSession id={agent().id} active fontSize={props.fontSize}
-            connected={props.connected} onFocusChange={props.onFocusChange}
-            onDirectory={() => {}} onFile={props.onFile} onError={props.onError} />}
+          {(agent) => (
+            <TerminalSession
+              id={agent().id}
+              visible
+              focused
+              fontSize={props.fontSize}
+              connected={props.connected}
+              onFocusChange={(isFocused) => setInputFocus(agent().id, isFocused)}
+              onDirectory={() => {}}
+              onFile={props.onFile}
+              onError={props.onError}
+            />
+          )}
         </Each>
       </View>
     </View>
@@ -158,74 +560,113 @@ export function TerminalPane(props: {
 }
 
 function TerminalSession(props: {
-  id: string | number;
-  active: boolean;
+  id: string;
+  visible: boolean;
+  focused: boolean;
   fontSize?: () => number;
   connected?: () => boolean;
+  onActivate?: () => void;
   onRestart?: () => void;
   onFocusChange?: (focused: boolean) => void;
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
 }) {
-  const termFontSize = () => props.fontSize ? props.fontSize() : defaultFontSize;
+  const termFontSize = () => (props.fontSize ? props.fontSize() : defaultFontSize);
   const termLineHeight = () => Math.round(termFontSize() * 1.385);
   const status = signal("");
   const selection = signal("");
-  const focused = signal(false);
+  const inputFocused = signal(false);
   const ended = signal(false);
+  const mouseTracking = signal(false);
+  const altScreenActive = signal(false);
+  const mouseBypass = signal(false);
+
+  const modes = createTerminalModeState();
   let terminal: TerminalRef | undefined;
   let queued = "";
   let pendingSize: Size | undefined;
   let size: Size = { rows: 24, cols: 80 };
   let frame = { width: 0, height: 0 };
   let timer: number | undefined;
+  let syncTimer: number | undefined;
+  let syncBuffer = "";
   let stopped = false;
   let inFlight = false;
   let offset = 0;
   let scrolled = false;
-  let mouseDown: { x: number; y: number } | undefined;
-  let bracketedPaste = false;
+  let mouseDown: Point | undefined;
   let partialEscape = "";
+  let pressedButton: number | null = null;
+  let lastMotionKey = "";
+  let wheelCarry = 0;
 
   cleanup(() => {
     stopped = true;
     clearTimeout(timer);
-    if (focused()) props.onFocusChange?.(false);
+    clearTimeout(syncTimer);
+    if (inputFocused()) props.onFocusChange?.(false);
   });
 
   effect(() => {
     if (props.connected && !props.connected()) {
       clearTimeout(timer);
-      if (typeof props.id === "number") {
-        stopped = true;
-        ended.set(true);
-      }
-      if (!ended() || typeof props.id === "number") status.set("Terminal disconnected");
+      if (!ended()) status.set("Terminal disconnected");
     } else if (!stopped) {
       if (status() === "Terminal disconnected") status.set("");
-      if (typeof props.id === "string") pendingSize = size;
+      pendingSize = size;
       schedule(0);
     }
   });
 
   effect(() => {
-    if (!props.active) return;
+    if (!props.focused) return;
     terminal?.focus();
     schedule(0);
   });
 
   effect(() => {
-    if (!props.active || !focused()) return;
+    if (!props.focused || !inputFocused()) return;
     return keymap.bind("ctrl+shift+v", () => { void paste(); }, { when: "always", overFocused: true });
   });
+
+  function syncModeSignals() {
+    const nextMouse = modes.mouseMode !== 0;
+    const nextAlt = modes.altScreen;
+    if (mouseTracking() !== nextMouse) mouseTracking.set(nextMouse);
+    if (altScreenActive() !== nextAlt) altScreenActive.set(nextAlt);
+    if (!nextMouse && !nextAlt && mouseBypass()) mouseBypass.set(false);
+  }
+
+  function flushSyncBuffer() {
+    clearTimeout(syncTimer);
+    syncTimer = undefined;
+    if (syncBuffer) {
+      terminal?.write(syncBuffer);
+      syncBuffer = "";
+    }
+  }
+
+  function appendWrite(chunk: string) {
+    if (!chunk) return;
+    if (!modes.inSyncUpdate && !syncBuffer) {
+      terminal?.write(chunk);
+      return;
+    }
+    syncBuffer += chunk;
+    if (syncBuffer.length >= maxSyncBufferChars || !modes.inSyncUpdate) {
+      flushSyncBuffer();
+    } else if (syncTimer === undefined) {
+      syncTimer = setTimeout(flushSyncBuffer, syncTimeoutMs);
+    }
+  }
 
   async function paste() {
     try {
       const text = (await Clipboard.readText()).replace(/\x1b/g, "").replace(/\r?\n/g, "\r");
-      if (text && props.active && focused()) {
+      if (text && props.focused && inputFocused()) {
         terminal?.focus();
-        send(bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
+        send(modes.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
       }
     } catch (failure) {
       props.onError(failure);
@@ -241,12 +682,24 @@ function TerminalSession(props: {
 
   function write(text: string) {
     const combined = partialEscape + text;
+    let cursor = partialEscape.length;
     for (const match of combined.matchAll(/\x1bc|\x1b\[\?([\d;]+)([hl])/g)) {
-      if (match[0] === "\x1bc") bracketedPaste = false;
-      if (match[1]?.split(";").includes("2004")) bracketedPaste = match[2] === "h";
+      const end = (match.index ?? 0) + match[0].length;
+      if (end > cursor) {
+        appendWrite(combined.slice(cursor, end));
+        cursor = end;
+      }
+      const wasSync = modes.inSyncUpdate;
+      applyTerminalModeSequence(modes, match[0]);
+      if (wasSync && !modes.inSyncUpdate) {
+        flushSyncBuffer();
+      }
+    }
+    if (cursor < combined.length) {
+      appendWrite(combined.slice(cursor));
     }
     partialEscape = /\x1b(?:\[\??[\d;]*)?$/.exec(combined.slice(-64))?.[0] ?? "";
-    terminal?.write(text);
+    syncModeSignals();
   }
 
   function schedule(delay: number) {
@@ -258,7 +711,6 @@ function TerminalSession(props: {
   async function exchange() {
     if (stopped || inFlight || props.connected?.() === false) return;
     inFlight = true;
-    // At most 32 KiB of UTF-8, always ending on a complete character.
     let end = Math.min(queued.length, 8192);
     const tail = queued.charCodeAt(end - 1);
     if (tail >= 0xd800 && tail <= 0xdbff && end < queued.length) end--;
@@ -266,25 +718,27 @@ function TerminalSession(props: {
     const resize = pendingSize;
     queued = queued.slice(end);
     pendingSize = undefined;
-    let delay = props.active ? 32 : 180;
+    let delay = props.visible ? 32 : 180;
     try {
       const rows = resize?.rows ?? 0;
       const cols = resize?.cols ?? 0;
-      const raw = typeof props.id === "string"
-        ? await WorkspaceHost.ptyExchange(props.id, offset, input, rows, cols)
-        : await WorkspaceHost.terminalExchange(props.id, input, rows, cols);
+      const raw = await WorkspaceHost.ptyExchange(props.id, offset, input, rows, cols);
       const update: TerminalUpdate = JSON.parse(raw);
       if (stopped) return;
       if (update.dropped) {
+        flushSyncBuffer();
         terminal?.reset();
         partialEscape = "";
-        bracketedPaste = false;
+        Object.assign(modes, createTerminalModeState());
+        syncModeSignals();
+        scrolled = false;
         write(`[${update.dropped} bytes of terminal output were dropped]\r\n`);
       }
       if (update.text) write(update.text);
       if (update.offset !== undefined) offset = update.offset;
       if (update.cwd) props.onDirectory(update.cwd);
       if (update.eof) {
+        flushSyncBuffer();
         status.set(props.onRestart ? "Shell exited" : "Session exited");
         stopped = true;
         ended.set(true);
@@ -292,77 +746,261 @@ function TerminalSession(props: {
       if (update.text.length >= 8192) delay = 0;
     } catch (failure) {
       if (stopped) return;
-      status.set("Terminal disconnected");
-      if (typeof props.id === "number" || !isDisconnectError(failure)) {
+      const disconnect = isDisconnectError(failure);
+      status.set(disconnect ? "Terminal disconnected" : "Shell unavailable");
+      if (!disconnect) {
         stopped = true;
         ended.set(true);
       }
-      if (isDisconnectError(failure) || !props.connected || props.connected()) {
-        props.onError(failure);
-      }
+      if (disconnect || !props.connected || props.connected()) props.onError(failure);
     } finally {
       inFlight = false;
       schedule(queued || pendingSize ? 0 : delay);
     }
   }
 
+  function cellMetrics() {
+    const rowHeight = Math.max(1, termLineHeight() * fontScale());
+    let cellWidth = frame.width / Math.max(1, size.cols);
+    try {
+      const context = new OffscreenCanvas(1, 1).getContext("2d");
+      context.font = `${termFontSize() * fontScale()}px ${font}`;
+      cellWidth = context.measureText("0000000000").width / 10 || cellWidth;
+    } catch {
+      // Fallback to frame width divided by column count.
+    }
+    return { rowHeight, cellWidth: Math.max(1, cellWidth) };
+  }
+
+  function cellAt(x: number, y: number): { col: number; row: number } | undefined {
+    if (x < 0 || y < 0 || frame.height <= 0 || y >= frame.height) return;
+    const { rowHeight, cellWidth } = cellMetrics();
+    const row = Math.floor((y - Math.max(0, frame.height - size.rows * rowHeight)) / rowHeight);
+    if (row < 0 || row >= size.rows) return;
+    const col = Math.max(0, Math.min(size.cols - 1, Math.floor(x / cellWidth)));
+    return { col: col + 1, row: row + 1 };
+  }
+
+  function sendMouse(button: number, pos: Point, modifiers: Modifiers, release = false, motion = false) {
+    if (!modes.mouseMode) return;
+    const cell = cellAt(pos.x, pos.y);
+    if (!cell) return;
+    const code = button + (motion ? 32 : 0) + mouseModifierBits(modifiers);
+    if (motion) {
+      const key = `${code}:${cell.col}:${cell.row}`;
+      if (key === lastMotionKey) return;
+      lastMotionKey = key;
+    } else {
+      lastMotionKey = "";
+    }
+    send(encodeMouseReport(modes.mouseEncoding, code, cell.col, cell.row, release));
+  }
+
+  function mouseButtonCode(button: MouseButton | null): number | null {
+    if (button === "left") return 0;
+    if (button === "middle") return 1;
+    if (button === "right") return 2;
+    return null;
+  }
+
   async function open(location: FileLocation | undefined) {
     if (!location) return;
     try {
-      const path = typeof props.id === "string"
-        ? await WorkspaceHost.ptyResolve(props.id, location.path)
-        : await WorkspaceHost.terminalResolve(props.id, location.path);
-      if (props.active) props.onFile({ ...location, path });
+      const path = await WorkspaceHost.ptyResolve(props.id, location.path);
+      if (props.focused) props.onFile({ ...location, path });
     } catch (failure) {
-      if (props.active) props.onError(failure);
+      if (props.focused) props.onError(failure);
     }
   }
 
   async function openAt(x: number, y: number) {
-    if (!terminal || scrolled || x < 0 || y < 0 || y >= frame.height) return;
-    const rowHeight = termLineHeight() * fontScale();
-    const row = Math.floor((y - Math.max(0, frame.height - size.rows * rowHeight)) / rowHeight);
-    if (row < 0 || row >= size.rows) return;
-    const context = new OffscreenCanvas(1, 1).getContext("2d");
-    context.font = `${termFontSize() * fontScale()}px ${font}`;
-    const cell = context.measureText("0000000000").width / 10 || frame.width / size.cols;
-    const column = Math.floor(x / cell);
+    if (!terminal) return;
+    if (scrolled && !modes.altScreen) {
+      status.set("In scrollback — select path and use Open selected path");
+      return;
+    }
+    const cell = cellAt(x, y);
+    if (!cell) return;
     const lines = (await terminal.text()).split("\n");
-    const line = lines[lines.length - size.rows + row];
-    if (line && props.active) await open(terminalLocationAt(line, column));
+    const baseRow = Math.max(0, lines.length - size.rows);
+    const line = lines[baseRow + (cell.row - 1)];
+    if (line && props.focused) await open(terminalLocationAt(line, cell.col - 1));
   }
 
+  function handleWheelOverlay(event: WheelEvent) {
+    const { rowHeight } = cellMetrics();
+    const delta = event.deltaMode === "lines" ? event.delta.y * rowHeight : event.delta.y;
+    wheelCarry += delta;
+    const steps = Math.trunc(wheelCarry / rowHeight);
+    if (!steps && Math.abs(event.delta.y) > 0) {
+      // Defer tiny fractional deltas until a full line is accumulated unless explicit line delta.
+      if (event.deltaMode !== "lines") return;
+    }
+    const count = Math.min(5, Math.abs(steps || Math.sign(event.delta.y)));
+    if (!count) return;
+    wheelCarry -= steps * rowHeight;
+    const up = (steps || event.delta.y) < 0;
+    if (modes.mouseMode && !event.modifiers.shift) {
+      for (let i = 0; i < count; i++) {
+        sendMouse(up ? 64 : 65, event.position, event.modifiers, false);
+      }
+      return;
+    }
+    if (modes.altScreen && modes.alternateScroll) {
+      const arrow = up ? (modes.appCursor ? "\x1bOA" : "\x1b[A") : modes.appCursor ? "\x1bOB" : "\x1b[B";
+      send(arrow.repeat(count));
+    }
+  }
+
+  const overlayActive = () => (mouseTracking() || altScreenActive()) && !mouseBypass();
+
   return (
-    <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, flexDirection: "column", display: props.active ? "flex" : "none" }}>
-      <View selectable onFocusIn={() => { focused.set(true); props.onFocusChange?.(true); }}
-        onFocusOut={() => { focused.set(false); props.onFocusChange?.(false); }} onSelectionChange={(event) => {
-        selection.set(event.text);
-        if (!event.dragging && event.text) {
-          void Clipboard.writeText(event.text).then((result) => {
-            status.set(result === "failed" ? "Clipboard write failed" : "Copied selection");
-          }).catch(props.onError);
-        }
-      }} onWheel={(event) => { if (event.delta.y < 0) scrolled = true; }}
-        onMouseMove={(event) => { if (event.pressedButton && !event.modifiers.control) mouseDown = undefined; }}
-        onPressDown={(event) => { mouseDown = event.modifiers.control ? event.position : undefined; }}
-        onMouseUp={(event) => {
-          const start = mouseDown;
-          mouseDown = undefined;
-          if ((!start || Math.hypot(event.position.x - start.x, event.position.y - start.y) < 4)
-            && event.button === "left" && event.modifiers.control) {
-            void openAt(event.position.x, event.position.y).catch(props.onError);
-          }
-        }} style={{ flex: 1, minHeight: 0 }}>
-        <Terminal testID={"terminal-surface-" + props.id} ref={(ref) => { terminal = ref; schedule(0); }}
-          fontFamily={font} fontSize={termFontSize()} lineHeight={termLineHeight()} cursorStyle={{ backgroundColor: "#8be0c2" }}
-          onData={({ data }) => send(data)}
-          onResize={(next) => { size = next; pendingSize = next; schedule(0); }}
-          onLayout={({ bounds }) => { frame = bounds.size; }}
-          style={{ flex: 1, minHeight: 0 }} />
+    <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, flexDirection: "column", display: props.visible ? "flex" : "none" }}>
+      <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
+        <View
+          selectable
+          onFocusIn={() => {
+            inputFocused.set(true);
+            props.onActivate?.();
+            props.onFocusChange?.(true);
+          }}
+          onFocusOut={() => {
+            inputFocused.set(false);
+            props.onFocusChange?.(false);
+          }}
+          onSelectionChange={(event) => {
+            selection.set(event.text);
+            if (!event.dragging && event.text) {
+              void Clipboard.writeText(event.text).then((result) => {
+                status.set(result === "failed" ? "Clipboard write failed" : "Copied selection");
+              }).catch(props.onError);
+            }
+          }}
+          onWheel={(event) => {
+            if (!modes.altScreen && event.delta.y < 0) scrolled = true;
+          }}
+          onMouseMove={(event) => {
+            if (event.pressedButton && !event.modifiers.control) mouseDown = undefined;
+          }}
+          onPressDown={(event) => {
+            props.onActivate?.();
+            mouseDown = event.modifiers.control ? event.position : undefined;
+          }}
+          onPressUp={(event) => {
+            const start = mouseDown;
+            if (!start || !event.modifiers.control) return;
+            if (Math.hypot(event.position.x - start.x, event.position.y - start.y) < 4) {
+              mouseDown = undefined;
+              void openAt(event.position.x, event.position.y).catch(props.onError);
+            }
+          }}
+          onMouseUp={(event) => {
+            const start = mouseDown;
+            mouseDown = undefined;
+            if ((!start || Math.hypot(event.position.x - start.x, event.position.y - start.y) < 4)
+              && event.button === "left" && event.modifiers.control) {
+              void openAt(event.position.x, event.position.y).catch(props.onError);
+            }
+          }}
+          style={{ flex: 1, minHeight: 0 }}>
+          <Terminal
+            testID={"terminal-surface-" + props.id}
+            ref={(ref) => {
+              terminal = ref;
+              schedule(0);
+            }}
+            scrollback={scrollbackLines}
+            fontFamily={font}
+            fontSize={termFontSize()}
+            lineHeight={termLineHeight()}
+            cursorStyle={{ backgroundColor: "#8be0c2" }}
+            onData={({ data }) => send(data)}
+            onResize={(next) => {
+              size = next;
+              pendingSize = next;
+              schedule(0);
+            }}
+            onLayout={({ bounds }) => {
+              frame = bounds.size;
+            }}
+            style={{ flex: 1, minHeight: 0 }}
+          />
+        </View>
+        <If when={overlayActive()}>
+          <View
+            testID={"terminal-mouse-overlay-" + props.id}
+            onPress={() => {}}
+            onPressDown={(event) => {
+              props.onActivate?.();
+              terminal?.focus();
+              if (modes.mouseMode && !event.modifiers.shift) {
+                pressedButton = 0;
+                sendMouse(0, event.position, event.modifiers, false);
+                return;
+              }
+              mouseDown = event.modifiers.control ? event.position : undefined;
+            }}
+            onPressUp={(event) => {
+              if (modes.mouseMode && !event.modifiers.shift) {
+                if (pressedButton === 0) {
+                  sendMouse(0, event.position, event.modifiers, true);
+                  pressedButton = null;
+                }
+                return;
+              }
+              const start = mouseDown;
+              if (start && event.modifiers.control
+                && Math.hypot(event.position.x - start.x, event.position.y - start.y) < 4) {
+                mouseDown = undefined;
+                void openAt(event.position.x, event.position.y).catch(props.onError);
+              }
+            }}
+            onMouseMove={(event) => {
+              if (!modes.mouseMode || event.modifiers.shift) return;
+              if (modes.mouseMode === 1003) {
+                sendMouse(pressedButton ?? 3, event.position, event.modifiers, false, true);
+              } else if (modes.mouseMode === 1002 && pressedButton !== null) {
+                sendMouse(pressedButton, event.position, event.modifiers, false, true);
+              }
+            }}
+            onMouseUp={(event) => {
+              const code = mouseButtonCode(event.button);
+              if (modes.mouseMode && !event.modifiers.shift && code !== null) {
+                if (pressedButton !== null) {
+                  sendMouse(pressedButton, event.position, event.modifiers, true);
+                  pressedButton = null;
+                } else if (code === 1) {
+                  sendMouse(1, event.position, event.modifiers, false);
+                  sendMouse(1, event.position, event.modifiers, true);
+                }
+                return;
+              }
+              const start = mouseDown;
+              mouseDown = undefined;
+              if ((!start || Math.hypot(event.position.x - start.x, event.position.y - start.y) < 4)
+                && event.button === "left" && event.modifiers.control) {
+                void openAt(event.position.x, event.position.y).catch(props.onError);
+              }
+            }}
+            onContextMenu={(event) => {
+              if (modes.mouseMode && !event.modifiers.shift) {
+                sendMouse(2, event.position, event.modifiers, false);
+                sendMouse(2, event.position, event.modifiers, true);
+              }
+            }}
+            onWheel={handleWheelOverlay}
+            style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
+          />
+        </If>
       </View>
-      <If when={status() || selection() || ended()}>
+      <If when={status() || selection() || ended() || mouseTracking() || altScreenActive()}>
         <View style={{ height: 25, paddingHorizontal: 7, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#191f28" }}>
           <Text testID={"terminal-status-" + props.id} style={{ color: "#a4b3c4", fontSize: 11 }}>{status()}</Text>
+          <If when={mouseTracking() || altScreenActive()}>
+            <Button testID={"terminal-mouse-mode-" + props.id} onPress={() => mouseBypass.set(!mouseBypass())}>
+              <Text style={buttonText}>{mouseBypass() ? "Capture mouse" : "Select text"}</Text>
+            </Button>
+          </If>
           <If when={props.onRestart && ended() && (!props.connected || props.connected())}>
             <Button testID={"terminal-restart-" + props.id} onPress={props.onRestart}>
               <Text style={buttonText}>Restart shell</Text>

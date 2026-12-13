@@ -1935,3 +1935,103 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
         "safe"
     );
 }
+
+#[test]
+fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
+    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), serde_json::json!({
+        "terminal": { "shell": "/bin/sh", "args": [] }
+    }));
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+
+    let Response::PtySpawned { session } = client.request(Request::PtySpawn {
+        agent: None,
+        size: TerminalSize { rows: 24, cols: 80 },
+    }) else {
+        panic!("expected shell PTY");
+    };
+    let id = session.id.clone();
+
+    let command = b"awk 'BEGIN { for (i=1; i<=4500; i++) printf \"line-%04d: \xe7\x95\x8c\\n\", i }' && echo END_SCROLLBACK\n";
+    let mut cursor = 0;
+    let mut live = Vec::new();
+    let mut pending = command.as_slice();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "shell did not finish scrollback output");
+        let Response::PtyUpdate { data, offset, dropped, eof, .. } = client.request(Request::PtyExchange {
+            id: id.clone(),
+            offset: cursor,
+            data: pending.to_vec(),
+            size: None,
+        }) else {
+            panic!("expected PTY update");
+        };
+        pending = b"";
+        assert_eq!(dropped, 0);
+        assert!(!eof, "shell exited unexpectedly before disconnect");
+        cursor = offset;
+        live.extend(data);
+        if live.windows(b"END_SCROLLBACK".len()).any(|w| w == b"END_SCROLLBACK")
+            && String::from_utf8_lossy(&live).contains("line-4500: \u{754c}")
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let live_text = String::from_utf8(live.clone()).unwrap();
+    assert!(live.len() > 65_536, "expected multi-chunk transcript, got {} bytes", live.len());
+    assert!(live_text.contains("line-0001: 界"));
+    assert!(live_text.contains("line-4500: 界"));
+    drop(client);
+
+    // Reconnect from a fresh client and verify bounded replay recovers the full transcript.
+    let mut resumed = daemon.stdio();
+    resumed.open(&workspace);
+    assert_eq!(resumed.request(Request::PtyList), Response::PtyList { sessions: vec![session] });
+    let mut replayed = Vec::new();
+    let mut replay_cursor = 0;
+    while replay_cursor < cursor {
+        let Response::PtyUpdate { data, offset, dropped, eof, .. } = resumed.request(Request::PtyExchange {
+            id: id.clone(),
+            offset: replay_cursor,
+            data: vec![],
+            size: None,
+        }) else {
+            panic!("expected PTY replay");
+        };
+        assert_eq!(dropped, 0);
+        assert!(!eof);
+        assert!(offset > replay_cursor, "replay did not advance toward cursor");
+        replay_cursor = offset;
+        replayed.extend(data);
+    }
+    assert_eq!(replayed, live);
+    assert_eq!(replay_cursor, cursor);
+
+    // Confirm the restored shell still accepts input and exits cleanly.
+    let mut closing = Vec::new();
+    let mut tail_input = b"echo STILL_ALIVE; exit\n".as_slice();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "resumed shell did not exit");
+        let Response::PtyUpdate { data, offset, eof, .. } = resumed.request(Request::PtyExchange {
+            id: id.clone(),
+            offset: replay_cursor,
+            data: tail_input.to_vec(),
+            size: None,
+        }) else {
+            panic!("expected resumed output");
+        };
+        tail_input = b"";
+        replay_cursor = offset;
+        closing.extend(data);
+        if eof {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(String::from_utf8_lossy(&closing).contains("STILL_ALIVE"));
+    assert_eq!(resumed.request(Request::PtyClose { id }), Response::Ok);
+}

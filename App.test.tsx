@@ -1,6 +1,12 @@
 import { expect, open, test } from "nsh/test";
 import { logDecorations } from "./src/logHighlight";
-import { parseTerminalLocation, terminalLocationAt } from "./src/TerminalPane";
+import {
+  applyTerminalModeSequence,
+  createTerminalModeState,
+  encodeMouseReport,
+  parseTerminalLocation,
+  terminalLocationAt,
+} from "./src/TerminalPane";
 import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
@@ -27,6 +33,11 @@ function modules() {
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
       "WorkspaceHost.clientState": () => "{}",
       "WorkspaceHost.clientStateUpdate": (json: string) => json,
+      "WorkspaceHost.ptyList": () => "[]",
+      "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+      "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" }),
+      "WorkspaceHost.ptyClose": () => {},
+      "WorkspaceHost.ptyResolve": (_id: string, path: string) => path,
     },
   };
 }
@@ -106,17 +117,17 @@ test("keeps the previous file open if another file cannot be read", async () => 
 test("keeps PTYs in tabs and follows the selected shell directory", async () => {
   const stubs = modules();
   let nextId = 0;
-  const closed: number[] = [];
-  const dimensions = new Map<number, [number, number]>();
+  const closed: string[] = [];
+  const dimensions = new Map<string, [number, number]>();
   const terminalModules = {
     ...stubs["outpost-native"],
-    "WorkspaceHost.terminalSpawn": () => JSON.stringify({ id: ++nextId, shell: "/bin/bash" }),
-    "WorkspaceHost.terminalExchange": (id: number, _input: string, rows: number, cols: number) => {
+    "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: String(++nextId), command: "/bin/bash", agent: null }),
+    "WorkspaceHost.ptyExchange": (id: string, offset: number, _input: string, rows: number, cols: number) => {
       if (rows && cols) dimensions.set(id, [rows, cols]);
-      const cwd = "/home/dev/project" + (id === 1 ? "/src" : "");
-      return JSON.stringify({ cwd, text: "", dropped: 0, eof: false });
+      const cwd = "/home/dev/project" + (id === "1" ? "/src" : "");
+      return JSON.stringify({ cwd, text: "", offset, dropped: 0, eof: false });
     },
-    "WorkspaceHost.terminalClose": (id: number) => { closed.push(id); },
+    "WorkspaceHost.ptyClose": (id: string) => { closed.push(id); },
   };
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": terminalModules } });
   await app.waitFor("id:entry-src");
@@ -129,23 +140,225 @@ test("keeps PTYs in tabs and follows the selected shell directory", async () => 
   await app.press("id:new-terminal");
   await app.waitFor("id:terminal-surface-2");
   await app.waitFor("id:entry-README.md");
-  await app.waitUntil(() => dimensions.has(2));
-  const initial = dimensions.get(2);
+  await app.waitUntil(() => dimensions.has("2"));
+  const initial = dimensions.get("2");
   await app.setViewport(900, 600);
-  await app.waitUntil(() => dimensions.get(2) !== initial);
+  await app.waitUntil(() => dimensions.get("2") !== initial);
   await app.press("id:terminal-tab-1");
   await app.waitFor("id:entry-main.rs");
   expect(app.value("id:file-view")).toBe("fn main() {}");
   await app.press("id:close-terminal-1");
   await app.waitFor("id:entry-README.md");
-  expect(closed).toEqual([1]);
+  expect(closed).toEqual(["1"]);
 });
 
-test("recognizes a path and its one-based location at the clicked column", () => {
+test("recognizes a path and its one-based location at the clicked column", async () => {
   const log = 'error: "some folder/main.rs":28:9: details';
   expect(terminalLocationAt(log, 16)).toEqual({ path: "some folder/main.rs", line: 28, column: 9 });
   expect(parseTerminalLocation("[./src/lib.rs:2:7]")).toEqual({ path: "./src/lib.rs", line: 2, column: 7 });
   expect(parseTerminalLocation("https://example.org/file:1")).toBe(undefined);
+  expect(parseTerminalLocation("src/main.rs(14,3)")).toEqual({ path: "src/main.rs", line: 14, column: 3 });
+  expect(parseTerminalLocation("src/main.rs(14)")).toEqual({ path: "src/main.rs", line: 14, column: undefined });
+  expect(parseTerminalLocation("src/lib.rs#L42")).toEqual({ path: "src/lib.rs", line: 42, column: undefined });
+  expect(parseTerminalLocation("src/lib.rs#L42C9")).toEqual({ path: "src/lib.rs", line: 42, column: 9 });
+  expect(parseTerminalLocation("file:///home/dev/project/src/main.rs:12:4")).toEqual({
+    path: "/home/dev/project/src/main.rs",
+    line: 12,
+    column: 4,
+  });
+  expect(parseTerminalLocation("See README.md.".slice(4))).toEqual({ path: "README.md", line: undefined, column: undefined });
+  expect(parseTerminalLocation("(src/main.rs:4:2)")).toEqual({ path: "src/main.rs", line: 4, column: 2 });
+  expect(terminalLocationAt('at src/main.rs(9,2) and "other dir/lib.rs#L7C3"', 5)).toEqual({
+    path: "src/main.rs",
+    line: 9,
+    column: 2,
+  });
+
+  // Verify live Ctrl+click on terminal text resolves through ptyResolve and opens the target file.
+  const stubs = modules();
+  const resolved: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": (_id: string, offset: number) =>
+          JSON.stringify({
+            text: offset ? "" : "\x1b[?1049herror at src/main.rs(7,3)\r\n",
+            offset: 32,
+            dropped: 0,
+            eof: false,
+            cwd: "/home/dev/project",
+          }),
+        "WorkspaceHost.ptyResolve": (_id: string, path: string) => {
+          resolved.push(path);
+          return path;
+        },
+      },
+    },
+  });
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-mouse-overlay-1");
+  await app.waitFor("text:error at src/main.rs(7,3)");
+  const surface = app.layout("id:terminal-mouse-overlay-1")!;
+  const lineLayout = app.layout("text:error at src/main.rs(7,3)")!;
+  await app.keyboard.down("ctrl");
+  await app.press("id:terminal-mouse-overlay-1", {
+    position: {
+      x: 110,
+      y: Math.max(4, lineLayout.y - surface.y + Math.round(lineLayout.height * 0.5)),
+    },
+  });
+  await app.keyboard.up("ctrl");
+  await app.waitFor("id:file-view");
+  expect(resolved).toEqual(["src/main.rs"]);
+  expect(app.value("id:file-view")).toBe("fn main() {}");
+});
+
+test("supports terminal splits, placement, MRU tab selection, and scrollback restore", async () => {
+  const stubs = modules();
+  let nextId = 0;
+  let stateJson = "{}";
+  const sessions: Array<{ id: string; command: string; agent: string | null }> = [];
+  const history = new Map<string, string>();
+
+  const makeModules = () => ({
+    "outpost-native": {
+      ...stubs["outpost-native"],
+      "WorkspaceHost.clientState": () => stateJson,
+      "WorkspaceHost.clientStateUpdate": (json: string) => {
+        stateJson = json;
+        return json;
+      },
+      "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
+      "WorkspaceHost.ptySpawn": () => {
+        const session = { id: String(++nextId), command: "/bin/bash", agent: null };
+        sessions.push(session);
+        history.set(session.id, `shell-${session.id}-line-1\r\nshell-${session.id}-line-2\r\n`);
+        return JSON.stringify(session);
+      },
+      "WorkspaceHost.ptyExchange": (id: string, offset: number) => {
+        const full = history.get(id) ?? "";
+        const text = full.slice(offset);
+        return JSON.stringify({
+          text,
+          offset: full.length,
+          dropped: 0,
+          eof: false,
+          cwd: id === "1" ? "/home/dev/project/src" : "/home/dev/project",
+        });
+      },
+      "WorkspaceHost.ptyClose": (id: string) => {
+        const idx = sessions.findIndex((item) => item.id === id);
+        if (idx >= 0) sessions.splice(idx, 1);
+      },
+    },
+  });
+
+  const app = await open("./App.tsx", { width: 1050, height: 700, modules: makeModules() });
+  await app.waitFor("id:entry-src");
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-surface-1");
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-surface-2");
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-surface-3");
+
+  // Focus tab 1 then switch to tab 2; closing tab 2 picks MRU tab 1 (not tab 3).
+  await app.press("id:terminal-tab-1");
+  await app.press("id:terminal-tab-2");
+  await app.press("id:close-terminal-2");
+  expect(app.accessibility("id:terminal-tab-1")?.selected).toBe(true);
+
+  // Split down creates a stacked second pane and persists axis + pane placement.
+  await app.press("id:split-terminal-down");
+  await app.waitFor("id:terminal-pane-1");
+  await app.waitFor("id:terminal-surface-4");
+  const top = app.layout("id:terminal-pane-0")!;
+  const bottom = app.layout("id:terminal-pane-1")!;
+  expect(bottom.y).toBeGreaterThan(top.y);
+
+  // Switch to split-right (side by side) and move the active tab across splits.
+  await app.press("id:split-terminal");
+  await app.waitFor("id:terminal-surface-5");
+  const left = app.layout("id:terminal-pane-0")!;
+  const right = app.layout("id:terminal-pane-1")!;
+  expect(right.x).toBeGreaterThan(left.x);
+  await app.press("id:move-terminal-split");
+
+  await app.waitUntil(() => {
+    const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"]?.terminals;
+    return saved?.panes?.length === 2 && saved?.axis === "row";
+  });
+
+  // Restart the app and confirm splits + PTY scrollback restore cleanly.
+  const reopened = await open("./App.tsx", { width: 1050, height: 700, modules: makeModules() });
+  await reopened.waitFor("id:terminal-pane-1");
+  await reopened.waitFor("id:terminal-surface-1");
+  await reopened.waitFor("text:shell-1-line-2");
+});
+
+test("tracks TUI alternate screen, synchronized updates, and mouse reporting", async () => {
+  const stubs = modules();
+  const sentInputs: string[] = [];
+  let frameSent = false;
+
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": (_id: string, offset: number, input: string) => {
+          if (input) sentInputs.push(input);
+          if (!frameSent) {
+            frameSent = true;
+            return JSON.stringify({
+              text: "\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2026hTUI Header\x1b[?2026l",
+              offset: 60,
+              dropped: 0,
+              eof: false,
+              cwd: "/home/dev/project",
+            });
+          }
+          return JSON.stringify({ text: "", offset, dropped: 0, eof: false, cwd: "/home/dev/project" });
+        },
+      },
+    },
+  });
+
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-mouse-overlay-1");
+  await app.waitFor("id:terminal-mouse-mode-1");
+  expect(app.texts()).toContain("Select text");
+  await app.waitFor("text:TUI Header");
+
+  await app.press("id:terminal-mouse-overlay-1", { position: { x: 24, y: 24 } });
+  await app.rightClick("id:terminal-mouse-overlay-1");
+  await app.waitUntil(() => sentInputs.some((chunk) => chunk.includes("\x1b[<0;")) && sentInputs.some((chunk) => chunk.includes("\x1b[<2;")));
+
+  await app.press("id:terminal-mouse-mode-1");
+  await app.waitUntil(() => app.texts().includes("Capture mouse"));
+  expect(app.shows("id:terminal-mouse-overlay-1")).toBe(false);
+
+  // Verify ANSI mode parsing and mouse encoding variants (SGR, UTF-8, X10, wheel, RIS).
+  const modeState = createTerminalModeState();
+  applyTerminalModeSequence(modeState, "\x1b[?1;1049;1003;1006h");
+  expect(modeState).toMatchObject({ appCursor: true, altScreen: true, mouseMode: 1003, mouseEncoding: "sgr" });
+  expect(encodeMouseReport("sgr", 64, 12, 5, false)).toBe("\x1b[<64;12;5M");
+  expect(encodeMouseReport("sgr", 0, 12, 5, true)).toBe("\x1b[<0;12;5m");
+  expect(encodeMouseReport("x10", 0, 1, 1, false)).toBe("\x1b[M !!");
+  expect(encodeMouseReport("x10", 0, 250, 1, false)).toBe("");
+  expect(encodeMouseReport("utf8", 0, 230, 10, true)).toBe(
+    `\x1b[M${String.fromCodePoint(35, 32 + 230, 32 + 10)}`,
+  );
+  applyTerminalModeSequence(modeState, "\x1bc");
+  expect(modeState).toEqual(createTerminalModeState());
 });
 
 test("asks before replacing a running SSH daemon", async () => {
@@ -155,6 +368,7 @@ test("asks before replacing a running SSH daemon", async () => {
   const app = await open("./App.tsx", {
     width: 1050,
     height: 700,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -186,6 +400,7 @@ test("checkpoints editor input, saves it, and reloads a clean external change", 
   const app = await open("./App.tsx", {
     width: 1050,
     height: 700,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -237,6 +452,7 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   const app = await open("./App.tsx", {
     width: 1050,
     height: 700,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -271,6 +487,7 @@ test("opens a fuzzy path and runs a project search from the command palette", as
   const app = await open("./App.tsx", {
     width: 1050,
     height: 700,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -320,6 +537,7 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   const app = await open("./App.tsx", {
     width: 1050,
     height: 700,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -663,8 +881,8 @@ test("applies context-aware keybindings across global, editor, and terminal focu
           savedCount++;
           return JSON.stringify({ path, text: "edited# Outpost", revision, dirty: false, conflict: false, exists: true });
         },
-        "WorkspaceHost.terminalSpawn": () => JSON.stringify({ id: 1, shell: "/bin/bash" }),
-        "WorkspaceHost.terminalExchange": () => JSON.stringify({ cwd: "/home/dev/project", text: "", dropped: 0, eof: false }),
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": (_id: string, offset: number) => JSON.stringify({ cwd: "/home/dev/project", text: "", offset, dropped: 0, eof: false }),
       },
     },
   });
