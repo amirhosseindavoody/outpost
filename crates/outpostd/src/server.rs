@@ -320,6 +320,12 @@ impl Session {
                 crate::git::commit(self.workspace()?, &message)?;
                 Response::Ok
             }
+            Request::GitPull => Response::GitOp {
+                summary: crate::git::pull(self.workspace()?)?,
+            },
+            Request::GitPush => Response::GitOp {
+                summary: crate::git::push(self.workspace()?)?,
+            },
             Request::QuickOpen { query, limit } => {
                 crate::search::quick_open(self.workspace()?, &query, limit)?
             }

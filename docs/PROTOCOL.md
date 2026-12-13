@@ -1,10 +1,10 @@
-# Protocol v11
+# Protocol v12
 
 The CLI and desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the daemon's private socket. It also accepts a matching daemon on the remote PATH. The launcher probes and installs or upgrades the executable before opening the protocol stream. SSH does not allocate its own terminal. The remote workspace path is sent in a frame. The gateway uses stdout for frames and stderr for errors.
 
 A frame is a four-byte unsigned big-endian length followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":11}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":12}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -29,6 +29,8 @@ The client sends one request at a time and receives one reply before sending the
 | `git_revert` | `path` | `ok` |
 | `git_remove_untracked` | `path` | `ok` |
 | `git_commit` | `message` | `ok` |
+| `git_pull` | | `git_op` with bounded `summary` |
+| `git_push` | | `git_op` with bounded `summary` |
 | `buffer_open` | `path` | `buffer` with `path`, `text`, `revision`, `dirty`, `conflict`, `exists` |
 | `buffer_edit` | `path`, `revision`, `text` | `buffer` |
 | `buffer_save` | `path`, `revision` | `buffer` |
@@ -55,7 +57,7 @@ An open connection has one workspace at a time. Daemon configuration requests (`
 
 Explorer operations use workspace-relative paths, reject overwrites, and block changes to entries containing unsaved drafts. Delete removes directories recursively.
 
-Git requests scope paths relative to the workspace root and keep pathspecs literal. `git_diff` compares `HEAD` (following staged renames/copies) against the working tree, capping text sides at 1 MiB and marking binary files without returning raw bytes. `git_revert` restores tracked files (including staged changes and renames) to `HEAD`, whereas `git_remove_untracked` deletes untracked files only. `git_commit` requires the workspace to be the repository root.
+Git requests scope paths relative to the workspace root and keep pathspecs literal. `git_diff` compares `HEAD` (following staged renames/copies) against the working tree, capping text sides at 1 MiB and marking binary files without returning raw bytes. `git_revert` restores tracked files (including staged changes and renames) to `HEAD`, whereas `git_remove_untracked` deletes untracked files only. `git_commit`, `git_pull`, and `git_push` require the workspace to be the repository root and run non-interactively (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`).
 
 Terminals start at the workspace root. IDs belong to the connection. A read polls and consumes at most 64 KiB of output. `dropped` counts older bytes discarded since the last poll if pending output exceeded 1 MiB. `eof` is true once the PTY has closed and all pending output has been read. Writes are limited to 64 KiB. Changing workspace requires closing its terminals. Disconnect releases the connection's terminals and workspace.
 

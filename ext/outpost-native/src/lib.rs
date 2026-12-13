@@ -770,6 +770,7 @@ async fn background_request(
                 serde_json::to_string(&response).map_err(|error| error.to_string())
             }
             Response::LspResolved { path } => Ok(path),
+            Response::GitOp { summary } => Ok(summary),
             Response::Ok => Ok(String::new()),
             _ => Err("Unexpected background response".into()),
         }
@@ -1193,6 +1194,16 @@ impl WorkspaceHost {
         background_request(&GIT_CLIENT, Request::GitCommit { message })
             .await
             .map(|_| ())
+    }
+
+    /// Fetch and integrate changes from the configured remote tracking branch.
+    pub async fn git_pull() -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitPull).await
+    }
+
+    /// Update remote refs with committed local objects.
+    pub async fn git_push() -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitPush).await
     }
 
     /// List daemon-owned PTYs in the current workspace.

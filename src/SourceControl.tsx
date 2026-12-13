@@ -34,6 +34,8 @@ export function SourceControl(props: {
   onRevert: (entry: GitEntry) => void | Promise<void>;
   onRemoveUntracked: (entry: GitEntry) => void | Promise<void>;
   onCommit: (message: string) => Promise<boolean>;
+  onPull: () => void | Promise<void>;
+  onPush: () => void | Promise<void>;
 }) {
   const commitMessage = signal("");
   const collapsedDirs = signal(new Set<string>());
@@ -149,10 +151,18 @@ export function SourceControl(props: {
   return (
     <View testID="source-control-panel" style={{ flex: 1, minHeight: 0 }}>
       <View style={{ padding: 11, gap: 7, borderBottomWidth: 1, borderColor: color.border }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
           <Text testID="sc-branch" class="truncate" style={{ flex: 1, color: color.text, fontSize: 12, fontWeight: 700 }}>
             {props.status ? (props.status.repo ? (props.status.branch || "HEAD") : "No Git repository") : "Source Control"}
           </Text>
+          <If when={props.status?.repo}>
+            <Button testID="sc-pull" onPress={props.onPull} disabled={props.loading} style={{ padding: 4 }}>
+              <Text style={{ color: color.accent, fontSize: 12 }}>Pull</Text>
+            </Button>
+            <Button testID="sc-push" onPress={props.onPush} disabled={props.loading} style={{ padding: 4 }}>
+              <Text style={{ color: color.accent, fontSize: 12 }}>Push</Text>
+            </Button>
+          </If>
           <Button testID="sc-refresh" onPress={props.onRefresh} disabled={props.loading} style={{ padding: 4 }}>
             <Text style={{ color: color.accent, fontSize: 12 }}>Refresh</Text>
           </Button>

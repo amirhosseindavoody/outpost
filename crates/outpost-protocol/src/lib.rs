@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +61,8 @@ pub enum Request {
     GitCommit {
         message: String,
     },
+    GitPull,
+    GitPush,
     QuickOpen {
         query: String,
         limit: u16,
@@ -276,6 +278,9 @@ pub enum Response {
         binary: bool,
         truncated: bool,
     },
+    GitOp {
+        summary: String,
+    },
     QuickOpenResults {
         paths: Vec<String>,
         truncated: bool,
@@ -402,6 +407,8 @@ mod tests {
             Request::GitRevert {
                 path: "src/main.rs".into(),
             },
+            Request::GitPull,
+            Request::GitPush,
             Request::DaemonConfig,
             Request::DaemonConfigUpdate {
                 json: "{\"terminal\":{}}".into(),
@@ -448,6 +455,9 @@ mod tests {
                 new_exists: true,
                 binary: false,
                 truncated: false,
+            },
+            Response::GitOp {
+                summary: "Already up to date.".into(),
             },
             Response::DaemonStatus {
                 pid: 4242,

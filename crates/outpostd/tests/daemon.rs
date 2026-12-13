@@ -1461,6 +1461,76 @@ fn git_stage_unstage_commit_and_subdirectory_scoping() {
 }
 
 #[test]
+fn git_pull_and_push_sync_with_remote_repository() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let bare = daemon.temp.path().join("origin.git");
+    let peer = daemon.temp.path().join("peer");
+
+    let run_git = |cwd: &Path, args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+
+    // Non-repo fails cleanly for both pull and push.
+    let mut non_repo = daemon.stdio();
+    non_repo.open(&root);
+    assert!(matches!(non_repo.request(Request::GitPull), Response::Error { .. }));
+    assert!(matches!(non_repo.request(Request::GitPush), Response::Error { .. }));
+
+    run_git(daemon.temp.path(), &["init", "--bare", "-b", "main", bare.to_str().unwrap()]);
+    run_git(&root, &["init", "-b", "main"]);
+    run_git(&root, &["config", "user.name", "Outpost"]);
+    run_git(&root, &["config", "user.email", "outpost@example.com"]);
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("sub/base.txt"), "base\n").unwrap();
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-m", "initial"]);
+    run_git(&root, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    run_git(&root, &["push", "-u", "origin", "main"]);
+
+    // Peer pushes a new commit upstream, and daemon GitPull fetches and merges it non-interactively.
+    run_git(daemon.temp.path(), &["clone", "-b", "main", bare.to_str().unwrap(), peer.to_str().unwrap()]);
+    run_git(&peer, &["config", "user.name", "Peer"]);
+    run_git(&peer, &["config", "user.email", "peer@example.com"]);
+    fs::write(peer.join("from_remote.txt"), "hello remote\n").unwrap();
+    run_git(&peer, &["add", "from_remote.txt"]);
+    run_git(&peer, &["commit", "-m", "remote commit"]);
+    run_git(&peer, &["push", "origin", "main"]);
+
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let Response::GitOp { summary } = client.request(Request::GitPull) else {
+        panic!("expected git pull summary");
+    };
+    assert!(!summary.is_empty());
+    assert_eq!(fs::read_to_string(root.join("from_remote.txt")).unwrap(), "hello remote\n");
+
+    // Stage, commit, and push a new local commit back to origin via daemon GitPush.
+    fs::write(root.join("local.txt"), "hello local\n").unwrap();
+    assert_eq!(client.request(Request::GitStage { path: "local.txt".into() }), Response::Ok);
+    assert_eq!(client.request(Request::GitCommit { message: "local commit".into() }), Response::Ok);
+    assert!(matches!(client.request(Request::GitPush), Response::GitOp { .. }));
+    let bare_log = run_git(&bare, &["log", "-n", "1", "--format=%s", "main"]);
+    assert_eq!(String::from_utf8_lossy(&bare_log.stdout).trim(), "local commit");
+
+    // Subdirectory workspaces reject repository-wide pull/push cleanly.
+    let mut sub = daemon.stdio();
+    sub.open(&root.join("sub"));
+    assert!(matches!(sub.request(Request::GitPull), Response::Error { .. }));
+    assert!(matches!(sub.request(Request::GitPush), Response::Error { .. }));
+}
+
+#[test]
 fn daemon_configuration_update_and_reload_without_restart() {
     let temp = tempfile::tempdir().unwrap();
     let shell_one = temp.path().join("shell-one.sh");

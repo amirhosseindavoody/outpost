@@ -381,12 +381,52 @@ pub fn remove_untracked(workspace: &Workspace, path: &str) -> Result<()> {
     workspace.remove_file(path)
 }
 
-pub fn commit(workspace: &Workspace, message: &str) -> Result<()> {
-    ensure!(!message.trim().is_empty(), "commit message cannot be empty");
+fn require_repo_root(workspace: &Workspace, action: &str) -> Result<()> {
     let prefix = repository_prefix(workspace)?.context("workspace is not a Git repository")?;
     if !prefix.as_os_str().is_empty() {
-        bail!("open the repository root to commit its index");
+        bail!("open the repository root to {action}");
     }
+    Ok(())
+}
+
+fn git_sync(workspace: &Workspace, args: &[&str], action: &str, fallback: &str) -> Result<String> {
+    require_repo_root(workspace, action)?;
+    let output = git_output(workspace.path(), args)?;
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if !output.status.success() {
+        let message = if stderr.is_empty() { stdout } else { stderr };
+        bail!("Git: {message}");
+    }
+    let summary = [stdout, stderr]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let capped: String = summary.chars().take(16 * 1024).collect();
+    Ok(if capped.is_empty() {
+        fallback.to_owned()
+    } else {
+        capped
+    })
+}
+
+pub fn commit(workspace: &Workspace, message: &str) -> Result<()> {
+    ensure!(!message.trim().is_empty(), "commit message cannot be empty");
+    require_repo_root(workspace, "commit its index")?;
     git(workspace, ["commit", "-m", message])?;
     Ok(())
+}
+
+pub fn pull(workspace: &Workspace) -> Result<String> {
+    git_sync(
+        workspace,
+        &["pull", "--no-edit"],
+        "pull",
+        "Already up to date.",
+    )
+}
+
+pub fn push(workspace: &Workspace) -> Result<String> {
+    git_sync(workspace, &["push"], "push", "Everything up-to-date")
 }

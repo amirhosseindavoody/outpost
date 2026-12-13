@@ -39,6 +39,9 @@ function modules() {
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
       "WorkspaceHost.clientState": () => "{}",
       "WorkspaceHost.clientStateUpdate": (json: string) => json,
+      "WorkspaceHost.gitCommit": () => {},
+      "WorkspaceHost.gitPull": () => "Already up to date.",
+      "WorkspaceHost.gitPush": () => "Everything up-to-date",
       "WorkspaceHost.ptyList": () => "[]",
       "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
       "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" }),
@@ -877,6 +880,15 @@ test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, a
           calls.push(`commit:${message}`);
           entries = entries.filter((e) => e.staged === " " || e.staged === "?");
         },
+        "WorkspaceHost.gitPull": () => {
+          calls.push("pull");
+          diskMain = "fn main() { println!(\"pulled\"); }\n";
+          return "Fast-forward";
+        },
+        "WorkspaceHost.gitPush": () => {
+          calls.push("push");
+          return "main -> main";
+        },
       },
     },
   });
@@ -948,6 +960,17 @@ test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, a
   await app.waitFor("id:sc-clean");
   expect(calls).toContain("commit:ship it");
   expect(app.value("id:sc-commit-message")).toBe("");
+
+  await app.press("id:sc-pull");
+  await app.waitUntil(() => calls.includes("pull"));
+  await app.waitUntil(() => app.value("id:file-view") === "fn main() { println!(\"pulled\"); }\n");
+  expect(app.texts()).toContain("Fast-forward");
+
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-git-push");
+  await app.press("id:palette-git-push");
+  await app.waitUntil(() => calls.includes("push"));
+  expect(app.texts()).toContain("main -> main");
 
   repo = false;
   entries = [];

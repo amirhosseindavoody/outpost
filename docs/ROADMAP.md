@@ -48,7 +48,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Word wrap toggle and default | shipped (#132) | M1 | done | Toggle the active view. The last choice becomes the default for newly opened views and app launches. |
 | Tab reorder, pin, bulk close, and dock splits | shipped (#46, #107, #122) | M1 | done | Native `DockArea` editor groups with drag-and-drop and button reorder (`◀`/`▶`), tab pin/unpin (pinned tabs stay first and protected during `Close Others`/`Close to the Right`/`Close Saved`), `Tabs` context/command-palette bulk closes (with queued dirty draft confirmations), horizontal/vertical dock splits (`Split R`/`Split D`), and persisted split/pin layout. |
 | Language highlighting and log tokens | shipped (#107, #133) | M1 | done | Native Editor highlights common languages by filename. Log files highlight timestamps, levels, and paths. |
-| Markdown preview and Mermaid | partial (#52, #107, #122) | M1 | in progress | Native `TextView` preview with Source/Preview/Split modes (`Mod+Shift+M`), live edits, tables, alerts, task toggles, KaTeX math, and workspace/external link routing; ```` ```mermaid ```` blocks render as a labeled source-code fallback rather than rendered diagrams. |
+| Markdown preview and Mermaid | partial (#52, #107, #122) | M1 | in progress | Native `TextView` preview with Source/Preview/Split modes (`Mod+Shift+M`), live edits, tables, alerts, task toggles, KaTeX math, and workspace/external link routing. Graphical Mermaid rendering is infeasible in `nsh 0.9` (`TextView` lacks a WebView/JS/SVG diagram engine), so ```` ```mermaid ```` blocks render as a labeled source fallback with copy. |
 | Markdown outline and synchronized compose mode | open issue #166 | M2 | planned | Editable rendered blocks, headings, and accurate source ranges. |
 | Large-file paging and incremental saves | partial (#144) | M2 | planned | Bounded viewport reads, offset navigation, recovery journal, and measured limits. |
 | Multi-cursor, column selections, and smart editing | partial (#153) | M2 | planned | Include expand and occurrence selections, comment/bracket actions, and line operations. |
@@ -93,7 +93,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | Source Control tree and per-file revert | shipped (#88, #92, #120, #139) | M1 | done | Folder-grouped staged and unstaged changes with counts, refresh, diff vs HEAD, and confirmed restores or untracked-file deletion. |
-| Stage, unstage, commit, pull, push | shipped (#88, #107) | M1 | in progress | Stage, unstage, and commit run on the daemon in the active repository. Pull and push remain planned. |
+| Stage, unstage, commit, pull, push | shipped (#88, #107) | M1 | done | Stage, unstage, commit, pull (`git pull --no-edit`), and push run non-interactively on the daemon in the repository root; Source Control toolbar buttons and Command Palette actions sync open buffers and Explorer cleanly. |
 | Editable split diffs and persistent diff tabs | partial (#88, #135, #139) | M2 | planned | Keep scroll synchronized, highlight additions, and allow saving the working copy. |
 | Git history, live diffs, review and hunk navigation | open issue #160 | M2 | planned | Include per-hunk actions and revision-aware reviews. |
 | Merge-conflict navigation and resolution | open issue #161 | M2 | planned | Current, incoming, and base with per-conflict actions. |
@@ -124,6 +124,6 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | Linux native app and headless Linux build | shipped (#48, #95) | M0 | done | Source builds and headless checks. |
-| Portable Windows client and Windows-to-Linux SSH | shipped (#81, #83, #85, #88, #95, #98, #110, #114) | M1 | in progress | ProcScope-style host cross-built an x64 executable. Windows runtime verification is pending. |
+| Portable Windows client and Windows-to-Linux SSH | shipped (#81, #83, #85, #88, #95, #98, #110, #114) | M1 | in progress | Workspace crates and `ext/outpost-native` cross-check cleanly for `x86_64-pc-windows-msvc`; Windows desktop and Windows-to-Linux SSH runtime verification cannot run on Linux and remain pending. |
 | Release artifacts, installers, updates, and uninstall | partial (#48, #95), open issue #170 | M2 | planned | Checksums, Linux ABI coverage, platform smoke tests, and coordinated upgrades. |
 | Additional architectures and platforms | open issue #170 | M3 | planned | Audit the native backends before claiming support. |

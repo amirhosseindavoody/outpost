@@ -823,6 +823,25 @@ function App() {
     return committed;
   }
 
+  async function pullRepo() {
+    await runGit(async () => {
+      const summary = await WorkspaceHost.gitPull();
+      serverNotice.set(summary || "Pulled changes");
+      const openPaths = editor.files().map((file) => file.path);
+      if (openPaths.length) await editor.syncExternal(openPaths);
+      await listFolder(folder());
+      await loadGitStatus();
+    });
+  }
+
+  async function pushRepo() {
+    await runGit(async () => {
+      const summary = await WorkspaceHost.gitPush();
+      serverNotice.set(summary || "Pushed changes");
+      await loadGitStatus();
+    });
+  }
+
   function showPalette(mode: PaletteMode) {
     if (workspace()) palette.set(palette() === mode ? null : mode);
   }
@@ -939,6 +958,8 @@ function App() {
     { id: "source-control", label: "Show Source Control", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
     { id: "agents", label: "Show Agents", run: () => switchSidebar("agents") },
     { id: "git-refresh", label: "Refresh Source Control", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
+    { id: "git-pull", label: "Git: Pull", run: pullRepo },
+    { id: "git-push", label: "Git: Push", run: pushRepo },
   ];
 
   effect(() => {
@@ -1249,7 +1270,7 @@ function App() {
                 onRefresh={() => runGit(loadGitStatus)} onSelectDiff={openDiff}
                 onStage={stageEntry} onUnstage={unstageEntry}
                 onRevert={revertEntry} onRemoveUntracked={removeUntrackedEntry}
-                onCommit={commitChanges} />
+                onCommit={commitChanges} onPull={pullRepo} onPush={pushRepo} />
             </View>
             <If when={sidebar() === "agents"}>
               <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agentSessions()}
