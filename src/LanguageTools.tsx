@@ -4,6 +4,7 @@ import { Button, Input, type EditorCompletionItem, type EditorCompletionRequest,
 import { WorkspaceHost } from "outpost-native";
 import type { FileEditorState } from "./FileEditor";
 import { isDisconnectError } from "./session";
+import { colors, font, fontSize, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
 
 type Feature = "diagnostics" | "hover" | "completion" | "definition" | "formatting";
@@ -31,7 +32,7 @@ export type ProblemsScope = "workspace" | "file";
 
 const aliases: Record<string, string> = { py: "python", pyi: "python", rs: "rust", js: "javascript", jsx: "javascriptreact", ts: "typescript", tsx: "typescriptreact", md: "markdown", yml: "yaml", sh: "shellscript", cs: "csharp", cpp: "cpp", hpp: "cpp" };
 const severities = ["error", "warning", "info", "hint"] as const;
-const linkStyle = { color: "#8be0c2", fontSize: 12 };
+const linkStyle = { color: colors.primary, fontSize: fontSize.sm };
 
 export function language(path: string) {
   const ext = path.split("/").pop()?.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase();
@@ -328,9 +329,9 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
   return (
     <>
       <If when={tools.problems()}>
-        <View testID="problems-panel" style={{ maxHeight: 195, borderTopWidth: 1, borderColor: "#2e3947", backgroundColor: "#191f28" }}>
-          <View style={{ flexDirection: "row", alignItems: "center", padding: 6, gap: 8 }}>
-            <Text style={{ color: "#eaf0f6", fontWeight: 700, fontSize: 12 }}>
+        <View testID="problems-panel" style={{ maxHeight: 195, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+          <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.base }}>
+            <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm }}>
               Problems{rows().length ? ` (${rows().length})` : ""}
             </Text>
             <Input
@@ -340,7 +341,7 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
               autoCorrect={false}
               autoCapitalize="none"
               onChange={({ value }) => tools.filterText.set(value)}
-              style={{ flex: 1, minWidth: 100, color: "#eaf0f6", fontSize: 12, paddingHorizontal: 7, paddingVertical: 3, backgroundColor: "#11151b", borderRadius: 4, borderWidth: 1, borderColor: "#2e3947" }}
+              style={{ flex: 1, minWidth: 100, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.base, paddingVertical: space.tight, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}
             />
             <Button testID="problems-scope" onPress={() => tools.scope.set(tools.scope() === "workspace" ? "file" : "workspace")}>
               <Text style={linkStyle}>{tools.scope() === "workspace" ? "All files" : "Current file"}</Text>
@@ -349,30 +350,30 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
               <Text style={linkStyle}>{tools.errorsOnly() ? "Errors only" : "All severities"}</Text>
             </Button>
             <Button testID="close-problems" accessibilityLabel="Close problems" onPress={() => tools.problems.set(false)}>
-              <Text style={{ color: "#a4b3c4", fontSize: 12 }}>×</Text>
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>×</Text>
             </Button>
           </View>
           <Scroll style={{ minHeight: 0 }}>
             <If when={!rows().length && !errors().length}>
-              <Text style={{ color: "#a4b3c4", fontSize: 12, padding: 7 }}>No problems reported</Text>
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>No problems reported</Text>
             </If>
-            <Each of={errors()}>{(error) => <Text style={{ color: "#ffb9a8", fontSize: 12, padding: 5 }}>{error()}</Text>}</Each>
+            <Each of={errors()}>{(error) => <Text style={{ color: colors.destructive, fontSize: fontSize.sm, padding: space.snug }}>{error()}</Text>}</Each>
             <Each of={rows()}>
               {(entry) => (
-                <View style={{ paddingHorizontal: 5, paddingVertical: 2 }}>
+                <View style={{ paddingHorizontal: space.snug, paddingVertical: space.tight }}>
                   <Button onPress={() => {
                     const { path, item } = entry();
                     void editor.open(path, { path, line: item.range.start.line + 1, column: item.range.start.column + 1 }).catch(tools.onError);
-                  }} style={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 3 }}>
-                    <Text style={{ color: "#8be0c2", fontSize: 12 }}>{entry().path}</Text>
-                    <Text style={{ color: entry().item.severity === "error" ? "#ffb9a8" : "#eaf0f6", fontSize: 12, flex: 1 }}>
+                  }} style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, padding: space.tight }}>
+                    <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{entry().path}</Text>
+                    <Text style={{ color: entry().item.severity === "error" ? colors.destructive : colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
                       {entry().item.range.start.line + 1}:{entry().item.range.start.column + 1} {entry().item.message} · {entry().item.source}
                     </Text>
                   </Button>
                   <Each of={entry().related}>
                     {(rel) => (
-                      <Button onPress={() => { void jumpRelated(rel()); }} style={{ paddingLeft: 18, paddingVertical: 2 }}>
-                        <Text style={{ color: "#a4b3c4", fontSize: 11 }}>
+                      <Button onPress={() => { void jumpRelated(rel()); }} style={{ paddingLeft: space.group, paddingVertical: space.tight }}>
+                        <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
                           ↳ {rel().pathLabel}:{rel().line + 1}:{rel().column + 1} {rel().message}
                         </Text>
                       </Button>
@@ -385,8 +386,8 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
         </View>
       </If>
       <If when={hover()}>
-        <Overlay anchor={hover()?.bounds} offset={4} margin={8} align="start" style={{ width: 360, maxHeight: 185, padding: 9, backgroundColor: "#1e2631", borderRadius: 4, borderWidth: 1, borderColor: "#2e3947" }}>
-          <Scroll><Text testID="lsp-hover" style={{ color: "#eaf0f6", fontFamily: "monospace", fontSize: 12 }}>{hover()?.text}</Text></Scroll>
+        <Overlay anchor={hover()?.bounds} offset={4} margin={8} align="start" style={{ width: 360, maxHeight: 185, padding: space.base, backgroundColor: colors.elevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
+          <Scroll><Text testID="lsp-hover" style={{ color: colors.foreground, fontFamily: font.mono, fontSize: fontSize.sm }}>{hover()?.text}</Text></Scroll>
         </Overlay>
       </If>
     </>

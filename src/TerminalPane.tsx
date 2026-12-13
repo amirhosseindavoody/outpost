@@ -3,6 +3,7 @@ import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
 import { Button, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { isDisconnectError, type TerminalAxis, type TerminalLayout } from "./session";
+import { colors, font as themeFont, fontSize, radius, space } from "./theme";
 
 export type FileLocation = { path: string; line?: number; column?: number };
 
@@ -23,13 +24,13 @@ export type TerminalModeState = {
   inSyncUpdate: boolean;
 };
 
-const font = "monospace";
+const font = themeFont.mono;
 const defaultFontSize = 13;
 const scrollbackLines = 4000;
 const syncTimeoutMs = 150;
 const maxSyncBufferChars = 256 * 1024;
-const buttonStyle = { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 4 };
-const buttonText = { color: "#8be0c2", fontSize: 12 };
+const buttonStyle = { paddingHorizontal: space.base, paddingVertical: space.cozy, borderRadius: radius.base };
+const buttonText = { color: colors.primary, fontSize: fontSize.sm };
 
 export function createTerminalModeState(): TerminalModeState {
   return {
@@ -466,8 +467,8 @@ export function TerminalPane(props: {
   });
 
   return (
-    <View style={{ height: open() ? "39%" : 36, minHeight: open() ? 130 : 36, backgroundColor: "#11151b", borderTopWidth: 1, borderColor: "#2e3947" }}>
-      <View style={{ height: 35, flexDirection: "row", alignItems: "center", backgroundColor: "#191f28", paddingHorizontal: 6, gap: 5 }}>
+    <View style={{ height: open() ? "39%" : 36, minHeight: open() ? 130 : 36, backgroundColor: colors.background, borderTopWidth: 1, borderColor: colors.border }}>
+      <View style={{ height: 34, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, paddingHorizontal: space.cozy, gap: space.snug, borderBottomWidth: open() ? 1 : 0, borderColor: colors.border }}>
         <Button testID="new-terminal" disabled={spawning()} onPress={() => { void spawn(); }} style={buttonStyle}>
           <Text style={buttonText}>+ Terminal</Text>
         </Button>
@@ -497,19 +498,19 @@ export function TerminalPane(props: {
               minHeight: 0,
               borderLeftWidth: index() && axis() === "row" ? 1 : 0,
               borderTopWidth: index() && axis() === "column" ? 1 : 0,
-              borderColor: "#2e3947",
+              borderColor: colors.border,
             }}>
               <If when={pane().tabs.length > 0}>
                 <Scroll horizontal style={{ height: 32, minWidth: 0 }}>
-                  <View style={{ flexDirection: "row", gap: 4, alignItems: "center", paddingHorizontal: 4 }}>
+                  <View style={{ flexDirection: "row", gap: space.snug, alignItems: "center", paddingHorizontal: space.snug }}>
                     <Each of={pane().tabs} key={(tab) => tab.id}>
                       {(tab) => (
-                        <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 4, backgroundColor: pane().active === tab().id ? "#263d3c" : "transparent" }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", borderRadius: radius.base, backgroundColor: pane().active === tab().id ? colors.selected : "transparent" }}>
                           <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)} style={buttonStyle}>
-                            <Text style={{ color: "#eaf0f6", fontSize: 12 }}>{tab().command.split("/").pop()} {tab().id}</Text>
+                            <Text style={{ color: pane().active === tab().id ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{tab().command.split("/").pop()} {tab().id}</Text>
                           </Button>
                           <Button testID={"close-terminal-" + tab().id} accessibilityLabel="Close terminal" onPress={() => { void close(tab().id); }} style={buttonStyle}>
-                            <Text style={buttonText}>×</Text>
+                            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>×</Text>
                           </Button>
                         </View>
                       )}
@@ -913,7 +914,7 @@ function TerminalSession(props: {
             fontFamily={font}
             fontSize={termFontSize()}
             lineHeight={termLineHeight()}
-            cursorStyle={{ backgroundColor: "#8be0c2" }}
+            cursorStyle={{ backgroundColor: colors.primary }}
             onData={({ data }) => send(data)}
             onResize={(next) => {
               size = next;
@@ -994,8 +995,8 @@ function TerminalSession(props: {
         </If>
       </View>
       <If when={status() || selection() || ended() || mouseTracking() || altScreenActive()}>
-        <View style={{ height: 25, paddingHorizontal: 7, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#191f28" }}>
-          <Text testID={"terminal-status-" + props.id} style={{ color: "#a4b3c4", fontSize: 11 }}>{status()}</Text>
+        <View style={{ height: 24, paddingHorizontal: space.base, flexDirection: "row", alignItems: "center", gap: space.base, backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border }}>
+          <Text testID={"terminal-status-" + props.id} style={{ color: colors.muted, fontSize: fontSize.label }}>{status()}</Text>
           <If when={mouseTracking() || altScreenActive()}>
             <Button testID={"terminal-mouse-mode-" + props.id} onPress={() => mouseBypass.set(!mouseBypass())}>
               <Text style={buttonText}>{mouseBypass() ? "Capture mouse" : "Select text"}</Text>

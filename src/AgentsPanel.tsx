@@ -2,6 +2,7 @@ import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import type { PtySession } from "./TerminalPane";
 import { tryParseJsonObject } from "./settings";
+import { colors, fontSize, radius, space } from "./theme";
 
 export function configuredAgents(json: string): string[] {
   const { agents } = tryParseJsonObject(json);
@@ -22,27 +23,28 @@ export function AgentsPanel(props: {
 }) {
   return (
     <Scroll style={{ flex: 1 }}>
-      <View style={{ padding: 10, gap: 8 }}>
-        <View style={{ flexDirection: "row", gap: 12 }}>
-          <Button onPress={props.onRefresh} disabled={props.busy}><Text style={{ color: "#8be0c2" }}>Refresh</Text></Button>
-          <Button onPress={props.onSettings}><Text style={{ color: "#8be0c2" }}>Agent settings</Text></Button>
+      <View style={{ padding: space.comfy, gap: space.base }}>
+        <View style={{ flexDirection: "row", gap: space.section }}>
+          <Button onPress={props.onRefresh} disabled={props.busy}><Text style={{ color: colors.primary }}>Refresh</Text></Button>
+          <Button onPress={props.onSettings}><Text style={{ color: colors.primary }}>Agent settings</Text></Button>
         </View>
         <Each of={props.names} key={(name) => name}>
           {(name) => <Button testID={"start-agent-" + name()} disabled={props.busy} onPress={() => props.onStart(name())}
-            style={{ backgroundColor: "#263d3c", borderRadius: 4, padding: 7 }}>
-            <Text style={{ color: "#eaf0f6" }}>Start {name()}</Text>
+            style={{ backgroundColor: colors.accent, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, padding: space.base }}
+            hoverStyle={{ backgroundColor: colors.selected }}>
+            <Text style={{ color: colors.foreground }}>Start {name()}</Text>
           </Button>}
         </Each>
         <Each of={props.sessions} key={(session) => session.id}>
           {(session) => (
-            <View style={{ flexDirection: "row", borderRadius: 4, backgroundColor: props.selected === session().id ? "#263d3c" : "#191f28" }}>
-              <Button testID={"agent-session-" + session().id} onPress={() => props.onSelect(session())} style={{ flex: 1, padding: 8 }}>
-                <Text style={{ color: "#eaf0f6" }}>{session().agent}</Text>
-                <Text class="truncate" style={{ color: "#a4b3c4", fontSize: 11 }}>{session().command}</Text>
+            <View style={{ flexDirection: "row", borderRadius: radius.base, backgroundColor: props.selected === session().id ? colors.selected : colors.surface }}>
+              <Button testID={"agent-session-" + session().id} onPress={() => props.onSelect(session())} style={{ flex: 1, padding: space.base }}>
+                <Text style={{ color: colors.foreground }}>{session().agent}</Text>
+                <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>{session().command}</Text>
               </Button>
               <Button testID={"close-agent-" + session().id} accessibilityLabel="End agent session" disabled={props.busy}
-                onPress={() => props.onClose(session().id)} style={{ padding: 8 }}>
-                <Text style={{ color: "#8be0c2" }}>×</Text>
+                onPress={() => props.onClose(session().id)} style={{ padding: space.base }}>
+                <Text style={{ color: colors.muted }}>×</Text>
               </Button>
             </View>
           )}

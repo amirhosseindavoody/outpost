@@ -2,25 +2,14 @@ import { Scroll, Text, View, signal } from "nsh";
 import { Button, Input } from "nsh/base";
 import { entryGlyph } from "./fileGlyphs";
 import { buildGitTree, sectionItems, type GitEntry, type GitSection, type GitStatusSnapshot, type GitTreeNode } from "./gitTree";
-
-const color = {
-  canvas: "#11151b",
-  bar: "#1e2631",
-  border: "#2e3947",
-  text: "#eaf0f6",
-  muted: "#a4b3c4",
-  accent: "#8be0c2",
-  selected: "#263d3c",
-  warn: "#e8c479",
-  danger: "#ffb9a8",
-  info: "#7ec4f6",
-};
+import { colors, font, fontSize, radius, space } from "./theme";
 
 function statusColor(status: string) {
-  if (status === "M") return color.warn;
-  if (status === "D" || status === "U") return color.danger;
-  if (status === "R" || status === "C") return color.info;
-  return color.accent;
+  if (status === "M") return colors.git.modified;
+  if (status === "D" || status === "U") return colors.git.deleted;
+  if (status === "R" || status === "C") return colors.git.renamed;
+  if (status === "?") return colors.git.untracked;
+  return colors.git.added;
 }
 
 export function SourceControl(props: {
@@ -74,53 +63,53 @@ export function SourceControl(props: {
         const renamedFrom = () => fileNode().entry.original_path;
         return (
           <View testID={"sc-item-" + fileNode().id} style={{
-            flexDirection: "row", alignItems: "center", gap: 3,
-            paddingLeft: 8 + fileNode().depth * 12, paddingRight: 4, borderRadius: 4,
-            backgroundColor: props.selectedDiffPath === fileNode().path ? color.selected : "transparent",
+            flexDirection: "row", alignItems: "center", gap: space.snug,
+            paddingLeft: space.base + fileNode().depth * space.section, paddingRight: space.snug, borderRadius: radius.base,
+            backgroundColor: props.selectedDiffPath === fileNode().path ? colors.selected : "transparent",
           }}>
             <Button testID={"sc-open-" + fileNode().id} disabled={props.loading}
               onPress={() => props.onSelectDiff(fileNode().path)}
-              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6, paddingHorizontal: 4, borderRadius: 4 }}
-              hoverStyle={{ backgroundColor: color.bar }}>
-              <Text style={{ width: 12, color: statusColor(fileNode().status), fontSize: 11, fontWeight: 700, fontFamily: "monospace" }}>
+              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingVertical: space.snug, paddingHorizontal: space.snug, borderRadius: radius.base }}
+              hoverStyle={{ backgroundColor: colors.accent }}>
+              <Text style={{ width: 12, color: statusColor(fileNode().status), fontSize: fontSize.label, fontWeight: 700, fontFamily: font.mono }}>
                 {fileNode().status}
               </Text>
-              <Text style={{ width: 18, color: glyph().color, fontSize: 11, fontWeight: 700, fontFamily: "monospace" }}>
+              <Text style={{ width: 18, color: glyph().color, fontSize: fontSize.label, fontWeight: 700, fontFamily: font.mono }}>
                 {glyph().glyph}
               </Text>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text class="truncate" style={{ color: color.text, fontSize: 12 }}>{fileNode().name}</Text>
+                <Text class="truncate" style={{ color: statusColor(fileNode().status), fontSize: fontSize.sm }}>{fileNode().name}</Text>
                 <If when={section === "staged" && renamedFrom()}>
-                  <Text class="truncate" style={{ color: color.muted, fontSize: 10 }}>← {renamedFrom()}</Text>
+                  <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>← {renamedFrom()}</Text>
                 </If>
               </View>
             </Button>
             <If when={section === "staged"} else={
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
                 <Button testID={"sc-stage-" + fileNode().path} accessibilityLabel={"Stage " + fileNode().path}
                   disabled={props.loading} onPress={() => props.onStage(fileNode().path)}
-                  style={{ paddingHorizontal: 5, paddingVertical: 4, borderRadius: 4 }} hoverStyle={{ backgroundColor: color.bar }}>
-                  <Text style={{ color: color.accent, fontSize: 13, fontWeight: 700 }}>+</Text>
+                  style={{ paddingHorizontal: space.snug, paddingVertical: space.snug, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
+                  <Text style={{ color: colors.git.added, fontSize: fontSize.base, fontWeight: 700 }}>+</Text>
                 </Button>
                 <Button testID={"sc-revert-" + fileNode().path}
                   accessibilityLabel={(fileNode().untracked ? "Delete untracked " : "Revert ") + fileNode().path}
                   disabled={props.loading}
                   onPress={() => fileNode().untracked ? props.onRemoveUntracked(fileNode().entry) : props.onRevert(fileNode().entry)}
-                  style={{ paddingHorizontal: 5, paddingVertical: 4, borderRadius: 4 }} hoverStyle={{ backgroundColor: color.bar }}>
-                  <Text style={{ color: color.danger, fontSize: 12, fontWeight: 700 }}>↺</Text>
+                  style={{ paddingHorizontal: space.snug, paddingVertical: space.snug, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
+                  <Text style={{ color: colors.destructive, fontSize: fontSize.sm, fontWeight: 700 }}>↺</Text>
                 </Button>
               </View>
             }>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
                 <Button testID={"sc-unstage-" + fileNode().path} accessibilityLabel={"Unstage " + fileNode().path}
                   disabled={props.loading} onPress={() => props.onUnstage(fileNode().path)}
-                  style={{ paddingHorizontal: 5, paddingVertical: 4, borderRadius: 4 }} hoverStyle={{ backgroundColor: color.bar }}>
-                  <Text style={{ color: color.muted, fontSize: 13, fontWeight: 700 }}>−</Text>
+                  style={{ paddingHorizontal: space.snug, paddingVertical: space.snug, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.base, fontWeight: 700 }}>−</Text>
                 </Button>
                 <Button testID={"sc-revert-staged-" + fileNode().path} accessibilityLabel={"Revert " + fileNode().path}
                   disabled={props.loading} onPress={() => props.onRevert(fileNode().entry)}
-                  style={{ paddingHorizontal: 5, paddingVertical: 4, borderRadius: 4 }} hoverStyle={{ backgroundColor: color.bar }}>
-                  <Text style={{ color: color.danger, fontSize: 12, fontWeight: 700 }}>↺</Text>
+                  style={{ paddingHorizontal: space.snug, paddingVertical: space.snug, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
+                  <Text style={{ color: colors.destructive, fontSize: fontSize.sm, fontWeight: 700 }}>↺</Text>
                 </Button>
               </View>
             </If>
@@ -132,15 +121,15 @@ export function SourceControl(props: {
           return (
             <Button testID={"sc-dir-" + dirNode().id} onPress={() => toggleDir(dirNode().id)}
               style={{
-                flexDirection: "row", alignItems: "center", gap: 6,
-                paddingLeft: 8 + dirNode().depth * 12, paddingRight: 8, paddingVertical: 6, borderRadius: 4,
+                flexDirection: "row", alignItems: "center", gap: space.cozy,
+                paddingLeft: space.base + dirNode().depth * space.section, paddingRight: space.base, paddingVertical: space.snug, borderRadius: radius.base,
               }}
-              hoverStyle={{ backgroundColor: color.bar }}>
-              <Text style={{ width: 12, color: color.accent, fontSize: 11 }}>
+              hoverStyle={{ backgroundColor: colors.accent }}>
+              <Text style={{ width: 12, color: colors.muted, fontSize: fontSize.label }}>
                 {collapsedDirs().has(dirNode().id) ? "▸" : "▾"}
               </Text>
-              <Text class="truncate" style={{ flex: 1, color: color.text, fontSize: 12, fontWeight: 600 }}>{dirNode().name}</Text>
-              <Text testID={"sc-count-" + dirNode().id} style={{ color: color.muted, fontSize: 11 }}>{dirNode().count}</Text>
+              <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{dirNode().name}</Text>
+              <Text testID={"sc-count-" + dirNode().id} style={{ color: colors.muted, fontSize: fontSize.label }}>{dirNode().count}</Text>
             </Button>
           );
         })()}
@@ -150,54 +139,54 @@ export function SourceControl(props: {
 
   return (
     <View testID="source-control-panel" style={{ flex: 1, minHeight: 0 }}>
-      <View style={{ padding: 11, gap: 7, borderBottomWidth: 1, borderColor: color.border }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
-          <Text testID="sc-branch" class="truncate" style={{ flex: 1, color: color.text, fontSize: 12, fontWeight: 700 }}>
+      <View style={{ padding: space.comfy, gap: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.snug }}>
+          <Text testID="sc-branch" class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>
             {props.status ? (props.status.repo ? (props.status.branch || "HEAD") : "No Git repository") : "Source Control"}
           </Text>
           <If when={props.status?.repo}>
-            <Button testID="sc-pull" onPress={props.onPull} disabled={props.loading} style={{ padding: 4 }}>
-              <Text style={{ color: color.accent, fontSize: 12 }}>Pull</Text>
+            <Button testID="sc-pull" onPress={props.onPull} disabled={props.loading} style={{ padding: space.snug }}>
+              <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Pull</Text>
             </Button>
-            <Button testID="sc-push" onPress={props.onPush} disabled={props.loading} style={{ padding: 4 }}>
-              <Text style={{ color: color.accent, fontSize: 12 }}>Push</Text>
+            <Button testID="sc-push" onPress={props.onPush} disabled={props.loading} style={{ padding: space.snug }}>
+              <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Push</Text>
             </Button>
           </If>
-          <Button testID="sc-refresh" onPress={props.onRefresh} disabled={props.loading} style={{ padding: 4 }}>
-            <Text style={{ color: color.accent, fontSize: 12 }}>Refresh</Text>
+          <Button testID="sc-refresh" onPress={props.onRefresh} disabled={props.loading} style={{ padding: space.snug }}>
+            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Refresh</Text>
           </Button>
         </View>
         <If when={props.status?.repo}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
             <Input testID="sc-commit-message" value={commitMessage()} placeholder="Commit message" autoCorrect={false}
               onChange={({ value }) => commitMessage.set(value)} onSubmit={() => { void submitCommit(); }}
-              style={{ flex: 1, color: color.text, fontSize: 12, paddingHorizontal: 7, paddingVertical: 5, backgroundColor: color.canvas, borderRadius: 4 }} />
+              style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
             <Button testID="sc-commit" disabled={props.loading || !stagedCount() || !commitMessage().trim()}
               onPress={() => { void submitCommit(); }}
-              style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4, backgroundColor: color.selected }}>
-              <Text style={{ color: stagedCount() && commitMessage().trim() ? color.accent : color.muted, fontSize: 12 }}>Commit</Text>
+              style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+              <Text style={{ color: stagedCount() && commitMessage().trim() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Commit</Text>
             </Button>
           </View>
         </If>
       </View>
       <Scroll style={{ flex: 1, minHeight: 0 }}>
-        <View style={{ padding: 7, gap: 4 }}>
+        <View style={{ padding: space.cozy, gap: space.snug }}>
           <If when={!props.status}>
-            <Text style={{ color: color.muted, padding: 8, fontSize: 12 }}>
+            <Text style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>
               {props.loading ? "Loading Git status…" : "Open Source Control to inspect changes"}
             </Text>
           </If>
           <If when={props.status && !props.status.repo}>
-            <Text testID="sc-not-repo" style={{ color: color.muted, padding: 8, fontSize: 12 }}>Not a Git repository</Text>
+            <Text testID="sc-not-repo" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>Not a Git repository</Text>
           </If>
           <If when={props.status?.repo && !props.status.entries.length}>
-            <Text testID="sc-clean" style={{ color: color.muted, padding: 8, fontSize: 12 }}>Working tree clean</Text>
+            <Text testID="sc-clean" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>Working tree clean</Text>
           </If>
           <If when={stagedCount() > 0}>
             <Button testID="sc-section-staged" onPress={() => toggleSection("staged")}
-              style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 6, paddingVertical: 5, borderRadius: 4 }}
-              hoverStyle={{ backgroundColor: color.bar }}>
-              <Text style={{ color: color.muted, fontSize: 11, fontWeight: 700 }}>
+              style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base }}
+              hoverStyle={{ backgroundColor: colors.accent }}>
+              <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 700 }}>
                 {collapsedSections().has("staged") ? "▸" : "▾"} STAGED ({stagedCount()})
               </Text>
             </Button>
@@ -209,9 +198,9 @@ export function SourceControl(props: {
           </If>
           <If when={changesCount() > 0}>
             <Button testID="sc-section-changes" onPress={() => toggleSection("changes")}
-              style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 6, paddingVertical: 5, borderRadius: 4 }}
-              hoverStyle={{ backgroundColor: color.bar }}>
-              <Text style={{ color: color.muted, fontSize: 11, fontWeight: 700 }}>
+              style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base }}
+              hoverStyle={{ backgroundColor: colors.accent }}>
+              <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 700 }}>
                 {collapsedSections().has("changes") ? "▸" : "▾"} CHANGES ({changesCount()})
               </Text>
             </Button>

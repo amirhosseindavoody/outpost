@@ -45,22 +45,11 @@ import {
   type DaemonStatusPayload,
 } from "./src/session";
 import type { PersistedEditorLayout } from "./src/dockLayout";
+import { colors, font, fontSize, radius, space } from "./src/theme";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
 type RemoteUpgrade = { host: string; pid: number; version: string };
-
-const color = {
-  canvas: "#11151b",
-  sidebar: "#191f28",
-  bar: "#1e2631",
-  border: "#2e3947",
-  text: "#eaf0f6",
-  muted: "#a4b3c4",
-  accent: "#8be0c2",
-  selected: "#263d3c",
-  error: "#ffb9a8",
-};
 
 function App() {
   const workspace = signal<Workspace | null>(null);
@@ -1001,49 +990,49 @@ function App() {
   const connectionColor = () => {
     switch (connectionState()) {
       case "connected":
-        return color.accent;
+        return colors.success;
       case "stopped":
-        return color.error;
+        return colors.destructive;
       case "reconnecting":
       case "upgrade":
-        return "#f7c873";
+        return colors.warning;
       default:
-        return color.muted;
+        return colors.muted;
     }
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: color.canvas }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{
-        height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: 17, gap: 14,
-        backgroundColor: color.bar, borderBottomWidth: 1, borderColor: color.border,
+        height: 44, flexDirection: "row", alignItems: "center", paddingHorizontal: space.section, gap: space.comfy,
+        backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border,
       }}>
-        <Text style={{ color: color.accent, fontSize: 18, fontWeight: 750 }}>outpost</Text>
+        <Text style={{ color: colors.foreground, fontSize: fontSize.lg, fontWeight: 700 }}>outpost</Text>
         <If when={workspace()}>
-          <Text class="truncate" style={{ color: color.text, fontSize: 13, flex: 1 }}>
+          <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.base, flex: 1 }}>
             {workspace()?.root}
           </Text>
-          <Text style={{ color: color.muted, fontSize: 12 }}>{workspace()?.host || "Local"}</Text>
-          <Text testID="connection-status" style={{ color: connectionColor(), fontSize: 12 }}>
+          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspace()?.host || "Local"}</Text>
+          <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm }}>
             {connectionLabel()}
           </Text>
           <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
             <Button testID="reconnect-now" onPress={() => void triggerManualReconnect()}
-              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 4, backgroundColor: color.selected }}>
-              <Text style={{ color: color.accent, fontSize: 12 }}>
+              style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+              <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>
                 {connectionState() === "stopped" ? "Start server" : "Reconnect now"}
               </Text>
             </Button>
           </If>
-          <Button testID="open-quick-open" onPress={() => showPalette("files")} style={{ padding: 5 }}>
-            <Text style={{ color: color.accent, fontSize: 12 }}>Quick open</Text>
+          <Button testID="open-quick-open" onPress={() => showPalette("files")} style={{ padding: space.snug }}>
+            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Quick open</Text>
           </Button>
-          <Button testID="open-command-palette" onPress={() => showPalette("commands")} style={{ padding: 5 }}>
-            <Text style={{ color: color.accent, fontSize: 12 }}>Commands</Text>
+          <Button testID="open-command-palette" onPress={() => showPalette("commands")} style={{ padding: space.snug }}>
+            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Commands</Text>
           </Button>
           <Button testID="open-settings" selected={settingsOpen() !== null} onPress={() => openSettings("local")}
-            selectedStyle={{ backgroundColor: color.selected }} style={{ padding: 5, borderRadius: 4 }}>
-            <Text style={{ color: color.accent, fontSize: 12 }}>Settings</Text>
+            selectedStyle={{ backgroundColor: colors.selected }} style={{ padding: space.snug, borderRadius: radius.base }}>
+            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Settings</Text>
           </Button>
         </If>
       </View>
@@ -1052,66 +1041,66 @@ function App() {
           close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)} />}
       </Each>
       <If when={serverNotice()}>
-        <View testID="server-status-banner" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 7, gap: 10, backgroundColor: color.selected, borderBottomWidth: 1, borderColor: color.border }}>
-          <Text class="truncate" style={{ color: color.text, fontSize: 12, flex: 1 }}>{serverNotice()}</Text>
-          <Button testID="close-server-banner" onPress={() => serverNotice.set("")} style={{ padding: 3 }}>
-            <Text style={{ color: color.muted, fontSize: 12 }}>Dismiss</Text>
+        <View testID="server-status-banner" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{serverNotice()}</Text>
+          <Button testID="close-server-banner" onPress={() => serverNotice.set("")} style={{ padding: space.tight }}>
+            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Dismiss</Text>
           </Button>
         </View>
       </If>
       <If when={workspace() && upgrade()}>
-        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 8, gap: 10, backgroundColor: "#332c1d", borderBottomWidth: 1, borderColor: color.border }}>
-          <Text testID="remote-upgrade" style={{ color: color.text, fontSize: 12, flex: 1 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.base, gap: space.comfy, backgroundColor: colors.warningBg, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Text testID="remote-upgrade" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
             Replace running daemon on {upgrade()?.host} ({upgrade()?.version || "Unknown version"}, PID {upgrade()?.pid})?
           </Text>
-          <Button testID="confirm-remote-upgrade" onPress={() => connect(true)} style={{ paddingHorizontal: 8, paddingVertical: 5, backgroundColor: color.selected, borderRadius: 4 }}>
-            <Text style={{ color: color.accent, fontSize: 12 }}>Replace and connect</Text>
+          <Button testID="confirm-remote-upgrade" onPress={() => connect(true)} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, backgroundColor: colors.selected, borderRadius: radius.base }}>
+            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Replace and connect</Text>
           </Button>
-          <Button testID="cancel-remote-upgrade" onPress={() => { pendingWorkspace = null; upgrade.set(null); }} style={{ paddingHorizontal: 8, paddingVertical: 5, backgroundColor: color.bar, borderRadius: 4 }}>
-            <Text style={{ color: color.text, fontSize: 12 }}>Cancel</Text>
+          <Button testID="cancel-remote-upgrade" onPress={() => { pendingWorkspace = null; upgrade.set(null); }} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, backgroundColor: colors.accent, borderRadius: radius.base }}>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Cancel</Text>
           </Button>
         </View>
       </If>
       <If when={error()}>
-        <View style={{ paddingHorizontal: 16, paddingVertical: 9, backgroundColor: "#3b2a2a" }}>
-          <Text testID="workspace-error" style={{ color: color.error, fontSize: 13 }}>{error()}</Text>
+        <View style={{ paddingHorizontal: space.group, paddingVertical: space.base, backgroundColor: colors.destructiveBg, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Text testID="workspace-error" style={{ color: colors.destructive, fontSize: fontSize.base }}>{error()}</Text>
         </View>
       </If>
       <If when={workspace()} else={
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 13 }}>
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: space.section }}>
           <If when={upgrade()} else={
-            <Text style={{ color: color.text, fontSize: 15 }}>{busy() ? "Opening workspace…" : "Workspace unavailable"}</Text>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.lg }}>{busy() ? "Opening workspace…" : "Workspace unavailable"}</Text>
           }>
-            <Text testID="remote-upgrade" style={{ color: color.text, fontSize: 15 }}>Replace the running daemon on {upgrade()?.host}?</Text>
-            <Text style={{ color: color.muted, fontSize: 13 }}>
+            <Text testID="remote-upgrade" style={{ color: colors.foreground, fontSize: fontSize.lg }}>Replace the running daemon on {upgrade()?.host}?</Text>
+            <Text style={{ color: colors.muted, fontSize: fontSize.base }}>
               {upgrade()?.version || "Unknown version"} (PID {upgrade()?.pid}). This will disconnect its clients and close running terminals.
             </Text>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <Button testID="confirm-remote-upgrade" onPress={() => connect(true)} style={{ padding: 9, backgroundColor: color.selected, borderRadius: 5 }}>
-                <Text style={{ color: color.accent }}>Replace and connect</Text>
+            <View style={{ flexDirection: "row", gap: space.base }}>
+              <Button testID="confirm-remote-upgrade" onPress={() => connect(true)} style={{ padding: space.comfy, backgroundColor: colors.selected, borderRadius: radius.md }}>
+                <Text style={{ color: colors.primary }}>Replace and connect</Text>
               </Button>
-              <Button testID="cancel-remote-upgrade" onPress={() => upgrade.set(null)} style={{ padding: 9, backgroundColor: color.bar, borderRadius: 5 }}>
-                <Text style={{ color: color.text }}>Cancel</Text>
+              <Button testID="cancel-remote-upgrade" onPress={() => upgrade.set(null)} style={{ padding: space.comfy, backgroundColor: colors.accent, borderRadius: radius.md }}>
+                <Text style={{ color: colors.foreground }}>Cancel</Text>
               </Button>
             </View>
           </If>
           <If when={!busy() && !upgrade()}>
-            <Button testID="retry-connection" onPress={() => connect()} style={{ padding: 9, backgroundColor: color.bar, borderRadius: 5 }}>
-              <Text style={{ color: color.accent }}>Retry connection</Text>
+            <Button testID="retry-connection" onPress={() => connect()} style={{ padding: space.comfy, backgroundColor: colors.accent, borderRadius: radius.md }}>
+              <Text style={{ color: colors.primary }}>Retry connection</Text>
             </Button>
           </If>
         </View>
       }>
         <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
-          <View testID="workspace-rail" style={{ width: 158, minHeight: 0, backgroundColor: color.sidebar, borderRightWidth: 1, borderColor: color.border }}>
-            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 7, borderBottomWidth: 1, borderColor: color.border }}>
-              <Text style={{ color: color.text, flex: 1, fontSize: 12, fontWeight: 700 }}>Workspaces</Text>
-              <Button testID="workspace-add" accessibilityLabel="Add workspace" onPress={() => editWorkspace(null)} style={{ paddingHorizontal: 6, paddingVertical: 3, borderRadius: 4 }}>
-                <Text style={{ color: color.accent, fontSize: 13 }}>+</Text>
+          <View testID="workspace-rail" style={{ width: 158, minHeight: 0, backgroundColor: colors.surface, borderRightWidth: 1, borderColor: colors.border }}>
+            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.base, paddingVertical: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
+              <Text style={{ color: colors.foreground, flex: 1, fontSize: fontSize.sm, fontWeight: 600 }}>Workspaces</Text>
+              <Button testID="workspace-add" accessibilityLabel="Add workspace" onPress={() => editWorkspace(null)} style={{ paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base }}>
+                <Text style={{ color: colors.primary, fontSize: fontSize.base }}>+</Text>
               </Button>
             </View>
             <Scroll style={{ flex: 1, minHeight: 0 }}>
-              <View style={{ padding: 4, gap: 3 }}>
+              <View style={{ padding: space.snug, gap: space.tight }}>
                 <Each of={workspaces()} key={(item) => item.target}>
                   {(item) => {
                     const activeItem = () => isActiveWorkspaceItem(item());
@@ -1119,22 +1108,22 @@ function App() {
                       <View style={{
                         flexDirection: "row",
                         alignItems: "center",
-                        borderRadius: 4,
-                        backgroundColor: activeItem() ? color.selected : "transparent",
+                        borderRadius: radius.base,
+                        backgroundColor: activeItem() ? colors.selected : "transparent",
                       }}>
                         <Button testID={"workspace-select-" + item().name} selected={activeItem()} disabled={busy() || switchingWorkspace()}
-                          onPress={() => switchWorkspace(item())} style={{ paddingHorizontal: 7, paddingVertical: 6, flex: 1, minWidth: 0 }}>
-                          <Text class="truncate" style={{ color: activeItem() ? color.accent : color.text, fontSize: 12, fontWeight: activeItem() ? 700 : 400 }}>{item().name}</Text>
-                          <Text class="truncate" style={{ color: color.muted, fontSize: 10 }}>{formatWorkspaceTarget(item().target)}</Text>
+                          onPress={() => switchWorkspace(item())} style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, flex: 1, minWidth: 0 }}>
+                          <Text class="truncate" style={{ color: activeItem() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: activeItem() ? 600 : 400 }}>{item().name}</Text>
+                          <Text class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label }}>{formatWorkspaceTarget(item().target)}</Text>
                         </Button>
                         <Button testID={"workspace-edit-" + item().name} accessibilityLabel={"Edit " + item().name}
-                          onPress={() => editWorkspace(workspaces().indexOf(item()))} style={{ paddingHorizontal: 4, paddingVertical: 6 }}>
-                          <Text style={{ color: color.accent, fontSize: 11 }}>✎</Text>
+                          onPress={() => editWorkspace(workspaces().indexOf(item()))} style={{ paddingHorizontal: space.snug, paddingVertical: space.cozy }}>
+                          <Text style={{ color: colors.muted, fontSize: fontSize.label }}>✎</Text>
                         </Button>
                         <If when={!activeItem()}>
                           <Button testID={"workspace-remove-" + item().name} accessibilityLabel={"Remove " + item().name}
-                            onPress={() => removeWorkspace(workspaces().indexOf(item()))} style={{ paddingHorizontal: 4, paddingVertical: 6 }}>
-                            <Text style={{ color: color.muted, fontSize: 12 }}>×</Text>
+                            onPress={() => removeWorkspace(workspaces().indexOf(item()))} style={{ paddingHorizontal: space.snug, paddingVertical: space.cozy }}>
+                            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>×</Text>
                           </Button>
                         </If>
                       </View>
@@ -1144,93 +1133,93 @@ function App() {
               </View>
             </Scroll>
             <If when={workspaceForm()}>
-              <View style={{ padding: 7, gap: 6, borderTopWidth: 1, borderColor: color.border, backgroundColor: color.bar }}>
+              <View style={{ padding: space.cozy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
                 <Input testID="workspace-name" value={workspaceName()} placeholder="Name"
                   onChange={({ value }) => workspaceName.set(value)}
                   onSubmit={saveWorkspaceForm}
-                  style={{ color: color.text, backgroundColor: color.canvas, fontSize: 12, paddingHorizontal: 6, paddingVertical: 5, borderRadius: 4, borderWidth: 1, borderColor: color.border }} />
+                  style={{ color: colors.foreground, backgroundColor: colors.background, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }} />
                 <Input testID="workspace-target" value={workspaceTargetInput()} placeholder="Path or user@host:path"
                   autoCorrect={false} autoCapitalize="none"
                   onChange={({ value }) => workspaceTargetInput.set(value)}
                   onSubmit={saveWorkspaceForm}
-                  style={{ color: color.text, backgroundColor: color.canvas, fontSize: 12, paddingHorizontal: 6, paddingVertical: 5, borderRadius: 4, borderWidth: 1, borderColor: color.border }} />
-                <View style={{ flexDirection: "row", gap: 6 }}>
-                  <Button testID="workspace-save" onPress={saveWorkspaceForm} style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4, backgroundColor: color.selected }}>
-                    <Text style={{ color: color.accent, fontSize: 12 }}>Save</Text>
+                  style={{ color: colors.foreground, backgroundColor: colors.background, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }} />
+                <View style={{ flexDirection: "row", gap: space.cozy }}>
+                  <Button testID="workspace-save" onPress={saveWorkspaceForm} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+                    <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Save</Text>
                   </Button>
-                  <Button testID="workspace-cancel" onPress={() => workspaceForm.set(false)} style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4 }}>
-                    <Text style={{ color: color.muted, fontSize: 12 }}>Cancel</Text>
+                  <Button testID="workspace-cancel" onPress={() => workspaceForm.set(false)} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}>
+                    <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text>
                   </Button>
                 </View>
               </View>
             </If>
           </View>
-          <View style={{ width: 248, minHeight: 0, backgroundColor: color.sidebar, borderRightWidth: 1, borderColor: color.border }}>
+          <View style={{ width: 248, minHeight: 0, backgroundColor: colors.surface, borderRightWidth: 1, borderColor: colors.border }}>
             <Tabs orientation="horizontal" accessibilityLabel="Sidebar views"
-              style={{ flexDirection: "row", padding: 6, gap: 4, borderBottomWidth: 1, borderColor: color.border }}>
+              style={{ flexDirection: "row", padding: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
               <Tab testID="tab-explorer" selected={sidebar() === "explorer"} onPress={() => switchSidebar("explorer")}
-                selectedStyle={{ backgroundColor: color.selected }}
-                style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: 4, alignItems: "center" }}>
-                <Text style={{ color: sidebar() === "explorer" ? color.accent : color.text, fontSize: 12, fontWeight: 700 }}>Explorer</Text>
+                selectedStyle={{ backgroundColor: colors.selected }}
+                style={{ paddingVertical: space.cozy, paddingHorizontal: space.comfy, borderRadius: radius.base, alignItems: "center" }}>
+                <Text style={{ color: sidebar() === "explorer" ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>Explorer</Text>
               </Tab>
               <Tab testID="tab-source-control" selected={sidebar() === "git"} onPress={() => switchSidebar("git")}
-                selectedStyle={{ backgroundColor: color.selected }}
-                style={{ flex: 1, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 4, alignItems: "center" }}>
-                <Text class="truncate" style={{ color: sidebar() === "git" ? color.accent : color.text, fontSize: 12, fontWeight: 700 }}>
+                selectedStyle={{ backgroundColor: colors.selected }}
+                style={{ flex: 1, paddingVertical: space.cozy, paddingHorizontal: space.base, borderRadius: radius.base, alignItems: "center" }}>
+                <Text class="truncate" style={{ color: sidebar() === "git" ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>
                   {gitStatus()?.entries.length ? `Source Control (${gitStatus()!.entries.length})` : "Source Control"}
                 </Text>
               </Tab>
               <Tab testID="tab-agents" selected={sidebar() === "agents"} onPress={() => switchSidebar("agents")}
-                selectedStyle={{ backgroundColor: color.selected }}
-                style={{ paddingVertical: 6, paddingHorizontal: 8, borderRadius: 4 }}>
-                <Text style={{ color: sidebar() === "agents" ? color.accent : color.text, fontSize: 12, fontWeight: 700 }}>Agents</Text>
+                selectedStyle={{ backgroundColor: colors.selected }}
+                style={{ paddingVertical: space.cozy, paddingHorizontal: space.base, borderRadius: radius.base }}>
+                <Text style={{ color: sidebar() === "agents" ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>Agents</Text>
               </Tab>
             </Tabs>
             <View style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
-              <View style={{ padding: 13, gap: 7, borderBottomWidth: 1, borderColor: color.border }}>
+              <View style={{ padding: space.section, gap: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                  <Text testID="folder-path" class="truncate" style={{ flex: 1, color: color.muted, fontSize: 12 }}>
+                  <Text testID="folder-path" class="truncate" style={{ flex: 1, color: colors.muted, fontSize: fontSize.sm }}>
                     {folder() || "Workspace root"}
                   </Text>
-                  <Button testID="refresh-explorer" onPress={() => navigate(folder())} disabled={busy()} style={{ padding: 4 }}>
-                    <Text style={{ color: color.accent, fontSize: 12 }}>Refresh</Text>
+                  <Button testID="refresh-explorer" onPress={() => navigate(folder())} disabled={busy()} style={{ padding: space.snug }}>
+                    <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Refresh</Text>
                   </Button>
                 </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
                   <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
                     value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
                     onChange={({ value }) => explorerFilter.set(value)}
-                    style={{ flex: 1, color: color.text, fontSize: 12, paddingHorizontal: 7, paddingVertical: 5, backgroundColor: color.canvas, borderRadius: 4 }} />
+                    style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
                   <If when={explorerFilter()}>
-                    <Button testID="clear-explorer-filter" onPress={() => explorerFilter.set("")} style={{ padding: 4 }}>
-                      <Text style={{ color: color.muted, fontSize: 12 }}>×</Text>
+                    <Button testID="clear-explorer-filter" onPress={() => explorerFilter.set("")} style={{ padding: space.snug }}>
+                      <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>×</Text>
                     </Button>
                   </If>
                 </View>
               </View>
               <If when={explorerSelection().length > 0}>
-                <View style={{ padding: 7, gap: 2, minWidth: 0 }}>
-                  <Button testID="explorer-copy-path" onPress={() => copyExplorerPaths(true)} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.accent, fontSize: 12 }}>Copy path</Text></Button>
-                  <Button testID="explorer-copy-relative" onPress={() => copyExplorerPaths(false)} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.accent, fontSize: 12 }}>Copy relative path</Text></Button>
-                  <Button testID="explorer-rename" disabled={explorerSelection().length !== 1} onPress={() => { renameName.set(explorerSelection()[0].split("/").pop() ?? ""); renaming.set(true); }} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.accent, fontSize: 12 }}>Rename</Text></Button>
-                  <Button testID="explorer-delete" onPress={() => { void deleteExplorerSelection(); }} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.error, fontSize: 12 }}>Delete</Text></Button>
+                <View style={{ padding: space.cozy, gap: space.tight, minWidth: 0 }}>
+                  <Button testID="explorer-copy-path" onPress={() => copyExplorerPaths(true)} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Copy path</Text></Button>
+                  <Button testID="explorer-copy-relative" onPress={() => copyExplorerPaths(false)} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Copy relative path</Text></Button>
+                  <Button testID="explorer-rename" disabled={explorerSelection().length !== 1} onPress={() => { renameName.set(explorerSelection()[0].split("/").pop() ?? ""); renaming.set(true); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Rename</Text></Button>
+                  <Button testID="explorer-delete" onPress={() => { void deleteExplorerSelection(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>Delete</Text></Button>
                 </View>
               </If>
               <If when={renaming()}>
-                <View style={{ width: 232, maxWidth: "100%", padding: 7, gap: 4 }}>
-                  <Input testID="explorer-rename-input" value={renameName()} onChange={({ value }) => renameName.set(value)} style={{ width: "100%", minWidth: 0, color: color.text, backgroundColor: color.canvas }} />
-                  <View style={{ flexDirection: "row", gap: 6 }}>
-                    <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.accent, fontSize: 12 }}>Save</Text></Button>
-                    <Button testID="explorer-rename-cancel" onPress={() => renaming.set(false)} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.text, fontSize: 12 }}>Cancel</Text></Button>
+                <View style={{ width: 232, maxWidth: "100%", padding: space.cozy, gap: space.snug }}>
+                  <Input testID="explorer-rename-input" value={renameName()} onChange={({ value }) => renameName.set(value)} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
+                  <View style={{ flexDirection: "row", gap: space.cozy }}>
+                    <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Save</Text></Button>
+                    <Button testID="explorer-rename-cancel" onPress={() => renaming.set(false)} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text></Button>
                   </View>
                 </View>
               </If>
               <Scroll style={{ flex: 1, minHeight: 0 }}>
-                <View style={{ padding: 7, gap: 2 }}>
+                <View style={{ padding: space.cozy, gap: space.tight }}>
                   <If when={folder()}>
                     <Button testID="parent-folder" onPress={() => navigate(folder().split("/").slice(0, -1).join("/"))}
-                      disabled={busy()} style={{ padding: 8, borderRadius: 4 }} hoverStyle={{ backgroundColor: color.bar }}>
-                      <Text style={{ color: color.accent, fontSize: 13 }}>↑ Parent folder</Text>
+                      disabled={busy()} style={{ padding: space.base, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
+                      <Text style={{ color: colors.primary, fontSize: fontSize.base }}>↑ Parent folder</Text>
                     </Button>
                   </If>
                   <Each of={visibleEntries()} key={(entry) => entry.name}>
@@ -1240,25 +1229,25 @@ function App() {
                       const glyph = () => entryGlyph(entry().name, entry().kind);
                       return (
                         <View style={{ flexDirection: "row", alignItems: "center" }}>
-                          <Button testID={"select-entry-" + entry().name} selected={explorerSelection().includes(path())} onPress={() => toggleExplorerSelection(path())} style={{ padding: 8 }}>
-                            <Text style={{ color: color.accent }}>{explorerSelection().includes(path()) ? "☑" : "☐"}</Text>
+                          <Button testID={"select-entry-" + entry().name} selected={explorerSelection().includes(path())} onPress={() => toggleExplorerSelection(path())} style={{ padding: space.base }}>
+                            <Text style={{ color: explorerSelection().includes(path()) ? colors.primary : colors.muted }}>{explorerSelection().includes(path()) ? "☑" : "☐"}</Text>
                           </Button>
                           <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
                             disabled={busy() || entry().kind === "other"}
                             onPress={() => isFolder() ? navigate(path()) : openFile(path())}
-                            style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 4 }}
-                            hoverStyle={{ backgroundColor: color.bar }} selectedStyle={{ backgroundColor: color.selected }}>
-                            <Text testID={"entry-glyph-" + entry().name} style={{ width: 22, color: glyph().color, fontSize: 12, fontWeight: 700, fontFamily: "monospace" }}>
+                            style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.base, padding: space.base, borderRadius: radius.base }}
+                            hoverStyle={{ backgroundColor: colors.accent }} selectedStyle={{ backgroundColor: colors.selected }}>
+                            <Text testID={"entry-glyph-" + entry().name} style={{ width: 22, color: glyph().color, fontSize: fontSize.sm, fontWeight: 700, fontFamily: font.mono }}>
                               {glyph().glyph}
                             </Text>
-                            <Text class="truncate" style={{ flex: 1, color: color.text, fontSize: 13 }}>{entry().name}</Text>
+                            <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.base }}>{entry().name}</Text>
                           </Button>
                         </View>
                       );
                     }}
                   </Each>
                   <If when={!visibleEntries().length}>
-                    <Text style={{ color: color.muted, padding: 8, fontSize: 13 }}>
+                    <Text style={{ color: colors.muted, padding: space.base, fontSize: fontSize.base }}>
                       {unhiddenEntries().length ? "No matching files or folders" : "This folder is empty"}
                     </Text>
                   </If>

@@ -1,17 +1,7 @@
 import { Text, View, signal } from "nsh";
 import { Button, DiffView, type DiffStats } from "nsh/base";
 import type { GitDiffSnapshot } from "./gitTree";
-
-const color = {
-  bar: "#191f28",
-  border: "#2e3947",
-  text: "#eaf0f6",
-  muted: "#a4b3c4",
-  accent: "#8be0c2",
-  selected: "#263d3c",
-  warnBg: "#3b2f1f",
-  warn: "#e8c479",
-};
+import { colors, fontSize, radius, space } from "./theme";
 
 function diffSummary(diff: GitDiffSnapshot) {
   if (diff.binary) return "Binary";
@@ -29,41 +19,44 @@ export function DiffPane(props: {
   const stats = signal<DiffStats | null>(null);
 
   return (
-    <View testID="diff-pane" style={{ flex: 1, minHeight: 0 }}>
+    <View testID="diff-pane" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
       <View style={{
-        flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 8,
-        backgroundColor: color.bar, borderBottomWidth: 1, borderColor: color.border,
+        flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.base,
+        backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border,
       }}>
-        <Text testID="diff-path" class="truncate" style={{ color: color.text, fontSize: 13, fontWeight: 700, flex: 1 }}>
+        <Text testID="diff-path" class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, flex: 1 }}>
           {props.diff.path}
         </Text>
-        <Text style={{ color: color.muted, fontSize: 12 }}>{diffSummary(props.diff)}</Text>
+        <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{diffSummary(props.diff)}</Text>
         <If when={stats() && !props.diff.binary}>
-          <Text testID="diff-stats" style={{ color: color.muted, fontSize: 12 }}>
+          <Text testID="diff-stats" style={{ color: colors.muted, fontSize: fontSize.sm }}>
             +{stats()!.added} −{stats()!.deleted}
           </Text>
         </If>
         <If when={!props.diff.binary}>
           <Button testID="diff-layout" onPress={() => layout.set(layout() === "split" ? "unified" : "split")}
-            style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4, backgroundColor: color.selected }}>
-            <Text style={{ color: color.accent, fontSize: 12 }}>{layout() === "split" ? "Split" : "Unified"}</Text>
+            style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{layout() === "split" ? "Split" : "Unified"}</Text>
           </Button>
         </If>
         <If when={props.diff.new_exists && !props.diff.binary}>
           <Button testID="diff-open-file" onPress={() => props.onOpenFile(props.diff.path)}
-            style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4 }}>
-            <Text style={{ color: color.accent, fontSize: 12 }}>Open file</Text>
+            style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}
+            hoverStyle={{ backgroundColor: colors.accent }}>
+            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Open file</Text>
           </Button>
         </If>
-        <Button testID="diff-close" onPress={props.onClose} style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4 }}>
-          <Text style={{ color: color.muted, fontSize: 12 }}>Close</Text>
+        <Button testID="diff-close" onPress={props.onClose}
+          style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}
+          hoverStyle={{ backgroundColor: colors.accent }}>
+          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Close</Text>
         </Button>
       </View>
       <If when={props.diff.binary} else={
         <View style={{ flex: 1, minHeight: 0 }}>
           <If when={props.diff.truncated}>
-            <View style={{ paddingHorizontal: 10, paddingVertical: 5, backgroundColor: color.warnBg }}>
-              <Text testID="diff-truncated" style={{ color: color.warn, fontSize: 12 }}>
+            <View style={{ paddingHorizontal: space.comfy, paddingVertical: space.snug, backgroundColor: colors.warningBg }}>
+              <Text testID="diff-truncated" style={{ color: colors.warning, fontSize: fontSize.sm }}>
                 Showing the first 1 MiB of each side
               </Text>
             </View>
@@ -75,7 +68,7 @@ export function DiffPane(props: {
         </View>
       }>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <Text testID="diff-binary" style={{ color: color.muted, fontSize: 13 }}>
+          <Text testID="diff-binary" style={{ color: colors.muted, fontSize: fontSize.base }}>
             Binary file changed — diff preview is unavailable
           </Text>
         </View>

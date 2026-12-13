@@ -5,6 +5,43 @@
   "build": 1,
   "nsh": "0.9",
   "appearance": "dark",
+  "theme": {
+    "cssVars": {
+      "theme": {
+        "radius": "4px",
+        "font-sans": "Geist, Inter, sans-serif",
+        "font-mono": "Geist Mono, JetBrains Mono, monospace"
+      },
+      "dark": {
+        "background": "#0f1011",
+        "foreground": "#f7f8f8",
+        "card": "#08090a",
+        "card-foreground": "#f7f8f8",
+        "popover": "#141518",
+        "popover-foreground": "#f7f8f8",
+        "primary": "#638fee",
+        "primary-foreground": "#f7f8f8",
+        "secondary": "#1a1b1e",
+        "secondary-foreground": "#f7f8f8",
+        "muted": "#1a1b1e",
+        "muted-foreground": "#8a8f98",
+        "accent": "#1a1b1e",
+        "accent-foreground": "#f7f8f8",
+        "destructive": "#eb5757",
+        "border": "#23252a",
+        "input": "#23252a",
+        "ring": "#638fee",
+        "sidebar": "#08090a",
+        "sidebar-foreground": "#f7f8f8",
+        "sidebar-primary": "#638fee",
+        "sidebar-primary-foreground": "#f7f8f8",
+        "sidebar-accent": "#1a1b1e",
+        "sidebar-accent-foreground": "#f7f8f8",
+        "sidebar-border": "#23252a",
+        "sidebar-ring": "#638fee"
+      }
+    }
+  },
   "window": {
     "title": "outpost",
     "defaultSize": { "width": 1120, "height": 740 },

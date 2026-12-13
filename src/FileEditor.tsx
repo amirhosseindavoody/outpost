@@ -7,6 +7,7 @@ import type { FileLocation } from "./TerminalPane";
 import { createLanguageTools, LanguagePanels, language } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
+import { colors, fontSize, radius, space } from "./theme";
 import {
   applyPinnedOrder,
   bulkCloseTargets,
@@ -26,10 +27,10 @@ import {
 type Snapshot = { path: string; text: string; revision: number; dirty: boolean; conflict: boolean; exists: boolean };
 export type FileBuffer = Snapshot & { value: string; stale?: boolean };
 type CloseAction = "save" | "discard" | "keep";
-const button = { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4 };
-const iconBtn = { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 4 };
-const accent = { color: "#8be0c2", fontSize: 12 };
-const muted = { color: "#a4b3c4", fontSize: 12 };
+const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
+const iconBtn = { paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base };
+const accent = { color: colors.primary, fontSize: fontSize.sm };
+const muted = { color: colors.muted, fontSize: fontSize.sm };
 
 export function isUntitledPath(path: string | null | undefined): boolean {
   return Boolean(path && /^untitled:[A-Za-z0-9_-]{1,64}$/.test(path));
@@ -802,8 +803,8 @@ export function FileEditor(props: {
   }
 
   return (
-    <View style={{ flex: 1, minHeight: 0 }}>
-      <View style={{ flexDirection: "row", paddingHorizontal: 6, minHeight: 35, gap: 4, alignItems: "center", backgroundColor: "#191f28", borderBottomWidth: 1, borderColor: "#2e3947" }}>
+    <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
+      <View style={{ flexDirection: "row", paddingHorizontal: space.cozy, minHeight: 34, gap: space.snug, alignItems: "center", backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
         <View style={{ flex: 1 }} />
         <Button testID="new-untitled" onPress={() => perform(editor.newUntitled())} style={button}><Text style={accent}>New untitled</Text></Button>
         <Button testID="new-file" onPress={() => showForm("new")} style={button}><Text style={accent}>New file</Text></Button>
@@ -814,30 +815,30 @@ export function FileEditor(props: {
         <If when={editor.active()}>
           <Button testID="save-file" onPress={() => perform(editor.save())} style={button}><Text style={accent}>Save</Text></Button>
           <Button testID="save-file-as" onPress={() => showForm("save-as")} style={button}><Text style={accent}>Save As</Text></Button>
-          <Button testID="editor-wrap" selected={editor.wrap()} onPress={() => perform(editor.toggleWrap())} style={button} selectedStyle={{ backgroundColor: "#263d3c" }}><Text style={accent}>Wrap</Text></Button>
+          <Button testID="editor-wrap" selected={editor.wrap()} onPress={() => perform(editor.toggleWrap())} style={button} selectedStyle={{ backgroundColor: colors.selected }}><Text style={accent}>Wrap</Text></Button>
           <Button testID="tab-actions" onPress={() => { const active = editor.selected(); if (active) openTabMenu(active); }} style={button}>
             <Text style={accent}>Tabs</Text>
           </Button>
         </If>
       </View>
       <If when={form()}>
-        <View style={{ flexDirection: "row", padding: 7, gap: 8, alignItems: "center", backgroundColor: "#1e2631" }}>
+        <View style={{ flexDirection: "row", padding: space.base, gap: space.base, alignItems: "center", backgroundColor: colors.elevated, borderBottomWidth: 1, borderColor: colors.border }}>
           <Input testID="new-file-path" autoFocus value={pathText()} onChange={({ value }) => pathText.set(value)} placeholder="Workspace-relative file path"
-            onSubmit={() => perform(submitPath())} style={{ flex: 1, color: "#eaf0f6", padding: 7 }} />
+            onSubmit={() => perform(submitPath())} style={{ flex: 1, color: colors.foreground, padding: space.cozy, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
           <Button testID="submit-file-path" onPress={() => perform(submitPath())} style={button}><Text style={accent}>{form() === "new" ? "Open" : "Save copy"}</Text></Button>
           <Button onPress={() => form.set(null)} style={button}><Text style={muted}>Cancel</Text></Button>
         </View>
       </If>
       <If when={drafts() !== null}>
-        <Scroll style={{ maxHeight: 120, backgroundColor: "#1e2631" }}>
-          <If when={!drafts()?.length}><Text style={{ ...muted, padding: 7 }}>No recoverable drafts</Text></If>
+        <Scroll style={{ maxHeight: 120, backgroundColor: colors.elevated, borderBottomWidth: 1, borderColor: colors.border }}>
+          <If when={!drafts()?.length}><Text style={{ ...muted, padding: space.base }}>No recoverable drafts</Text></If>
           <Each of={drafts() ?? []} key={(path) => path}>
             {(path) => <Button onPress={() => perform(editor.open(path()).then(() => drafts.set(null)))} style={button}><Text style={accent}>{bufferLabel(path())}</Text></Button>}
           </Each>
         </Scroll>
       </If>
       <If when={editor.closing()}>
-        <View style={{ flexDirection: "row", alignItems: "center", padding: 7, backgroundColor: "#1e2631" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", padding: space.base, backgroundColor: colors.elevated, borderBottomWidth: 1, borderColor: colors.border }}>
           <Text style={{ ...muted, flex: 1 }}>Close {editor.closing() ? bufferLabel(editor.closing()!) : ""}?</Text>
           <Button testID="close-save" onPress={() => perform(editor.closeDraft("save"))} style={button}><Text style={accent}>Save</Text></Button>
           <Button testID="close-keep" onPress={() => perform(editor.closeDraft("keep"))} style={button}><Text style={accent}>Keep draft</Text></Button>
@@ -850,22 +851,22 @@ export function FileEditor(props: {
           <Text style={muted}>Select a file or create one</Text>
         </View>
       }>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderBottomWidth: 1, borderColor: "#2e3947" }}>
-          <Text testID="file-path" class="truncate" style={{ color: "#eaf0f6", flex: 1, fontSize: 13 }}>{editor.active() ? bufferLabel(editor.active()!.path) : ""}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, padding: space.base, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Text testID="file-path" class="truncate" style={{ color: colors.foreground, flex: 1, fontSize: fontSize.base }}>{editor.active() ? bufferLabel(editor.active()!.path) : ""}</Text>
           <Text testID="file-state" style={muted}>{editor.active() && dirty(editor.active()!) ? "Unsaved" : "Saved"}</Text>
           <If when={isMarkdownFile(editor.active()?.path)}>
-            <View style={{ flexDirection: "row", gap: 2, backgroundColor: "#191f28", padding: 2, borderRadius: 4, borderWidth: 1, borderColor: "#2e3947" }}>
+            <View style={{ flexDirection: "row", gap: space.tight, backgroundColor: colors.surface, padding: space.tight, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}>
               <Button testID="markdown-mode-source" selected={editor.markdownMode() === "source"}
-                onPress={() => editor.setMarkdownMode("source")} style={button} selectedStyle={{ backgroundColor: "#263d3c" }}>
-                <Text style={editor.markdownMode() === "source" ? accent : muted}>Source</Text>
+                onPress={() => editor.setMarkdownMode("source")} style={button} selectedStyle={{ backgroundColor: colors.selected }}>
+                <Text style={{ color: editor.markdownMode() === "source" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Source</Text>
               </Button>
               <Button testID="markdown-mode-preview" selected={editor.markdownMode() === "preview"}
-                onPress={() => editor.setMarkdownMode("preview")} style={button} selectedStyle={{ backgroundColor: "#263d3c" }}>
-                <Text style={editor.markdownMode() === "preview" ? accent : muted}>Preview</Text>
+                onPress={() => editor.setMarkdownMode("preview")} style={button} selectedStyle={{ backgroundColor: colors.selected }}>
+                <Text style={{ color: editor.markdownMode() === "preview" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Preview</Text>
               </Button>
               <Button testID="markdown-mode-split" selected={editor.markdownMode() === "split"}
-                onPress={() => editor.setMarkdownMode("split")} style={button} selectedStyle={{ backgroundColor: "#263d3c" }}>
-                <Text style={editor.markdownMode() === "split" ? accent : muted}>Split</Text>
+                onPress={() => editor.setMarkdownMode("split")} style={button} selectedStyle={{ backgroundColor: colors.selected }}>
+                <Text style={{ color: editor.markdownMode() === "split" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Split</Text>
               </Button>
             </View>
           </If>
@@ -874,8 +875,8 @@ export function FileEditor(props: {
           </If>
         </View>
         <If when={editor.active()?.stale || editor.active()?.conflict}>
-          <View style={{ flexDirection: "row", alignItems: "center", padding: 6, gap: 4, backgroundColor: "#3b2a2a" }}>
-            <Text testID="file-conflict" style={{ color: "#ffb9a8", fontSize: 12, flex: 1 }}>{editor.active()?.stale ? "The daemon has a newer version" : "The file changed on disk"}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.snug, backgroundColor: colors.destructiveBg }}>
+            <Text testID="file-conflict" style={{ color: colors.destructive, fontSize: fontSize.sm, flex: 1 }}>{editor.active()?.stale ? "The daemon has a newer version" : "The file changed on disk"}</Text>
             <Button testID="compare-conflict" onPress={() => perform(toggleCompare())} style={button}>
               <Text style={accent}>{activeCompare() ? "Hide compare" : "Compare"}</Text>
             </Button>
@@ -885,8 +886,8 @@ export function FileEditor(props: {
         </If>
         <If when={activeCompare()}>
           <View testID="conflict-compare-pane" style={{ flex: 1, minHeight: 0 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: "#191f28", borderBottomWidth: 1, borderColor: "#2e3947" }}>
-              <Text style={{ color: "#a4b3c4", fontSize: 12, flex: 1 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1 }}>
                 Comparing {activeCompare()!.oldLabel} vs {activeCompare()!.newLabel}
               </Text>
               <Button testID="conflict-compare-layout" onPress={() => {
@@ -917,9 +918,9 @@ export function FileEditor(props: {
           panels={editor.files().map((file) => ({ id: file.path, closable: true, zoomable: false }))}
           onLayoutChange={(event) => editor.applyDockLayout(event.layout)}
           style={{ flex: 1, minHeight: 0 }}
-          tabBarStyle={{ height: 34, backgroundColor: "#191f28", borderBottomWidth: 1, borderColor: "#2e3947", paddingHorizontal: 4, gap: 4 }}
-          handleStyle={{ backgroundColor: "#2e3947" }}
-          dropIndicatorStyle={{ backgroundColor: "#8be0c2", opacity: 0.25, borderWidth: 1, borderColor: "#8be0c2" }}
+          tabBarStyle={{ height: 34, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: space.snug }}
+          handleStyle={{ backgroundColor: colors.border }}
+          dropIndicatorStyle={{ backgroundColor: colors.primary, opacity: 0.25, borderWidth: 1, borderColor: colors.primary }}
           renderTab={(tab) => {
             const tabFile = () => editor.files().find((entry) => entry.path === tab.panel);
             const pinActive = () => editor.isPinned(tab.panel);
@@ -934,15 +935,15 @@ export function FileEditor(props: {
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 3,
-                  backgroundColor: isGlobalSelected() ? "#263d3c" : tab.active ? "#1e2631" : "transparent",
-                  borderRadius: 4,
-                  paddingLeft: 6,
+                  gap: space.snug,
+                  backgroundColor: isGlobalSelected() || tab.active ? colors.background : "transparent",
+                  borderRadius: radius.base,
+                  paddingLeft: space.cozy,
                 }}>
                 <If when={pinActive()}>
-                  <Text testID={"editor-tab-pin-" + tab.panel} style={{ color: "#8be0c2", fontSize: 11 }}>★</Text>
+                  <Text testID={"editor-tab-pin-" + tab.panel} style={{ color: colors.primary, fontSize: fontSize.label }}>★</Text>
                 </If>
-                <Text style={{ color: "#eaf0f6", fontSize: 12, paddingVertical: 4, paddingRight: 2 }}>
+                <Text style={{ color: isGlobalSelected() || tab.active ? colors.foreground : colors.muted, fontSize: fontSize.sm, paddingVertical: space.snug, paddingRight: space.tight }}>
                   {tabLabel(tab.panel)}{tabFile() && dirty(tabFile()!) ? " ●" : ""}
                 </Text>
                 <Button onPress={() => editor.close(tab.panel)} testID={"close-file-" + tab.panel} accessibilityLabel="Close file" style={iconBtn}>
@@ -1006,7 +1007,7 @@ export function FileEditor(props: {
                     />
                   </View>
                   <If when={isMarkdownFile(panel.id) && mode() !== "source"}>
-                    <View style={{ flex: 1, minWidth: 0, minHeight: 0, borderLeftWidth: mode() === "split" ? 1 : 0, borderColor: "#2e3947" }}>
+                    <View style={{ flex: 1, minWidth: 0, minHeight: 0, borderLeftWidth: mode() === "split" ? 1 : 0, borderColor: colors.border }}>
                       <MarkdownPreview
                         path={panel.id}
                         markdown={file()!.value}

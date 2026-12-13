@@ -2,6 +2,7 @@ import { Scroll, Text, View, effect, keymap, signal } from "nsh";
 import { Button, Input } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
+import { colors, fontSize, radius, space } from "./theme";
 
 export type PaletteMode = "commands" | "files" | "search";
 export type Command = { id: string; label: string; shortcut?: string; run: () => void | Promise<void> };
@@ -104,25 +105,25 @@ export function CommandPalette(props: {
   keymap.bind({ up: () => move(-1), down: () => move(1), escape: props.close }, { when: "always", overFocused: true });
 
   return (
-    <View testID="command-palette" style={{ padding: 9, gap: 6, borderBottomWidth: 1, borderColor: "#2e3947", backgroundColor: "#1e2631" }}>
+    <View testID="command-palette" style={{ padding: space.base, gap: space.cozy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
       <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Text style={{ color: "#eaf0f6", fontSize: 13, fontWeight: 700, flex: 1 }}>{title[props.mode]}</Text>
-        <Button testID="close-palette" onPress={props.close} style={{ padding: 5 }}><Text style={{ color: "#a4b3c4", fontSize: 12 }}>Close</Text></Button>
+        <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, flex: 1 }}>{title[props.mode]}</Text>
+        <Button testID="close-palette" onPress={props.close} style={{ padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Close</Text></Button>
       </View>
       <Input testID="palette-query" autoFocus value={query()} placeholder={prompt[props.mode]} autoCorrect={false} autoCapitalize="none"
         onChange={({ value }) => query.set(value)} onSubmit={() => { void execute(); }}
-        style={{ color: "#eaf0f6", minHeight: 32, padding: 6, backgroundColor: "#11151b", borderRadius: 4 }} />
+        style={{ color: colors.foreground, minHeight: 32, padding: space.cozy, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
       <Scroll style={{ maxHeight: 236, minHeight: 0 }}>
         <Each of={results()} key={(row) => row.key}>
           {(row, index) => <Button testID={"palette-" + row().key} onPress={() => execute(row())} selected={selected() === index()}
-            style={{ padding: 7, gap: 3, borderRadius: 4 }} selectedStyle={{ backgroundColor: "#263d3c" }}>
-            <Text class="truncate" style={{ color: "#eaf0f6", fontSize: 13 }}>{row().label}</Text>
-            <If when={row().detail}><Text class="truncate" style={{ color: "#a4b3c4", fontSize: 12 }}>{row().detail}</Text></If>
+            style={{ padding: space.cozy, gap: space.tight, borderRadius: radius.base }} selectedStyle={{ backgroundColor: colors.selected }} hoverStyle={{ backgroundColor: colors.accent }}>
+            <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base }}>{row().label}</Text>
+            <If when={row().detail}><Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>{row().detail}</Text></If>
           </Button>}
         </Each>
       </Scroll>
       <If when={failure() || pending() || !results().length || truncated()}>
-        <Text style={{ color: failure() ? "#ffb9a8" : "#a4b3c4", fontSize: 12, padding: 3 }}>
+        <Text style={{ color: failure() ? colors.destructive : colors.muted, fontSize: fontSize.sm, padding: space.tight }}>
           {failure() || (pending() ? "Searching…" : !results().length ? placeholder() : "Showing a limited set of results")}
         </Text>
       </If>

@@ -1,6 +1,7 @@
 import { Clipboard, Scroll, Text, View, cleanup, openUrl, signal } from "nsh";
 import { Button, TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
 import type { FileLocation } from "./TerminalPane";
+import { colors, font, fontSize, radius, space } from "./theme";
 
 export type MarkdownViewMode = "source" | "preview" | "split";
 
@@ -140,37 +141,37 @@ function renderCustomNode(node: TextViewCustomNode, monoSize: number, onCopyMerm
     return (
       <View testID="mermaid-fallback" style={{
         borderWidth: 1,
-        borderColor: "#2e3947",
-        borderRadius: 6,
-        backgroundColor: "#191f28",
+        borderColor: colors.border,
+        borderRadius: radius.md,
+        backgroundColor: colors.surface,
         overflow: "hidden",
       }}>
         <View style={{
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          backgroundColor: "#1e2631",
+          paddingHorizontal: space.comfy,
+          paddingVertical: space.cozy,
+          backgroundColor: colors.accent,
           borderBottomWidth: 1,
-          borderColor: "#2e3947",
-          gap: 8,
+          borderColor: colors.border,
+          gap: space.base,
         }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text style={{ color: "#eaf0f6", fontSize: 12, fontWeight: 600 }}>Mermaid diagram</Text>
-            <Text style={{ color: "#a4b3c4", fontSize: 11 }}>Source fallback (native rendering unavailable)</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>Mermaid diagram</Text>
+            <Text style={{ color: colors.muted, fontSize: fontSize.label }}>Source fallback (native rendering unavailable)</Text>
           </View>
           <Button
             testID="mermaid-copy"
             onPress={() => onCopyMermaid(diagram)}
-            style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4, backgroundColor: "#263d3c" }}
+            style={{ paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected }}
           >
-            <Text style={{ color: "#8be0c2", fontSize: 11 }}>Copy</Text>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Copy</Text>
           </Button>
         </View>
-        <Scroll horizontal contentStyle={{ padding: 10 }}>
+        <Scroll horizontal contentStyle={{ padding: space.comfy }}>
           <View selectable>
-            <Text style={{ fontFamily: "monospace", fontSize: monoSize, lineHeight: Math.round(monoSize * 1.45), color: "#dbe5f0" }}>
+            <Text style={{ fontFamily: font.mono, fontSize: monoSize, lineHeight: Math.round(monoSize * 1.45), color: colors.codeText }}>
               {diagram}
             </Text>
           </View>
@@ -181,7 +182,7 @@ function renderCustomNode(node: TextViewCustomNode, monoSize: number, onCopyMerm
 
   if (node.children?.length) {
     return (
-      <View style={{ borderLeftWidth: 2, borderColor: "#2e3947", paddingLeft: 10 }}>
+      <View style={{ borderLeftWidth: 2, borderColor: colors.border, paddingLeft: space.comfy }}>
         <TextView document={{ blocks: node.children }} />
       </View>
     );
@@ -189,7 +190,7 @@ function renderCustomNode(node: TextViewCustomNode, monoSize: number, onCopyMerm
 
   return (
     <View selectable>
-      <Text style={{ fontFamily: "monospace", fontSize: monoSize, color: "#dbe5f0" }}>
+      <Text style={{ fontFamily: font.mono, fontSize: monoSize, color: colors.codeText }}>
         {node.text ?? ""}
       </Text>
     </View>
@@ -253,18 +254,18 @@ export function MarkdownPreview(props: {
   const monoSize = () => Math.max(11, Math.min(24, props.fontSize ?? 13));
 
   return (
-    <View style={{ flex: 1, minHeight: 0, backgroundColor: "#141920" }}>
-      <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: 16, gap: 10 }}>
+    <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
+      <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: space.group, gap: space.comfy }}>
         {notice() ? (
           <View testID="markdown-notice" style={{
-            paddingHorizontal: 10,
-            paddingVertical: 6,
-            borderRadius: 4,
-            backgroundColor: "#1e2631",
+            paddingHorizontal: space.comfy,
+            paddingVertical: space.cozy,
+            borderRadius: radius.base,
+            backgroundColor: colors.accent,
             borderWidth: 1,
-            borderColor: "#2e3947",
+            borderColor: colors.border,
           }}>
-            <Text style={{ color: "#a4b3c4", fontSize: 12 }}>{notice()}</Text>
+            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{notice()}</Text>
           </View>
         ) : null}
         <TextView
@@ -278,21 +279,21 @@ export function MarkdownPreview(props: {
           onLinkPress={({ url }) => handleLinkPress(url)}
           onTaskPress={({ index, checked }) => props.onEdit(toggleMarkdownTask(props.markdown, index, checked))}
           styles={{
-            root: { color: "#e5ecf4", fontSize: baseSize(), lineHeight: Math.round(baseSize() * 1.6), gap: 10 },
-            heading: { color: "#f4f8fc", fontWeight: 700, marginTop: 6 },
+            root: { color: colors.foreground, fontSize: baseSize(), lineHeight: Math.round(baseSize() * 1.6), gap: space.comfy },
+            heading: { color: colors.foreground, fontWeight: 700, marginTop: space.cozy },
             heading1: { fontSize: Math.round(baseSize() * 1.6), lineHeight: Math.round(baseSize() * 1.9) },
             heading2: { fontSize: Math.round(baseSize() * 1.35), lineHeight: Math.round(baseSize() * 1.65) },
             heading3: { fontSize: Math.round(baseSize() * 1.15), lineHeight: Math.round(baseSize() * 1.45) },
-            link: { color: "#8be0c2" },
-            code: { fontFamily: "monospace", fontSize: monoSize(), backgroundColor: "#1e2631", color: "#dbe5f0" },
-            codeBlock: { backgroundColor: "#191f28", borderColor: "#2e3947", borderWidth: 1, borderRadius: 6 },
-            codeBlockCode: { fontFamily: "monospace", fontSize: monoSize(), color: "#dbe5f0", padding: 10 },
-            blockquote: { borderLeftWidth: 3, borderColor: "#3c4b5e", paddingLeft: 12, color: "#b7c5d4" },
-            table: { borderColor: "#2e3947" },
-            tableHead: { backgroundColor: "#191f28" },
-            tableHeaderCell: { color: "#eaf0f6", fontWeight: 600, padding: 8 },
-            tableCell: { padding: 8, borderColor: "#2e3947" },
-            rule: { borderColor: "#2e3947" },
+            link: { color: colors.primary },
+            code: { fontFamily: font.mono, fontSize: monoSize(), backgroundColor: colors.accent, color: colors.codeText },
+            codeBlock: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md },
+            codeBlockCode: { fontFamily: font.mono, fontSize: monoSize(), color: colors.codeText, padding: space.comfy },
+            blockquote: { borderLeftWidth: 3, borderColor: colors.border, paddingLeft: space.section, color: colors.muted },
+            table: { borderColor: colors.border },
+            tableHead: { backgroundColor: colors.surface },
+            tableHeaderCell: { color: colors.foreground, fontWeight: 600, padding: space.base },
+            tableCell: { padding: space.base, borderColor: colors.border },
+            rule: { borderColor: colors.border },
           }}
         />
       </Scroll>
