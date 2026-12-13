@@ -1,5 +1,5 @@
 import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
-import { AlertDialog, Button, Input, Popover, Tooltip } from "nsh/base";
+import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Tooltip } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
@@ -71,6 +71,17 @@ import {
   type ExplorerEntry,
 } from "./src/explorerOps";
 import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
+import {
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MAX,
+  SIDEBAR_MIN,
+  TERMINAL_COLLAPSED,
+  TERMINAL_DEFAULT,
+  TERMINAL_MAX,
+  TERMINAL_MIN,
+  clampSize,
+  readResizeSize,
+} from "./src/panelSize";
 
 type Entry = ExplorerEntry;
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -80,6 +91,9 @@ function App() {
   const workspace = signal<Workspace | null>(null);
   const sidebar = signal<Sidebar>("explorer");
   const sidebarVisible = signal(true);
+  const sidebarWidth = signal(SIDEBAR_DEFAULT);
+  const terminalHeight = signal(TERMINAL_DEFAULT);
+  const terminalOpen = signal(false);
   const projectMenuOpen = signal(false);
   const editorStatus = signal<EditorStatusInfo>({
     cursor: null,
@@ -304,6 +318,8 @@ function App() {
       showHidden.set(explorerView.showHidden);
       showIgnored.set(explorerView.showIgnored);
       foldersFirst.set(explorerView.foldersFirst);
+      sidebarWidth.set(saved?.sidebarWidth ?? SIDEBAR_DEFAULT);
+      terminalHeight.set(saved?.terminalHeight ?? TERMINAL_DEFAULT);
       cutPaths.set([]);
       if (!saved) return;
       if (saved.folder) {
@@ -376,6 +392,8 @@ function App() {
       showIgnored: showIgnored(),
       foldersFirst: foldersFirst(),
     });
+    const storedSidebarWidth = sidebarWidth() === SIDEBAR_DEFAULT ? undefined : clampSize(sidebarWidth(), SIDEBAR_MIN, SIDEBAR_MAX);
+    const storedTerminalHeight = terminalHeight() === TERMINAL_DEFAULT ? undefined : clampSize(terminalHeight(), TERMINAL_MIN, TERMINAL_MAX);
     const rail = workspaces();
     if (!ws || restoring || !restored()) return;
     persistWorkspaceState(ws, {
@@ -392,6 +410,8 @@ function App() {
       diffTabs: persistedDiffs,
       activeDiffId: activeDiff,
       explorer,
+      sidebarWidth: storedSidebarWidth,
+      terminalHeight: storedTerminalHeight,
     }, rail);
   });
 
@@ -823,6 +843,7 @@ function App() {
         selectionCursor = "";
         renaming.set(false);
         cutPaths.set([]);
+        terminalOpen.set(false);
         workspaceGeneration.set(workspaceGeneration() + 1);
         searchReplacePreview.set(null);
         diffTabs.set([]);
@@ -2024,13 +2045,30 @@ function App() {
               />
             </View>
           </View>
-          <View style={{
-            width: layout.sidebarWidth,
+          <ResizablePanelGroup
+            axis="horizontal"
+            handleAccessibilityLabel="Resize sidebar"
+            handleStyle={{ width: 8, backgroundColor: colors.border }}
+            style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+          >
+            <ResizablePanel
+              size={sidebarWidth()}
+              minSize={SIDEBAR_MIN}
+              maxSize={SIDEBAR_MAX}
+              fixed
+              visible={sidebarVisible()}
+              onResize={(event) => {
+                const size = readResizeSize(event);
+                if (size !== null) sidebarWidth.set(clampSize(size, SIDEBAR_MIN, SIDEBAR_MAX));
+              }}
+            >
+          <View testID="sidebar-panel" style={{
+            flex: 1,
+            minWidth: 0,
             minHeight: 0,
             backgroundColor: colors.surface,
             borderRightWidth: 1,
             borderColor: colors.border,
-            display: sidebarVisible() ? "flex" : "none",
           }}>
             <View style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
               <View style={{
@@ -2262,6 +2300,15 @@ function App() {
               </Each>
             </View>
           </View>
+            </ResizablePanel>
+            <ResizablePanel>
+              <ResizablePanelGroup
+                axis="vertical"
+                handleAccessibilityLabel="Resize terminal"
+                handleStyle={{ height: 8, backgroundColor: colors.border }}
+                style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+              >
+                <ResizablePanel>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
             <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || historyOpen() || activeDiffItem() || searchReplacePreview() || switchingWorkspace() ? "none" : "flex" }}>
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
@@ -2380,6 +2427,19 @@ function App() {
                 />
               )}
             </Each>
+          </View>
+                </ResizablePanel>
+                <ResizablePanel
+                  size={terminalOpen() ? terminalHeight() : TERMINAL_COLLAPSED}
+                  minSize={terminalOpen() ? TERMINAL_MIN : TERMINAL_COLLAPSED}
+                  maxSize={terminalOpen() ? TERMINAL_MAX : TERMINAL_COLLAPSED}
+                  fixed
+                  onResize={(event) => {
+                    if (!terminalOpen()) return;
+                    const size = readResizeSize(event);
+                    if (size !== null) terminalHeight.set(clampSize(size, TERMINAL_MIN, TERMINAL_MAX));
+                  }}
+                >
             <Each of={[workspaceGeneration()]} key={(generation) => generation}>
               {() => (
                 <TerminalPane fontSize={() => effective().terminalFontSize}
@@ -2388,13 +2448,17 @@ function App() {
                   savedScrollback={() => initialTerminalScrollback}
                   onScrollback={terminalScrollback.set}
                   onCaptureChange={terminalCapture.set}
+                  onOpenChange={(open) => terminalOpen.set(open)}
                   agent={selectedAgent()} onHideAgent={() => selectedAgent.set(null)}
                   onFocusChange={(focused) => terminalFocused.set(focused)}
                   onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
                   onFile={(location) => openFile(location.path, location)} />
               )}
             </Each>
-          </View>
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </ResizablePanel>
+          </ResizablePanelGroup>
         </View>
         <View
           testID="status-bar"

@@ -2,6 +2,15 @@ import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
 import { sanitizeEditorViews, type EditorViewState } from "./editorView";
 import { sanitizeDiffTabs, type PersistedDiffTab } from "./gitReview";
 import { normalizeExplorerView, sanitizeExplorerView, type ExplorerViewOptions } from "./explorerOps";
+import {
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MAX,
+  SIDEBAR_MIN,
+  TERMINAL_DEFAULT,
+  TERMINAL_MAX,
+  TERMINAL_MIN,
+  readStoredSize,
+} from "./panelSize";
 import { sanitizeTerminalScrollback, type SavedTerminalScrollback } from "./terminalScroll";
 
 export type Sidebar = "explorer" | "git" | "agents" | "search";
@@ -36,6 +45,8 @@ export type PersistedWorkspaceState = {
   editorViews?: Record<string, EditorViewState>;
   terminalScrollback?: SavedTerminalScrollback[];
   explorer?: ExplorerViewOptions;
+  sidebarWidth?: number;
+  terminalHeight?: number;
 };
 
 export type DaemonStatusPayload = {
@@ -168,6 +179,8 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
     const explorer = raw.explorer === undefined
       ? undefined
       : normalizeExplorerView(sanitizeExplorerView(raw.explorer));
+    const sidebarWidth = readStoredSize(raw.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX, SIDEBAR_DEFAULT);
+    const terminalHeight = readStoredSize(raw.terminalHeight, TERMINAL_MIN, TERMINAL_MAX, TERMINAL_DEFAULT);
     const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
       ? raw.activeDiffId
       : null;
@@ -185,6 +198,8 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       editorViews,
       terminalScrollback: terminalScrollback.length ? terminalScrollback : undefined,
       ...(explorer ? { explorer } : {}),
+      ...(sidebarWidth !== undefined ? { sidebarWidth } : {}),
+      ...(terminalHeight !== undefined ? { terminalHeight } : {}),
     };
   } catch {
     return null;
@@ -229,6 +244,10 @@ export function updateWorkspaceStateDoc(
   else delete next.terminalScrollback;
   if (state.explorer) next.explorer = state.explorer;
   else delete next.explorer;
+  if (state.sidebarWidth !== undefined) next.sidebarWidth = state.sidebarWidth;
+  else delete next.sidebarWidth;
+  if (state.terminalHeight !== undefined) next.terminalHeight = state.terminalHeight;
+  else delete next.terminalHeight;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

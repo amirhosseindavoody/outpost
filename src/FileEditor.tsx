@@ -1879,6 +1879,7 @@ export function FileEditor(props: {
           style={{ flex: 1, minHeight: 0 }}
           tabBarStyle={{ flexDirection: "row", alignItems: "center", height: 32, flexShrink: 0, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: 2 }}
           handleStyle={{ backgroundColor: colors.border }}
+          handleAccessibilityLabel="Resize editor group"
           dropIndicatorStyle={{ backgroundColor: colors.primary, opacity: 0.25, borderWidth: 1, borderColor: colors.primary }}
           renderTab={(tab) => {
             const tabFile = () => editor.files().find((entry) => entry.path === tab.panel);

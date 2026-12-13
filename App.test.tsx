@@ -4037,3 +4037,50 @@ test("shows an exited agent and reports a lost session after restart", async () 
   await app.waitFor("id:agent-restart-notice");
   expect(app.texts().some((text) => text.includes("Agent processes are new."))).toBe(true);
 });
+
+test("resizes the shared sidebar and the terminal dock", async () => {
+  const stubs = modules();
+  let stateJson = JSON.stringify({
+    workspaces: {
+      "dev@lab:/home/dev/project": {
+        tabs: [],
+        activeFile: null,
+        folder: "",
+        sidebarWidth: 320,
+        terminalHeight: 180,
+      },
+    },
+  });
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.waitUntil(() => Math.abs((app.layout("id:sidebar-panel")?.width ?? 0) - 320) <= 4);
+  await app.press("id:tab-source-control");
+  await app.waitFor("text:SOURCE CONTROL");
+  expect(Math.abs((app.layout("id:sidebar-panel")?.width ?? 0) - 320)).toBeLessThanOrEqual(4);
+  const before = app.layout("id:sidebar-panel")!.width;
+  await app.drag("Resize sidebar", { x: 40, y: 0 });
+  await app.waitUntil(() => (app.layout("id:sidebar-panel")?.width ?? 0) >= before + 20);
+  await app.waitUntil(() => {
+    const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"];
+    return typeof saved?.sidebarWidth === "number" && saved.sidebarWidth >= before + 20;
+  });
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-tab-1");
+  await app.waitUntil(() => Math.abs((app.layout("id:terminal-dock")?.height ?? 0) - 180) <= 8);
+  const dockBefore = app.layout("id:terminal-dock")!.height;
+  await app.drag("Resize terminal", { x: 0, y: -40 });
+  await app.waitUntil(() => (app.layout("id:terminal-dock")?.height ?? 0) >= dockBefore + 20);
+});

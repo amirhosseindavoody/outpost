@@ -225,6 +225,7 @@ export function TerminalPane(props: {
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
+  onOpenChange?: (open: boolean) => void;
   onActionsReady?: (actions: {
     spawn: () => Promise<void>;
     splitRight: () => Promise<void>;
@@ -656,6 +657,9 @@ export function TerminalPane(props: {
   }
 
   const open = () => panes().some((pane) => pane.tabs.length > 0) || Boolean(props.agent);
+  effect(() => {
+    props.onOpenChange?.(open());
+  });
   const canMove = () => !props.agent && (panes().length > 1 || (panes()[0]?.tabs.length ?? 0) > 1);
   props.onActionsReady?.({
     spawn,
@@ -672,7 +676,7 @@ export function TerminalPane(props: {
   });
 
   return (
-    <View style={{ height: open() ? "39%" : 36, minHeight: open() ? 130 : 36, backgroundColor: colors.background, borderTopWidth: 1, borderColor: colors.border }}>
+    <View testID="terminal-dock" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background, borderTopWidth: 1, borderColor: colors.border }}>
       <View style={{ height: 32, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, paddingHorizontal: space.base, gap: space.snug, borderBottomWidth: open() ? 1 : 0, borderColor: colors.border }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, flex: 1 }}>
           <Icon name="terminal" size={layout.iconXs} color={colors.muted} />
