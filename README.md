@@ -1,29 +1,29 @@
 # outpost
 
-outpost is an open-source agentic development environment built as a native desktop app and a headless daemon. Open local workspaces on Linux or connect over SSH to a Linux host.
+outpost is an open-source agentic development environment with a native desktop application and a headless daemon. Open local workspaces on Linux, or connect over SSH to a Linux host.
 
 ![Outpost on Linux showing the explorer, a Rust source file, and two terminal tabs](docs/screenshot.png)
 
 ## Features
 
-- **Remote development over SSH** — connects with your OpenSSH keys, installs or upgrades `outpostd` on Linux x86-64/ARM64 (asking before replacing a running daemon), supports saved remotes, reconnects with backoff and restores session state, and provides `status`/`stop`/`restart`/`reload` server commands.
-- **Workspaces rail** — add, rename, remove, and switch between local and SSH workspaces with isolated state, drafts, terminals, Git, and language servers.
-- **Terminal** — daemon-backed tabs and splits with 4000-line scrollback, copy on selection, `Ctrl+Shift+V` paste, `Ctrl+click` file paths on screen, configurable default shell, and Explorer tracking of the active shell's directory.
-- **Editor** — tabs with reorder, pin, bulk close, and splits, revisioned saves (`Ctrl+S`), daemon-checkpointed drafts and untitled buffers, syntax and log highlighting, word wrap, and Markdown preview (Mermaid shown as source).
-- **Explorer** — browse workspace folders with live filtering, configurable hidden patterns (hiding `.git` by default), file type glyphs, multi-select, copy paths, rename, and batch delete.
-- **Language servers** — runs `tombi` (TOML), `ruff`, and `ty` (Python) on the daemon host, with configurable commands, arguments, and routing.
-- **Problems and formatting** — filterable Problems panel across workspace and open files, document formatting (`Alt+Shift+F`), and optional format on save.
-- **Agents panel** — launch and reattach to coding agent CLIs (such as Codex, Claude, or Cursor Agent) on the daemon host, surviving client disconnects.
-- **Source Control** — inspect diffs against `HEAD`, stage, unstage, commit, pull, push, and revert or delete changed files.
-- **Navigation and search** — Quick Open (`Ctrl+P`), Command Palette (`Ctrl+Shift+P`), and file-content search (`Ctrl+Shift+F`).
-- **Settings and keybindings** — layered local, daemon, and per-workspace JSON settings (`Ctrl+,`), live daemon config reload, and context-aware keybindings.
-- **Platforms** — native Linux desktop app and headless Linux daemon; a portable Windows client over SSH to Linux is in progress and being verified.
+- **Remote development over SSH:** outpost connects with your OpenSSH keys. It installs or upgrades `outpostd` on Linux x86-64 and ARM64 hosts, and it asks before it replaces an active daemon. It supports saved remotes, reconnects with backoff, and restores session state. It also provides `status`, `stop`, `restart`, and `reload` server commands.
+- **Workspaces rail:** Add, rename, remove, and switch between local and SSH workspaces. Each workspace isolates its state, drafts, terminals, Git operations, and language servers.
+- **Terminal:** The daemon manages terminal tabs and splits with 4000-line scrollback. You can copy on selection, paste with `Ctrl+Shift+V`, and use `Ctrl+click` on file paths on the screen. You can configure the default shell, and Explorer tracks the active shell directory.
+- **Editor:** You can reorder, pin, bulk-close, and split tabs. The editor supports revisioned saves (`Ctrl+S`), daemon-checkpointed drafts, and untitled buffers. It also provides syntax and log highlights, word wrap, and a Markdown preview that shows Mermaid blocks as source.
+- **Explorer:** You can browse workspace folders with a live filter and configurable hidden patterns that hide `.git` by default. Explorer shows file type glyphs and lets you multi-select, copy paths, rename items, and delete items in batches.
+- **Language servers:** The daemon runs `tombi` (TOML), `ruff`, and `ty` (Python) on the daemon host. You can configure their commands, arguments, and routing.
+- **Problems and format:** The Problems panel filters findings across the workspace and open files. You can format documents with `Alt+Shift+F` and enable optional format on save.
+- **Agents panel:** You can start and reattach to coding agent CLIs (such as Codex, Claude, or Cursor Agent) on the daemon host. These sessions stay active when a client disconnects.
+- **Source Control:** You can inspect diffs against `HEAD`. You can also stage, unstage, commit, pull, push, revert, or delete changed files.
+- **Navigation and search:** You can use Quick Open (`Ctrl+P`), the Command Palette (`Ctrl+Shift+P`), and file-content search (`Ctrl+Shift+F`).
+- **Settings and keybindings:** outpost uses layered local, daemon, and per-workspace JSON settings (`Ctrl+,`). It supports live daemon config reloads and context-aware keybindings.
+- **Platforms:** outpost provides a native Linux desktop application and a headless Linux daemon. A portable Windows client over SSH to Linux is in progress and under test.
 
-Run locally with `outpost /path/to/project` or over SSH with `outpost ssh user@host:/path`. To build from source, see [docs/building.md](docs/building.md).
+Run `outpost` locally with `outpost /path/to/project`, or connect over SSH with `outpost ssh user@host:/path`. To build from source, see [docs/building.md](docs/building.md).
 
 ## Documentation
 
-- [Building from source](docs/building.md)
+- [Build from source](docs/building.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Design](docs/DESIGN.md)
 - [Protocol](docs/PROTOCOL.md)
