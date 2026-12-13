@@ -19,7 +19,7 @@ outpost is an open-source agentic development environment with a native desktop 
 - **Settings and keybindings:** outpost uses layered local, daemon, and per-workspace JSON settings (`Ctrl+,`). It supports live daemon config reloads and context-aware keybindings. Content zoom changes editor and terminal text. UI zoom stays in the client settings.
 - **Platforms:** outpost provides a native Linux desktop application and a headless Linux daemon. A portable Windows client connects over SSH to a Linux daemon.
 
-Run `outpost` locally with `outpost /path/to/project`, or connect over SSH with `outpost ssh user@host:/path`. To build from source, see [docs/building.md](docs/building.md).
+Run `outpost` locally with `outpost /path/to/project`, or connect over SSH with `outpost ssh user@host:/path`. To build from source, see [docs/building.md](docs/building.md). Release scripts write checksums and install or remove the binaries.
 
 ## Documentation
 

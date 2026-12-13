@@ -72,6 +72,19 @@ cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path w
 .\windows\target\x86_64-pc-windows-msvc\release\outpost.exe ssh user@host:/path/to/project
 ```
 
+## Release archive
+
+These scripts package the Linux binaries on this computer. They do not build macOS or musl binaries. They do not publish a download. They do not update a running copy. The archive contains `outpost` and `outpostd`. It does not contain the desktop app. The desktop app still needs Native Shell and the source directory.
+
+1. Run `scripts/package.sh` from the repository.
+2. Read the archive path that the script prints.
+3. Check the `.sha256` file next to the archive.
+4. Extract the archive.
+5. Run `scripts/install.sh --from` with the extracted directory and `--prefix`.
+6. Run `scripts/uninstall.sh --prefix` with the same prefix to remove the binaries.
+
+The install script checks `SHA256SUMS` before it copies files. The uninstall script removes only `bin/outpost` and `bin/outpostd` from `installed.txt`. It does not remove settings or session state. Set `OUTPOST_APP_DIR` to the app directory before you start the desktop app.
+
 ## Verify
 
 Run these commands to check and test the workspace:
