@@ -1,4 +1,5 @@
 import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
+import { sanitizeDiffTabs, type PersistedDiffTab } from "./gitReview";
 
 export type Sidebar = "explorer" | "git" | "agents" | "search";
 
@@ -27,6 +28,8 @@ export type PersistedWorkspaceState = {
   editorLayout?: PersistedEditorLayout;
   pinnedTabs?: string[];
   editorSearch?: EditorSearchOptions;
+  diffTabs?: PersistedDiffTab[];
+  activeDiffId?: string | null;
 };
 
 export type DaemonStatusPayload = {
@@ -153,6 +156,10 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ? Array.from(new Set(raw.pinnedTabs.filter((item): item is string => typeof item === "string" && item.length > 0)))
       : undefined;
     const editorSearch = extractEditorSearchOptions(raw.editorSearch);
+    const diffTabs = sanitizeDiffTabs(raw.diffTabs);
+    const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
+      ? raw.activeDiffId
+      : null;
     return {
       tabs,
       activeFile,
@@ -162,6 +169,8 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       editorLayout: editorLayout(raw.editorLayout),
       pinnedTabs,
       editorSearch,
+      diffTabs,
+      activeDiffId,
     };
   } catch {
     return null;
@@ -196,6 +205,10 @@ export function updateWorkspaceStateDoc(
   else delete next.pinnedTabs;
   if (state.editorSearch) next.editorSearch = state.editorSearch;
   else delete next.editorSearch;
+  if (state.diffTabs && state.diffTabs.length) next.diffTabs = state.diffTabs;
+  else delete next.diffTabs;
+  if (state.activeDiffId) next.activeDiffId = state.activeDiffId;
+  else delete next.activeDiffId;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

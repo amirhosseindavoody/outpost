@@ -18,6 +18,7 @@ export function SourceControl(props: {
   onCommit: (message: string) => Promise<boolean>;
   onPull: () => void | Promise<void>;
   onPush: () => void | Promise<void>;
+  onShowHistory: () => void;
 }) {
   const commitMessage = signal("");
   const collapsedDirs = signal(new Set<string>());
@@ -133,6 +134,7 @@ export function SourceControl(props: {
         <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>SOURCE CONTROL</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
           <If when={props.status?.repo}>
+            <IconButton testID="sc-history" icon="history" label="Git history" disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onShowHistory} />
             <IconButton testID="sc-pull" icon="download" label="Pull" disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onPull} />
             <IconButton testID="sc-push" icon="upload" label="Push" disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onPush} />
           </If>

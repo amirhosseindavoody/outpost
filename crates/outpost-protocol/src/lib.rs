@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 17;
+pub const VERSION: u32 = 18;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
@@ -67,6 +67,32 @@ pub enum Request {
     },
     GitPull,
     GitPush,
+    GitLog {
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        limit: Option<u16>,
+    },
+    GitCommitShow {
+        rev: String,
+    },
+    GitDiffBetween {
+        path: String,
+        #[serde(default)]
+        base: Option<GitDiffRef>,
+        #[serde(default)]
+        target: Option<GitDiffRef>,
+        #[serde(default)]
+        context_path: Option<String>,
+    },
+    GitApplyHunk {
+        path: String,
+        patch: String,
+        action: GitHunkAction,
+    },
+    GitConflictStages {
+        path: String,
+    },
     QuickOpen {
         query: String,
         limit: u16,
@@ -458,6 +484,41 @@ pub struct GitEntry {
     pub original_path: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GitDiffRef {
+    Worktree,
+    Index,
+    Commit { rev: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitHunkAction {
+    Stage,
+    Unstage,
+    Revert,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitLogEntry {
+    pub sha: String,
+    pub short_sha: String,
+    pub summary: String,
+    pub author: String,
+    pub date_unix: i64,
+    #[serde(default)]
+    pub refs: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitCommitFile {
+    pub path: String,
+    pub status: String,
+    #[serde(default)]
+    pub original_path: Option<String>,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
@@ -505,6 +566,24 @@ pub enum Response {
     },
     GitOp {
         summary: String,
+    },
+    GitLog {
+        entries: Vec<GitLogEntry>,
+        has_more: bool,
+    },
+    GitCommitDetails {
+        commit: GitLogEntry,
+        message: String,
+        files: Vec<GitCommitFile>,
+    },
+    GitConflictContents {
+        path: String,
+        conflicted: bool,
+        base: Option<String>,
+        current: Option<String>,
+        incoming: Option<String>,
+        binary: bool,
+        truncated: bool,
     },
     QuickOpenResults {
         paths: Vec<String>,
@@ -780,6 +859,27 @@ mod tests {
             },
             Request::GitPull,
             Request::GitPush,
+            Request::GitLog {
+                path: Some("src/main.rs".into()),
+                limit: Some(50),
+            },
+            Request::GitCommitShow {
+                rev: "HEAD".into(),
+            },
+            Request::GitDiffBetween {
+                path: "src/main.rs".into(),
+                base: Some(GitDiffRef::Commit { rev: "HEAD~1".into() }),
+                target: Some(GitDiffRef::Worktree),
+                context_path: Some("src/old.rs".into()),
+            },
+            Request::GitApplyHunk {
+                path: "src/main.rs".into(),
+                patch: "--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n-a\n+b\n".into(),
+                action: GitHunkAction::Stage,
+            },
+            Request::GitConflictStages {
+                path: "src/main.rs".into(),
+            },
             Request::DaemonConfig,
             Request::DaemonConfigUpdate {
                 json: "{\"terminal\":{}}".into(),
@@ -1028,6 +1128,42 @@ mod tests {
                     exists: true,
                     deleted: false,
                 }],
+            },
+            Response::GitLog {
+                entries: vec![GitLogEntry {
+                    sha: "0123456789abcdef0123456789abcdef01234567".into(),
+                    short_sha: "0123456".into(),
+                    summary: "Initial commit".into(),
+                    author: "Dev".into(),
+                    date_unix: 1_700_000_000,
+                    refs: vec!["HEAD -> main".into()],
+                }],
+                has_more: true,
+            },
+            Response::GitCommitDetails {
+                commit: GitLogEntry {
+                    sha: "0123456789abcdef0123456789abcdef01234567".into(),
+                    short_sha: "0123456".into(),
+                    summary: "Initial commit".into(),
+                    author: "Dev".into(),
+                    date_unix: 1_700_000_000,
+                    refs: vec![],
+                },
+                message: "Initial commit\n\nBody".into(),
+                files: vec![GitCommitFile {
+                    path: "src/main.rs".into(),
+                    status: "A".into(),
+                    original_path: None,
+                }],
+            },
+            Response::GitConflictContents {
+                path: "src/main.rs".into(),
+                conflicted: true,
+                base: Some("base\n".into()),
+                current: Some("ours\n".into()),
+                incoming: Some("theirs\n".into()),
+                binary: false,
+                truncated: false,
             },
         ] {
             bytes.clear();

@@ -14,7 +14,7 @@ outpost is an open-source agentic development environment with a native desktop 
 - **Language servers:** The daemon runs `tombi` (TOML), `ruff`, and `ty` (Python) on the daemon host. You can configure their commands, arguments, and routing. You can inspect per-server status and logs, and start, stop, or restart individual servers.
 - **Problems and format:** The Problems panel filters findings across the workspace and open files. You can format documents with `Alt+Shift+F` and enable optional format on save.
 - **Agents panel:** You can start and reattach to coding agent CLIs (such as Codex, Claude, or Cursor Agent) on the daemon host. These sessions stay active when a client disconnects.
-- **Source Control:** You can inspect diffs against `HEAD`. You can also stage, unstage, commit, pull, push, revert, or delete changed files.
+- **Source Control:** You can compare a file with HEAD, the index, or a commit. You can stage or revert one hunk, edit a split diff, and keep diff tabs. History lists commits. A confirmed merge conflict offers Current, Incoming, Both, and Base.
 - **Navigation and search:** You can use Quick Open (`Ctrl+P`), the Command Palette (`Ctrl+Shift+P`), in-buffer find and replace (`Ctrl+F`), and file-content search (`Ctrl+Shift+F`).
 - **Settings and keybindings:** outpost uses layered local, daemon, and per-workspace JSON settings (`Ctrl+,`). It supports live daemon config reloads and context-aware keybindings.
 - **Platforms:** outpost provides a native Linux desktop application and a headless Linux daemon. A portable Windows client connects over SSH to a Linux daemon.

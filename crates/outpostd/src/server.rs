@@ -366,6 +366,62 @@ impl Session {
             Request::GitPush => Response::GitOp {
                 summary: crate::git::push(self.workspace()?)?,
             },
+            Request::GitLog { path, limit } => {
+                let (entries, has_more) =
+                    crate::git::log(self.workspace()?, path.as_deref(), limit)?;
+                Response::GitLog { entries, has_more }
+            }
+            Request::GitCommitShow { rev } => {
+                let (commit, message, files) = crate::git::commit_show(self.workspace()?, &rev)?;
+                Response::GitCommitDetails {
+                    commit,
+                    message,
+                    files,
+                }
+            }
+            Request::GitDiffBetween {
+                path,
+                base,
+                target,
+                context_path,
+            } => {
+                let diff = crate::git::diff_between(
+                    self.workspace()?,
+                    &path,
+                    base,
+                    target,
+                    context_path.as_deref(),
+                )?;
+                Response::GitDiff {
+                    path: diff.path,
+                    old_text: diff.old_text,
+                    new_text: diff.new_text,
+                    old_exists: diff.old_exists,
+                    new_exists: diff.new_exists,
+                    binary: diff.binary,
+                    truncated: diff.truncated,
+                }
+            }
+            Request::GitApplyHunk {
+                path,
+                patch,
+                action,
+            } => {
+                crate::git::apply_hunk(self.workspace()?, &path, &patch, action)?;
+                Response::Ok
+            }
+            Request::GitConflictStages { path } => {
+                let stages = crate::git::conflict_stages(self.workspace()?, &path)?;
+                Response::GitConflictContents {
+                    path: stages.path,
+                    conflicted: stages.conflicted,
+                    base: stages.base,
+                    current: stages.current,
+                    incoming: stages.incoming,
+                    binary: stages.binary,
+                    truncated: stages.truncated,
+                }
+            }
             Request::QuickOpen { query, limit } => {
                 crate::search::quick_open(self.workspace()?, &query, limit)?
             }

@@ -1,9 +1,9 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, EntryKind, LspFeature, LspPosition, LspServerAction,
-    LspServerState, Request, Response, TerminalSize, VERSION, WorkspaceEditKind, read_frame,
-    write_frame,
+    BufferRefreshAction, BufferRevision, EntryKind, GitDiffRef, GitHunkAction, LspFeature,
+    LspPosition, LspServerAction, LspServerState, Request, Response, TerminalSize, VERSION,
+    WorkspaceEditKind, read_frame, write_frame,
 };
 use std::fs;
 use std::io::{self, BufReader};
@@ -2659,6 +2659,284 @@ fn git_pull_and_push_sync_with_remote_repository() {
     sub.open(&root.join("sub"));
     assert!(matches!(sub.request(Request::GitPull), Response::Error { .. }));
     assert!(matches!(sub.request(Request::GitPush), Response::Error { .. }));
+}
+
+#[test]
+fn git_history_diff_between_and_hunk_actions() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    init_git_repo(&root);
+    fs::create_dir(root.join("sub")).unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    // Unborn repository returns empty log cleanly and rejects invalid commit ref.
+    assert_eq!(
+        client.request(Request::GitLog {
+            path: None,
+            limit: Some(10),
+        }),
+        Response::GitLog {
+            entries: vec![],
+            has_more: false,
+        }
+    );
+    assert!(matches!(
+        client.request(Request::GitCommitShow { rev: "HEAD".into() }),
+        Response::Error { .. }
+    ));
+
+    // Commit 1 (root commit): add alpha.txt & sub/nested.txt.
+    let base_text: String = (1..=20).map(|i| format!("line {i}\n")).collect();
+    fs::write(root.join("alpha.txt"), &base_text).unwrap();
+    fs::write(root.join("sub/nested.txt"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-m", "initial commit"]);
+
+    // Commit 2: rename alpha.txt -> beta.txt and append.
+    run_git(&root, &["mv", "alpha.txt", "beta.txt"]);
+    let mut c2_text = base_text.clone();
+    c2_text.push_str("line 21\n");
+    fs::write(root.join("beta.txt"), &c2_text).unwrap();
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-m", "rename to beta"]);
+
+    // Repo log pagination and per-file rename-following history.
+    let Response::GitLog { entries, has_more } = client.request(Request::GitLog {
+        path: None,
+        limit: Some(1),
+    }) else {
+        panic!("expected paged git log");
+    };
+    assert_eq!(entries.len(), 1);
+    assert!(has_more);
+    assert_eq!(entries[0].summary, "rename to beta");
+    let head_sha = entries[0].sha.clone();
+
+    let Response::GitLog { entries: file_log, has_more: file_more } = client.request(Request::GitLog {
+        path: Some("beta.txt".into()),
+        limit: None,
+    }) else {
+        panic!("expected file log");
+    };
+    assert!(!file_more);
+    assert_eq!(file_log.len(), 2);
+    assert_eq!(file_log[0].summary, "rename to beta");
+    assert_eq!(file_log[1].summary, "initial commit");
+    let root_sha = file_log[1].sha.clone();
+
+    // Commit show and root-parent diff work cleanly.
+    let Response::GitCommitDetails { commit, files, .. } =
+        client.request(Request::GitCommitShow { rev: head_sha.clone() })
+    else {
+        panic!("expected commit details");
+    };
+    assert_eq!(commit.sha, head_sha);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].status, "R");
+    assert_eq!(files[0].path, "beta.txt");
+    assert_eq!(files[0].original_path.as_deref(), Some("alpha.txt"));
+
+    let Response::GitDiff {
+        old_exists,
+        new_exists,
+        old_text,
+        new_text,
+        ..
+    } = client.request(Request::GitDiffBetween {
+        path: "beta.txt".into(),
+        base: Some(GitDiffRef::Commit { rev: format!("{head_sha}^") }),
+        target: Some(GitDiffRef::Commit { rev: head_sha.clone() }),
+        context_path: files[0].original_path.clone(),
+    })
+    else {
+        panic!("expected rename commit diff");
+    };
+    assert!(old_exists && new_exists);
+    assert_eq!(old_text, base_text);
+    assert_eq!(new_text, c2_text);
+
+    // Root commit parent resolves as absent cleanly.
+    let Response::GitDiff { old_exists, new_exists, .. } =
+        client.request(Request::GitDiffBetween {
+            path: "alpha.txt".into(),
+            base: Some(GitDiffRef::Commit { rev: format!("{root_sha}^") }),
+            target: Some(GitDiffRef::Commit { rev: root_sha }),
+            context_path: None,
+        })
+    else {
+        panic!("expected root commit diff");
+    };
+    assert!(!old_exists && new_exists);
+
+    // Create two separated hunks in beta.txt (line 2 and line 19).
+    let mut modified_lines: Vec<String> = c2_text.lines().map(str::to_owned).collect();
+    modified_lines[1] = "line 2 edited".into();
+    modified_lines[18] = "line 19 edited".into();
+    let modified = modified_lines.join("\n") + "\n";
+    fs::write(root.join("beta.txt"), &modified).unwrap();
+
+    // Stage ONLY hunk 1 (zero-context patch supported too).
+    let hunk1_patch = "--- a/beta.txt\n+++ b/beta.txt\n@@ -2,1 +2,1 @@\n-line 2\n+line 2 edited\n";
+    let hunk2_patch = "--- a/beta.txt\n+++ b/beta.txt\n@@ -19,1 +19,1 @@\n-line 19\n+line 19 edited\n";
+    assert_eq!(
+        client.request(Request::GitApplyHunk {
+            path: "beta.txt".into(),
+            patch: hunk1_patch.into(),
+            action: GitHunkAction::Stage,
+        }),
+        Response::Ok
+    );
+
+    // HEAD -> Index contains ONLY hunk 1; Index -> Worktree contains ONLY hunk 2.
+    let Response::GitDiff { old_text: head_side, new_text: idx_side, .. } =
+        client.request(Request::GitDiffBetween {
+            path: "beta.txt".into(),
+            base: Some(GitDiffRef::Commit { rev: "HEAD".into() }),
+            target: Some(GitDiffRef::Index),
+            context_path: None,
+        })
+    else {
+        panic!("expected staged diff");
+    };
+    assert!(head_side.contains("\nline 2\n"));
+    assert!(idx_side.contains("\nline 2 edited\n"));
+    assert!(idx_side.contains("\nline 19\n"));
+
+    let Response::GitDiff { old_text: idx_side2, new_text: wt_side, .. } =
+        client.request(Request::GitDiffBetween {
+            path: "beta.txt".into(),
+            base: Some(GitDiffRef::Index),
+            target: Some(GitDiffRef::Worktree),
+            context_path: None,
+        })
+    else {
+        panic!("expected unstaged diff");
+    };
+    assert!(idx_side2.contains("\nline 2 edited\n"));
+    assert!(wt_side.contains("\nline 19 edited\n"));
+
+    // Reject mismatching or multi-file patch injection.
+    assert!(matches!(
+        client.request(Request::GitApplyHunk {
+            path: "beta.txt".into(),
+            patch: "--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-a\n+b\n".into(),
+            action: GitHunkAction::Stage,
+        }),
+        Response::Error { .. }
+    ));
+
+    // Unstage hunk 1, then revert ONLY hunk 2 in worktree while keeping hunk 1 unstaged.
+    assert_eq!(
+        client.request(Request::GitApplyHunk {
+            path: "beta.txt".into(),
+            patch: hunk1_patch.into(),
+            action: GitHunkAction::Unstage,
+        }),
+        Response::Ok
+    );
+    assert_eq!(
+        client.request(Request::GitApplyHunk {
+            path: "beta.txt".into(),
+            patch: hunk2_patch.into(),
+            action: GitHunkAction::Revert,
+        }),
+        Response::Ok
+    );
+    let after_revert = fs::read_to_string(root.join("beta.txt")).unwrap();
+    assert!(after_revert.contains("\nline 2 edited\n"));
+    assert!(after_revert.contains("\nline 19\n"));
+    assert!(!after_revert.contains("line 19 edited"));
+
+    // Subdirectory workspace handles history, commit show, and hunk apply with ws-relative path.
+    fs::write(root.join("sub/nested.txt"), "one changed\ntwo\nthree\nfour\nfive\n").unwrap();
+    let mut sub = daemon.stdio();
+    sub.open(&root.join("sub"));
+    let Response::GitLog { entries: sub_log, .. } = sub.request(Request::GitLog {
+        path: Some("nested.txt".into()),
+        limit: Some(10),
+    }) else {
+        panic!("expected sub log");
+    };
+    assert_eq!(sub_log.len(), 1);
+    let sub_patch = "--- a/nested.txt\n+++ b/nested.txt\n@@ -1,1 +1,1 @@\n-one\n+one changed\n";
+    assert_eq!(
+        sub.request(Request::GitApplyHunk {
+            path: "nested.txt".into(),
+            patch: sub_patch.into(),
+            action: GitHunkAction::Stage,
+        }),
+        Response::Ok
+    );
+    let Response::GitStatus { entries: sub_status, .. } = sub.request(Request::GitStatus) else {
+        panic!("expected sub status");
+    };
+    assert_eq!(sub_status.iter().find(|e| e.path == "nested.txt").unwrap().staged, 'M');
+}
+
+#[test]
+fn git_conflict_stages_exposes_base_current_and_incoming() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    init_git_repo(&root);
+    fs::write(root.join("conflict.txt"), "line 1\nbase\nline 3\n").unwrap();
+    fs::write(root.join("clean.txt"), "clean\n").unwrap();
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-m", "base commit"]);
+
+    run_git(&root, &["checkout", "-b", "feature"]);
+    fs::write(root.join("conflict.txt"), "line 1\nincoming\nline 3\n").unwrap();
+    run_git(&root, &["commit", "-am", "incoming change"]);
+
+    run_git(&root, &["checkout", "main"]);
+    fs::write(root.join("conflict.txt"), "line 1\ncurrent\nline 3\n").unwrap();
+    run_git(&root, &["commit", "-am", "current change"]);
+
+    // Intentionally trigger merge conflict.
+    let merge = Command::new("git")
+        .current_dir(&root)
+        .args(["merge", "feature"])
+        .output()
+        .unwrap();
+    assert!(!merge.status.success());
+
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    let Response::GitConflictContents {
+        path,
+        conflicted,
+        base,
+        current,
+        incoming,
+        binary,
+        truncated,
+    } = client.request(Request::GitConflictStages {
+        path: "conflict.txt".into(),
+    })
+    else {
+        panic!("expected conflict contents");
+    };
+    assert_eq!(path, "conflict.txt");
+    assert!(conflicted);
+    assert!(!binary);
+    assert!(!truncated);
+    assert_eq!(base.as_deref(), Some("line 1\nbase\nline 3\n"));
+    assert_eq!(current.as_deref(), Some("line 1\ncurrent\nline 3\n"));
+    assert_eq!(incoming.as_deref(), Some("line 1\nincoming\nline 3\n"));
+
+    let Response::GitConflictContents {
+        conflicted: clean_conflicted,
+        base: clean_base,
+        ..
+    } = client.request(Request::GitConflictStages {
+        path: "clean.txt".into(),
+    })
+    else {
+        panic!("expected non-conflict contents");
+    };
+    assert!(!clean_conflicted);
+    assert_eq!(clean_base, None);
 }
 
 #[test]

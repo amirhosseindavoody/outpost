@@ -1,8 +1,8 @@
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
-use outpost_protocol::GitEntry;
+use outpost_protocol::{GitCommitFile, GitDiffRef, GitEntry, GitHunkAction, GitLogEntry};
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -215,15 +215,12 @@ fn has_head(workspace: &Workspace) -> Result<bool> {
     Ok(output.status.success())
 }
 
-fn read_head_blob(workspace: &Workspace, repo_rel: &str) -> Result<Option<(Vec<u8>, bool)>> {
-    let mut child = git_command(
-        workspace.path(),
-        ["cat-file", "blob", &format!("HEAD:{repo_rel}")],
-    )
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .spawn()
-    .context("launch Git")?;
+fn read_git_blob(workspace: &Workspace, object_spec: &str) -> Result<Option<(Vec<u8>, bool)>> {
+    let mut child = git_command(workspace.path(), ["cat-file", "blob", object_spec])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("launch Git")?;
     let mut stdout = child.stdout.take().context("capture Git stdout")?;
     let mut bytes = Vec::new();
     stdout
@@ -243,6 +240,10 @@ fn read_head_blob(workspace: &Workspace, repo_rel: &str) -> Result<Option<(Vec<u
         return Ok(None);
     }
     Ok(Some((bytes, false)))
+}
+
+fn read_head_blob(workspace: &Workspace, repo_rel: &str) -> Result<Option<(Vec<u8>, bool)>> {
+    read_git_blob(workspace, &format!("HEAD:{repo_rel}"))
 }
 
 fn decode_diff_side(bytes: Vec<u8>, truncated: bool) -> (String, bool, bool) {
@@ -429,4 +430,489 @@ pub fn pull(workspace: &Workspace) -> Result<String> {
 
 pub fn push(workspace: &Workspace) -> Result<String> {
     git_sync(workspace, &["push"], "push", "Everything up-to-date")
+}
+
+pub struct ConflictContents {
+    pub path: String,
+    pub conflicted: bool,
+    pub base: Option<String>,
+    pub current: Option<String>,
+    pub incoming: Option<String>,
+    pub binary: bool,
+    pub truncated: bool,
+}
+
+fn repo_rel_string(prefix: &Path, rel: &str) -> String {
+    prefix.join(rel).to_string_lossy().replace('\\', "/")
+}
+
+fn validate_rev(rev: &str) -> Result<()> {
+    ensure!(!rev.is_empty() && rev.len() <= 256, "invalid Git revision");
+    ensure!(
+        !rev.starts_with('-')
+            && !rev.contains(['\0', '\n', '\r', ' ', '\t', ':'])
+            && !rev.contains(".."),
+        "invalid Git revision"
+    );
+    Ok(())
+}
+
+fn parse_log_fields(record: &str) -> Option<(GitLogEntry, String)> {
+    let mut parts = record.splitn(7, '\x1f');
+    let sha = parts.next().map(str::trim).filter(|s| !s.is_empty())?.to_owned();
+    let short_sha = parts.next().unwrap_or_default().trim().to_owned();
+    let summary = parts.next().unwrap_or_default().to_owned();
+    let author = parts.next().unwrap_or_default().to_owned();
+    let date_unix = parts
+        .next()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    let refs_raw = parts.next().unwrap_or_default().trim();
+    let refs = if refs_raw.is_empty() {
+        Vec::new()
+    } else {
+        refs_raw
+            .split(", ")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let message = parts.next().unwrap_or_default().trim_end_matches('\n').to_owned();
+    Some((
+        GitLogEntry {
+            sha,
+            short_sha,
+            summary,
+            author,
+            date_unix,
+            refs,
+        },
+        message,
+    ))
+}
+
+pub fn log(
+    workspace: &Workspace,
+    path: Option<&str>,
+    limit: Option<u16>,
+) -> Result<(Vec<GitLogEntry>, bool)> {
+    let Some(_) = repository_prefix(workspace)? else {
+        bail!("open a Git repository first");
+    };
+    if let Some(rel) = path {
+        validate(rel)?;
+    }
+    let limit = usize::from(limit.unwrap_or(50).clamp(1, 200));
+    if !has_head(workspace)? {
+        return Ok((vec![], false));
+    }
+    let count_arg = format!("-n{}", limit + 1);
+    let mut args = vec![
+        "log".to_owned(),
+        count_arg,
+        "--date=unix".to_owned(),
+        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%at%x1f%D%x1e".to_owned(),
+    ];
+    if let Some(rel) = path {
+        args.push("--follow".to_owned());
+        args.push("--".to_owned());
+        args.push(rel.to_owned());
+    }
+    let out = git(workspace, args.iter().map(String::as_str))?;
+    let raw = String::from_utf8_lossy(&out);
+    let mut entries = Vec::new();
+    for record in raw.split('\x1e') {
+        let record = record.trim_start_matches(['\n', '\r']);
+        if let Some((entry, _)) = parse_log_fields(record) {
+            entries.push(entry);
+        }
+    }
+    let has_more = entries.len() > limit;
+    if has_more {
+        entries.truncate(limit);
+    }
+    Ok((entries, has_more))
+}
+
+pub fn commit_show(
+    workspace: &Workspace,
+    rev: &str,
+) -> Result<(GitLogEntry, String, Vec<GitCommitFile>)> {
+    let Some(prefix) = repository_prefix(workspace)? else {
+        bail!("open a Git repository first");
+    };
+    validate_rev(rev)?;
+    let verified = git(workspace, ["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?;
+    let canonical = String::from_utf8(verified)
+        .context("commit sha is not valid UTF-8")?
+        .trim()
+        .to_owned();
+    let meta = git(
+        workspace,
+        [
+            "show",
+            "--no-patch",
+            "--date=unix",
+            "--format=%H%x1f%h%x1f%s%x1f%an%x1f%at%x1f%D%x1f%B",
+            &canonical,
+        ],
+    )?;
+    let meta_text = String::from_utf8_lossy(&meta);
+    let (commit, message) = parse_log_fields(&meta_text).context("parse commit metadata")?;
+
+    let tree = git(
+        workspace,
+        [
+            "diff-tree",
+            "--no-commit-id",
+            "--name-status",
+            "-r",
+            "--root",
+            "--first-parent",
+            "-M",
+            "-z",
+            &commit.sha,
+        ],
+    )?;
+    let mut tokens = tree.split(|&byte| byte == 0);
+    let mut files = Vec::new();
+    while let Some(status_raw) = tokens.next() {
+        if status_raw.is_empty() {
+            continue;
+        }
+        let status_str = String::from_utf8_lossy(status_raw);
+        let code = status_str.chars().next().unwrap_or('M');
+        if code == 'R' || code == 'C' {
+            let (Some(old_raw), Some(new_raw)) = (tokens.next(), tokens.next()) else {
+                break;
+            };
+            let Some(path) = relative_path(new_raw, &prefix) else {
+                continue;
+            };
+            files.push(GitCommitFile {
+                path,
+                status: code.to_string(),
+                original_path: relative_path(old_raw, &prefix),
+            });
+        } else {
+            let Some(file_raw) = tokens.next() else {
+                break;
+            };
+            let Some(path) = relative_path(file_raw, &prefix) else {
+                continue;
+            };
+            files.push(GitCommitFile {
+                path,
+                status: code.to_string(),
+                original_path: None,
+            });
+        }
+    }
+
+    Ok((commit, message, files))
+}
+
+fn read_diff_ref_side(
+    workspace: &Workspace,
+    prefix: &Path,
+    ws_rel: &str,
+    target_ref: &GitDiffRef,
+) -> Result<Option<(Vec<u8>, bool)>> {
+    match target_ref {
+        GitDiffRef::Worktree => workspace.read_diff_bytes(ws_rel, DIFF_LIMIT),
+        GitDiffRef::Index => {
+            let repo_rel = repo_rel_string(prefix, ws_rel);
+            read_git_blob(workspace, &format!(":{repo_rel}"))
+        }
+        GitDiffRef::Commit { rev } => {
+            if rev == "EMPTY" {
+                return Ok(None);
+            }
+            if rev == "HEAD" && !has_head(workspace)? {
+                return Ok(None);
+            }
+            validate_rev(rev)?;
+            if rev.ends_with('^') || rev.ends_with("~1") {
+                let output = git_output(
+                    workspace.path(),
+                    ["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
+                )?;
+                if !output.status.success() {
+                    let base = rev
+                        .strip_suffix('^')
+                        .or_else(|| rev.strip_suffix("~1"))
+                        .unwrap_or(rev);
+                    let child = git_output(
+                        workspace.path(),
+                        ["rev-parse", "--verify", "-q", &format!("{base}^{{commit}}")],
+                    )?;
+                    if child.status.success() {
+                        return Ok(None);
+                    }
+                    bail!("unknown Git revision: {rev}");
+                }
+            } else {
+                let _ = git(workspace, ["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?;
+            }
+            let repo_rel = repo_rel_string(prefix, ws_rel);
+            read_git_blob(workspace, &format!("{rev}:{repo_rel}"))
+        }
+    }
+}
+
+pub fn diff_between(
+    workspace: &Workspace,
+    path: &str,
+    base: Option<GitDiffRef>,
+    target: Option<GitDiffRef>,
+    context_path: Option<&str>,
+) -> Result<Diff> {
+    let base_ref = base.unwrap_or_else(|| GitDiffRef::Commit { rev: "HEAD".into() });
+    let target_ref = target.unwrap_or(GitDiffRef::Worktree);
+    if matches!(
+        (&base_ref, &target_ref),
+        (GitDiffRef::Commit { rev }, GitDiffRef::Worktree) if rev == "HEAD"
+    ) && context_path.is_none()
+    {
+        return diff(workspace, path);
+    }
+    let Some(prefix) = repository_prefix(workspace)? else {
+        bail!("open a Git repository first");
+    };
+    validate(path)?;
+    if let Some(old_path) = context_path {
+        validate(old_path)?;
+    }
+
+    let old_ws_rel = context_path.unwrap_or(path);
+    let old_side = read_diff_ref_side(workspace, &prefix, old_ws_rel, &base_ref)?;
+    let new_side = read_diff_ref_side(workspace, &prefix, path, &target_ref)?;
+    if old_side.is_none() && new_side.is_none() {
+        bail!("no changes found for {path}");
+    }
+
+    let (old_text, old_exists, old_binary, old_truncated) = match old_side {
+        Some((bytes, truncated)) => {
+            let (text, binary, trunc) = decode_diff_side(bytes, truncated);
+            (text, true, binary, trunc)
+        }
+        None => (String::new(), false, false, false),
+    };
+    let (new_text, new_exists, new_binary, new_truncated) = match new_side {
+        Some((bytes, truncated)) => {
+            let (text, binary, trunc) = decode_diff_side(bytes, truncated);
+            (text, true, binary, trunc)
+        }
+        None => (String::new(), false, false, false),
+    };
+    let binary = old_binary || new_binary;
+    let truncated = !binary && (old_truncated || new_truncated);
+
+    Ok(Diff {
+        path: path.to_owned(),
+        old_text: if binary { String::new() } else { old_text },
+        new_text: if binary { String::new() } else { new_text },
+        old_exists,
+        new_exists,
+        binary,
+        truncated,
+    })
+}
+
+fn parse_patch_path(header: &str, prefix_char: char) -> Option<&str> {
+    let path = header.split('\t').next()?.trim();
+    if path == "/dev/null" {
+        return Some("/dev/null");
+    }
+    path.strip_prefix(&format!("{prefix_char}/"))
+}
+
+fn normalize_single_file_patch(patch: &str, ws_rel: &str, repo_rel: &str) -> Result<String> {
+    ensure!(!patch.is_empty() && patch.len() <= 512 * 1024, "invalid patch size");
+    ensure!(!patch.contains('\0'), "patch cannot contain NUL bytes");
+    let mut old_headers = 0usize;
+    let mut new_headers = 0usize;
+    let mut hunks = 0usize;
+    let mut in_header = true;
+    let mut normalized = Vec::new();
+    for line in patch.lines() {
+        if line.starts_with("@@ ") {
+            in_header = false;
+            hunks += 1;
+            normalized.push(line.to_owned());
+            continue;
+        }
+        if in_header {
+            if let Some(rest) = line.strip_prefix("--- ") {
+                let target = parse_patch_path(rest, 'a').context("invalid old patch header")?;
+                ensure!(
+                    target == repo_rel || target == ws_rel || target == "/dev/null",
+                    "patch path does not match target file"
+                );
+                old_headers += 1;
+                normalized.push(if target == "/dev/null" {
+                    "--- /dev/null".to_owned()
+                } else {
+                    format!("--- a/{repo_rel}")
+                });
+            } else if let Some(rest) = line.strip_prefix("+++ ") {
+                let target = parse_patch_path(rest, 'b').context("invalid new patch header")?;
+                ensure!(
+                    target == repo_rel || target == ws_rel || target == "/dev/null",
+                    "patch path does not match target file"
+                );
+                new_headers += 1;
+                normalized.push(if target == "/dev/null" {
+                    "+++ /dev/null".to_owned()
+                } else {
+                    format!("+++ b/{repo_rel}")
+                });
+            } else if line.starts_with("diff --git ")
+                || line.starts_with("index ")
+                || line.starts_with("new file mode ")
+                || line.starts_with("deleted file mode ")
+            {
+                continue;
+            } else {
+                bail!("unsupported header line in hunk patch");
+            }
+        } else {
+            ensure!(
+                line.starts_with([' ', '+', '-', '\\']),
+                "unexpected content inside patch hunk"
+            );
+            normalized.push(line.to_owned());
+        }
+    }
+    ensure!(
+        old_headers == 1 && new_headers == 1 && hunks >= 1,
+        "patch must contain one file and at least one hunk"
+    );
+    let mut out = normalized.join("\n");
+    out.push('\n');
+    Ok(out)
+}
+
+pub fn apply_hunk(
+    workspace: &Workspace,
+    path: &str,
+    patch: &str,
+    action: GitHunkAction,
+) -> Result<()> {
+    let Some(prefix) = repository_prefix(workspace)? else {
+        bail!("open a Git repository first");
+    };
+    validate(path)?;
+    let repo_rel = repo_rel_string(&prefix, path);
+    let normalized = normalize_single_file_patch(patch, path, &repo_rel)?;
+
+    let args: Vec<&str> = match action {
+        GitHunkAction::Stage => vec!["apply", "--cached", "--unidiff-zero", "-"],
+        GitHunkAction::Unstage => vec!["apply", "--cached", "-R", "--unidiff-zero", "-"],
+        GitHunkAction::Revert => vec!["apply", "-R", "--unidiff-zero", "-"],
+    };
+    let mut cmd = git_command(workspace.path(), &args);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().context("launch git apply")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(normalized.as_bytes())
+            .context("write patch to git apply")?;
+    }
+    let output = child.wait_with_output().context("wait for git apply")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        bail!(
+            "{}",
+            if !stderr.is_empty() {
+                stderr
+            } else if !stdout.is_empty() {
+                stdout
+            } else {
+                "git apply failed".into()
+            }
+        );
+    }
+    Ok(())
+}
+
+pub fn conflict_stages(workspace: &Workspace, path: &str) -> Result<ConflictContents> {
+    let Some(_) = repository_prefix(workspace)? else {
+        bail!("open a Git repository first");
+    };
+    validate(path)?;
+    let raw = git(workspace, ["ls-files", "-u", "-z", "--", path])?;
+    if raw.is_empty() {
+        return Ok(ConflictContents {
+            path: path.to_owned(),
+            conflicted: false,
+            base: None,
+            current: None,
+            incoming: None,
+            binary: false,
+            truncated: false,
+        });
+    }
+    let mut base_oid = None;
+    let mut current_oid = None;
+    let mut incoming_oid = None;
+    for entry in raw.split(|&b| b == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(entry);
+        let Some((meta, _file)) = text.split_once('\t') else {
+            continue;
+        };
+        let mut parts = meta.split_whitespace();
+        let _mode = parts.next();
+        let Some(oid) = parts.next() else {
+            continue;
+        };
+        let Some(stage) = parts.next() else {
+            continue;
+        };
+        match stage {
+            "1" => base_oid = Some(oid.to_owned()),
+            "2" => current_oid = Some(oid.to_owned()),
+            "3" => incoming_oid = Some(oid.to_owned()),
+            _ => {}
+        }
+    }
+
+    let mut binary = false;
+    let mut truncated = false;
+    let mut decode_stage = |oid: Option<String>| -> Result<Option<String>> {
+        let Some(oid) = oid else {
+            return Ok(None);
+        };
+        let Some((bytes, trunc)) = read_git_blob(workspace, &oid)? else {
+            return Ok(None);
+        };
+        let (text, is_bin, is_trunc) = decode_diff_side(bytes, trunc);
+        binary |= is_bin;
+        truncated |= is_trunc;
+        if is_bin {
+            Ok(None)
+        } else {
+            Ok(Some(text))
+        }
+    };
+    let base = decode_stage(base_oid)?;
+    let current = decode_stage(current_oid)?;
+    let incoming = decode_stage(incoming_oid)?;
+
+    Ok(ConflictContents {
+        path: path.to_owned(),
+        conflicted: true,
+        base: if binary { None } else { base },
+        current: if binary { None } else { current },
+        incoming: if binary { None } else { incoming },
+        binary,
+        truncated,
+    })
 }

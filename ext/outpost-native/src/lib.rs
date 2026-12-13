@@ -7,8 +7,8 @@ use outpost::{
     restart_ssh_daemon, stop_local_daemon, stop_ssh_daemon,
 };
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, Entry, LspFeature, LspPosition, LspServerAction, Request,
-    Response, TerminalSize,
+    BufferRefreshAction, BufferRevision, Entry, GitDiffRef, GitHunkAction, LspFeature, LspPosition,
+    LspServerAction, Request, Response, TerminalSize,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -783,7 +783,10 @@ async fn background_request(
             | Response::WorkspaceReplacePreviewed { .. }
             | Response::WorkspaceReplaceApplied { .. }
             | Response::GitStatus { .. }
-            | Response::GitDiff { .. } => {
+            | Response::GitDiff { .. }
+            | Response::GitLog { .. }
+            | Response::GitCommitDetails { .. }
+            | Response::GitConflictContents { .. } => {
                 serde_json::to_string(&response).map_err(|error| error.to_string())
             }
             Response::LspResolved { path } => Ok(path),
@@ -1555,6 +1558,73 @@ impl WorkspaceHost {
     /// Update remote refs with committed local objects.
     pub async fn git_push() -> Result<String, String> {
         background_request(&GIT_CLIENT, Request::GitPush).await
+    }
+
+    /// List commit history for the repository or a single file.
+    pub async fn git_log(path: Option<String>, limit: Option<u32>) -> Result<String, String> {
+        let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
+        background_request(&GIT_CLIENT, Request::GitLog { path, limit }).await
+    }
+
+    /// Fetch commit metadata and changed files for a single revision.
+    pub async fn git_commit_show(rev: String) -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitCommitShow { rev }).await
+    }
+
+    /// Compare two Git refs (`Worktree`, `Index`, or `Commit`) for one file.
+    pub async fn git_diff_between(
+        path: String,
+        base_json: Option<String>,
+        target_json: Option<String>,
+        context_path: Option<String>,
+    ) -> Result<String, String> {
+        let base: Option<GitDiffRef> = base_json
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| format!("Invalid Git base ref: {error}"))?;
+        let target: Option<GitDiffRef> = target_json
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| format!("Invalid Git target ref: {error}"))?;
+        background_request(
+            &GIT_CLIENT,
+            Request::GitDiffBetween {
+                path,
+                base,
+                target,
+                context_path,
+            },
+        )
+        .await
+    }
+
+    /// Stage, unstage, or revert a single unified diff hunk for a workspace file.
+    pub async fn git_apply_hunk(path: String, patch: String, action: String) -> Result<(), String> {
+        let action = match action.as_str() {
+            "stage" => GitHunkAction::Stage,
+            "unstage" => GitHunkAction::Unstage,
+            "revert" => GitHunkAction::Revert,
+            _ => return Err(format!("Unsupported hunk action: {action}")),
+        };
+        background_request(
+            &GIT_CLIENT,
+            Request::GitApplyHunk {
+                path,
+                patch,
+                action,
+            },
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Load index merge-conflict stages (base, current, incoming) for a workspace file.
+    pub async fn git_conflict_stages(path: String) -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitConflictStages { path }).await
     }
 
     /// List daemon-owned PTYs in the current workspace.

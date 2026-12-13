@@ -1,0 +1,101 @@
+import { expect, test } from "nsh/test";
+import { buildPatchFromViewHunk, computeLineHunks, encodeDiffTabId, parseDiffTabId } from "./gitDiff";
+import {
+  baseReplacementForConflict,
+  isConflictedGitEntry,
+  parseMergeConflicts,
+  resolveMergeConflict,
+} from "./mergeConflicts";
+import { extractWorkspaceState, updateWorkspaceStateDoc } from "./session";
+import { formatGitDate, gitRefsForMode, normalizeGitDiff, parseGitLog, sanitizeDiffTabs } from "./gitReview";
+
+test("builds a one-hunk patch from zero-based diff ranges", () => {
+  const oldText = "alpha\nbeta\ngamma\n";
+  const newText = "alpha\nBETA\ngamma\n";
+  const patch = buildPatchFromViewHunk("src/main.rs", oldText, newText, {
+    oldStart: 1,
+    oldLines: 1,
+    newStart: 1,
+    newLines: 1,
+  }, 1);
+  expect(patch).toContain("--- a/src/main.rs");
+  expect(patch).toContain("@@ -1,3 +1,3 @@");
+  expect(patch).toContain("-beta");
+  expect(patch).toContain("+BETA");
+  expect(computeLineHunks(oldText, newText, 0)).toHaveLength(1);
+});
+
+test("parses diff3 conflicts and keeps ordinary marker text out of Git status", () => {
+  const text = [
+    "keep",
+    "<<<<<<< HEAD",
+    "ours",
+    "||||||| base",
+    "base",
+    "=======",
+    "theirs",
+    ">>>>>>> topic",
+    "tail",
+  ].join("\n");
+  const conflicts = parseMergeConflicts(text);
+  expect(conflicts).toHaveLength(1);
+  expect(conflicts[0]?.currentText).toBe("ours");
+  expect(conflicts[0]?.baseText).toBe("base");
+  expect(conflicts[0]?.incomingText).toBe("theirs");
+  expect(resolveMergeConflict(text, 0, "current")).toBe("keep\nours\ntail");
+  expect(resolveMergeConflict(text, 0, "incoming")).toBe("keep\ntheirs\ntail");
+  expect(resolveMergeConflict(text, 0, "both")).toBe("keep\nours\ntheirs\ntail");
+  expect(resolveMergeConflict(text, 0, "base")).toBe("keep\nbase\ntail");
+  expect(isConflictedGitEntry({ staged: "M", unstaged: "M" })).toBe(false);
+  expect(isConflictedGitEntry({ staged: "U", unstaged: "U" })).toBe(true);
+  expect(isConflictedGitEntry({ staged: "A", unstaged: "A" })).toBe(true);
+
+  const plain = "line\n<<<<<<< not a conflict\n";
+  expect(parseMergeConflicts(plain)).toHaveLength(0);
+  const base = baseReplacementForConflict("a\nbase\nc\n", "a\nours\nc\n", {
+    ...conflicts[0]!,
+    currentText: "ours",
+    baseText: null,
+    baseLine: null,
+    baseLabel: null,
+  });
+  expect(base).toBe("base");
+});
+
+test("round-trips diff tab ids and persisted workspace diff tabs", () => {
+  const id = encodeDiffTabId({ path: "src/main.rs", mode: "commit", rev: "abcdef1" });
+  expect(parseDiffTabId(id)).toEqual({ path: "src/main.rs", mode: "commit", rev: "abcdef1" });
+  expect(gitRefsForMode("staged").target).toContain("index");
+  expect(formatGitDate(1_700_000_000)).toBe("2023-11-14");
+  expect(normalizeGitDiff(JSON.stringify({
+    path: "a.txt",
+    old_text: "a",
+    new_text: "b",
+    old_exists: false,
+    new_exists: true,
+    binary: false,
+    truncated: false,
+  })).old_exists).toBe(false);
+  const log = parseGitLog(JSON.stringify({
+    entries: [{ sha: "abc", short_sha: "abc", summary: "Init", author: "Dev", date_unix: 10, refs: ["HEAD"] }],
+    has_more: true,
+  }));
+  expect(log.hasMore).toBe(true);
+  expect(log.entries[0]?.summary).toBe("Init");
+
+  const saved = sanitizeDiffTabs([
+    { id: "diff:src/main.rs", layout: "unified", editable: true },
+    { id: "nope", layout: "split" },
+  ]);
+  expect(saved).toEqual([{ id: "diff:src/main.rs", layout: "unified", editable: false }]);
+  const doc = updateWorkspaceStateDoc("{}", "local:/repo", {
+    tabs: [],
+    activeFile: null,
+    folder: "",
+    diffTabs: saved,
+    activeDiffId: "diff:src/main.rs",
+  });
+  const restored = extractWorkspaceState(doc, "local:/repo");
+  expect(restored?.activeDiffId).toBe("diff:src/main.rs");
+  expect(restored?.diffTabs?.[0]?.layout).toBe("unified");
+});

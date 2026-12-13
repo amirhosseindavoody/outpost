@@ -9,6 +9,9 @@ import { createNavigationHistory, type NavLocation } from "./navigation";
 import { createLanguageTools, LanguagePanels, WorkspaceEditPreviewPane, language, languageLabel } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
+import { computeLiveGutterDecorations } from "./gitDiff";
+import { conflictDecorations, parseMergeConflicts } from "./mergeConflicts";
+import { ConflictBar } from "./ConflictBar";
 import {
   defaultFindOptions,
   formatEditorSearchStatus,
@@ -1009,6 +1012,8 @@ export function FileEditor(props: {
   onWorkspaceFilesMutated?: (paths: string[]) => void;
   onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
   onStatusChange?: (status: EditorStatusInfo) => void;
+  liveBaseText?: (path: string) => string | null | undefined;
+  mergeStages?: (path: string) => { base: string | null; current: string | null; incoming: string | null } | null;
   onError: (failure: unknown) => void;
 }) {
   const { editor } = props;
@@ -1032,10 +1037,16 @@ export function FileEditor(props: {
   const pathText = signal("");
   const drafts = signal<string[] | null>(null);
   const comparing = signal<ConflictCompareState | null>(null);
+  const conflictIndex = signal(0);
   const findBarFocused = signal(false);
   let findInputRef: { focus(): void } | undefined;
   const editorFontSize = () => props.fontSize ? props.fontSize() : 13;
   const editorLineHeight = () => Math.round(editorFontSize() * 1.54);
+
+  effect(() => {
+    editor.selected();
+    conflictIndex.set(0);
+  });
 
   effect(() => {
     const seq = editor.findFocusSeq();
@@ -1093,6 +1104,37 @@ export function FileEditor(props: {
   });
 
   function perform(action: Promise<void>) { void action.catch(props.onError); }
+
+  const activeMerge = () => {
+    const file = editor.active();
+    if (!file) return null;
+    return props.mergeStages?.(file.path) ?? null;
+  };
+
+  function editorDecorations(path: string, value: string) {
+    const items = [...logDecorations(path, value)];
+    const stages = props.mergeStages?.(path);
+    if (stages) {
+      items.push(...conflictDecorations(parseMergeConflicts(value), conflictIndex(), {
+        currentBg: "rgba(99, 143, 238, 0.16)",
+        currentBar: colors.primary,
+        incomingBg: colors.warningBg,
+        incomingBar: colors.warning,
+        baseBg: colors.accent,
+        baseBar: colors.muted,
+      }));
+      return items;
+    }
+    const base = props.liveBaseText?.(path);
+    if (typeof base === "string") {
+      items.push(...computeLiveGutterDecorations(base, value, {
+        added: colors.git.added,
+        modified: colors.git.modified,
+        deleted: colors.git.deleted,
+      }));
+    }
+    return items;
+  }
 
   function showForm(kind: "new" | "save-as", sourcePath = editor.selected(), closeAfter = false) {
     const file = sourcePath ? editor.files().find((entry) => entry.path === sourcePath) : editor.active();
@@ -1442,6 +1484,28 @@ export function FileEditor(props: {
             <Button testID="keep-file" onPress={() => perform(editor.resolve("keep").then(() => comparing.set(null)))} style={button}><Text style={accent}>Keep my edits</Text></Button>
           </View>
         </If>
+        <If when={activeMerge()}>
+          <ConflictBar
+            text={() => editor.active()?.value ?? ""}
+            stages={() => {
+              const path = editor.active()?.path;
+              return path ? props.mergeStages?.(path) ?? null : null;
+            }}
+            index={conflictIndex}
+            onIndex={(next) => {
+              conflictIndex.set(next);
+              const file = editor.active();
+              const conflict = file ? parseMergeConflicts(file.value)[next] : undefined;
+              if (file && conflict) editor.refs.get(file.path)?.goToLine(conflict.startLine);
+            }}
+            onResolved={(next, line) => {
+              const path = editor.active()?.path;
+              if (!path) return;
+              editor.edit(path, next);
+              editor.refs.get(path)?.goToLine(line);
+            }}
+          />
+        </If>
         <If when={activeCompare()}>
           <View testID="conflict-compare-pane" style={{ flex: 1, minHeight: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
@@ -1616,7 +1680,7 @@ export function FileEditor(props: {
                         }}
                         onBlur={() => props.onFocusChange?.(false)}
                         diagnostics={tools.items(panel.id)}
-                        decorations={logDecorations(panel.id, file()!.value)}
+                        decorations={editorDecorations(panel.id, file()!.value)}
                         search={isSelected() && editor.findOpen() && editor.findQuery() ? { query: editor.findQuery(), ...editor.findOptions() } : undefined}
                         onSearchChange={({ result }) => {
                           if (isSelected()) {

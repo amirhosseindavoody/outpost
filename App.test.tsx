@@ -66,6 +66,22 @@ function modules() {
       "WorkspaceHost.gitCommit": () => {},
       "WorkspaceHost.gitPull": () => "Already up to date.",
       "WorkspaceHost.gitPush": () => "Everything up-to-date",
+      "WorkspaceHost.gitDiff": (path: string) => JSON.stringify({
+        path, old_text: "", new_text: "", old_exists: true, new_exists: true, binary: false, truncated: false,
+      }),
+      "WorkspaceHost.gitLog": () => JSON.stringify({ entries: [], has_more: false }),
+      "WorkspaceHost.gitCommitShow": () => JSON.stringify({
+        commit: { sha: "abc", short_sha: "abc", summary: "", author: "", date_unix: 0, refs: [] },
+        message: "",
+        files: [],
+      }),
+      "WorkspaceHost.gitDiffBetween": (path: string) => JSON.stringify({
+        path, old_text: "", new_text: "", old_exists: true, new_exists: true, binary: false, truncated: false,
+      }),
+      "WorkspaceHost.gitApplyHunk": () => {},
+      "WorkspaceHost.gitConflictStages": (path: string) => JSON.stringify({
+        path, conflicted: false, base: null, current: null, incoming: null, binary: false, truncated: false,
+      }),
       "WorkspaceHost.ptyList": () => "[]",
       "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
       "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" }),
@@ -3379,4 +3395,253 @@ test("workspace search and replace panel supports filters, cancellation, preview
   await app.press("id:ws-replace-apply");
   await app.waitUntil(() => !app.shows("id:ws-replace-preview-pane"));
   await app.waitUntil(() => app.value("id:file-view") === "fn bar() {}\n// bar");
+});
+
+test("reviews Git history, switches diff sides, and stages one hunk", async () => {
+  const stubs = modules();
+  const calls: string[] = [];
+  let logPath: string | null = "unset";
+  const head = "alpha\nbeta\ngamma\n";
+  const work = "alpha\nBETA\ngamma\n";
+  const index = "alpha\nbeta\ngamma\n";
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.gitStatus": () => JSON.stringify({
+          repo: true,
+          branch: "main",
+          entries: [{ path: "src/main.rs", staged: " ", unstaged: "M", original_path: null }],
+        }),
+        "WorkspaceHost.gitDiff": (path: string) => JSON.stringify({
+          path, old_text: head, new_text: work, old_exists: true, new_exists: true, binary: false, truncated: false,
+        }),
+        "WorkspaceHost.gitDiffBetween": (path: string, base: string, target: string) => {
+          calls.push(`between:${base}:${target}`);
+          const oldText = base.includes("index") ? index : head;
+          const newText = target.includes("index") ? index : work;
+          return JSON.stringify({
+            path, old_text: oldText, new_text: newText, old_exists: true, new_exists: true, binary: false, truncated: false,
+          });
+        },
+        "WorkspaceHost.gitApplyHunk": (path: string, patch: string, action: string) => {
+          calls.push(`${action}:${path}:${patch.includes("-beta") && patch.includes("+BETA")}`);
+        },
+        "WorkspaceHost.gitLog": (path: string | null) => {
+          logPath = path;
+          return JSON.stringify({
+            entries: [{
+              sha: "abcdef1234567890",
+              short_sha: "abcdef1",
+              summary: "Rename review",
+              author: "Dev",
+              date_unix: 1_700_000_000,
+              refs: ["HEAD -> main"],
+            }],
+            has_more: false,
+          });
+        },
+        "WorkspaceHost.gitCommitShow": () => JSON.stringify({
+          commit: {
+            sha: "abcdef1234567890",
+            short_sha: "abcdef1",
+            summary: "Rename review",
+            author: "Dev",
+            date_unix: 1_700_000_000,
+            refs: ["HEAD -> main"],
+          },
+          message: "Rename review\n\nBody",
+          files: [{ path: "src/main.rs", status: "M", original_path: null }],
+        }),
+      },
+    },
+  });
+
+  await app.press("id:tab-source-control");
+  await app.waitFor("id:sc-open-changes:file:src/main.rs");
+  await app.press("id:sc-open-changes:file:src/main.rs");
+  await app.waitFor("id:diff-pane");
+  expect(app.texts()).toContain("HEAD vs Working tree");
+  await app.press("id:diff-mode-unstaged");
+  await app.waitUntil(() => app.texts().includes("Working tree vs Index"));
+  await app.press("id:diff-mode-head");
+  await app.waitUntil(() => app.texts().includes("HEAD vs Working tree"));
+  await app.press("id:diff-next-hunk");
+  await app.waitFor("id:diff-hunk-stage-0");
+  await app.press("id:diff-hunk-stage-0");
+  await app.waitUntil(() => calls.some((call) => call.startsWith("stage:src/main.rs:true")));
+
+  await app.press("id:diff-file-history");
+  await app.waitFor("id:git-history");
+  expect(app.texts()).toContain("History of src/main.rs");
+  await app.waitUntil(() => logPath === "src/main.rs");
+  await app.press("id:git-history-commit-abcdef1");
+  await app.waitFor("id:git-history-file-src/main.rs");
+  expect(app.texts()).toContain("Rename review");
+  await app.press("id:git-history-file-src/main.rs");
+  await app.waitFor("id:diff-pane");
+  expect(app.texts().some((text) => text.startsWith("Commit abcdef"))).toBe(true);
+  expect(app.shows("id:diff-hunk-stage-0")).toBe(false);
+});
+
+test("edits a split diff, saves it, and restores the diff tab", async () => {
+  const stubs = modules();
+  let stateJson = "{}";
+  let disk = "alpha\nbeta\n";
+  let pending = disk;
+  let revision = 0;
+  const buffer = () => ({
+    path: "src/main.rs",
+    text: disk,
+    revision,
+    dirty: pending !== disk,
+    conflict: false,
+    exists: true,
+  });
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.bufferOpen": () => JSON.stringify(buffer()),
+        "WorkspaceHost.bufferEdit": (_path: string, rev: number, text: string) => {
+          if (rev !== revision) throw new Error("wrong revision");
+          pending = text;
+          revision = rev + 1;
+          return JSON.stringify({ ...buffer(), text, revision, dirty: text !== disk });
+        },
+        "WorkspaceHost.bufferSave": (_path: string, rev: number) => {
+          if (rev !== revision) throw new Error("wrong revision");
+          disk = pending;
+          return JSON.stringify({ ...buffer(), text: disk, dirty: false });
+        },
+        "WorkspaceHost.bufferRefresh": () => JSON.stringify(buffer()),
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return json;
+        },
+        "WorkspaceHost.gitStatus": () => JSON.stringify({
+          repo: true,
+          branch: "main",
+          entries: [{ path: "src/main.rs", staged: " ", unstaged: "M", original_path: null }],
+        }),
+        "WorkspaceHost.gitDiff": (path: string) => JSON.stringify({
+          path,
+          old_text: "alpha\nalpha\n",
+          new_text: disk,
+          old_exists: true,
+          new_exists: true,
+          binary: false,
+          truncated: false,
+        }),
+      },
+    },
+  });
+
+  await app.press("id:tab-source-control");
+  await app.waitFor("id:sc-open-changes:file:src/main.rs");
+  await app.press("id:sc-open-changes:file:src/main.rs");
+  await app.waitFor("id:diff-pane");
+  await app.press("id:diff-edit-toggle");
+  await app.waitFor("id:diff-editable-split");
+  await app.waitFor("id:diff-right-editor");
+  await app.type("id:diff-right-editor", "!");
+  await app.waitFor("id:diff-save");
+  await app.press("id:diff-save");
+  await app.waitUntil(() => disk.includes("!"));
+  await app.waitUntil(() => {
+    const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"];
+    return saved?.activeDiffId === "diff:src/main.rs"
+      && saved?.diffTabs?.some((tab: { id: string; editable: boolean }) => tab.id === "diff:src/main.rs" && tab.editable === true);
+  });
+
+  await app.reopen();
+  await app.waitFor("id:diff-pane");
+  expect(app.texts()).toContain("src/main.rs");
+  expect(app.shows("id:diff-editable-split")).toBe(true);
+});
+
+test("resolves a confirmed merge conflict and ignores marker text in a normal file", async () => {
+  const stubs = modules();
+  let conflicted = false;
+  const marked = "keep\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> topic\nmid\n<<<<<<< HEAD\nleft\n=======\nright\n>>>>>>> topic\ntail\n";
+  const plain = "note\n<<<<<<< not a conflict\n";
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({
+          root: "/home/dev/project",
+          host: "dev@lab",
+          entries: [
+            { name: "conflict.txt", kind: "file" },
+            { name: "note.txt", kind: "file" },
+          ],
+        }),
+        "WorkspaceHost.list": () => JSON.stringify([
+          { name: "conflict.txt", kind: "file" },
+          { name: "note.txt", kind: "file" },
+        ]),
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+          path,
+          text: path === "conflict.txt" ? marked : plain,
+          revision: 1,
+          dirty: false,
+          conflict: false,
+          exists: true,
+        }),
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => JSON.stringify({
+          path, text, revision: revision + 1, dirty: true, conflict: false, exists: true,
+        }),
+        "WorkspaceHost.gitStatus": () => JSON.stringify({
+          repo: true,
+          branch: "main",
+          entries: conflicted
+            ? [{ path: "conflict.txt", staged: "U", unstaged: "U", original_path: null }]
+            : [{ path: "conflict.txt", staged: " ", unstaged: "M", original_path: null }],
+        }),
+        "WorkspaceHost.gitConflictStages": (path: string) => JSON.stringify({
+          path,
+          conflicted: true,
+          base: "keep\nbase\ntail\n",
+          current: "keep\nours\ntail\n",
+          incoming: "keep\ntheirs\ntail\n",
+          binary: false,
+          truncated: false,
+        }),
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-note.txt");
+  await app.press("id:entry-note.txt");
+  await app.waitFor("id:file-view");
+  expect(app.shows("id:merge-conflict-bar")).toBe(false);
+
+  await app.press("id:entry-conflict.txt");
+  await app.waitUntil(() => app.value("id:file-view") === marked);
+  expect(app.shows("id:merge-conflict-bar")).toBe(false);
+
+  conflicted = true;
+  await app.press("id:tab-source-control");
+  await app.press("id:sc-refresh");
+  await app.waitFor("id:merge-conflict-bar");
+  expect(app.texts()).toContain("Conflict 1 of 2");
+  await app.press("id:merge-conflict-next");
+  expect(app.texts()).toContain("Conflict 2 of 2");
+  await app.press("id:merge-accept-incoming");
+  await app.waitUntil(() => {
+    const value = app.value("id:file-view") ?? "";
+    return value.includes("right") && !value.includes("left");
+  });
+  expect(app.texts()).toContain("Conflict 1 of 1");
+  await app.press("id:merge-accept-current");
+  await app.waitUntil(() => app.value("id:file-view") === "keep\nours\nmid\nright\ntail\n");
+  expect(app.texts()).toContain("No conflict markers remain");
 });

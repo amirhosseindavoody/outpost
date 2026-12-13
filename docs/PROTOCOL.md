@@ -1,4 +1,4 @@
-# Protocol v17
+# Protocol v18
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":17}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":18}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -38,6 +38,11 @@ The client sends one request at a time and receives one reply before it sends th
 | `git_commit` | `message` | `ok` |
 | `git_pull` | | `git_op` with bounded `summary` |
 | `git_push` | | `git_op` with bounded `summary` |
+| `git_log` | optional `path`, optional `limit` | `git_log` with `entries` (`sha`, `short_sha`, `summary`, `author`, `date_unix`, `refs`) and `has_more` |
+| `git_commit_show` | `rev` | `git_commit_details` with `commit`, `message`, and `files` (`path`, `status`, optional `original_path`) |
+| `git_diff_between` | `path`, optional `base`, optional `target`, optional `context_path` | `git_diff` |
+| `git_apply_hunk` | `path`, `patch`, `action` (`stage`, `unstage`, or `revert`) | `ok` |
+| `git_conflict_stages` | `path` | `git_conflict_contents` with `path`, `conflicted`, optional `base`, `current`, and `incoming`, plus `binary` and `truncated` |
 | `buffer_open` | `path` | `buffer` with `path`, `text`, `revision`, `dirty`, `conflict`, `exists` |
 | `buffer_edit` | `path`, `revision`, `text` | `buffer` |
 | `buffer_save` | `path`, `revision` | `buffer` |
@@ -79,7 +84,7 @@ Relative `open` paths resolve against the daemon user's home, and the local clie
 
 Explorer operations use workspace-relative paths, reject overwrites, and block changes to entries that contain unsaved drafts. Delete removes directories recursively.
 
-Git requests scope paths relative to the workspace root and keep pathspecs literal. `git_diff` compares `HEAD`, including staged renames and copies, against the working tree. It caps text sides at 1 MiB and marks binary files without raw bytes. `git_revert` restores tracked files (including staged changes and renames) to `HEAD`, while `git_remove_untracked` deletes untracked files only. `git_commit`, `git_pull`, and `git_push` require the workspace to be the repository root and run non-interactively (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`).
+Git requests use workspace-relative paths and literal pathspecs. `git_diff` compares HEAD, including staged renames and copies, with the working tree. `git_diff_between` compares two refs for one file. A ref kind is `worktree`, `index`, or `commit` with `rev`. The default base is the HEAD commit. The default target is the worktree. `context_path` is the old path of a rename. Text sides stop at 1 MiB. Binary files omit raw bytes. The parent of a root commit has no old side. `git_log` returns at most 200 commits. The default limit is 50. A repository with no HEAD returns no commits. `git_commit_show` returns one commit message and its files. A revision must not start with `-`. It must not contain a space or `..`. `git_apply_hunk` applies one file patch of at most 512 KiB. The action is `stage`, `unstage`, or `revert`. `git_conflict_stages` returns base, current, and incoming text. A path that is not conflicted sets `conflicted` to false. `git_revert` restores a tracked file to HEAD. That restore includes staged changes. `git_remove_untracked` deletes only an untracked file. `git_commit`, `git_pull`, and `git_push` need the repository root. They set `GIT_TERMINAL_PROMPT` to `0` and `GCM_INTERACTIVE` to `never`.
 
 Terminals start at the workspace root, and IDs belong to the connection. A read polls and consumes at most 64 KiB of output. `dropped` counts older bytes discarded since the last poll when pending output exceeded 1 MiB. `eof` is true after the PTY closes and the client reads all pending output.
 

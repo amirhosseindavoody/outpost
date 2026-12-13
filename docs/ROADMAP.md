@@ -94,9 +94,9 @@ The fresh-gui column uses the reference checkout at `02b5824` and the issue arch
 | --- | --- | --- | --- | --- |
 | Source Control tree and per-file revert | shipped (#88, #92, #120, #139) | M1 | done | Source Control groups staged and unstaged changes by folder with counts. It supports refresh, diff vs HEAD, confirmed restores, and untracked-file deletion. |
 | Stage, unstage, commit, pull, push | shipped (#88, #107) | M1 | done | Stage, unstage, commit, pull (`git pull --no-edit`), and push run non-interactively on the daemon in the repository root. Source Control toolbar buttons and Command Palette actions sync open buffers and Explorer. |
-| Editable split diffs and persistent diff tabs | partial (#88, #135, #139) | M2 | planned | Diff tabs synchronize scroll positions, highlight additions, and let you save the working copy. |
-| Git history, live diffs, review and hunk navigation | open issue #160 | M2 | planned | This item includes per-hunk actions and revision-aware reviews. |
-| Merge-conflict navigation and resolution | open issue #161 | M2 | planned | This item shows current, incoming, and base views with per-conflict actions. |
+| Editable split diffs and persistent diff tabs | partial (#88, #135, #139) | M2 | done | A split worktree diff can be edited and saved through the file buffer. Unified layout stays read-only. The two sides keep the same scroll position. The client stores up to 16 diff tabs and restores the active tab. |
+| Git history, live diffs, review and hunk navigation | open issue #160 | M2 | done | History lists commits for the repository or one file, up to 200 at a time. You can open a commit and its files. Diff modes compare HEAD, the index, and the worktree. Next and previous jump between hunks. Stage, unstage, and revert apply one hunk after you save. Commit review does not stage hunks. The editor marks changed lines against HEAD. The diff view highlights changed words. Text sides stop at 1 MiB. |
+| Merge-conflict navigation and resolution | open issue #161 | M2 | done | The conflict bar appears only when Git status marks the file conflicted. Marker text in a normal file stays ordinary text. Current, Incoming, Both, and Base replace one conflict. Base uses the diff3 section, or stage 1 when that section is absent. Next and previous move between conflicts. Save and stage remain separate steps. |
 | Worktree lifecycle and workspace status | open issue #162 | M3 | planned | This item tracks branch, task, and optional PR metadata, with safe cleanup. |
 
 ## Search
