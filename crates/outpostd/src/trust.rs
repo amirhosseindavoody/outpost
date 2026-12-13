@@ -64,16 +64,14 @@ pub fn detect(root: &Path) -> EnvironmentReport {
             applicable: true,
         };
     }
-    if root.join("poetry.lock").is_file()
-        || file_contains(&root.join("pyproject.toml"), "[tool.poetry]")
-    {
+    if poetry_project(root) {
         return EnvironmentReport {
             kind: "poetry",
             path: None,
             applicable: false,
         };
     }
-    if root.join("Pipfile").is_file() {
+    if pipenv_project(root) {
         return EnvironmentReport {
             kind: "pipenv",
             path: None,
@@ -116,6 +114,15 @@ fn load_terminal_env(
         return Vec::new();
     }
     let mut pairs = venv_env(root);
+    for (program, args) in tool_venv_commands(root) {
+        let Some(output) = run_on_path(root, program, args, path_var, timeout) else {
+            continue;
+        };
+        let Some((venv, bin)) = venv_from_tool_output(root, &output) else {
+            continue;
+        };
+        pairs = assign_venv(pairs, &venv, &bin);
+    }
     for (program, args) in activation_commands(root) {
         let Some(output) = run_on_path(root, program, args, path_var, timeout) else {
             continue;
@@ -123,6 +130,74 @@ fn load_terminal_env(
         pairs = merge_env(pairs, parse_env_json(&output));
     }
     pairs
+}
+
+fn poetry_project(root: &Path) -> bool {
+    root.join("poetry.lock").is_file()
+        || file_contains(&root.join("pyproject.toml"), "[tool.poetry]")
+}
+
+fn pipenv_project(root: &Path) -> bool {
+    root.join("Pipfile").is_file()
+}
+
+fn tool_venv_commands(root: &Path) -> Vec<(&'static str, &'static [&'static str])> {
+    let mut commands: Vec<(&'static str, &'static [&'static str])> = Vec::new();
+    if pipenv_project(root) {
+        commands.push(("pipenv", &["--venv"]));
+    }
+    if poetry_project(root) {
+        commands.push(("poetry", &["env", "info", "--path"]));
+    }
+    commands
+}
+
+fn venv_from_tool_output(root: &Path, output: &str) -> Option<(PathBuf, PathBuf)> {
+    let text = output.trim();
+    if text.is_empty() || text.contains('\0') || text.contains('\n') || text.contains('\r') {
+        return None;
+    }
+    let raw = PathBuf::from(text);
+    let venv = if raw.is_absolute() {
+        raw
+    } else {
+        root.join(raw)
+    };
+    if !venv.is_dir() {
+        return None;
+    }
+    let bin = venv_bin_dir(&venv)?;
+    Some((venv, bin))
+}
+
+fn assign_venv(pairs: Vec<(String, String)>, venv: &Path, bin: &Path) -> Vec<(String, String)> {
+    let Some(path) = prepend_to(bin, path_from_pairs(&pairs)) else {
+        return pairs;
+    };
+    merge_env(
+        pairs,
+        vec![
+            ("VIRTUAL_ENV".to_owned(), venv.display().to_string()),
+            ("PATH".to_owned(), path),
+        ],
+    )
+}
+
+fn path_from_pairs(pairs: &[(String, String)]) -> Option<String> {
+    pairs
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .map(|(_, value)| value.clone())
+}
+
+fn prepend_to(bin: &Path, current: Option<String>) -> Option<String> {
+    let mut parts = vec![bin.to_owned()];
+    if let Some(path) = current {
+        parts.extend(env::split_paths(&path));
+    } else if let Some(path) = env::var_os("PATH") {
+        parts.extend(env::split_paths(&path));
+    }
+    env::join_paths(parts).ok()?.into_string().ok()
 }
 
 fn venv_env(root: &Path) -> Vec<(String, String)> {
@@ -270,8 +345,12 @@ fn read_limited(mut input: ChildStdout, limit: usize) -> Option<Vec<u8>> {
 }
 
 fn venv_bin(root: &Path) -> Option<PathBuf> {
+    venv_bin_dir(&root.join(".venv"))
+}
+
+fn venv_bin_dir(venv: &Path) -> Option<PathBuf> {
     for name in ["bin", "Scripts"] {
-        let path = root.join(".venv").join(name);
+        let path = venv.join(name);
         if path.is_dir() {
             return Some(path);
         }
@@ -291,11 +370,7 @@ fn file_contains(path: &Path, needle: &str) -> bool {
 }
 
 fn prepend_path(bin: &Path) -> Option<String> {
-    let mut parts = vec![bin.to_owned()];
-    if let Some(path) = env::var_os("PATH") {
-        parts.extend(env::split_paths(&path));
-    }
-    env::join_paths(parts).ok()?.into_string().ok()
+    prepend_to(bin, None)
 }
 
 fn trust_path() -> Option<PathBuf> {
@@ -490,12 +565,16 @@ mod tests {
         let marker = root.join("ran");
         fs::write(root.join(".envrc"), "").unwrap();
         fs::write(root.join("mise.toml"), "").unwrap();
+        fs::write(root.join("Pipfile"), "").unwrap();
+        fs::write(root.join("pyproject.toml"), "[tool.poetry]\nname='demo'\n").unwrap();
         let script = format!(
             "#!/bin/sh\ntouch '{}'\nprintf '%s' '{{}}'\n",
             marker.display()
         );
         write_exe(&bin.join("direnv"), &script);
         write_exe(&bin.join("mise"), &script);
+        write_exe(&bin.join("pipenv"), &script);
+        write_exe(&bin.join("poetry"), &script);
         let path = env::join_paths([&bin]).unwrap();
         for choice in [TrustChoice::Restricted, TrustChoice::Blocked] {
             let pairs = load_terminal_env(&root, choice, Some(&path), Duration::from_secs(5));
@@ -571,5 +650,160 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(3));
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&bin);
+    }
+
+    fn path_prefix(pairs: &[(String, String)]) -> &str {
+        env_value(pairs, "PATH").unwrap().split(':').next().unwrap()
+    }
+
+    #[test]
+    fn trusted_workspace_loads_pipenv_venv() {
+        let root = scratch("pipenv-load");
+        let bin = scratch("pipenv-load-bin");
+        let venv = scratch("pipenv-load-venv");
+        fs::create_dir_all(venv.join("bin")).unwrap();
+        fs::write(root.join("Pipfile"), "").unwrap();
+        write_exe(
+            &bin.join("pipenv"),
+            &format!(
+                "#!/bin/sh\n[ \"$1\" = --venv ] || exit 1\nprintf '%s\\n' '{}'\n",
+                venv.display()
+            ),
+        );
+        let path = env::join_paths([&bin]).unwrap();
+        let pairs = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_secs(5),
+        );
+        assert_eq!(env_value(&pairs, "VIRTUAL_ENV"), venv.to_str());
+        assert_eq!(path_prefix(&pairs), venv.join("bin").to_str().unwrap());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
+        let _ = fs::remove_dir_all(&venv);
+    }
+
+    #[test]
+    fn trusted_workspace_loads_poetry_env() {
+        let root = scratch("poetry-load");
+        let bin = scratch("poetry-load-bin");
+        let venv = scratch("poetry-load-venv");
+        fs::create_dir_all(venv.join("bin")).unwrap();
+        fs::write(root.join("pyproject.toml"), "[tool.poetry]\nname='demo'\n").unwrap();
+        write_exe(
+            &bin.join("poetry"),
+            &format!(
+                "#!/bin/sh\n[ \"$1\" = env ] && [ \"$2\" = info ] && [ \"$3\" = --path ] || exit 1\nprintf '%s\\n' '{}'\n",
+                venv.display()
+            ),
+        );
+        let path = env::join_paths([&bin]).unwrap();
+        let pairs = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_secs(5),
+        );
+        assert_eq!(env_value(&pairs, "VIRTUAL_ENV"), venv.to_str());
+        assert_eq!(path_prefix(&pairs), venv.join("bin").to_str().unwrap());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
+        let _ = fs::remove_dir_all(&venv);
+    }
+
+    #[test]
+    fn poetry_overrides_pipenv_and_keeps_a_local_venv_when_tools_fail() {
+        let root = scratch("py-both");
+        let bin = scratch("py-both-bin");
+        let pipenv_venv = scratch("py-both-pipenv");
+        let poetry_venv = scratch("py-both-poetry");
+        fs::create_dir_all(pipenv_venv.join("bin")).unwrap();
+        fs::create_dir_all(poetry_venv.join("bin")).unwrap();
+        fs::write(root.join("Pipfile"), "").unwrap();
+        fs::write(root.join("poetry.lock"), "").unwrap();
+        write_exe(
+            &bin.join("pipenv"),
+            &format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", pipenv_venv.display()),
+        );
+        write_exe(
+            &bin.join("poetry"),
+            &format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", poetry_venv.display()),
+        );
+        let path = env::join_paths([&bin]).unwrap();
+        let pairs = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_secs(5),
+        );
+        assert_eq!(env_value(&pairs, "VIRTUAL_ENV"), poetry_venv.to_str());
+        let path_value = env_value(&pairs, "PATH").unwrap();
+        assert!(path_value.starts_with(poetry_venv.join("bin").to_str().unwrap()));
+        assert!(path_value.contains(pipenv_venv.join("bin").to_str().unwrap()));
+
+        fs::create_dir_all(root.join(".venv/bin")).unwrap();
+        write_exe(&bin.join("poetry"), "#!/bin/sh\nexit 1\n");
+        write_exe(
+            &bin.join("pipenv"),
+            "#!/bin/sh\nprintf '%s\\n' '/missing/venv'\n",
+        );
+        let fallback = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_secs(5),
+        );
+        assert!(
+            env_value(&fallback, "VIRTUAL_ENV")
+                .unwrap()
+                .ends_with(".venv")
+        );
+        assert!(env_value(&fallback, "PATH").unwrap().contains(".venv"));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
+        let _ = fs::remove_dir_all(&pipenv_venv);
+        let _ = fs::remove_dir_all(&poetry_venv);
+    }
+
+    #[test]
+    fn a_slow_or_missing_pipenv_or_poetry_is_ignored() {
+        let root = scratch("py-ignore");
+        let bin = scratch("py-ignore-bin");
+        let marker = root.join("ran");
+        fs::write(root.join("Pipfile"), "").unwrap();
+        fs::write(root.join("poetry.lock"), "").unwrap();
+        write_exe(
+            &bin.join("pipenv"),
+            &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        );
+        write_exe(&bin.join("poetry"), "#!/bin/sh\nexec sleep 30\n");
+        let path = env::join_paths([&bin]).unwrap();
+        let started = Instant::now();
+        let pairs = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_millis(200),
+        );
+        assert!(pairs.is_empty());
+        assert!(marker.exists());
+        assert!(started.elapsed() < Duration::from_secs(3));
+
+        let quiet = scratch("py-missing");
+        fs::write(quiet.join("Pipfile"), "").unwrap();
+        let elsewhere = scratch("py-missing-path");
+        let other = env::join_paths([&elsewhere]).unwrap();
+        let empty = load_terminal_env(
+            &quiet,
+            TrustChoice::Trusted,
+            Some(&other),
+            Duration::from_secs(5),
+        );
+        assert!(empty.is_empty());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
+        let _ = fs::remove_dir_all(&quiet);
+        let _ = fs::remove_dir_all(&elsewhere);
     }
 }

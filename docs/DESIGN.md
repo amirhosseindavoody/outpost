@@ -38,7 +38,7 @@ The Contents list shows headings in the active Markdown file. A click moves the 
 
 ## Workspace trust
 
-A new workspace stays restricted until you trust it. Restricted mode does not start language servers. Blocked mode does not start terminals. The daemon remembers the choice for that root. A trusted workspace puts `.venv/bin` on `PATH` for new terminals. The daemon detects direnv, mise, pipenv, and poetry. It does not run those tools.
+A new workspace stays restricted until you trust it. Restricted mode does not start language servers. Blocked mode does not start terminals. The daemon remembers the choice for that root. A trusted workspace puts `.venv/bin` on `PATH` for new terminals. A trusted workspace loads mise, direnv, pipenv, and poetry into each new terminal. The tool must be on `PATH`. mise needs `mise.toml` or `.mise.toml`. direnv needs `.envrc`. pipenv needs a `Pipfile`. poetry needs `poetry.lock` or `[tool.poetry]` in `pyproject.toml`. The daemon runs `pipenv --venv` and `poetry env info --path`. It puts the virtualenv `bin` directory on `PATH` and sets `VIRTUAL_ENV`. The daemon waits 5 seconds. It ignores a failed run. It runs these tools only for a trusted workspace.
 
 ## Language servers
 
