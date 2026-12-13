@@ -937,6 +937,33 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Rename a workspace entry without replacing an existing entry.
+    pub async fn explorer_rename(from: String, to: String) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(
+                Request::ExplorerRename { from, to },
+                |response| match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected rename response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Delete a workspace entry.
+    pub async fn explorer_delete(path: String) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(Request::ExplorerDelete { path }, |response| match response {
+                Response::Ok => Ok(()),
+                _ => Err("Unexpected delete response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Read a workspace-relative UTF-8 file.
     pub async fn read(path: String) -> Result<String, String> {
         blocking(move || {

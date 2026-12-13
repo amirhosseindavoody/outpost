@@ -203,6 +203,28 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
+            Request::ExplorerRename { from, to } => {
+                let workspace = self.workspace()?;
+                let mut buffers = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?;
+                buffers.ensure_no_drafts_under(workspace, &from)?;
+                buffers.ensure_no_drafts_under(workspace, &to)?;
+                if workspace.rename_entry(&from, &to)? {
+                    buffers.forget_under(workspace, &from)?;
+                }
+                Response::Ok
+            }
+            Request::ExplorerDelete { path } => {
+                let workspace = self.workspace()?;
+                let mut buffers = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?;
+                buffers.ensure_no_drafts_under(workspace, &path)?;
+                workspace.delete_entry(&path)?;
+                buffers.forget_under(workspace, &path)?;
+                Response::Ok
+            }
             Request::DaemonStatus => Response::DaemonStatus {
                 pid: std::process::id(),
                 version: env!("CARGO_PKG_VERSION").into(),

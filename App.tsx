@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input, Tab, Tabs } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
@@ -63,6 +63,9 @@ function App() {
   const folder = signal("");
   const entries = signal<Entry[]>([]);
   const explorerFilter = signal("");
+  const explorerSelection = signal<string[]>([]);
+  const renameName = signal("");
+  const renaming = signal(false);
   const gitStatus = signal<GitStatusSnapshot | null>(null);
   const gitLoading = signal(false);
   const activeDiff = signal<GitDiffSnapshot | null>(null);
@@ -83,6 +86,8 @@ function App() {
   const restored = signal(false);
   let startTerminal: (() => Promise<void>) | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
+  let selectionAnchor = "";
+  let selectionCursor = "";
   let navigation = 0;
   let disposed = false;
   let intentionalStop = false;
@@ -499,7 +504,7 @@ function App() {
     if (request === navigation) batch(() => {
       entries.set(listed);
       folder.set(path);
-      if (changedFolder) explorerFilter.set("");
+      if (changedFolder) { explorerFilter.set(""); explorerSelection.set([]); renaming.set(false); }
     });
   }
 
@@ -511,6 +516,97 @@ function App() {
     const query = explorerFilter().trim().toLowerCase();
     return unhiddenEntries().filter((entry) => !query || entry.name.toLowerCase().includes(query));
   };
+
+  function toggleExplorerSelection(path: string) {
+    explorerSelection.set(explorerSelection().includes(path)
+      ? explorerSelection().filter((item) => item !== path)
+      : [...explorerSelection(), path]);
+    selectionAnchor = path;
+    selectionCursor = path;
+    renaming.set(false);
+  }
+
+  function extendExplorerSelection(direction: number) {
+    const paths = visibleEntries().map((entry) => folder() ? `${folder()}/${entry.name}` : entry.name);
+    const anchor = paths.indexOf(selectionAnchor);
+    const cursor = paths.indexOf(selectionCursor);
+    if (anchor < 0 || cursor < 0) return;
+    const next = Math.max(0, Math.min(paths.length - 1, cursor + direction));
+    selectionCursor = paths[next];
+    explorerSelection.set(paths.slice(Math.min(anchor, next), Math.max(anchor, next) + 1));
+  }
+
+  async function saveOpenEntries(root: string) {
+    const affected = editor.files()
+      .map((file) => file.path)
+      .filter((path) => path === root || path.startsWith(`${root}/`));
+    for (const path of affected) await editor.save(path);
+    return affected;
+  }
+
+  async function renameExplorerEntry() {
+    const from = explorerSelection()[0];
+    const name = renameName().trim();
+    if (!from || !name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+      reportError(new Error("Enter a valid file or folder name"));
+      return;
+    }
+    const to = folder() ? `${folder()}/${name}` : name;
+    if (to === from) {
+      renaming.set(false);
+      return;
+    }
+    await run(async () => {
+      const affected = await saveOpenEntries(from);
+      await WorkspaceHost.explorerRename(from, to);
+      for (const path of affected) editor.close(path);
+      explorerSelection.set([]);
+      renaming.set(false);
+      await listFolder(folder());
+    });
+  }
+
+  async function deleteExplorerSelection() {
+    const paths = explorerSelection().slice();
+    if (!paths.length) return;
+    const result = await AlertDialog.show({
+      title: `Delete ${paths.length} ${paths.length === 1 ? "entry" : "entries"}?`,
+      description: `${paths.join("\n")}\nThis cannot be undone.`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "confirm", label: "Delete", role: "destructive" },
+      ],
+    });
+    if (result.action !== "confirm") return;
+    await run(async () => {
+      try {
+        for (const path of paths) {
+          const affected = await saveOpenEntries(path);
+          await WorkspaceHost.explorerDelete(path);
+          explorerSelection.set(explorerSelection().filter((item) => item !== path && !item.startsWith(`${path}/`)));
+          for (const file of affected) editor.close(file);
+        }
+      } finally {
+        await listFolder(folder());
+      }
+    });
+  }
+
+  function copyExplorerPaths(absolute: boolean) {
+    const root = workspace()?.root;
+    const paths = explorerSelection();
+    if (!root || !paths.length) return;
+    void Clipboard.writeText(paths.map((path) => absolute ? `${root.replace(/\/$/, "")}/${path}` : path).join("\n")).catch(reportError);
+  }
+
+  effect(() => {
+    const active = sidebar() === "explorer" && explorerSelection().length > 0 && !editorFocused() && !terminalFocused();
+    if (!active) return;
+    return keymap.bind({
+      "shift+down": () => extendExplorerSelection(1),
+      "shift+up": () => extendExplorerSelection(-1),
+    }, { when: "notEditing", overFocused: true });
+  });
 
   function followDirectory(cwd: string) {
     const root = workspace()?.root;
@@ -839,7 +935,7 @@ function App() {
                 <Text style={{ color: sidebar() === "agents" ? color.accent : color.text, fontSize: 12, fontWeight: 700 }}>Agents</Text>
               </Tab>
             </Tabs>
-            <View style={{ flex: 1, minHeight: 0, display: sidebar() === "explorer" ? "flex" : "none" }}>
+            <View style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
               <View style={{ padding: 13, gap: 7, borderBottomWidth: 1, borderColor: color.border }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                   <Text testID="folder-path" class="truncate" style={{ flex: 1, color: color.muted, fontSize: 12 }}>
@@ -861,6 +957,23 @@ function App() {
                   </If>
                 </View>
               </View>
+              <If when={explorerSelection().length > 0}>
+                <View style={{ padding: 7, gap: 2, minWidth: 0 }}>
+                  <Button testID="explorer-copy-path" onPress={() => copyExplorerPaths(true)} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.accent, fontSize: 12 }}>Copy path</Text></Button>
+                  <Button testID="explorer-copy-relative" onPress={() => copyExplorerPaths(false)} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.accent, fontSize: 12 }}>Copy relative path</Text></Button>
+                  <Button testID="explorer-rename" disabled={explorerSelection().length !== 1} onPress={() => { renameName.set(explorerSelection()[0].split("/").pop() ?? ""); renaming.set(true); }} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.accent, fontSize: 12 }}>Rename</Text></Button>
+                  <Button testID="explorer-delete" onPress={() => { void deleteExplorerSelection(); }} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.error, fontSize: 12 }}>Delete</Text></Button>
+                </View>
+              </If>
+              <If when={renaming()}>
+                <View style={{ width: 232, maxWidth: "100%", padding: 7, gap: 4 }}>
+                  <Input testID="explorer-rename-input" value={renameName()} onChange={({ value }) => renameName.set(value)} style={{ width: "100%", minWidth: 0, color: color.text, backgroundColor: color.canvas }} />
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.accent, fontSize: 12 }}>Save</Text></Button>
+                    <Button testID="explorer-rename-cancel" onPress={() => renaming.set(false)} style={{ alignSelf: "flex-start", padding: 4 }}><Text style={{ color: color.text, fontSize: 12 }}>Cancel</Text></Button>
+                  </View>
+                </View>
+              </If>
               <Scroll style={{ flex: 1, minHeight: 0 }}>
                 <View style={{ padding: 7, gap: 2 }}>
                   <If when={folder()}>
@@ -875,16 +988,21 @@ function App() {
                       const isFolder = () => entry().kind === "directory";
                       const glyph = () => entryGlyph(entry().name, entry().kind);
                       return (
-                        <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
-                          disabled={busy() || entry().kind === "other"}
-                          onPress={() => isFolder() ? navigate(path()) : openFile(path())}
-                          style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 4 }}
-                          hoverStyle={{ backgroundColor: color.bar }} selectedStyle={{ backgroundColor: color.selected }}>
-                          <Text testID={"entry-glyph-" + entry().name} style={{ width: 22, color: glyph().color, fontSize: 12, fontWeight: 700, fontFamily: "monospace" }}>
-                            {glyph().glyph}
-                          </Text>
-                          <Text class="truncate" style={{ flex: 1, color: color.text, fontSize: 13 }}>{entry().name}</Text>
-                        </Button>
+                        <View style={{ flexDirection: "row", alignItems: "center" }}>
+                          <Button testID={"select-entry-" + entry().name} selected={explorerSelection().includes(path())} onPress={() => toggleExplorerSelection(path())} style={{ padding: 8 }}>
+                            <Text style={{ color: color.accent }}>{explorerSelection().includes(path()) ? "☑" : "☐"}</Text>
+                          </Button>
+                          <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
+                            disabled={busy() || entry().kind === "other"}
+                            onPress={() => isFolder() ? navigate(path()) : openFile(path())}
+                            style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 4 }}
+                            hoverStyle={{ backgroundColor: color.bar }} selectedStyle={{ backgroundColor: color.selected }}>
+                            <Text testID={"entry-glyph-" + entry().name} style={{ width: 22, color: glyph().color, fontSize: 12, fontWeight: 700, fontFamily: "monospace" }}>
+                              {glyph().glyph}
+                            </Text>
+                            <Text class="truncate" style={{ flex: 1, color: color.text, fontSize: 13 }}>{entry().name}</Text>
+                          </Button>
+                        </View>
                       );
                     }}
                   </Each>

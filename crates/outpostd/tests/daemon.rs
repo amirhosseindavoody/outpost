@@ -1835,3 +1835,103 @@ fn socket_daemon_stop_waits_for_lock_release_and_allows_clean_restart() {
     assert_eq!(read_frame(&mut restarted).unwrap(), Some(Response::Ok));
     let _ = daemon.process.wait();
 }
+
+#[test]
+fn explorer_rename_and_delete_respect_workspace_and_drafts() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::create_dir(root.join("dir")).unwrap();
+    fs::write(root.join("dir/file.txt"), "old").unwrap();
+    fs::write(root.join("occupied.txt"), "keep").unwrap();
+    let outside = daemon.temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("safe.txt"), "safe").unwrap();
+    symlink(&outside, root.join("link")).unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    assert!(matches!(
+        client.request(Request::ExplorerRename {
+            from: "dir/file.txt".into(),
+            to: "occupied.txt".into()
+        }),
+        Response::Error { .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("occupied.txt")).unwrap(),
+        "keep"
+    );
+    assert!(matches!(
+        client.request(Request::ExplorerDelete {
+            path: "../outside/safe.txt".into()
+        }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::ExplorerDelete {
+            path: "link/safe.txt".into()
+        }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "dir/file.txt".into()
+        }),
+        Response::Buffer { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferEdit {
+            path: "dir/file.txt".into(),
+            revision: 0,
+            text: "draft".into()
+        }),
+        Response::Buffer { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::ExplorerDelete { path: "dir".into() }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::ExplorerRename {
+            from: "dir".into(),
+            to: "moved".into()
+        }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        client.request(Request::BufferSave {
+            path: "dir/file.txt".into(),
+            revision: 1
+        }),
+        Response::Buffer { .. }
+    ));
+    assert_eq!(
+        client.request(Request::ExplorerRename {
+            from: "dir".into(),
+            to: "moved".into()
+        }),
+        Response::Ok
+    );
+    assert_eq!(
+        client.request(Request::ExplorerDelete {
+            path: "moved".into()
+        }),
+        Response::Ok
+    );
+    assert!(!root.join("moved").exists());
+    fs::create_dir(root.join("box")).unwrap();
+    symlink(outside.join("safe.txt"), root.join("box/escape")).unwrap();
+    assert_eq!(
+        client.request(Request::ExplorerDelete { path: "box".into() }),
+        Response::Ok
+    );
+    assert!(!root.join("box").exists());
+    assert_eq!(
+        client.request(Request::ExplorerDelete { path: "link".into() }),
+        Response::Ok
+    );
+    assert!(!root.join("link").exists());
+    assert_eq!(
+        fs::read_to_string(outside.join("safe.txt")).unwrap(),
+        "safe"
+    );
+}

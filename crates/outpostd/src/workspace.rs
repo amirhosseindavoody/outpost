@@ -377,6 +377,78 @@ impl Workspace {
         Ok(json.to_owned())
     }
 
+    /// Workspace-relative path with `.` removed and no `..` components.
+    pub fn relative_entry(&self, input: &str) -> Result<String> {
+        let path = file_path(input)?;
+        let mut parts = Vec::new();
+        for component in path.components() {
+            if let Component::Normal(part) = component {
+                parts.push(
+                    part.to_str()
+                        .context("workspace entry must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+        }
+        ensure!(!parts.is_empty(), "path must name a workspace entry");
+        Ok(parts.join("/"))
+    }
+
+    fn entry_parent(&self, input: &str) -> Result<(Dir, std::ffi::OsString)> {
+        let path = file_path(input)?;
+        let name = path
+            .file_name()
+            .context("path must name a workspace entry")?;
+        let parent = path.parent().unwrap_or(Path::new(""));
+        let dir = self.dir.open_dir(if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        })?;
+        Ok((dir, name.to_owned()))
+    }
+
+    /// Renames an entry without replacing an existing one.
+    /// Returns false when the normalized paths are the same.
+    pub fn rename_entry(&self, from: &str, to: &str) -> Result<bool> {
+        let from = self.relative_entry(from)?;
+        let to = self.relative_entry(to)?;
+        if from == to {
+            return Ok(false);
+        }
+        ensure!(
+            !to.starts_with(&format!("{from}/")),
+            "cannot move an entry into itself"
+        );
+        let (source, source_name) = self.entry_parent(&from)?;
+        let (target, target_name) = self.entry_parent(&to)?;
+        rustix::fs::renameat_with(
+            &source,
+            source_name,
+            &target,
+            target_name,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+        .context("rename workspace entry")?;
+        Ok(true)
+    }
+
+    pub fn delete_entry(&self, path: &str) -> Result<()> {
+        let path = self.relative_entry(path)?;
+        let (parent, name) = self.entry_parent(&path)?;
+        let metadata = parent.symlink_metadata(&name)?;
+        if metadata.is_dir() {
+            parent
+                .remove_dir_all(&name)
+                .with_context(|| format!("delete {path}"))?;
+        } else {
+            parent
+                .remove_file(&name)
+                .with_context(|| format!("delete {path}"))?;
+        }
+        Ok(())
+    }
+
     pub fn remove_file(&self, path: &str) -> Result<()> {
         let path = file_path(path)?;
         ensure!(

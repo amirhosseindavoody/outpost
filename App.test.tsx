@@ -1052,3 +1052,51 @@ test("highlights log levels, timestamps, and paths with UTF-16 positions", () =>
   expect(decorations[2].range.start.column).toBe(30);
   expect(logDecorations("server.txt", "ERROR /srv/app").length).toBe(0);
 });
+
+test("selects explorer entries, copies paths, renames, and confirms batch deletion", async () => {
+  const stubs = modules();
+  let entries = [
+    { name: "a.txt", kind: "file" },
+    { name: "b.txt", kind: "file" },
+  ];
+  const removed: string[] = [];
+  const renamed: string[] = [];
+  let dialogReply = "Cancel";
+  const app = await open("./App.tsx", {
+    width: 1050, height: 700,
+    modules: { "outpost-native": {
+      ...stubs["outpost-native"],
+      "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: null, entries }),
+      "WorkspaceHost.list": () => JSON.stringify(entries),
+      "WorkspaceHost.explorerRename": (from: string, to: string) => {
+        renamed.push(`${from}:${to}`);
+        entries = entries.map((entry) => entry.name === from ? { ...entry, name: to } : entry);
+      },
+      "WorkspaceHost.explorerDelete": (path: string) => {
+        removed.push(path);
+        entries = entries.filter((entry) => entry.name !== path);
+      },
+    } },
+  });
+  app.onDialog(() => dialogReply);
+  await app.waitFor("id:select-entry-a.txt");
+  await app.press("id:select-entry-a.txt");
+  await app.press("id:explorer-copy-path");
+  await app.waitUntil(() => app.clipboard() === "/home/dev/project/a.txt");
+  await app.press("id:explorer-rename");
+  await app.clear("id:explorer-rename-input");
+  await app.type("id:explorer-rename-input", "renamed.txt");
+  await app.press("id:explorer-rename-save");
+  await app.waitFor("id:select-entry-renamed.txt");
+  expect(renamed).toEqual(["a.txt:renamed.txt"]);
+  await app.press("id:select-entry-renamed.txt");
+  await app.keyboard.press("shift+down");
+  await app.press("id:explorer-copy-relative");
+  await app.waitUntil(() => app.clipboard() === "renamed.txt\nb.txt");
+  await app.press("id:explorer-delete");
+  expect(removed).toEqual([]);
+  dialogReply = "Delete";
+  await app.press("id:explorer-delete");
+  await app.waitUntil(() => removed.length === 2);
+  expect(removed).toEqual(["renamed.txt", "b.txt"]);
+});

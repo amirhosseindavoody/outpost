@@ -9,6 +9,13 @@ use std::path::PathBuf;
 
 const BUFFER_LIMIT: usize = 1024 * 1024;
 
+fn path_covers(root: &str, candidate: &str) -> bool {
+    candidate == root
+        || candidate
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 pub struct Buffers {
     checkpoints: Checkpoints,
     open: HashMap<(PathBuf, String), Buffer>,
@@ -130,6 +137,33 @@ impl Buffers {
         let response = buffer.response();
         self.open.insert(key, buffer);
         Ok(response)
+    }
+
+    pub fn ensure_no_drafts_under(&self, workspace: &Workspace, path: &str) -> Result<()> {
+        let path = workspace.relative_entry(path)?;
+        ensure!(
+            !self.open.iter().any(|((root, name), buffer)| {
+                root == workspace.path() && path_covers(&path, name) && buffer.dirty()
+            }),
+            "save or discard drafts before modifying this entry"
+        );
+        ensure!(
+            !self
+                .checkpoints
+                .list(workspace.path())?
+                .iter()
+                .any(|name| path_covers(&path, name)),
+            "save or discard drafts before modifying this entry"
+        );
+        Ok(())
+    }
+
+    pub fn forget_under(&mut self, workspace: &Workspace, path: &str) -> Result<()> {
+        let path = workspace.relative_entry(path)?;
+        let root = workspace.path();
+        self.open
+            .retain(|(open_root, name), _| open_root != root || !path_covers(&path, name));
+        Ok(())
     }
 
     pub fn open(&mut self, workspace: &Workspace, path: &str) -> Result<Response> {

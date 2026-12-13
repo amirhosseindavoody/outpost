@@ -63,7 +63,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Daemon-backed file and folder browse | shipped | M0 | done | Folder navigation, parent, refresh, and open in viewer. |
 | Follow the last-selected terminal's cwd | shipped (#105, #131, #137) | M1 | done | Tracks Linux shell cwd via /proc and follows within the workspace. Editor focus preserves the last selected terminal. Tested with two PTYs and across tab changes. |
 | First-level live filtering, hide .git, and file type icons | shipped (#62, #83, #105, #107) | M1 | done | Case-insensitive filtering of the visible folder (preserved across same-folder refresh), configurable hidden glob patterns (`explorer.hiddenPatterns`, defaulting to `[".git"]`), and monospace file type glyphs. |
-| Rename, multi-select, copy paths, and batch delete | shipped (#56, #57, #107, #110) | M1 | planned | Operate on daemon paths and support keyboard range selection. |
+| Rename, multi-select, copy paths, and batch delete | shipped (#56, #57, #107, #110) | M1 | done | Selection controls and Shift+arrow range selection, copying paths, rename without overwrite, and confirmed batch delete operate on daemon paths. |
 | Ignore rules, preview tabs, cut/paste, and keyboard reveal | open issue #165 | M2 | planned | Separate hidden and ignored files and handle move conflicts. |
 | Resizable Explorer, Source Control, workspace rail, and dock | partial (#122, #128) | M2 | planned | Shared sidebar width and visible resize handles. |
 

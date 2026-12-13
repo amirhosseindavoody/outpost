@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +22,13 @@ pub enum Request {
         path: String,
     },
     Read {
+        path: String,
+    },
+    ExplorerRename {
+        from: String,
+        to: String,
+    },
+    ExplorerDelete {
         path: String,
     },
     DaemonStatus,
