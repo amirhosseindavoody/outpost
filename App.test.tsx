@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { logDecorations } from "./src/logHighlight";
 import { parseTerminalLocation, terminalLocationAt } from "./src/TerminalPane";
 import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
 
@@ -1040,4 +1041,14 @@ test("renders Markdown preview and split mode with Mermaid fallback and link rou
   await app.keyboard.press("mod+shift+m");
   await app.waitFor("id:file-view");
   expect(app.shows("id:markdown-preview")).toBe(false);
+});
+
+
+test("highlights log levels, timestamps, and paths with UTF-16 positions", () => {
+  const decorations = logDecorations("server.log", "😀 2026-12-12T10:30:00Z ERROR /srv/app/main.rs:12");
+  expect(decorations.length).toBe(3);
+  expect(decorations[0].range.start.column).toBe(24);
+  expect(decorations[1].range.start.column).toBe(3);
+  expect(decorations[2].range.start.column).toBe(30);
+  expect(logDecorations("server.txt", "ERROR /srv/app").length).toBe(0);
 });

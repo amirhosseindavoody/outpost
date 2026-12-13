@@ -4,6 +4,7 @@ import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import { createLanguageTools, LanguagePanels } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
+import { logDecorations } from "./logHighlight";
 
 type Snapshot = { path: string; text: string; revision: number; dirty: boolean; conflict: boolean; exists: boolean };
 export type FileBuffer = Snapshot & { value: string; stale?: boolean };
@@ -483,7 +484,7 @@ export function FileEditor(props: {
                       language={file().path.split("/").pop()} softWrap={editor.wrap(file().path)}
                       fontSize={editorFontSize()} lineHeight={editorLineHeight()}
                       onFocus={() => props.onFocusChange?.(true)} onBlur={() => props.onFocusChange?.(false)}
-                      diagnostics={tools.items(file().path)} completion completionTriggerCharacters={[".", ":"]}
+                      diagnostics={tools.items(file().path)} decorations={logDecorations(file().path, file().value)} completion completionTriggerCharacters={[".", ":"]}
                       onHover={(event) => { void tools.hover(file().path, event); }} onHoverEnd={tools.clearHover}
                       onCompletionRequest={(event) => tools.completion(file().path, event)}
                       onDefinitionRequest={(event) => { void tools.definition(file().path, event); }}

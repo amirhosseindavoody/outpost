@@ -47,7 +47,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Reload external changes and handle conflicting drafts | shipped (#143) | M1 | in progress | Clean active buffers reload. Dirty buffers preserve text and offer reload or keep. Compare view remains planned. |
 | Word wrap toggle and default | shipped (#132) | M1 | done | Toggle the active view. The last choice becomes the default for newly opened views and app launches. |
 | Tab reorder, pin, bulk close, and dock splits | shipped (#46, #107, #122) | M1 | in progress | Multiple editor tabs with independent native editor state. Reorder, pin, bulk close, and dock splits remain planned. |
-| Language highlighting and log tokens | shipped (#107, #133) | M1 | planned | Carry over common languages and highlighting for timestamps, levels, and paths. |
+| Language highlighting and log tokens | shipped (#107, #133) | M1 | done | Native Editor highlights common languages by filename. Log files highlight timestamps, levels, and paths. |
 | Markdown preview and Mermaid | partial (#52, #107, #122) | M1 | in progress | Native `TextView` preview with Source/Preview/Split modes (`Mod+Shift+M`), live edits, tables, alerts, task toggles, KaTeX math, and workspace/external link routing; ```` ```mermaid ```` blocks render as a labeled source-code fallback rather than rendered diagrams. |
 | Markdown outline and synchronized compose mode | open issue #166 | M2 | planned | Editable rendered blocks, headings, and accurate source ranges. |
 | Large-file paging and incremental saves | partial (#144) | M2 | planned | Bounded viewport reads, offset navigation, recovery journal, and measured limits. |
