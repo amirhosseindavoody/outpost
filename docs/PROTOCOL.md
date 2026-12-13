@@ -1,4 +1,4 @@
-# Protocol v23
+# Protocol v24
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":23}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":24}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -46,7 +46,10 @@ The client sends one request at a time and receives one reply before it sends th
 | `git_apply_hunk` | `path`, `patch`, `action` (`stage`, `unstage`, or `revert`) | `ok` |
 | `git_conflict_stages` | `path` | `git_conflict_contents` with `path`, `conflicted`, optional `base`, `current`, and `incoming`, plus `binary` and `truncated` |
 | `buffer_open` | `path` | `buffer` with `path`, `text`, `revision`, `dirty`, `conflict`, `exists`, `encoding`, `bom`, `eol`, `read_only`, and `lossy` |
-| `file_page` | `path`, `offset`, `limit` | `file_page` with `path`, `offset`, `next_offset`, `eof`, and `text`. The text is at most 64 KiB. |
+| `file_page` | `path`, `offset`, `limit` | `file_page` with `path`, `offset`, `next_offset`, `eof`, `text`, `size`, `mtime_secs`, `mtime_nanos`, and optional `journal`. The text is at most 64 KiB. `journal` holds a pending page edit. |
+| `file_page_save` | `path`, `offset`, `end`, `size`, `mtime_secs`, `mtime_nanos`, `text` | `file_page`. The daemon writes the new text into the old byte range when the file size and modification time still match. |
+| `file_page_recover` | `path` | `file_page`. The daemon applies the journaled page edit, or drops the journal when that edit is already on disk. |
+| `file_page_discard` | `path` | `ok`. The daemon deletes the journaled page edit. |
 | `buffer_edit` | `path`, `revision`, `text` | `buffer` |
 | `buffer_save` | `path`, `revision` | `buffer` |
 | `buffer_reload_as` | `path`, `revision`, `encoding` | `buffer` |

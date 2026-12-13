@@ -1,26 +1,38 @@
 use anyhow::{Context, Result, ensure};
-use ignore::gitignore::GitignoreBuilder;
 use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions, OpenOptionsExt, Permissions, PermissionsExt},
 };
+use ignore::gitignore::GitignoreBuilder;
 use outpost_protocol::{Entry, EntryKind};
 use rustix::fs::OFlags;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 use std::{env, fs};
 
 const FILE_LIMIT: usize = 1024 * 1024;
 const PAGE_LIMIT: usize = 64 * 1024;
 const PAGED_FILE_LIMIT: u64 = 64 * 1024 * 1024;
 
+#[derive(Debug)]
 pub struct FilePage {
     pub offset: u64,
     pub next_offset: u64,
     pub eof: bool,
     pub text: String,
+    pub size: u64,
+    pub mtime_secs: i64,
+    pub mtime_nanos: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageStamp {
+    pub size: u64,
+    pub mtime_secs: i64,
+    pub mtime_nanos: u32,
 }
 
 const ENTRY_LIMIT: usize = 4096;
@@ -207,12 +219,130 @@ impl Workspace {
             next_offset = offset + bytes.len() as u64;
             eof = next_offset >= len;
         }
+        let (mtime_secs, mtime_nanos) = mtime_parts(metadata.modified())?;
         Ok(FilePage {
             offset,
             next_offset,
             eof,
             text: String::from_utf8_lossy(&bytes).into_owned(),
+            size: len,
+            mtime_secs,
+            mtime_nanos,
         })
+    }
+
+    /// Returns the size and modification time used to detect a stale page.
+    pub fn page_stamp(&self, path: &str) -> Result<PageStamp> {
+        let rel = file_path(path)?;
+        let metadata = self
+            .dir
+            .symlink_metadata(rel)
+            .with_context(|| format!("inspect {path}"))?;
+        ensure!(
+            !metadata.file_type().is_symlink() && metadata.is_file(),
+            "only regular files can be saved"
+        );
+        ensure!(
+            metadata.len() <= PAGED_FILE_LIMIT,
+            "file is larger than 64 MiB"
+        );
+        let (mtime_secs, mtime_nanos) = mtime_parts(metadata.modified())?;
+        Ok(PageStamp {
+            size: metadata.len(),
+            mtime_secs,
+            mtime_nanos,
+        })
+    }
+
+    /// Replaces bytes `[offset, end)` and writes the result through a temporary file.
+    pub fn splice_page(&self, path: &str, offset: u64, end: u64, text: &str) -> Result<()> {
+        ensure!(!text.contains('\0'), "page text cannot contain NUL");
+        ensure!(text.len() <= FILE_LIMIT, "page text is larger than 1 MiB");
+        let rel = file_path(path)?;
+        let metadata = self
+            .dir
+            .symlink_metadata(rel)
+            .with_context(|| format!("inspect {path}"))?;
+        ensure!(
+            !metadata.file_type().is_symlink() && metadata.is_file(),
+            "only regular files can be saved"
+        );
+        ensure!(
+            metadata.permissions().mode() & 0o200 != 0,
+            "file is read-only"
+        );
+        let len = metadata.len();
+        ensure!(len <= PAGED_FILE_LIMIT, "file is larger than 64 MiB");
+        ensure!(
+            offset <= end && end <= len,
+            "page range is outside the file"
+        );
+        ensure!(
+            end - offset <= PAGE_LIMIT as u64,
+            "page range is larger than 64 KiB"
+        );
+        let new_len = len - (end - offset) + text.len() as u64;
+        ensure!(new_len <= PAGED_FILE_LIMIT, "file is larger than 64 MiB");
+        let permissions = metadata.permissions();
+        let parent = rel.parent().unwrap_or(Path::new(""));
+        let temp = parent.join(format!(
+            ".outpost-{}-{}.tmp",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut source = self
+            .dir
+            .open_with(
+                rel,
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .with_context(|| format!("open {path}"))?;
+        let mut file = self
+            .dir
+            .open_with(&temp, OpenOptions::new().write(true).create_new(true))?;
+        let result = (|| -> Result<()> {
+            file.set_permissions(permissions)?;
+            copy_exact(&mut source, &mut file, offset)?;
+            discard_exact(&mut source, end - offset)?;
+            file.write_all(text.as_bytes())?;
+            copy_rest(&mut source, &mut file)?;
+            file.sync_all()?;
+            self.dir.rename(&temp, &self.dir, rel)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = self.dir.remove_file(&temp);
+        }
+        result.with_context(|| format!("save page {path}"))
+    }
+
+    /// Reads a regular file that is at most 64 MiB.
+    pub fn read_limited(&self, path: &str) -> Result<Vec<u8>> {
+        let rel = file_path(path)?;
+        let file = self
+            .dir
+            .open_with(
+                rel,
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .with_context(|| format!("open {path}"))?;
+        let metadata = file.metadata()?;
+        ensure!(metadata.is_file(), "only regular files can be read");
+        ensure!(
+            metadata.len() <= PAGED_FILE_LIMIT,
+            "file is larger than 64 MiB"
+        );
+        let mut bytes = Vec::new();
+        file.take(PAGED_FILE_LIMIT + 1).read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() as u64 <= PAGED_FILE_LIMIT,
+            "file is larger than 64 MiB"
+        );
+        Ok(bytes)
     }
 
     /// Writes `bytes` to a workspace-relative regular file atomically, preserving or applying `permissions`.
@@ -309,7 +439,11 @@ impl Workspace {
             let ignored = matcher
                 .matched_path_or_any_parents(&child, kind == EntryKind::Directory)
                 .is_ignore();
-            entries.push(Entry { name, kind, ignored });
+            entries.push(Entry {
+                name,
+                kind,
+                ignored,
+            });
         }
         entries.sort_unstable_by(|a, b| {
             (a.kind != EntryKind::Directory, &a.name)
@@ -659,10 +793,7 @@ impl Workspace {
             meta.is_file(),
             "workspace edit only supports regular files and directories"
         );
-        ensure!(
-            meta.len() <= FILE_LIMIT as u64,
-            "file is larger than 1 MiB"
-        );
+        ensure!(meta.len() <= FILE_LIMIT as u64, "file is larger than 1 MiB");
         let file = self
             .dir
             .open_with(
@@ -764,10 +895,7 @@ impl Workspace {
                 .open_dir(file_path(&dir_rel)?)
                 .with_context(|| format!("open {dir_rel}"))?;
             for (idx, entry) in dir_handle.entries()?.enumerate() {
-                ensure!(
-                    idx < ENTRY_LIMIT,
-                    "directory {dir_rel} exceeds entry limit"
-                );
+                ensure!(idx < ENTRY_LIMIT, "directory {dir_rel} exceeds entry limit");
                 let entry = entry?;
                 let name = entry
                     .file_name()
@@ -797,9 +925,7 @@ impl Workspace {
                         total_bytes <= max_total_bytes,
                         "directory tree exceeds rollback limit"
                     );
-                    backup
-                        .files
-                        .push((child_rel, bytes, meta.permissions()));
+                    backup.files.push((child_rel, bytes, meta.permissions()));
                 } else {
                     anyhow::bail!("unsupported entry type at {child_rel}");
                 }
@@ -850,6 +976,55 @@ pub struct DirTreeBackup {
     pub files: Vec<(String, Vec<u8>, Permissions)>,
 }
 
+fn mtime_parts(modified: io::Result<cap_std::time::SystemTime>) -> Result<(i64, u32)> {
+    let modified = modified.context("read file mtime")?.into_std();
+    match modified.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(duration) => Ok((
+            i64::try_from(duration.as_secs()).context("file mtime is out of range")?,
+            duration.subsec_nanos(),
+        )),
+        Err(error) => {
+            let duration = error.duration();
+            let secs = i64::try_from(duration.as_secs()).context("file mtime is out of range")?;
+            Ok((-secs, duration.subsec_nanos()))
+        }
+    }
+}
+
+fn copy_exact(from: &mut impl Read, to: &mut impl Write, mut count: u64) -> Result<()> {
+    let mut buf = [0_u8; 8192];
+    while count > 0 {
+        let want = usize::try_from(count).unwrap_or(buf.len()).min(buf.len());
+        let read = from.read(&mut buf[..want]).context("read file bytes")?;
+        ensure!(read > 0, "unexpected end of file");
+        to.write_all(&buf[..read]).context("write file bytes")?;
+        count -= read as u64;
+    }
+    Ok(())
+}
+
+fn discard_exact(from: &mut impl Read, mut count: u64) -> Result<()> {
+    let mut buf = [0_u8; 8192];
+    while count > 0 {
+        let want = usize::try_from(count).unwrap_or(buf.len()).min(buf.len());
+        let read = from.read(&mut buf[..want]).context("read file bytes")?;
+        ensure!(read > 0, "unexpected end of file");
+        count -= read as u64;
+    }
+    Ok(())
+}
+
+fn copy_rest(from: &mut impl Read, to: &mut impl Write) -> Result<()> {
+    let mut buf = [0_u8; 8192];
+    loop {
+        let read = from.read(&mut buf).context("read file bytes")?;
+        if read == 0 {
+            return Ok(());
+        }
+        to.write_all(&buf[..read]).context("write file bytes")?;
+    }
+}
+
 fn file_path(path: &str) -> Result<&Path> {
     let path = Path::new(if path.is_empty() { "." } else { path });
     ensure!(
@@ -861,10 +1036,7 @@ fn file_path(path: &str) -> Result<&Path> {
 }
 
 fn validate_workspace_config(json: &str) -> Result<()> {
-    ensure!(
-        json.len() <= FILE_LIMIT,
-        "workspace settings exceed 1 MiB"
-    );
+    ensure!(json.len() <= FILE_LIMIT, "workspace settings exceed 1 MiB");
     ensure!(
         !json.contains('\0'),
         "workspace settings must not contain NUL bytes"
@@ -918,18 +1090,12 @@ fn validate_workspace_config(json: &str) -> Result<()> {
         if let Some(wrap) = editor.get("wordWrap")
             && !wrap.is_null()
         {
-            ensure!(
-                wrap.is_boolean(),
-                "editor wordWrap must be a boolean"
-            );
+            ensure!(wrap.is_boolean(), "editor wordWrap must be a boolean");
         }
         if let Some(format) = editor.get("formatOnSave")
             && !format.is_null()
         {
-            ensure!(
-                format.is_boolean(),
-                "editor formatOnSave must be a boolean"
-            );
+            ensure!(format.is_boolean(), "editor formatOnSave must be a boolean");
         }
         for key in [
             "autoSave",
@@ -1012,6 +1178,34 @@ mod tests {
             "other writer"
         );
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn splice_page_replaces_a_byte_range_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().to_str().unwrap()).unwrap();
+        let mut bytes = vec![b'a'; 100];
+        bytes.extend(b"MIDDLE");
+        bytes.extend(vec![0, 255, b'z']);
+        fs::write(dir.path().join("big.txt"), &bytes).unwrap();
+        workspace.splice_page("big.txt", 100, 106, "NEW").unwrap();
+        let mut expect = vec![b'a'; 100];
+        expect.extend(b"NEW");
+        expect.extend(vec![0, 255, b'z']);
+        assert_eq!(fs::read(dir.path().join("big.txt")).unwrap(), expect);
+        let temps: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(temps.is_empty());
+        workspace
+            .splice_page("big.txt", 100, 103, "LONGER")
+            .unwrap();
+        let got = fs::read(dir.path().join("big.txt")).unwrap();
+        assert!(got.windows(6).any(|window| window == b"LONGER"));
+        assert!(got.starts_with(&[b'a'; 100]));
+        assert!(got.ends_with(&[0, 255, b'z']));
     }
 
     #[test]

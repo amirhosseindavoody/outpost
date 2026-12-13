@@ -4160,8 +4160,9 @@ test("resizes the shared sidebar and the terminal dock", async () => {
   await app.waitUntil(() => (app.layout("id:terminal-dock")?.height ?? 0) >= dockBefore + 20);
 });
 
-test("opens a large file as a read-only page", async () => {
+test("edits a large file page, saves it, and recovers a journal", async () => {
   const stubs = modules();
+  let saved = "";
   const app = await open("./App.tsx", {
     width: 1100,
     height: 720,
@@ -4194,7 +4195,21 @@ test("opens a large file as a read-only page", async () => {
           next_offset: offset + 4,
           eof: offset > 0,
           text: offset === 0 ? "PAGE" : "TAIL",
+          size: 20,
+          mtime_secs: 5,
+          mtime_nanos: 0,
+          journal: offset === 0 ? { offset: 0, end: 4, text: "FIXED", size: 20, mtime_secs: 5, mtime_nanos: 0 } : null,
         }),
+        "WorkspaceHost.filePageSave": (_path: string, _offset: number, _end: number, _size: number, _secs: number, _nanos: number, text: string) => {
+          saved = text;
+          return JSON.stringify({
+            type: "file_page", path: "big.bin", offset: 0, next_offset: 4, eof: false, text, size: 20, mtime_secs: 6, mtime_nanos: 0,
+          });
+        },
+        "WorkspaceHost.filePageRecover": (path: string) => JSON.stringify({
+          type: "file_page", path, offset: 0, next_offset: 4, eof: false, text: "FIXED", size: 20, mtime_secs: 7, mtime_nanos: 0,
+        }),
+        "WorkspaceHost.filePageDiscard": () => "{}",
       },
     },
   });
@@ -4202,11 +4217,22 @@ test("opens a large file as a read-only page", async () => {
   await app.press("id:entry-big.bin");
   await app.waitFor("id:file-page-view");
   expect(app.value("id:file-page-view")).toBe("PAGE");
-  expect(app.texts().some((text) => text.includes("Read only"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("big.bin") && text.includes("byte 0"))).toBe(true);
+  expect(app.shows("id:file-page-journal")).toBe(true);
+  await app.press("id:file-page-recover");
+  await app.waitUntil(() => app.value("id:file-page-view") === "FIXED");
+  expect(app.shows("id:file-page-journal")).toBe(false);
+  await app.type("id:file-page-view", "!");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Unsaved")));
+  await app.press("id:file-page-save");
+  await app.waitUntil(() => saved === "!FIXED");
   await app.press("id:file-page-next");
   await app.waitUntil(() => app.value("id:file-page-view") === "TAIL");
   await app.press("id:file-page-prev");
   await app.waitUntil(() => app.value("id:file-page-view") === "PAGE");
+  expect(app.shows("id:file-page-journal")).toBe(true);
+  await app.press("id:file-page-discard");
+  await app.waitUntil(() => !app.shows("id:file-page-journal"));
 });
 
 test("jumps from the Markdown contents list", async () => {

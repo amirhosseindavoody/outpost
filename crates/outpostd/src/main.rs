@@ -9,6 +9,8 @@ mod lsp;
 #[cfg(unix)]
 mod memory;
 #[cfg(unix)]
+mod page;
+#[cfg(unix)]
 mod pty;
 #[cfg(unix)]
 mod search;

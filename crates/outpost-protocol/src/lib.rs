@@ -6,11 +6,21 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 23;
+pub const VERSION: u32 = 24;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
     true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageJournalEntry {
+    pub offset: u64,
+    pub end: u64,
+    pub text: String,
+    pub size: u64,
+    pub mtime_secs: i64,
+    pub mtime_nanos: u32,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -169,6 +179,21 @@ pub enum Request {
         path: String,
         offset: u64,
         limit: u32,
+    },
+    FilePageSave {
+        path: String,
+        offset: u64,
+        end: u64,
+        size: u64,
+        mtime_secs: i64,
+        mtime_nanos: u32,
+        text: String,
+    },
+    FilePageRecover {
+        path: String,
+    },
+    FilePageDiscard {
+        path: String,
     },
     BufferDrafts,
     BufferEdit {
@@ -696,6 +721,11 @@ pub enum Response {
         next_offset: u64,
         eof: bool,
         text: String,
+        size: u64,
+        mtime_secs: i64,
+        mtime_nanos: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        journal: Option<PageJournalEntry>,
     },
     Buffer {
         path: String,

@@ -25,6 +25,7 @@ struct ServerState {
     ptys: Mutex<crate::pty::Sessions>,
     searches: crate::search::SearchRegistry,
     memory: Arc<crate::memory::MemoryMonitor>,
+    pages: crate::page::PageJournal,
 }
 
 impl ServerState {
@@ -76,6 +77,7 @@ pub fn listen() -> Result<()> {
         ptys: Mutex::new(crate::pty::Sessions::new()),
         searches: crate::search::SearchRegistry::default(),
         memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
+        pages: crate::page::PageJournal::open()?,
     });
     for connection in listener.incoming() {
         let stream = connection?;
@@ -217,6 +219,31 @@ fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<R
             .map(|path| path.display().to_string()),
         applied: choice == outpost_protocol::TrustChoice::Trusted && report.applicable,
     })
+}
+
+fn page_response(
+    path: String,
+    page: crate::workspace::FilePage,
+    journal: Option<crate::page::PageRecord>,
+) -> Response {
+    Response::FilePage {
+        path,
+        offset: page.offset,
+        next_offset: page.next_offset,
+        eof: page.eof,
+        text: page.text,
+        size: page.size,
+        mtime_secs: page.mtime_secs,
+        mtime_nanos: page.mtime_nanos,
+        journal: journal.map(|record| outpost_protocol::PageJournalEntry {
+            offset: record.offset,
+            end: record.end,
+            text: record.text,
+            size: record.size,
+            mtime_secs: record.mtime_secs,
+            mtime_nanos: record.mtime_nanos,
+        }),
+    }
 }
 
 fn terminal_environment(workspace: &crate::workspace::Workspace) -> Result<Vec<(String, String)>> {
@@ -766,14 +793,47 @@ impl Session {
                 }
             }
             Request::FilePage { path, offset, limit } => {
-                let page = self.workspace()?.read_page(&path, offset, limit)?;
-                Response::FilePage {
-                    path,
-                    offset: page.offset,
-                    next_offset: page.next_offset,
-                    eof: page.eof,
-                    text: page.text,
-                }
+                let workspace = self.workspace()?;
+                let page = workspace.read_page(&path, offset, limit)?;
+                let journal = state.pages.latest(workspace.path(), &path)?;
+                page_response(path, page, journal)
+            }
+            Request::FilePageSave {
+                path,
+                offset,
+                end,
+                size,
+                mtime_secs,
+                mtime_nanos,
+                text,
+            } => {
+                let workspace = self.workspace()?;
+                let page = crate::page::save_page(
+                    workspace,
+                    &state.pages,
+                    &path,
+                    &crate::page::PageEdit {
+                        offset,
+                        end,
+                        text,
+                        size,
+                        mtime_secs,
+                        mtime_nanos,
+                    },
+                )?;
+                let journal = state.pages.latest(workspace.path(), &path)?;
+                page_response(path, page, journal)
+            }
+            Request::FilePageRecover { path } => {
+                let workspace = self.workspace()?;
+                let page = crate::page::recover_page(workspace, &state.pages, &path)?;
+                let journal = state.pages.latest(workspace.path(), &path)?;
+                page_response(path, page, journal)
+            }
+            Request::FilePageDiscard { path } => {
+                let workspace = self.workspace()?;
+                crate::page::discard_page(&state.pages, workspace.path(), &path)?;
+                Response::Ok
             }
             Request::BufferOpen { path } => buffers
                 .lock()

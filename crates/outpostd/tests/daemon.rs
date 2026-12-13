@@ -3927,7 +3927,14 @@ fn file_page_reads_a_window_past_the_buffer_limit() {
         offset: 0,
         limit: 100,
     }) {
-        Response::FilePage { text, eof, offset, next_offset, path } => {
+        Response::FilePage {
+            text,
+            eof,
+            offset,
+            next_offset,
+            path,
+            ..
+        } => {
             assert_eq!(path, "small.txt");
             assert_eq!(text, "hello\n");
             assert!(eof);
@@ -3960,6 +3967,131 @@ fn file_page_reads_a_window_past_the_buffer_limit() {
         }
         other => panic!("expected a page, got {other:?}"),
     }
+}
+
+#[test]
+fn file_page_save_splices_a_range_detects_conflict_and_recovers_a_journal() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let mut bytes = vec![b'a'; 1024 * 1024];
+    bytes.extend(b"MIDDLE");
+    fs::write(root.join("big.txt"), &bytes).unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let Response::FilePage {
+        offset,
+        next_offset,
+        size,
+        mtime_secs,
+        mtime_nanos,
+        text,
+        journal,
+        ..
+    } = client.request(Request::FilePage {
+        path: "big.txt".into(),
+        offset: 1024 * 1024,
+        limit: 64,
+    })
+    else {
+        panic!("expected a page");
+    };
+    assert_eq!(text, "MIDDLE");
+    assert!(journal.is_none());
+    let Response::FilePage {
+        text: saved,
+        journal: after_save,
+        size: saved_size,
+        mtime_secs: saved_secs,
+        mtime_nanos: saved_nanos,
+        ..
+    } = client.request(Request::FilePageSave {
+        path: "big.txt".into(),
+        offset,
+        end: next_offset,
+        size,
+        mtime_secs,
+        mtime_nanos,
+        text: "NEW".into(),
+    })
+    else {
+        panic!("expected a saved page");
+    };
+    assert_eq!(saved, "NEW");
+    assert!(after_save.is_none());
+    let on_disk = fs::read(root.join("big.txt")).unwrap();
+    assert!(on_disk[..1024 * 1024].iter().all(|byte| *byte == b'a'));
+    assert!(on_disk.ends_with(b"NEW"));
+    let journal_path = daemon.temp.path().join("state/outpost/page-journal.jsonl");
+    if journal_path.exists() {
+        assert!(!fs::read_to_string(&journal_path).unwrap().contains("big.txt"));
+    }
+
+    let mut changed = on_disk.clone();
+    changed.push(b'Q');
+    fs::write(root.join("big.txt"), &changed).unwrap();
+    match client.request(Request::FilePageSave {
+        path: "big.txt".into(),
+        offset,
+        end: offset + 3,
+        size: saved_size,
+        mtime_secs: saved_secs,
+        mtime_nanos: saved_nanos,
+        text: "NOPE".into(),
+    }) {
+        Response::Error { message } => assert!(message.contains("changed"), "{message}"),
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    assert_eq!(fs::read(root.join("big.txt")).unwrap(), changed);
+
+    fs::write(root.join("big.txt"), &on_disk).unwrap();
+    let Response::FilePage {
+        offset,
+        next_offset,
+        size,
+        mtime_secs,
+        mtime_nanos,
+        ..
+    } = client.request(Request::FilePage {
+        path: "big.txt".into(),
+        offset: 1024 * 1024,
+        limit: 64,
+    })
+    else {
+        panic!("expected a page");
+    };
+    let canonical = fs::canonicalize(&root).unwrap();
+    let record = serde_json::json!({
+        "root": canonical,
+        "path": "big.txt",
+        "offset": offset,
+        "end": next_offset,
+        "size": size,
+        "mtime_secs": mtime_secs,
+        "mtime_nanos": mtime_nanos,
+        "text": "FIXED",
+    });
+    fs::create_dir_all(journal_path.parent().unwrap()).unwrap();
+    fs::write(&journal_path, format!("{record}\n")).unwrap();
+    let Response::FilePage { journal: pending, .. } = client.request(Request::FilePage {
+        path: "big.txt".into(),
+        offset,
+        limit: 64,
+    }) else {
+        panic!("expected a page with a journal");
+    };
+    let pending = pending.expect("journal");
+    assert_eq!(pending.text, "FIXED");
+    let Response::FilePage { text: recovered, journal: left, .. } =
+        client.request(Request::FilePageRecover {
+            path: "big.txt".into(),
+        })
+    else {
+        panic!("expected a recovered page");
+    };
+    assert_eq!(recovered, "FIXED");
+    assert!(left.is_none());
+    assert!(fs::read(root.join("big.txt")).unwrap().ends_with(b"FIXED"));
+    assert!(!journal_path.exists() || !fs::read_to_string(&journal_path).unwrap().contains("FIXED"));
 }
 
 #[test]

@@ -1175,6 +1175,65 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Splice an edited page back into a large file.
+    pub async fn file_page_save(
+        path: String,
+        offset: u64,
+        end: u64,
+        size: u64,
+        mtime_secs: i64,
+        mtime_nanos: u32,
+        text: String,
+    ) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::FilePageSave {
+                    path,
+                    offset,
+                    end,
+                    size,
+                    mtime_secs,
+                    mtime_nanos,
+                    text,
+                },
+                |response| match response {
+                    Response::FilePage { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected file page response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Apply a journaled page edit.
+    pub async fn file_page_recover(path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::FilePageRecover { path }, |response| match response {
+                Response::FilePage { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected file page response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Drop a journaled page edit.
+    pub async fn file_page_discard(path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::FilePageDiscard { path }, |response| match response {
+                Response::Ok => Ok("{}".to_owned()),
+                _ => Err("Unexpected file page response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Open or recover a revisioned workspace buffer.
     pub async fn buffer_open(path: String) -> Result<String, String> {
         buffer_request(Request::BufferOpen { path }).await
