@@ -2,6 +2,8 @@
 
 outpost is an open-source agentic development environment with a native desktop app and a headless daemon. The first milestone opens local or SSH workspaces in a file explorer and read-only code viewer. The daemon also exposes PTY sessions through its protocol.
 
+![Outpost on Linux showing the workspace explorer and a Rust source file in the read-only viewer](docs/screenshot.png)
+
 ## Run from source
 
 Install Rust and [Native Shell 0.9.0](https://nsh.dev/docs/installation.md). For the Linux desktop, install GTK 4.14 or newer development headers, Clang, and pkgconf (`libgtk-4-dev clang pkgconf` on Debian or Ubuntu). Add `nsh` to your path.
