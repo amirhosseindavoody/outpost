@@ -84,6 +84,7 @@ function App() {
   const upgrade = signal<RemoteUpgrade | null>(null);
   const palette = signal<PaletteMode | null>(null);
   const settingsOpen = signal<SettingsScope | null>(null);
+  const settingsCategory = signal<string | undefined>(undefined);
   const clientConfig = signal<ConfigPayload>({ path: null, json: "{}" });
   const daemonConfig = signal<ConfigPayload>({ path: null, json: "{}" });
   const workspaceConfig = signal<ConfigPayload>({ path: null, json: "{}" });
@@ -406,9 +407,15 @@ function App() {
     });
   }
 
-  function openSettings(initialScope: SettingsScope = "local") {
+  function openSettings(initialScope: SettingsScope = "local", initialCategory?: string) {
     if (!workspace() && initialScope !== "local") return;
-    settingsOpen.set(settingsOpen() === initialScope ? null : initialScope);
+    if (initialCategory) {
+      settingsCategory.set(initialCategory);
+      settingsOpen.set(initialScope);
+    } else {
+      settingsCategory.set(undefined);
+      settingsOpen.set(settingsOpen() === initialScope ? null : initialScope);
+    }
     if (settingsOpen()) {
       void loadClientConfig();
       if (workspace()) void loadRemoteConfigs();
@@ -1637,7 +1644,7 @@ function App() {
               <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agentSessions()}
                 selected={selectedAgent()?.id ?? null} busy={agentBusy() || connectionState() !== "connected"}
                 onStart={startAgent} onSelect={(session) => selectedAgent.set(session)} onClose={closeAgent}
-                onRefresh={loadAgents} onSettings={() => settingsOpen.set("daemon")} />
+                onRefresh={loadAgents} onSettings={() => openSettings("daemon", "agents")} />
             </If>
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -1657,9 +1664,9 @@ function App() {
                 )}
               </Each>
             </View>
-            <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => scope}>
+            <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => `${scope}:${settingsCategory() ?? ""}`}>
               {(scope) => (
-                <SettingsView initialScope={scope()}
+                <SettingsView initialScope={scope()} initialCategory={settingsCategory()}
                   clientConfig={clientConfig()} daemonConfig={daemonConfig()} workspaceConfig={workspaceConfig()}
                   hasWorkspace={workspace() !== null}
                   onClientSaved={(payload) => {

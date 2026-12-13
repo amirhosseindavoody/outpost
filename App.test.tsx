@@ -148,6 +148,8 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
   await app.press("id:start-agent-Test Agent");
   await app.waitUntil(() => daemonSessions.length === 1);
   await app.waitFor("id:agent-session-started");
+  await app.press("id:agents-settings");
+  await app.waitFor("id:settings-daemon-agents");
 });
 
 test("keeps the previous file open if another file cannot be read", async () => {
@@ -1088,11 +1090,23 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-view");
   expect(app.texts()).toContain("File: /home/dev/.config/outpost/client.json");
+  expect(app.texts()).toContain("CATEGORIES");
+  expect(app.texts()).toContain("EDITOR");
+  const categoriesBox = app.layout("id:settings-categories")!;
+  const formBox = app.layout("id:settings-form")!;
+  expect(formBox.x).toBeGreaterThanOrEqual(categoriesBox.x + categoriesBox.width);
 
   await app.type("id:settings-local-editor-font-size", "16");
-  await app.type("id:settings-local-terminal-font-size", "15");
   await app.press("id:settings-local-word-wrap");
+  await app.press("id:settings-category-terminal");
+  await app.waitFor("id:settings-local-terminal-font-size");
+  expect(app.texts()).toContain("TERMINAL");
+  await app.type("id:settings-local-terminal-font-size", "15");
+  await app.press("id:settings-category-explorer");
+  await app.waitFor("id:settings-local-hidden-patterns");
   await app.type("id:settings-local-hidden-patterns", ".git, *.pyc, dist");
+  await app.press("id:settings-category-keybindings");
+  await app.waitFor("id:settings-kb-key");
   await app.type("id:settings-kb-key", "mod+j");
   await app.press("id:settings-kb-context-editor");
   await app.press("id:settings-kb-pick-toggleWrap");
@@ -1115,6 +1129,8 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   expect(app.texts()).toContain("File: /home/dev/.config/outpost/config.json");
   await app.type("id:settings-daemon-shell", "/bin/zsh");
   await app.type("id:settings-daemon-args", "-l -i");
+  await app.press("id:settings-category-lsp");
+  await app.waitFor("id:settings-lsp-tombi-enabled");
   await app.press("id:settings-lsp-tombi-enabled");
   await app.clear("id:settings-lsp-ty-command");
   await app.type("id:settings-lsp-ty-command", "/opt/bin/ty");
@@ -1128,12 +1144,16 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   await app.press("id:settings-daemon-reload");
   await app.waitUntil(() => reloadCalls === 1);
+  await app.press("id:settings-category-terminal");
+  await app.waitFor("id:settings-daemon-shell");
   expect(app.value("id:settings-daemon-shell")).toBe("/bin/fish");
 
   await app.press("id:settings-scope-workspace");
   await app.waitFor("id:settings-workspace-word-wrap-off");
   expect(app.texts()).toContain("File: /home/dev/project/.outpost/settings.json");
   await app.press("id:settings-workspace-word-wrap-off");
+  await app.press("id:settings-category-explorer");
+  await app.waitFor("id:settings-workspace-hidden-patterns");
   await app.type("id:settings-workspace-hidden-patterns", ".git");
   await app.press("id:settings-save");
   await app.waitFor("id:settings-status");
