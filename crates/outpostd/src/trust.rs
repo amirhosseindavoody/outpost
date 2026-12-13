@@ -2,10 +2,17 @@ use anyhow::{Context, Result};
 use outpost_protocol::TrustChoice;
 use std::collections::BTreeMap;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::process::{ChildStdout, Command, Stdio};
 use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
+
+const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
+const ACTIVATION_OUTPUT_LIMIT: usize = 1024 * 1024;
 
 pub struct EnvironmentReport {
     pub kind: &'static str,
@@ -20,7 +27,10 @@ pub fn choice_for(root: &Path) -> TrustChoice {
         return TrustChoice::Restricted;
     };
     let _guard = TRUST_IO.lock().unwrap_or_else(|error| error.into_inner());
-    read_map().get(key).copied().unwrap_or(TrustChoice::Restricted)
+    read_map()
+        .get(key)
+        .copied()
+        .unwrap_or(TrustChoice::Restricted)
 }
 
 pub fn set_choice(root: &Path, choice: TrustChoice) -> Result<()> {
@@ -54,7 +64,9 @@ pub fn detect(root: &Path) -> EnvironmentReport {
             applicable: true,
         };
     }
-    if root.join("poetry.lock").is_file() || file_contains(&root.join("pyproject.toml"), "[tool.poetry]") {
+    if root.join("poetry.lock").is_file()
+        || file_contains(&root.join("pyproject.toml"), "[tool.poetry]")
+    {
         return EnvironmentReport {
             kind: "poetry",
             path: None,
@@ -90,11 +102,31 @@ pub fn detect(root: &Path) -> EnvironmentReport {
 }
 
 pub fn terminal_env(root: &Path, choice: TrustChoice) -> Vec<(String, String)> {
+    let path = env::var_os("PATH");
+    load_terminal_env(root, choice, path.as_deref(), ACTIVATION_TIMEOUT)
+}
+
+fn load_terminal_env(
+    root: &Path,
+    choice: TrustChoice,
+    path_var: Option<&OsStr>,
+    timeout: Duration,
+) -> Vec<(String, String)> {
     if choice != TrustChoice::Trusted {
         return Vec::new();
     }
-    let report = detect(root);
-    let Some(bin) = report.path.filter(|_| report.applicable) else {
+    let mut pairs = venv_env(root);
+    for (program, args) in activation_commands(root) {
+        let Some(output) = run_on_path(root, program, args, path_var, timeout) else {
+            continue;
+        };
+        pairs = merge_env(pairs, parse_env_json(&output));
+    }
+    pairs
+}
+
+fn venv_env(root: &Path) -> Vec<(String, String)> {
+    let Some(bin) = venv_bin(root) else {
         return Vec::new();
     };
     let mut pairs = vec![(
@@ -107,6 +139,134 @@ pub fn terminal_env(root: &Path, choice: TrustChoice) -> Vec<(String, String)> {
         pairs.push(("PATH".to_owned(), path));
     }
     pairs
+}
+
+fn activation_commands(root: &Path) -> Vec<(&'static str, &'static [&'static str])> {
+    let mut commands: Vec<(&'static str, &'static [&'static str])> = Vec::new();
+    if root.join("mise.toml").is_file() || root.join(".mise.toml").is_file() {
+        commands.push(("mise", &["env", "--json"]));
+    }
+    if root.join(".envrc").is_file() {
+        commands.push(("direnv", &["export", "json"]));
+    }
+    commands
+}
+
+fn parse_env_json(text: &str) -> Vec<(String, String)> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let Some(object) = value.as_object() else {
+        return Vec::new();
+    };
+    let mut pairs = Vec::new();
+    for (key, value) in object {
+        let Some(text) = value.as_str() else {
+            continue;
+        };
+        if !valid_env_name(key) || text.contains('\0') {
+            continue;
+        }
+        pairs.push((key.clone(), text.to_owned()));
+    }
+    pairs
+}
+
+fn merge_env(base: Vec<(String, String)>, extra: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut merged = base;
+    for (key, value) in extra {
+        if let Some(existing) = merged.iter_mut().find(|(name, _)| name == &key) {
+            existing.1 = value;
+        } else {
+            merged.push((key, value));
+        }
+    }
+    merged
+}
+
+fn valid_env_name(key: &str) -> bool {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn find_on_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
+    if program.is_empty() || program.contains('/') || program.contains('\0') {
+        return None;
+    }
+    let path_var = path_var?;
+    env::split_paths(path_var)
+        .map(|dir| dir.join(program))
+        .find(|path| path.is_file())
+}
+
+fn run_on_path(
+    cwd: &Path,
+    program: &str,
+    args: &[&str],
+    path_var: Option<&OsStr>,
+    timeout: Duration,
+) -> Option<String> {
+    let binary = find_on_path(program, path_var)?;
+    let mut child = Command::new(&binary)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let reader = thread::spawn(move || read_limited(stdout, ACTIVATION_OUTPUT_LIMIT));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    };
+    let bytes = reader.join().ok()??;
+    if !status.success() {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn read_limited(mut input: ChildStdout, limit: usize) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut chunk = [0_u8; 8192];
+    loop {
+        match input.read(&mut chunk) {
+            Ok(0) => return Some(buf),
+            Ok(count) => {
+                if buf.len().saturating_add(count) > limit {
+                    return None;
+                }
+                buf.extend_from_slice(&chunk[..count]);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
 }
 
 fn venv_bin(root: &Path) -> Option<PathBuf> {
@@ -169,6 +329,7 @@ fn read_map() -> BTreeMap<String, TrustChoice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn scratch(name: &str) -> PathBuf {
         let path = env::temp_dir().join(format!("outpost-trust-{name}-{}", std::process::id()));
@@ -192,7 +353,11 @@ mod tests {
     #[test]
     fn detects_poetry_pipenv_mise_and_direnv_without_running_them() {
         let poetry = scratch("poetry");
-        fs::write(poetry.join("pyproject.toml"), "[tool.poetry]\nname='demo'\n").unwrap();
+        fs::write(
+            poetry.join("pyproject.toml"),
+            "[tool.poetry]\nname='demo'\n",
+        )
+        .unwrap();
         assert_eq!(detect(&poetry).kind, "poetry");
         assert!(!detect(&poetry).applicable);
 
@@ -212,5 +377,199 @@ mod tests {
         let _ = fs::remove_dir_all(pipenv);
         let _ = fs::remove_dir_all(mise);
         let _ = fs::remove_dir_all(direnv);
+    }
+
+    fn write_exe(path: &Path, body: &str) {
+        fs::write(path, body).unwrap();
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+
+    fn env_value<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+        pairs
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn parses_string_variables_and_ignores_other_json() {
+        let pairs = parse_env_json(
+            r#"{"FOO":"bar","EMPTY":"","N":1,"DROP":null,"BAD KEY":"x","1NO":"y","OK":"z","NEST":{"A":"b"}}"#,
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                ("EMPTY".into(), "".into()),
+                ("FOO".into(), "bar".into()),
+                ("OK".into(), "z".into()),
+            ]
+        );
+        assert!(parse_env_json("not json").is_empty());
+        assert!(parse_env_json("[\"FOO\"]").is_empty());
+        assert!(parse_env_json(r#"{"BAD":"a\u0000b"}"#).is_empty());
+    }
+
+    #[test]
+    fn merges_variables_and_keeps_later_values() {
+        let merged = merge_env(
+            vec![
+                ("PATH".into(), "/usr/bin".into()),
+                ("VIRTUAL_ENV".into(), "/work/.venv".into()),
+            ],
+            vec![
+                ("PATH".into(), "/opt/bin".into()),
+                ("FOO".into(), "1".into()),
+            ],
+        );
+        assert_eq!(env_value(&merged, "PATH"), Some("/opt/bin"));
+        assert_eq!(env_value(&merged, "VIRTUAL_ENV"), Some("/work/.venv"));
+        assert_eq!(env_value(&merged, "FOO"), Some("1"));
+        assert_eq!(merged.len(), 3);
+    }
+
+    #[test]
+    fn activation_waits_five_seconds() {
+        assert_eq!(ACTIVATION_TIMEOUT, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn trusted_workspace_merges_mise_then_direnv() {
+        let root = scratch("activate");
+        let bin = scratch("activate-bin");
+        fs::write(root.join("mise.toml"), "").unwrap();
+        fs::write(root.join(".envrc"), "").unwrap();
+        write_exe(
+            &bin.join("mise"),
+            "#!/bin/sh\n[ \"$1\" = env ] && [ \"$2\" = --json ] && [ -f mise.toml ] || exit 1\nprintf '%s' '{\"FROM\":\"mise\",\"PATH\":\"/mise/bin\"}'\n",
+        );
+        write_exe(
+            &bin.join("direnv"),
+            "#!/bin/sh\n[ \"$1\" = export ] && [ \"$2\" = json ] && [ -f .envrc ] || exit 1\nprintf '%s' '{\"FROM\":\"direnv\",\"EXTRA\":\"yes\"}'\n",
+        );
+        let path = env::join_paths([&bin]).unwrap();
+        let pairs = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_secs(5),
+        );
+        assert_eq!(env_value(&pairs, "FROM"), Some("direnv"));
+        assert_eq!(env_value(&pairs, "EXTRA"), Some("yes"));
+        assert_eq!(env_value(&pairs, "PATH"), Some("/mise/bin"));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    fn dot_mise_toml_loads_when_mise_is_on_path() {
+        let root = scratch("dot-mise");
+        let bin = scratch("dot-mise-bin");
+        fs::write(root.join(".mise.toml"), "").unwrap();
+        write_exe(
+            &bin.join("mise"),
+            "#!/bin/sh\n[ -f .mise.toml ] || exit 1\nprintf '%s' '{\"TOOL\":\"mise\"}'\n",
+        );
+        let path = env::join_paths([&bin]).unwrap();
+        let pairs = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_secs(5),
+        );
+        assert_eq!(env_value(&pairs, "TOOL"), Some("mise"));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    fn restricted_and_blocked_workspaces_do_not_run_tools() {
+        let root = scratch("guard");
+        let bin = scratch("guard-bin");
+        let marker = root.join("ran");
+        fs::write(root.join(".envrc"), "").unwrap();
+        fs::write(root.join("mise.toml"), "").unwrap();
+        let script = format!(
+            "#!/bin/sh\ntouch '{}'\nprintf '%s' '{{}}'\n",
+            marker.display()
+        );
+        write_exe(&bin.join("direnv"), &script);
+        write_exe(&bin.join("mise"), &script);
+        let path = env::join_paths([&bin]).unwrap();
+        for choice in [TrustChoice::Restricted, TrustChoice::Blocked] {
+            let pairs = load_terminal_env(&root, choice, Some(&path), Duration::from_secs(5));
+            assert!(pairs.is_empty(), "{choice:?}");
+            assert!(!marker.exists(), "{choice:?}");
+        }
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    fn a_missing_or_failed_tool_is_ignored() {
+        let root = scratch("ignore");
+        let bin = scratch("ignore-bin");
+        fs::create_dir_all(root.join(".venv/bin")).unwrap();
+        fs::write(root.join(".envrc"), "").unwrap();
+        write_exe(
+            &bin.join("direnv"),
+            "#!/bin/sh\nprintf '%s' '{\"FOO\":\"no\"}'\nexit 1\n",
+        );
+        let path = env::join_paths([&bin]).unwrap();
+        let pairs = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_secs(5),
+        );
+        assert!(env_value(&pairs, "VIRTUAL_ENV").unwrap().ends_with(".venv"));
+        assert!(env_value(&pairs, "PATH").unwrap().contains(".venv"));
+        assert!(env_value(&pairs, "FOO").is_none());
+
+        let bare = scratch("missing-tool");
+        let marker = bare.join("ran");
+        fs::write(bare.join(".envrc"), "").unwrap();
+        write_exe(
+            &bin.join("direnv"),
+            &format!(
+                "#!/bin/sh\ntouch '{}'\nprintf '%s' '{{\"FOO\":\"1\"}}'\n",
+                marker.display()
+            ),
+        );
+        let elsewhere = scratch("elsewhere");
+        let other = env::join_paths([&elsewhere]).unwrap();
+        let empty = load_terminal_env(
+            &bare,
+            TrustChoice::Trusted,
+            Some(&other),
+            Duration::from_secs(5),
+        );
+        assert!(empty.is_empty());
+        assert!(!marker.exists());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
+        let _ = fs::remove_dir_all(&bare);
+        let _ = fs::remove_dir_all(&elsewhere);
+    }
+
+    #[test]
+    fn a_slow_tool_is_stopped_and_ignored() {
+        let root = scratch("slow");
+        let bin = scratch("slow-bin");
+        fs::write(root.join(".envrc"), "").unwrap();
+        write_exe(&bin.join("direnv"), "#!/bin/sh\nexec sleep 30\n");
+        let path = env::join_paths([&bin]).unwrap();
+        let started = Instant::now();
+        let pairs = load_terminal_env(
+            &root,
+            TrustChoice::Trusted,
+            Some(&path),
+            Duration::from_millis(200),
+        );
+        assert!(pairs.is_empty());
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&bin);
     }
 }
