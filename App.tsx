@@ -28,6 +28,7 @@ import {
 } from "./src/keybindings";
 import {
   extractWorkspaceState,
+  type PersistedWorkspaceState,
   type TerminalLayout,
   formatServerStatus,
   isDisconnectError,
@@ -37,6 +38,7 @@ import {
   type ConnectionState,
   type DaemonStatusPayload,
 } from "./src/session";
+import type { PersistedEditorLayout } from "./src/dockLayout";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -169,17 +171,11 @@ function App() {
     });
   }
 
-  function persistWorkspaceState(ws: Workspace, tabs: string[], activeFile: string | null, currentFolder: string, activeSidebar: Sidebar, terminals?: TerminalLayout) {
+  function persistWorkspaceState(ws: Workspace, state: PersistedWorkspaceState) {
     const key = workspaceStateKey(ws.root, ws.host);
     stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
       if (disposed) return;
-      cachedClientState = updateWorkspaceStateDoc(cachedClientState, key, {
-        tabs,
-        activeFile,
-        folder: currentFolder,
-        sidebar: activeSidebar,
-        terminals,
-      });
+      cachedClientState = updateWorkspaceStateDoc(cachedClientState, key, state);
       await WorkspaceHost.clientStateUpdate(cachedClientState);
     }).catch(() => {});
   }
@@ -209,9 +205,7 @@ function App() {
           // Skip files that no longer exist or cannot be viewed.
         }
       }
-      if (saved.activeFile && editor.files().some((file) => file.path === saved.activeFile)) {
-        editor.select(saved.activeFile);
-      }
+      editor.restoreLayout(saved.editorLayout, saved.pinnedTabs, saved.activeFile);
       if (saved.sidebar) switchSidebar(saved.sidebar);
     } finally {
       restoring = false;
@@ -226,8 +220,10 @@ function App() {
     const currentFolder = folder();
     const activeSidebar = sidebar();
     const terminals = terminalLayout();
+    const editorLayout: PersistedEditorLayout | undefined = editor.persistedLayout();
+    const pinnedTabs = editor.pinned();
     if (!ws || restoring || !restored()) return;
-    persistWorkspaceState(ws, tabs, activeFile, currentFolder, activeSidebar, terminals);
+    persistWorkspaceState(ws, { tabs, activeFile, folder: currentFolder, sidebar: activeSidebar, terminals, editorLayout, pinnedTabs });
   });
 
   function clearReconnectTimer() {
@@ -751,6 +747,27 @@ function App() {
       case "toggleMarkdownPreview":
         editor.toggleMarkdownPreview("preview");
         break;
+      case "pinTab":
+        editor.togglePin();
+        break;
+      case "splitEditorRight":
+        editor.split("right");
+        break;
+      case "splitEditorDown":
+        editor.split("bottom");
+        break;
+      case "closeOtherTabs":
+        editor.closeBulk("others");
+        break;
+      case "closeTabsToRight":
+        editor.closeBulk("right");
+        break;
+      case "closeSavedTabs":
+        editor.closeBulk("saved");
+        break;
+      case "closeAllTabs":
+        editor.closeBulk("all");
+        break;
       case "newTerminal":
         void terminalActions?.spawn();
         break;
@@ -787,6 +804,13 @@ function App() {
     { id: "wrap", label: "Toggle word wrap", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
     { id: "markdown-preview", label: "Toggle Markdown preview", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
     { id: "markdown-split", label: "Toggle Markdown split preview", run: () => editor.toggleMarkdownPreview("split") },
+    { id: "pin-tab", label: "Pin or unpin tab", shortcut: shortcut("pinTab"), run: () => editor.togglePin() },
+    { id: "editor-split-right", label: "Split editor right", shortcut: shortcut("splitEditorRight"), run: () => editor.split("right") },
+    { id: "editor-split-down", label: "Split editor down", shortcut: shortcut("splitEditorDown"), run: () => editor.split("bottom") },
+    { id: "close-other-tabs", label: "Close other tabs", shortcut: shortcut("closeOtherTabs"), run: () => editor.closeBulk("others") },
+    { id: "close-tabs-right", label: "Close tabs to the right", shortcut: shortcut("closeTabsToRight"), run: () => editor.closeBulk("right") },
+    { id: "close-saved-tabs", label: "Close saved tabs", shortcut: shortcut("closeSavedTabs"), run: () => editor.closeBulk("saved") },
+    { id: "close-all-tabs", label: "Close all tabs", shortcut: shortcut("closeAllTabs"), run: () => editor.closeBulk("all") },
     { id: "terminal", label: "New terminal", shortcut: shortcut("newTerminal"), run: () => terminalActions?.spawn() },
     { id: "terminal-split-right", label: "Split terminal right", shortcut: shortcut("splitTerminal"), run: () => terminalActions?.splitRight() },
     { id: "terminal-split-down", label: "Split terminal down", shortcut: shortcut("splitTerminalDown"), run: () => terminalActions?.splitDown() },

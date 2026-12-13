@@ -1,3 +1,5 @@
+import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
+
 export type Sidebar = "explorer" | "git" | "agents";
 
 export type TerminalAxis = "row" | "column";
@@ -14,6 +16,8 @@ export type PersistedWorkspaceState = {
   folder: string;
   sidebar?: Sidebar;
   terminals?: TerminalLayout;
+  editorLayout?: PersistedEditorLayout;
+  pinnedTabs?: string[];
 };
 
 export type DaemonStatusPayload = {
@@ -62,7 +66,18 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
     const folder = typeof raw.folder === "string" ? raw.folder : "";
     const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents"
       ? raw.sidebar : undefined;
-    return { tabs, activeFile, folder, sidebar, terminals: terminalLayout(raw.terminals) };
+    const pinnedTabs = Array.isArray(raw.pinnedTabs)
+      ? Array.from(new Set(raw.pinnedTabs.filter((item): item is string => typeof item === "string" && item.length > 0)))
+      : undefined;
+    return {
+      tabs,
+      activeFile,
+      folder,
+      sidebar,
+      terminals: terminalLayout(raw.terminals),
+      editorLayout: editorLayout(raw.editorLayout),
+      pinnedTabs,
+    };
   } catch {
     return null;
   }
@@ -90,9 +105,60 @@ export function updateWorkspaceStateDoc(
     sidebar: state.sidebar,
   };
   if (state.terminals) next.terminals = state.terminals;
+  if (state.editorLayout) next.editorLayout = state.editorLayout;
+  else delete next.editorLayout;
+  if (state.pinnedTabs && state.pinnedTabs.length) next.pinnedTabs = state.pinnedTabs;
+  else delete next.pinnedTabs;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);
+}
+
+function sanitizeEditorNode(value: unknown, seen: Set<string>): PersistedEditorNode | null {
+  if (!isRecord(value)) return null;
+  if (value.type === "tabs") {
+    if (!Array.isArray(value.panels)) return null;
+    const panels: string[] = [];
+    for (const item of value.panels) {
+      if (typeof item === "string" && item.length > 0 && !seen.has(item)) {
+        seen.add(item);
+        panels.push(item);
+      }
+    }
+    if (!panels.length) return null;
+    const rawIdx = typeof value.activeIndex === "number" && Number.isInteger(value.activeIndex) ? value.activeIndex : 0;
+    const activeIndex = Math.max(0, Math.min(rawIdx, panels.length - 1));
+    return activeIndex > 0 ? { type: "tabs", panels, activeIndex } : { type: "tabs", panels };
+  }
+  if (value.type === "split" && Array.isArray(value.children)) {
+    const axis = value.axis === "vertical" ? "vertical" : value.axis === "horizontal" ? "horizontal" : null;
+    if (!axis) return null;
+    const children: PersistedEditorNode[] = [];
+    const rawSizes = Array.isArray(value.sizes) ? value.sizes : null;
+    const sizes: Array<number | null> = [];
+    for (let i = 0; i < value.children.length; i++) {
+      const child = sanitizeEditorNode(value.children[i], seen);
+      if (child) {
+        children.push(child);
+        if (rawSizes && i < rawSizes.length) {
+          const s = rawSizes[i];
+          sizes.push(typeof s === "number" && Number.isFinite(s) && s > 0 ? s : null);
+        }
+      }
+    }
+    if (!children.length) return null;
+    if (children.length === 1) return children[0];
+    const out: PersistedEditorNode = { type: "split", axis, children };
+    if (sizes.length === children.length) out.sizes = sizes;
+    return out;
+  }
+  return null;
+}
+
+function editorLayout(value: unknown): PersistedEditorLayout | undefined {
+  if (!isRecord(value)) return undefined;
+  const center = sanitizeEditorNode(value.center, new Set());
+  return center ? { center } : undefined;
 }
 
 function terminalLayout(value: unknown): TerminalLayout | undefined {

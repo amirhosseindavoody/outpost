@@ -8,6 +8,7 @@ import {
   terminalLocationAt,
 } from "./src/TerminalPane";
 import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
+import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
 
@@ -1149,6 +1150,166 @@ test("persists and restores open tabs, active file, and explorer folder across a
   await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
   expect(app.shows("id:entry-main.rs")).toBe(true);
   expect(app.shows("id:folder-path")).toBe(true);
+});
+
+test("supports editor tab pin, reorder, bulk close, dock splits, and persisted layout restore", async () => {
+  const stubs = modules();
+  let stateJson = "{}";
+  const workspaceEntries = [
+    { name: "a.txt", kind: "file" },
+    { name: "b.txt", kind: "file" },
+    { name: "c.txt", kind: "file" },
+    { name: "d.txt", kind: "file" },
+  ];
+  const texts = new Map<string, string>([
+    ["a.txt", "alpha"],
+    ["b.txt", "bravo"],
+    ["c.txt", "charlie"],
+    ["d.txt", "delta"],
+  ]);
+  const dirtySet = new Set<string>();
+  const revisions = new Map<string, number>();
+
+  const snapshot = (path: string) => JSON.stringify({
+    path,
+    text: texts.get(path) ?? "",
+    revision: revisions.get(path) ?? 0,
+    dirty: dirtySet.has(path),
+    conflict: false,
+    exists: true,
+  });
+
+  const app = await open("./App.tsx", {
+    width: 1150,
+    height: 750,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: workspaceEntries }),
+        "WorkspaceHost.list": () => JSON.stringify(workspaceEntries),
+        "WorkspaceHost.bufferOpen": snapshot,
+        "WorkspaceHost.bufferRefresh": (path: string, action: string) => {
+          if (action === "reload") {
+            dirtySet.delete(path);
+            texts.set(path, path === "a.txt" ? "alpha" : texts.get(path) ?? "");
+          }
+          return snapshot(path);
+        },
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          texts.set(path, text);
+          revisions.set(path, revision + 1);
+          dirtySet.add(path);
+          return snapshot(path);
+        },
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+      },
+    },
+  });
+
+  // Unit assertions for pure DockArea layout helpers.
+  const initialLayout = syncEditorLayout(null, ["a.txt", "b.txt", "c.txt"], "b.txt", new Set(["b.txt"]));
+  expect(initialLayout?.center).toEqual({ type: "tabs", panels: ["b.txt", "a.txt", "c.txt"], activeIndex: 0 });
+  const movedRight = movePanelInGroup(initialLayout, "a.txt", 1, new Set(["b.txt"]));
+  expect(movedRight?.center).toEqual({ type: "tabs", panels: ["b.txt", "c.txt", "a.txt"], activeIndex: 2 });
+  const pinnedBlocked = movePanelInGroup(movedRight, "c.txt", -1, new Set(["b.txt"]));
+  expect(pinnedBlocked).toBe(movedRight);
+  const splitTree = splitPanelInLayout(movedRight, "a.txt", "right");
+  expect(bulkCloseTargets(splitTree, ["b.txt", "c.txt", "a.txt"], new Set(["b.txt"]), "others", "c.txt", () => false)).toEqual([]);
+
+  // Open 3 files and verify reorder + pin + horizontal dock split.
+  await app.waitFor("id:entry-a.txt");
+  await app.press("id:entry-a.txt");
+  await app.press("id:entry-b.txt");
+  await app.press("id:entry-c.txt");
+  await app.waitUntil(() => app.value("id:file-view") === "charlie");
+
+  await app.press("id:editor-tab-b.txt");
+  await app.waitFor("id:editor-move-right-b.txt");
+  await app.press("id:editor-move-right-b.txt");
+  await app.waitUntil(() => {
+    const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"]?.editorLayout;
+    return saved?.center ? JSON.stringify(collectNodePanels(saved.center)) === JSON.stringify(["a.txt", "c.txt", "b.txt"]) : false;
+  });
+
+  // Pinning b.txt moves it to the front and marks it pinned.
+  await app.press("id:editor-pin-b.txt");
+  await app.waitFor("id:editor-tab-pin-b.txt");
+  await app.waitUntil(() => {
+    const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"];
+    return saved?.pinnedTabs?.includes("b.txt")
+      && saved?.editorLayout?.center
+      && JSON.stringify(collectNodePanels(saved.editorLayout.center)) === JSON.stringify(["b.txt", "a.txt", "c.txt"]);
+  });
+
+  // Split c.txt to the right and verify side-by-side DockArea split layout + persistence.
+  await app.press("id:editor-tab-c.txt");
+  await app.waitFor("id:editor-split-right-c.txt");
+  await app.press("id:editor-split-right-c.txt");
+  await app.waitFor("id:editor-pane-c.txt");
+  await app.waitFor("id:editor-pane-a.txt");
+  const leftPane = app.layout("id:editor-pane-a.txt")!;
+  const rightPane = app.layout("id:editor-pane-c.txt")!;
+  expect(rightPane.x).toBeGreaterThan(leftPane.x);
+
+  // Switch active focus to split pane 0 via its editor surface and verify reopen restores split + pinned state.
+  await app.type("id:file-view-a.txt", "");
+  await app.waitUntil(() => app.value("id:file-view") === "alpha");
+  await app.waitUntil(() => {
+    const center = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"]?.editorLayout?.center;
+    return center?.type === "split" && Array.isArray(center.children) && center.children.length === 2;
+  });
+
+  await app.reopen();
+  await app.waitFor("id:editor-tab-pin-b.txt");
+  await app.waitFor("id:editor-pane-a.txt");
+  await app.waitFor("id:editor-pane-c.txt");
+  expect(app.layout("id:editor-pane-c.txt")!.x).toBeGreaterThan(app.layout("id:editor-pane-a.txt")!.x);
+  expect(app.value("id:file-view")).toBe("alpha");
+
+  // Open d.txt cleanly in pane 0, make a.txt dirty, and test Close Saved + Close to the Right with dirty queue + Close All.
+  await app.press("id:entry-d.txt");
+  await app.waitUntil(() => app.value("id:file-view") === "delta");
+  await app.press("id:editor-tab-a.txt");
+  await app.type("id:file-view", "1");
+  await app.waitFor("text:Unsaved");
+
+  await app.press("id:tab-actions");
+  await app.chooseMenuItem("Close Saved");
+  await app.waitUntil(() => !app.shows("id:editor-tab-d.txt"));
+  expect(app.shows("id:editor-tab-b.txt")).toBe(true);
+  expect(app.shows("id:editor-tab-a.txt")).toBe(true);
+
+  await app.press("id:entry-d.txt");
+  await app.press("id:editor-tab-b.txt");
+  await app.press("id:tab-actions");
+  await app.chooseMenuItem("Close to the Right");
+  await app.waitFor("text:Close a.txt?");
+  await app.press("id:close-discard");
+  await app.waitUntil(() => !app.shows("id:editor-tab-a.txt") && !app.shows("id:editor-tab-d.txt"));
+  expect(app.shows("id:editor-tab-b.txt")).toBe(true);
+
+  await app.press("id:entry-a.txt");
+  await app.press("id:editor-tab-b.txt");
+  await app.press("id:tab-actions");
+  await app.chooseMenuItem("Close Others");
+  await app.waitUntil(() => !app.shows("id:editor-tab-a.txt"));
+
+  await app.type("id:file-view-c.txt", "");
+  await app.press("id:entry-d.txt");
+  await app.waitFor("id:editor-split-down-d.txt");
+  await app.press("id:editor-split-down-d.txt");
+  await app.waitFor("id:editor-pane-d.txt");
+  expect(app.layout("id:editor-pane-d.txt")!.y).toBeGreaterThan(app.layout("id:editor-pane-c.txt")!.y);
+
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-close-all-tabs");
+  await app.press("id:palette-close-all-tabs");
+  await app.waitFor("text:Select a file or create one");
 });
 
 test("supports Server status, Stop server, Restart server, and Reload in command palette", async () => {

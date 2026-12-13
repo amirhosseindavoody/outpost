@@ -13,6 +13,13 @@ export type KeyAction =
   | "sourceControl"
   | "toggleWrap"
   | "toggleMarkdownPreview"
+  | "pinTab"
+  | "splitEditorRight"
+  | "splitEditorDown"
+  | "closeOtherTabs"
+  | "closeTabsToRight"
+  | "closeSavedTabs"
+  | "closeAllTabs"
   | "newTerminal"
   | "splitTerminal"
   | "splitTerminalDown"
@@ -31,6 +38,13 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "sourceControl", label: "Show Source Control" },
   { id: "toggleWrap", label: "Toggle word wrap" },
   { id: "toggleMarkdownPreview", label: "Toggle Markdown preview" },
+  { id: "pinTab", label: "Pin or unpin tab" },
+  { id: "splitEditorRight", label: "Split editor right" },
+  { id: "splitEditorDown", label: "Split editor down" },
+  { id: "closeOtherTabs", label: "Close other tabs" },
+  { id: "closeTabsToRight", label: "Close tabs to the right" },
+  { id: "closeSavedTabs", label: "Close saved tabs" },
+  { id: "closeAllTabs", label: "Close all tabs" },
   { id: "newTerminal", label: "New terminal" },
   { id: "splitTerminal", label: "Split terminal right" },
   { id: "splitTerminalDown", label: "Split terminal down" },

@@ -1,15 +1,32 @@
 import { Scroll, Storage, Text, View, cleanup, signal } from "nsh";
-import { Button, Editor, Input, type EditorRef } from "nsh/base";
+import type { Point } from "nsh";
+import { Menu } from "nsh/desktop";
+import { Button, DockArea, Editor, Input, type DockAreaLayout, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import { createLanguageTools, LanguagePanels, language } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
+import {
+  applyPinnedOrder,
+  bulkCloseTargets,
+  diffActivatedPanel,
+  findGroupForPanel,
+  movePanelInGroup,
+  selectPanelInLayout,
+  serializeDockLayout,
+  splitPanelInLayout,
+  syncEditorLayout,
+  type BulkCloseKind,
+  type EditorSplitSide,
+  type PersistedEditorLayout,
+} from "./dockLayout";
 
 type Snapshot = { path: string; text: string; revision: number; dirty: boolean; conflict: boolean; exists: boolean };
 export type FileBuffer = Snapshot & { value: string; stale?: boolean };
 type CloseAction = "save" | "discard" | "keep";
 const button = { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 4 };
+const iconBtn = { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 4 };
 const accent = { color: "#8be0c2", fontSize: 12 };
 const muted = { color: "#a4b3c4", fontSize: 12 };
 
@@ -20,6 +37,8 @@ function dirty(file: FileBuffer) {
 export function createFileEditor(onError: (failure: unknown) => void, onSaved: (path: string) => void) {
   const files = signal<FileBuffer[]>([]);
   const selected = signal<string | null>(null);
+  const pinned = signal<string[]>([]);
+  const dockLayout = signal<DockAreaLayout | null>(null);
   const closing = signal<string | null>(null);
   const connected = signal(true);
   const refs = new Map<string, EditorRef>();
@@ -30,10 +49,12 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const wraps = signal<Record<string, boolean>>({});
   const markdownModes = signal<Record<string, MarkdownViewMode>>({});
   let wrapChanged = false;
+  let formatOnSave = false;
+  let closeQueue: string[] = [];
   const find = (path: string | null) => files().find((file) => file.path === path);
   const active = () => find(selected());
+  const isPinned = (path: string | null) => Boolean(path && pinned().includes(path));
   let disposed = false;
-  let formatOnSave = false;
   let refreshTimer: number | undefined;
 
   cleanup(() => {
@@ -48,6 +69,22 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
       if (!wrapChanged) wrapDefault.set(value === "true");
     }
   }).catch(onError);
+
+  function syncLayout(nextFiles = files(), nextSelected = selected(), nextPinned = pinned()) {
+    const pinnedSet = new Set(nextPinned);
+    dockLayout.set(syncEditorLayout(dockLayout(), nextFiles.map((file) => file.path), nextSelected, pinnedSet));
+  }
+
+  function applyDockLayout(next: DockAreaLayout) {
+    const pinnedSet = new Set(pinned());
+    const adjustedCenter = applyPinnedOrder(next.center, pinnedSet);
+    const adjusted = adjustedCenter === next.center ? next : { ...next, center: adjustedCenter };
+    const activated = diffActivatedPanel(dockLayout(), adjusted);
+    dockLayout.set(adjusted);
+    if (activated && find(activated) && activated !== selected()) {
+      selected.set(activated);
+    }
+  }
 
   function wrap(path = selected()) {
     return path ? wraps()[path] ?? wrapDefault() : wrapDefault();
@@ -90,13 +127,17 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     const current = files();
     const opened = current.some((old) => old.path === file.path);
     if (!opened) wraps.set({ ...wraps(), [file.path]: wrapDefault() });
-    files.set(opened
+    const nextFiles = opened
       ? current.map((old) => old.path === file.path ? file : old)
-      : [...current, file]);
+      : [...current, file];
+    files.set(nextFiles);
+    if (!opened) syncLayout(nextFiles, selected(), pinned());
   }
 
   function select(path: string, location?: FileLocation) {
     selected.set(path);
+    const nextLayout = selectPanelInLayout(dockLayout(), path);
+    if (nextLayout !== dockLayout()) dockLayout.set(nextLayout);
     if (location?.line === undefined) return;
     const position = { line: location.line - 1, column: (location.column ?? 1) - 1 };
     setTimeout(() => {
@@ -293,11 +334,95 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     onSaved(saved.path);
   }
 
+  function nextQueuedClose() {
+    closeQueue = closeQueue.filter((queued) => {
+      const file = find(queued);
+      return Boolean(file && dirty(file));
+    });
+    closing.set(closeQueue.shift() ?? null);
+  }
+
+  function cancelClose() {
+    closeQueue = [];
+    closing.set(null);
+  }
+
   function close(path: string) {
     const file = find(path);
     if (!file) return;
-    if (dirty(file)) closing.set(path);
-    else remove(path);
+    if (dirty(file)) {
+      closeQueue = [];
+      closing.set(path);
+    } else {
+      remove(path);
+    }
+  }
+
+  function closeBulk(kind: BulkCloseKind, targetPath = selected()) {
+    const candidates = bulkCloseTargets(
+      dockLayout(),
+      files().map((file) => file.path),
+      new Set(pinned()),
+      kind,
+      targetPath,
+      (path) => {
+        const file = find(path);
+        return Boolean(file && dirty(file));
+      },
+    );
+    const dirtyTargets: string[] = [];
+    for (const path of candidates) {
+      const file = find(path);
+      if (!file) continue;
+      if (dirty(file)) dirtyTargets.push(path);
+      else remove(path);
+    }
+    if (dirtyTargets.length) {
+      closeQueue = dirtyTargets.slice(1);
+      closing.set(dirtyTargets[0]);
+    }
+  }
+
+  function togglePin(path = selected()) {
+    if (!path || !find(path)) return;
+    const current = pinned();
+    const next = current.includes(path)
+      ? current.filter((item) => item !== path)
+      : [...current, path];
+    pinned.set(next);
+    syncLayout(files(), selected(), next);
+  }
+
+  function moveTab(delta: -1 | 1, path = selected()) {
+    if (!path) return;
+    const next = movePanelInGroup(dockLayout(), path, delta, new Set(pinned()));
+    if (next && next !== dockLayout()) dockLayout.set(next);
+  }
+
+  function canSplit(path = selected()) {
+    const layout = dockLayout();
+    if (!path || !layout) return false;
+    const group = findGroupForPanel(layout.center, path);
+    return Boolean(group && group.panels.length >= 2);
+  }
+
+  function split(side: EditorSplitSide, path = selected()) {
+    if (!path) return;
+    const next = splitPanelInLayout(dockLayout(), path, side);
+    if (next && next !== dockLayout()) {
+      dockLayout.set(next);
+      selected.set(path);
+    }
+  }
+
+  function restoreLayout(savedLayout?: PersistedEditorLayout, savedPinned?: string[], activeFile?: string | null) {
+    const openSet = new Set(files().map((file) => file.path));
+    const nextPinned = (savedPinned ?? []).filter((path) => openSet.has(path));
+    pinned.set(nextPinned);
+    const base: DockAreaLayout | null = savedLayout ? { center: savedLayout.center } : null;
+    const reconciled = syncEditorLayout(base, files().map((file) => file.path), activeFile ?? selected(), new Set(nextPinned));
+    dockLayout.set(reconciled);
+    if (activeFile && openSet.has(activeFile)) selected.set(activeFile);
   }
 
   function remove(path: string) {
@@ -306,10 +431,22 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     const current = files();
     const index = current.findIndex((file) => file.path === path);
     const remaining = current.filter((file) => file.path !== path);
-    if (selected() === path) selected.set(remaining[Math.min(index, remaining.length - 1)]?.path ?? null);
+    const nextPinned = pinned().filter((item) => item !== path);
+    const groupBefore = dockLayout() ? findGroupForPanel(dockLayout()!.center, path)?.panels : undefined;
+    let nextSelected = selected();
+    if (nextSelected === path) {
+      const siblingIndex = groupBefore ? groupBefore.indexOf(path) : -1;
+      const groupRemaining = groupBefore?.filter((item) => item !== path) ?? [];
+      nextSelected = groupRemaining.length
+        ? groupRemaining[Math.min(siblingIndex, groupRemaining.length - 1)]
+        : remaining[Math.min(index, remaining.length - 1)]?.path ?? null;
+    }
+    pinned.set(nextPinned);
     files.set(remaining);
+    if (selected() !== nextSelected) selected.set(nextSelected);
+    syncLayout(remaining, nextSelected, nextPinned);
     refs.delete(path);
-    closing.set(null);
+    if (closing() === path) nextQueuedClose();
   }
 
   function closeDraft(action: CloseAction) {
@@ -420,9 +557,11 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   return {
-    active, files, selected, select, open, edit, save, saveAll, saveAs, close, format,
+    active, files, selected, select, open, edit, save, saveAll, saveAs, close, closeBulk, format,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
-    closeDraft, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
+    pinned, isPinned, togglePin, moveTab, canSplit, split,
+    dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
+    closeDraft, cancelClose, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
     markdownMode, setMarkdownMode, toggleMarkdownPreview,
     synchronize, syncExternal, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
   };
@@ -469,25 +608,28 @@ export function FileEditor(props: {
     drafts.set(response.paths);
   }
 
+  function openTabMenu(path: string, at?: Point) {
+    const canSplitTab = editor.canSplit(path);
+    void Menu.popup([
+      { label: editor.isPinned(path) ? "Unpin tab" : "Pin tab", onSelect: () => editor.togglePin(path) },
+      { label: "Move tab left", onSelect: () => editor.moveTab(-1, path) },
+      { label: "Move tab right", onSelect: () => editor.moveTab(1, path) },
+      { type: "separator" },
+      { label: "Split right", disabled: !canSplitTab, onSelect: () => editor.split("right", path) },
+      { label: "Split down", disabled: !canSplitTab, onSelect: () => editor.split("bottom", path) },
+      { type: "separator" },
+      { label: "Close", onSelect: () => editor.close(path) },
+      { label: "Close Others", onSelect: () => editor.closeBulk("others", path) },
+      { label: "Close to the Right", onSelect: () => editor.closeBulk("right", path) },
+      { label: "Close Saved", onSelect: () => editor.closeBulk("saved", path) },
+      { label: "Close All", onSelect: () => editor.closeBulk("all", path) },
+    ], at).catch(props.onError);
+  }
+
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <View style={{ flexDirection: "row", paddingHorizontal: 6, minHeight: 35, gap: 4, alignItems: "center", backgroundColor: "#191f28", borderBottomWidth: 1, borderColor: "#2e3947" }}>
-        <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Each of={editor.files()} key={(file) => file.path}>
-              {(file) => (
-                <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: editor.selected() === file().path ? "#263d3c" : "transparent", borderRadius: 4 }}>
-                  <Button onPress={() => editor.select(file().path)} testID={"editor-tab-" + file().path} style={button}>
-                    <Text style={{ color: "#eaf0f6", fontSize: 12 }}>{file().path.split("/").pop()}{dirty(file()) ? " ●" : ""}</Text>
-                  </Button>
-                  <Button onPress={() => editor.close(file().path)} testID={"close-file-" + file().path} accessibilityLabel="Close file" style={button}>
-                    <Text style={muted}>×</Text>
-                  </Button>
-                </View>
-              )}
-            </Each>
-          </View>
-        </Scroll>
+        <View style={{ flex: 1 }} />
         <Button testID="new-file" onPress={() => showForm("new")} style={button}><Text style={accent}>New file</Text></Button>
         <Button testID="recovered-drafts" onPress={() => perform(showDrafts())} style={button}><Text style={accent}>Drafts</Text></Button>
         <Button testID="lsp-problems" onPress={() => tools.problems.set(!tools.problems())} style={button}>
@@ -497,6 +639,9 @@ export function FileEditor(props: {
           <Button testID="save-file" onPress={() => perform(editor.save())} style={button}><Text style={accent}>Save</Text></Button>
           <Button testID="save-file-as" onPress={() => showForm("save-as")} style={button}><Text style={accent}>Save As</Text></Button>
           <Button testID="editor-wrap" selected={editor.wrap()} onPress={() => perform(editor.toggleWrap())} style={button} selectedStyle={{ backgroundColor: "#263d3c" }}><Text style={accent}>Wrap</Text></Button>
+          <Button testID="tab-actions" onPress={() => { const active = editor.selected(); if (active) openTabMenu(active); }} style={button}>
+            <Text style={accent}>Tabs</Text>
+          </Button>
         </If>
       </View>
       <If when={form()}>
@@ -521,10 +666,10 @@ export function FileEditor(props: {
           <Button testID="close-save" onPress={() => perform(editor.closeDraft("save"))} style={button}><Text style={accent}>Save</Text></Button>
           <Button testID="close-keep" onPress={() => perform(editor.closeDraft("keep"))} style={button}><Text style={accent}>Keep draft</Text></Button>
           <Button testID="close-discard" onPress={() => perform(editor.closeDraft("discard"))} style={button}><Text style={accent}>Discard draft</Text></Button>
-          <Button testID="close-cancel" onPress={() => editor.closing.set(null)} style={button}><Text style={muted}>Cancel</Text></Button>
+          <Button testID="close-cancel" onPress={editor.cancelClose} style={button}><Text style={muted}>Cancel</Text></Button>
         </View>
       </If>
-      <If when={editor.active()} else={
+      <If when={editor.files().length > 0 && editor.dockLayout()} else={
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <Text style={muted}>Select a file or create one</Text>
         </View>
@@ -557,42 +702,117 @@ export function FileEditor(props: {
             <Button testID="keep-file" onPress={() => perform(editor.resolve("keep"))} style={button}><Text style={accent}>Keep my edits</Text></Button>
           </View>
         </If>
-        <View style={{ flex: 1, minHeight: 0 }}>
-          <Each of={editor.files()} key={(file) => file.path}>
-            {(file) => {
-              const mode = () => isMarkdownFile(file().path) ? editor.markdownMode(file().path) : "source";
-              const isSelected = () => editor.selected() === file().path;
-              return (
-                <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, display: isSelected() ? "flex" : "none", flexDirection: "row", minHeight: 0 }}>
+        <DockArea
+          compact={false}
+          layout={editor.dockLayout()}
+          panels={editor.files().map((file) => ({ id: file.path, closable: true, zoomable: false }))}
+          onLayoutChange={(event) => editor.applyDockLayout(event.layout)}
+          style={{ flex: 1, minHeight: 0 }}
+          tabBarStyle={{ height: 34, backgroundColor: "#191f28", borderBottomWidth: 1, borderColor: "#2e3947", paddingHorizontal: 4, gap: 4 }}
+          handleStyle={{ backgroundColor: "#2e3947" }}
+          dropIndicatorStyle={{ backgroundColor: "#8be0c2", opacity: 0.25, borderWidth: 1, borderColor: "#8be0c2" }}
+          renderTab={(tab) => {
+            const tabFile = () => editor.files().find((entry) => entry.path === tab.panel);
+            const pinActive = () => editor.isPinned(tab.panel);
+            const isGlobalSelected = () => editor.selected() === tab.panel;
+            return (
+              <View
+                testID={"editor-tab-" + tab.panel}
+                onContextMenu={(event) => openTabMenu(tab.panel, event.pagePosition)}
+                onPressDown={() => {
+                  if (editor.selected() !== tab.panel) editor.select(tab.panel);
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 3,
+                  backgroundColor: isGlobalSelected() ? "#263d3c" : tab.active ? "#1e2631" : "transparent",
+                  borderRadius: 4,
+                  paddingLeft: 6,
+                }}>
+                <If when={pinActive()}>
+                  <Text testID={"editor-tab-pin-" + tab.panel} style={{ color: "#8be0c2", fontSize: 11 }}>★</Text>
+                </If>
+                <Text style={{ color: "#eaf0f6", fontSize: 12, paddingVertical: 4, paddingRight: 2 }}>
+                  {tab.panel.split("/").pop()}{tabFile() && dirty(tabFile()!) ? " ●" : ""}
+                </Text>
+                <Button onPress={() => editor.close(tab.panel)} testID={"close-file-" + tab.panel} accessibilityLabel="Close file" style={iconBtn}>
+                  <Text style={muted}>×</Text>
+                </Button>
+              </View>
+            );
+          }}
+          renderToolbar={(tab) => (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+              <Button testID={"editor-pin-" + tab.panel} onPress={() => editor.togglePin(tab.panel)} style={iconBtn}>
+                <Text style={accent}>{editor.isPinned(tab.panel) ? "Unpin" : "Pin"}</Text>
+              </Button>
+              <Button testID={"editor-move-left-" + tab.panel} onPress={() => editor.moveTab(-1, tab.panel)} style={iconBtn}>
+                <Text style={muted}>◀</Text>
+              </Button>
+              <Button testID={"editor-move-right-" + tab.panel} onPress={() => editor.moveTab(1, tab.panel)} style={iconBtn}>
+                <Text style={muted}>▶</Text>
+              </Button>
+              <If when={editor.canSplit(tab.panel)}>
+                <Button testID={"editor-split-right-" + tab.panel} onPress={() => editor.split("right", tab.panel)} style={iconBtn}>
+                  <Text style={accent}>Split R</Text>
+                </Button>
+                <Button testID={"editor-split-down-" + tab.panel} onPress={() => editor.split("bottom", tab.panel)} style={iconBtn}>
+                  <Text style={accent}>Split D</Text>
+                </Button>
+              </If>
+            </View>
+          )}
+          renderPanel={(panel) => {
+            const file = () => editor.files().find((entry) => entry.path === panel.id);
+            const mode = () => isMarkdownFile(panel.id) ? editor.markdownMode(panel.id) : "source";
+            const isSelected = () => editor.selected() === panel.id;
+            return (
+              <If when={file()}>
+                <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>
                   <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: mode() === "preview" ? "none" : "flex" }}>
-                    <Editor testID={isSelected() ? "file-view" : "file-view-" + file().path}
-                      ref={(ref) => { editor.refs.set(file().path, ref); }} value={file().value}
-                      language={file().path.split("/").pop()} softWrap={editor.wrap(file().path)}
-                      fontSize={editorFontSize()} lineHeight={editorLineHeight()}
-                      onFocus={() => props.onFocusChange?.(true)} onBlur={() => props.onFocusChange?.(false)}
-                      diagnostics={tools.items(file().path)} decorations={logDecorations(file().path, file().value)} completion completionTriggerCharacters={[".", ":"]}
-                      onHover={(event) => { void tools.hover(file().path, event); }} onHoverEnd={tools.clearHover}
-                      onCompletionRequest={(event) => tools.completion(file().path, event)}
-                      onDefinitionRequest={(event) => { void tools.definition(file().path, event); }}
-                      onChange={({ value }) => editor.edit(file().path, value)} style={{ flex: 1, minHeight: 0 }} />
+                    <Editor
+                      testID={isSelected() ? "file-view" : "file-view-" + panel.id}
+                      ref={(ref) => { editor.refs.set(panel.id, ref); }}
+                      value={file()!.value}
+                      language={panel.id.split("/").pop()}
+                      softWrap={editor.wrap(panel.id)}
+                      fontSize={editorFontSize()}
+                      lineHeight={editorLineHeight()}
+                      onFocus={() => {
+                        if (editor.selected() !== panel.id) editor.select(panel.id);
+                        props.onFocusChange?.(true);
+                      }}
+                      onBlur={() => props.onFocusChange?.(false)}
+                      diagnostics={tools.items(panel.id)}
+                      decorations={logDecorations(panel.id, file()!.value)}
+                      completion
+                      completionTriggerCharacters={[".", ":"]}
+                      onHover={(event) => { void tools.hover(panel.id, event); }}
+                      onHoverEnd={tools.clearHover}
+                      onCompletionRequest={(event) => tools.completion(panel.id, event)}
+                      onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
+                      onChange={({ value }) => editor.edit(panel.id, value)}
+                      style={{ flex: 1, minHeight: 0 }}
+                    />
                   </View>
-                  <If when={isSelected() && isMarkdownFile(file().path) && mode() !== "source"}>
+                  <If when={isMarkdownFile(panel.id) && mode() !== "source"}>
                     <View style={{ flex: 1, minWidth: 0, minHeight: 0, borderLeftWidth: mode() === "split" ? 1 : 0, borderColor: "#2e3947" }}>
                       <MarkdownPreview
-                        path={file().path}
-                        markdown={file().value}
+                        path={panel.id}
+                        markdown={file()!.value}
                         fontSize={editorFontSize()}
-                        onEdit={(next) => editor.edit(file().path, next)}
+                        onEdit={(next) => editor.edit(panel.id, next)}
                         onOpenFile={(targetPath, location) => editor.open(targetPath, location)}
                         onError={props.onError}
                       />
                     </View>
                   </If>
                 </View>
-              );
-            }}
-          </Each>
-        </View>
+              </If>
+            );
+          }}
+        />
       </If>
       <LanguagePanels tools={tools} editor={editor} />
     </View>
