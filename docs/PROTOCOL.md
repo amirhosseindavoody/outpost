@@ -1,0 +1,22 @@
+# Protocol v1
+
+The CLI and desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the fixed command `outpostd --stdio`, which relays frames to the daemon's private socket. SSH does not allocate its own terminal. The remote workspace path is sent in a frame. The gateway uses stdout for frames and stderr for errors.
+
+A frame is a four-byte unsigned big-endian length followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
+
+The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":1}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+
+| Request type | Fields | Response type and fields |
+| --- | --- | --- |
+| `open` | `path` | `opened` with canonical `root` |
+| `list` | `path` | `listed` with `entries`, each containing `name` and `kind` |
+| `read` | `path` | `file` with `text` |
+| `terminal_spawn` | `rows`, `cols` | `terminal_spawned` with `id` and `shell` |
+| `terminal_write` | `id`, `data` | `ok` |
+| `terminal_read` | `id` | `terminal_output` with `data`, `dropped`, `eof` |
+| `terminal_resize` | `id`, `rows`, `cols` | `ok` |
+| `terminal_close` | `id` | `ok` |
+
+An open connection has one workspace at a time. Relative `open` paths resolve against the daemon user's home. The local launcher makes local paths absolute first. For `list` and `read`, paths are workspace-relative and cannot contain `..`. Entry kinds are `directory`, `file`, and `other`. Directories are limited to 4,096 entries. Names that cannot be represented in UTF-8 are omitted. Reads cover UTF-8 files up to 1 MiB and reject NUL bytes.
+
+Terminals start at the workspace root. IDs belong to the connection. A read polls and consumes at most 64 KiB of output. `dropped` counts older bytes discarded since the last poll if pending output exceeded 1 MiB. `eof` is true once the PTY has closed and all pending output has been read. Writes are limited to 64 KiB. Changing workspace requires closing its terminals. Disconnect releases the connection's terminals and workspace.

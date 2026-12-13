@@ -1,0 +1,184 @@
+use crate::workspace::Workspace;
+use anyhow::{Context, Result, ensure};
+use outpost_protocol::Response;
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde::Deserialize;
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::{env, fs, mem, thread};
+
+const OUTPUT_LIMIT: usize = 1024 * 1024;
+const READ_LIMIT: usize = 64 * 1024;
+
+#[derive(Default, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    terminal: TerminalConfig,
+}
+
+#[derive(Default, Deserialize)]
+struct TerminalConfig {
+    shell: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+impl Config {
+    pub fn load() -> Result<Self> {
+        let override_path = env::var_os("OUTPOST_CONFIG");
+        let path = override_path.as_ref().map(PathBuf::from).or_else(|| {
+            env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .or_else(|| {
+                    env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .filter(|home| home.is_absolute())
+                        .map(|home| home.join(".config"))
+                })
+                .map(|dir| dir.join("outpost/config.json"))
+        });
+        let Some(path) = path else {
+            return Ok(Self::default());
+        };
+        match fs::read(&path) {
+            Ok(data) => {
+                serde_json::from_slice(&data).with_context(|| format!("parse {}", path.display()))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound && override_path.is_none() => {
+                Ok(Self::default())
+            }
+            Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
+        }
+    }
+}
+
+pub struct Shell {
+    child: Box<dyn Child + Send + Sync>,
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    output: Arc<Mutex<Output>>,
+}
+
+#[derive(Default)]
+struct Output {
+    bytes: VecDeque<u8>,
+    dropped: u64,
+    eof: bool,
+}
+
+impl Shell {
+    pub fn spawn(
+        workspace: &Workspace,
+        config: &Config,
+        rows: u16,
+        cols: u16,
+    ) -> Result<(Self, String)> {
+        let mut programs = Vec::new();
+        if let Some(program) = &config.terminal.shell {
+            programs.push((program.clone(), config.terminal.args.as_slice()));
+        }
+        if let Ok(program) = env::var("SHELL") {
+            programs.push((program, &[]));
+        }
+        programs.push(("/bin/sh".to_owned(), &[]));
+
+        let pair = native_pty_system().openpty(size(rows, cols)?)?;
+        let mut reader = pair.master.try_clone_reader()?;
+        let writer = pair.master.take_writer()?;
+        let mut child = None;
+        for (program, args) in programs {
+            let mut command = CommandBuilder::new(&program);
+            command.args(args);
+            command.cwd(workspace.path());
+            command.env("TERM", "xterm-256color");
+            match pair.slave.spawn_command(command) {
+                Ok(process) => {
+                    child = Some((process, program));
+                    break;
+                }
+                Err(error) if program != "/bin/sh" => {
+                    eprintln!("cannot start shell {program}: {error:#}")
+                }
+                Err(error) => return Err(error).context("start /bin/sh"),
+            }
+        }
+        let (child, program) = child.context("no shell could be started")?;
+        drop(pair.slave);
+
+        let output = Arc::new(Mutex::new(Output::default()));
+        let buffer = Arc::clone(&output);
+        let shell = Self {
+            child,
+            master: pair.master,
+            writer,
+            output,
+        };
+        thread::Builder::new()
+            .name("outpost-pty".into())
+            .spawn(move || {
+                let mut chunk = [0; 8192];
+                loop {
+                    match reader.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(count) => {
+                            let mut output = buffer.lock().unwrap();
+                            let excess = (output.bytes.len() + count).saturating_sub(OUTPUT_LIMIT);
+                            output.bytes.drain(..excess);
+                            output.dropped += excess as u64;
+                            output.bytes.extend(&chunk[..count]);
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
+                buffer.lock().unwrap().eof = true;
+            })?;
+        Ok((shell, program))
+    }
+
+    pub fn write(&mut self, data: &[u8]) -> Result<()> {
+        self.writer.write_all(data)?;
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    pub fn read(&mut self) -> Result<Response> {
+        // Reap an exited shell even when its terminal remains open.
+        let _ = self.child.try_wait()?;
+        let mut output = self.output.lock().unwrap();
+        let count = output.bytes.len().min(READ_LIMIT);
+        let data = output.bytes.drain(..count).collect();
+        Ok(Response::TerminalOutput {
+            data,
+            dropped: mem::take(&mut output.dropped),
+            eof: output.eof && output.bytes.is_empty(),
+        })
+    }
+
+    pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
+        self.master.resize(size(rows, cols)?)
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        // portable-pty signals a raw PID on Unix, so skip an already reaped child.
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn size(rows: u16, cols: u16) -> Result<PtySize> {
+    ensure!(rows > 0 && cols > 0, "terminal dimensions must be nonzero");
+    Ok(PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    })
+}

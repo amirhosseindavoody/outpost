@@ -1,0 +1,176 @@
+use crate::{shell::Shell, workspace::Workspace};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use outpost_protocol::{Request, Response, VERSION, local, read_frame, write_frame};
+use rustix::fs::{FlockOperation, OFlags};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::UnixListener;
+use std::sync::Arc;
+use std::{env, thread};
+
+pub fn listen() -> Result<()> {
+    let dir = local::runtime_dir()?;
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+        .open(dir.join("outpostd.lock"))?;
+    match rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::WOULDBLOCK) => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+
+    let shell = Arc::new(crate::shell::Config::load()?);
+    let path = dir.join("outpostd.sock");
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_socket() => fs::remove_file(&path)?,
+        Ok(_) => bail!("refusing to replace {}", path.display()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    for connection in listener.incoming() {
+        let stream = connection?;
+        let shell = Arc::clone(&shell);
+        thread::spawn(move || {
+            if let Err(error) = serve(&stream, &stream, &shell) {
+                eprintln!("client disconnected: {error:#}");
+            }
+        });
+    }
+    Ok(())
+}
+
+pub fn stdio() -> Result<()> {
+    let mut socket = local::connect_or_start(env::current_exe()?.as_os_str())?;
+    let mut writer = socket.try_clone()?;
+    thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut writer);
+        let _ = writer.shutdown(Shutdown::Write);
+    });
+
+    // Binary frames may contain no newlines, so flush each copy to stdout.
+    let mut stdout = io::stdout().lock();
+    let mut buffer = [0; 16384];
+    loop {
+        let size = socket.read(&mut buffer)?;
+        if size == 0 {
+            return Ok(());
+        }
+        stdout.write_all(&buffer[..size])?;
+        stdout.flush()?;
+    }
+}
+
+fn serve(
+    mut input: impl Read,
+    mut output: impl Write,
+    config: &crate::shell::Config,
+) -> Result<()> {
+    let Some(hello) = read_frame(&mut input)? else {
+        return Ok(());
+    };
+    if let Request::Hello { version } = hello {
+        write_frame(&mut output, &Response::Hello { version: VERSION })?;
+        if version != VERSION {
+            return Ok(());
+        }
+    } else {
+        write_frame(
+            &mut output,
+            &Response::Error {
+                message: "hello is required".into(),
+            },
+        )?;
+        return Ok(());
+    }
+
+    let mut session = Session::default();
+    while let Some(request) = read_frame(&mut input)? {
+        let response = match session.request(request, config) {
+            Ok(response) => response,
+            Err(error) => Response::Error {
+                message: format!("{error:#}"),
+            },
+        };
+        write_frame(&mut output, &response)?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Session {
+    workspace: Option<Workspace>,
+    shells: HashMap<u32, Shell>,
+    next_id: u32,
+}
+
+impl Session {
+    fn workspace(&self) -> Result<&Workspace> {
+        self.workspace.as_ref().context("open a workspace first")
+    }
+
+    fn shell(&mut self, id: u32) -> Result<&mut Shell> {
+        self.shells
+            .get_mut(&id)
+            .with_context(|| format!("unknown terminal {id}"))
+    }
+
+    fn request(&mut self, request: Request, config: &crate::shell::Config) -> Result<Response> {
+        Ok(match request {
+            Request::Hello { .. } => bail!("hello is only allowed at connection start"),
+            Request::Open { path } => {
+                ensure!(
+                    self.shells.is_empty(),
+                    "close the terminals before changing workspace"
+                );
+                let workspace = Workspace::open(&path)?;
+                let root = workspace
+                    .path()
+                    .to_str()
+                    .context("workspace path must be UTF-8")?
+                    .to_owned();
+                self.workspace = Some(workspace);
+                Response::Opened { root }
+            }
+            Request::List { path } => Response::Listed {
+                entries: self.workspace()?.list(&path)?,
+            },
+            Request::Read { path } => Response::File {
+                text: self.workspace()?.read(&path)?,
+            },
+            Request::TerminalSpawn { rows, cols } => {
+                ensure!(self.shells.len() < 16, "terminal limit reached");
+                let id = self.next_id;
+                let next_id = id.checked_add(1).context("terminal IDs exhausted")?;
+                let (shell, program) = Shell::spawn(self.workspace()?, config, rows, cols)?;
+                self.shells.insert(id, shell);
+                self.next_id = next_id;
+                Response::TerminalSpawned { id, shell: program }
+            }
+            Request::TerminalWrite { id, data } => {
+                ensure!(data.len() <= 65536, "terminal input must fit in 64 KiB");
+                self.shell(id)?.write(&data)?;
+                Response::Ok
+            }
+            Request::TerminalRead { id } => self.shell(id)?.read()?,
+            Request::TerminalResize { id, rows, cols } => {
+                self.shell(id)?.resize(rows, cols)?;
+                Response::Ok
+            }
+            Request::TerminalClose { id } => {
+                self.shells
+                    .remove(&id)
+                    .ok_or_else(|| anyhow!("unknown terminal {id}"))?;
+                Response::Ok
+            }
+        })
+    }
+}

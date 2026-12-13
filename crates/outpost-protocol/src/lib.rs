@@ -1,0 +1,155 @@
+//! Wire types and bounded framing for the outpost client and daemon.
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::io::{self, Read, Write};
+
+#[cfg(unix)]
+pub mod local;
+
+pub const VERSION: u32 = 1;
+pub const MAX_FRAME: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    Hello { version: u32 },
+    Open { path: String },
+    List { path: String },
+    Read { path: String },
+    TerminalSpawn { rows: u16, cols: u16 },
+    TerminalWrite { id: u32, data: Vec<u8> },
+    TerminalRead { id: u32 },
+    TerminalResize { id: u32, rows: u16, cols: u16 },
+    TerminalClose { id: u32 },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub name: String,
+    pub kind: EntryKind,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    Directory,
+    File,
+    Other,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Response {
+    Hello {
+        version: u32,
+    },
+    Opened {
+        root: String,
+    },
+    Listed {
+        entries: Vec<Entry>,
+    },
+    File {
+        text: String,
+    },
+    TerminalSpawned {
+        id: u32,
+        shell: String,
+    },
+    TerminalOutput {
+        data: Vec<u8>,
+        dropped: u64,
+        eof: bool,
+    },
+    Ok,
+    Error {
+        message: String,
+    },
+}
+
+/// Returns None only for EOF at a frame boundary.
+pub fn read_frame<T: DeserializeOwned>(mut reader: impl Read) -> io::Result<Option<T>> {
+    let mut header = [0; 4];
+    if reader.read(&mut header[..1])? == 0 {
+        return Ok(None);
+    }
+    reader.read_exact(&mut header[1..])?;
+    let len = u32::from_be_bytes(header) as usize;
+    if len == 0 || len > MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid frame length",
+        ));
+    }
+    let mut data = vec![0; len];
+    reader.read_exact(&mut data)?;
+    serde_json::from_slice(&data)
+        .map(Some)
+        .map_err(io::Error::other)
+}
+
+pub fn write_frame<T: Serialize>(mut writer: impl Write, message: &T) -> io::Result<()> {
+    let data = serde_json::to_vec(message).map_err(io::Error::other)?;
+    if data.len() > MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "frame is too large",
+        ));
+    }
+    writer.write_all(&(data.len() as u32).to_be_bytes())?;
+    writer.write_all(&data)?;
+    writer.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_and_responses_round_trip_in_order() {
+        let requests = [
+            Request::Hello { version: VERSION },
+            Request::Open {
+                path: "café project".into(),
+            },
+            Request::TerminalWrite {
+                id: 42,
+                data: vec![0, 27, 255],
+            },
+        ];
+        let mut bytes = Vec::new();
+        for request in &requests {
+            write_frame(&mut bytes, request).unwrap();
+        }
+        let mut reader = bytes.as_slice();
+        for request in requests {
+            assert_eq!(read_frame(&mut reader).unwrap(), Some(request));
+        }
+        assert_eq!(read_frame::<Request>(&mut reader).unwrap(), None);
+
+        let output = Response::TerminalOutput {
+            data: vec![195, 169],
+            dropped: 17,
+            eof: true,
+        };
+        bytes.clear();
+        write_frame(&mut bytes, &output).unwrap();
+        assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(output));
+    }
+
+    #[test]
+    fn distinguishes_bad_lengths_and_truncated_frames_from_eof() {
+        for bytes in [[0; 4], ((MAX_FRAME + 1) as u32).to_be_bytes()] {
+            assert_eq!(
+                read_frame::<Request>(&bytes[..]).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+        for bytes in [&[0, 0][..], &[0, 0, 0, 2, b'{']] {
+            assert_eq!(
+                read_frame::<Request>(bytes).unwrap_err().kind(),
+                io::ErrorKind::UnexpectedEof
+            );
+        }
+    }
+}

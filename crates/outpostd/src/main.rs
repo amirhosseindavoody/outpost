@@ -1,0 +1,31 @@
+#[cfg(unix)]
+mod server;
+#[cfg(unix)]
+mod shell;
+#[cfg(unix)]
+mod workspace;
+
+#[cfg(unix)]
+fn main() -> anyhow::Result<()> {
+    use std::env;
+    match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => server::listen(),
+        [flag] if flag == "--socket" => server::listen(),
+        [flag] if flag == "--stdio" => server::stdio(),
+        [flag] if flag == "--version" => {
+            println!("outpostd {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        [flag] if flag == "--help" => {
+            println!("Usage: outpostd [--socket | --stdio | --version]");
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: outpostd [--socket | --stdio | --version]"),
+    }
+}
+
+#[cfg(not(unix))]
+fn main() {
+    eprintln!("outpostd requires a Unix host. Use outpost over SSH from Windows.");
+    std::process::exit(1);
+}
