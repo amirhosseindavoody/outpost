@@ -1645,6 +1645,10 @@ function App() {
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
+                    onRevealFolder={(targetFolder) => {
+                      switchSidebar("explorer");
+                      void navigate(targetFolder);
+                    }}
                     onFocusChange={(focused) => editorFocused.set(focused)}
                     onToolsReady={(actions) => { editorToolActions = actions; }}
                     onOpenPalette={(mode) => showPalette(mode)}

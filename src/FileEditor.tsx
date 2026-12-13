@@ -734,10 +734,20 @@ export type EditorStatusInfo = {
   warningCount: number;
 };
 
+export function pathBreadcrumbSegments(path: string): Array<{ label: string; folderPath: string | null }> {
+  if (isUntitledPath(path)) return [{ label: bufferLabel(path), folderPath: null }];
+  const parts = path.split("/").filter(Boolean);
+  return parts.map((label, index) => ({
+    label,
+    folderPath: index < parts.length - 1 ? parts.slice(0, index + 1).join("/") : null,
+  }));
+}
+
 export function FileEditor(props: {
   editor: FileEditorState;
   folder: string;
   fontSize?: () => number;
+  onRevealFolder?: (folderPath: string) => void;
   onFocusChange?: (focused: boolean) => void;
   onToolsReady?: (actions: {
     toggleProblems: () => void;
@@ -975,23 +985,6 @@ export function FileEditor(props: {
           <Text style={muted}>Select a file or create one</Text>
         </View>
       }>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, height: 30, backgroundColor: colors.background, borderBottomWidth: 1, borderColor: colors.border }}>
-          <Text testID="file-path" class="truncate" style={{ color: colors.muted, flex: 1, fontSize: fontSize.sm }}>{editor.active() ? bufferLabel(editor.active()!.path) : ""}</Text>
-          <Text testID="file-state" style={muted}>{editor.active() && dirty(editor.active()!) ? "Unsaved" : "Saved"}</Text>
-          <If when={isMarkdownFile(editor.active()?.path)}>
-            <View style={{ flexDirection: "row", gap: space.tight, backgroundColor: colors.surface, padding: space.hair, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}>
-              <IconButton testID="markdown-mode-source" icon="code" label="Source" tooltip="Markdown source" selected={editor.markdownMode() === "source"}
-                size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("source")} />
-              <IconButton testID="markdown-mode-preview" icon="eye" label="Preview" tooltip="Markdown preview" selected={editor.markdownMode() === "preview"}
-                size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("preview")} />
-              <IconButton testID="markdown-mode-split" icon="columns-2" label="Split preview" tooltip="Split source and preview" selected={editor.markdownMode() === "split"}
-                size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("split")} />
-            </View>
-          </If>
-          <If when={!isUntitledPath(editor.active()?.path)}>
-            <IconButton testID="lsp-format" icon="sparkles" label="Format document" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format())} />
-          </If>
-        </View>
         <If when={editor.active()?.stale || editor.active()?.conflict}>
           <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.comfy, paddingVertical: space.cozy, gap: space.snug, backgroundColor: colors.destructiveBg }}>
             <Text testID="file-conflict" style={{ color: colors.destructive, fontSize: fontSize.sm, flex: 1 }}>{editor.active()?.stale ? "The daemon has a newer version" : "The file changed on disk"}</Text>
@@ -1088,59 +1081,124 @@ export function FileEditor(props: {
             const file = () => editor.files().find((entry) => entry.path === panel.id);
             const mode = () => isMarkdownFile(panel.id) ? editor.markdownMode(panel.id) : "source";
             const isSelected = () => editor.selected() === panel.id;
+            const segments = () => pathBreadcrumbSegments(panel.id);
             return (
               <If when={file()}>
-                <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>
-                  <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: mode() === "preview" ? "none" : "flex" }}>
-                    <Editor
-                      testID={isSelected() ? "file-view" : "file-view-" + panel.id}
-                      ref={(ref) => { editor.refs.set(panel.id, ref); }}
-                      value={file()!.value}
-                      language={isUntitledPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
-                      softWrap={editor.wrap(panel.id)}
-                      fontFamily={font.mono}
-                      fontSize={editorFontSize()}
-                      lineHeight={editorLineHeight()}
-                      onFocus={() => {
-                        if (editor.selected() !== panel.id) editor.select(panel.id);
-                        props.onFocusChange?.(true);
-                      }}
-                      onBlur={() => props.onFocusChange?.(false)}
-                      diagnostics={tools.items(panel.id)}
-                      decorations={logDecorations(panel.id, file()!.value)}
-                      completion
-                      completionTriggerCharacters={[".", ":"]}
-                      onHover={(event) => { void tools.hover(panel.id, event); }}
-                      onHoverEnd={tools.clearHover}
-                      onCompletionRequest={(event) => tools.completion(panel.id, event)}
-                      onCompletionAccept={(event) => { void tools.acceptCompletion(panel.id, event); }}
-                      onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
-                      onSelectionChange={({ selections }) => {
-                        const head = selections[selections.length - 1]?.head;
-                        if (head) editor.recordCursor(panel.id, head.line + 1, head.column + 1);
-                        tools.onSelectionChange(panel.id, selections);
-                      }}
-                      onContextMenu={(event) => openEditorMenu(panel.id, event.position, { x: event.x, y: event.y })}
-                      onChange={({ value }) => {
-                        const previous = editor.files().find((entry) => entry.path === panel.id)?.value ?? "";
-                        editor.edit(panel.id, value);
-                        tools.onTextChange(panel.id, previous, value);
-                      }}
-                      style={{ flex: 1, minHeight: 0 }}
-                    />
+                <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "column", minHeight: 0, minWidth: 0 }}>
+                  <View
+                    testID={isSelected() ? "file-breadcrumbs" : "file-breadcrumbs-" + panel.id}
+                    style={{
+                      height: 26,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: space.base,
+                      paddingHorizontal: space.comfy,
+                      backgroundColor: colors.background,
+                      borderBottomWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.tight }}>
+                      <Each of={segments()} key={(seg) => seg.folderPath ?? seg.label}>
+                        {(seg, idx) => (
+                          <>
+                            <If when={idx() > 0}>
+                              <Icon name="chevron-right" size={layout.iconXs} color={colors.subtle} />
+                            </If>
+                            <If when={seg().folderPath !== null} else={
+                              <View
+                                testID={isSelected() ? "breadcrumb-current" : "breadcrumb-current-" + panel.id}
+                                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.tight, minWidth: 0 }}
+                              >
+                                <If when={!isUntitledPath(panel.id)}>
+                                  <FileIcon name={seg().label} kind="file" size={layout.iconXs} />
+                                </If>
+                                <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{seg().label}</Text>
+                              </View>
+                            }>
+                              <Button
+                                testID={(isSelected() ? "breadcrumb-" : "breadcrumb-" + panel.id + "-") + seg().folderPath!}
+                                accessibilityLabel={"Reveal folder " + seg().folderPath!}
+                                onPress={() => props.onRevealFolder?.(seg().folderPath!)}
+                                hoverStyle={{ backgroundColor: colors.accent }}
+                                style={{ height: 20, paddingHorizontal: space.snug, borderRadius: radius.sm, justifyContent: "center" }}
+                              >
+                                <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>{seg().label}</Text>
+                              </Button>
+                            </If>
+                          </>
+                        )}
+                      </Each>
+                    </View>
+                    <Text testID={isSelected() ? "file-state" : "file-state-" + panel.id} style={{ color: file() && dirty(file()!) ? colors.warning : colors.subtle, fontSize: fontSize.label }}>
+                      {file() && dirty(file()!) ? "Unsaved" : "Saved"}
+                    </Text>
+                    <If when={isMarkdownFile(panel.id)}>
+                      <View style={{ flexDirection: "row", gap: space.tight, backgroundColor: colors.surface, padding: space.hair, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}>
+                        <IconButton testID={isSelected() ? "markdown-mode-source" : "markdown-mode-source-" + panel.id} icon="code" label="Source" tooltip="Markdown source" selected={mode() === "source"}
+                          size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("source", panel.id)} />
+                        <IconButton testID={isSelected() ? "markdown-mode-preview" : "markdown-mode-preview-" + panel.id} icon="eye" label="Preview" tooltip="Markdown preview" selected={mode() === "preview"}
+                          size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("preview", panel.id)} />
+                        <IconButton testID={isSelected() ? "markdown-mode-split" : "markdown-mode-split-" + panel.id} icon="columns-2" label="Split preview" tooltip="Split source and preview" selected={mode() === "split"}
+                          size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("split", panel.id)} />
+                      </View>
+                    </If>
+                    <If when={!isUntitledPath(panel.id)}>
+                      <IconButton testID={isSelected() ? "lsp-format" : "lsp-format-" + panel.id} icon="sparkles" label="Format document" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format(panel.id))} />
+                    </If>
                   </View>
-                  <If when={isMarkdownFile(panel.id) && mode() !== "source"}>
-                    <View style={{ flex: 1, minWidth: 0, minHeight: 0, borderLeftWidth: mode() === "split" ? 1 : 0, borderColor: colors.border }}>
-                      <MarkdownPreview
-                        path={panel.id}
-                        markdown={file()!.value}
+                  <View style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>
+                    <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: mode() === "preview" ? "none" : "flex" }}>
+                      <Editor
+                        testID={isSelected() ? "file-view" : "file-view-" + panel.id}
+                        ref={(ref) => { editor.refs.set(panel.id, ref); }}
+                        value={file()!.value}
+                        language={isUntitledPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
+                        softWrap={editor.wrap(panel.id)}
+                        fontFamily={font.mono}
                         fontSize={editorFontSize()}
-                        onEdit={(next) => editor.edit(panel.id, next)}
-                        onOpenFile={(targetPath, location) => editor.open(targetPath, location)}
-                        onError={props.onError}
+                        lineHeight={editorLineHeight()}
+                        onFocus={() => {
+                          if (editor.selected() !== panel.id) editor.select(panel.id);
+                          props.onFocusChange?.(true);
+                        }}
+                        onBlur={() => props.onFocusChange?.(false)}
+                        diagnostics={tools.items(panel.id)}
+                        decorations={logDecorations(panel.id, file()!.value)}
+                        completion
+                        completionTriggerCharacters={[".", ":"]}
+                        onHover={(event) => { void tools.hover(panel.id, event); }}
+                        onHoverEnd={tools.clearHover}
+                        onCompletionRequest={(event) => tools.completion(panel.id, event)}
+                        onCompletionAccept={(event) => { void tools.acceptCompletion(panel.id, event); }}
+                        onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
+                        onSelectionChange={({ selections }) => {
+                          const head = selections[selections.length - 1]?.head;
+                          if (head) editor.recordCursor(panel.id, head.line + 1, head.column + 1);
+                          tools.onSelectionChange(panel.id, selections);
+                        }}
+                        onContextMenu={(event) => openEditorMenu(panel.id, event.position, { x: event.x, y: event.y })}
+                        onChange={({ value }) => {
+                          const previous = editor.files().find((entry) => entry.path === panel.id)?.value ?? "";
+                          editor.edit(panel.id, value);
+                          tools.onTextChange(panel.id, previous, value);
+                        }}
+                        style={{ flex: 1, minHeight: 0 }}
                       />
                     </View>
-                  </If>
+                    <If when={isMarkdownFile(panel.id) && mode() !== "source"}>
+                      <View style={{ flex: 1, minWidth: 0, minHeight: 0, borderLeftWidth: mode() === "split" ? 1 : 0, borderColor: colors.border }}>
+                        <MarkdownPreview
+                          path={panel.id}
+                          markdown={file()!.value}
+                          fontSize={editorFontSize()}
+                          onEdit={(next) => editor.edit(panel.id, next)}
+                          onOpenFile={(targetPath, location) => editor.open(targetPath, location)}
+                          onError={props.onError}
+                        />
+                      </View>
+                    </If>
+                  </View>
                 </View>
               </If>
             );

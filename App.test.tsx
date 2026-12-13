@@ -8,6 +8,7 @@ import {
   terminalLocationAt,
 } from "./src/TerminalPane";
 import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
+import { pathBreadcrumbSegments } from "./src/FileEditor";
 import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
 import { fileIconAsset } from "./src/fileIcons";
 import { createNavigationHistory } from "./src/navigation";
@@ -69,14 +70,31 @@ test("browses folders and opens a daemon file", async () => {
   await app.waitFor("id:entry-main.rs");
   await app.press("id:entry-main.rs");
   await app.waitFor("id:file-view");
-  expect(app.texts()).toContain("src/main.rs");
+  await app.waitFor("id:file-breadcrumbs");
+  expect(app.texts()).toContain("src");
+  expect(app.texts()).toContain("main.rs");
   expect(app.texts()).toContain("Saved");
+  expect(app.layout("id:file-breadcrumbs")!.y).toBeGreaterThanOrEqual(app.layout("id:editor-tab-src/main.rs")!.y + app.layout("id:editor-tab-src/main.rs")!.height);
+  expect(app.spanStyle("id:breadcrumb-src >> text:src").color.startsWith(colors.muted)).toBe(true);
+  expect(app.spanStyle("id:breadcrumb-current >> text:main.rs").color.startsWith(colors.foreground)).toBe(true);
   expect(app.value("id:file-view")).toBe("fn main() {}");
+  await app.press("id:parent-folder");
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:breadcrumb-src");
+  await app.waitFor("id:entry-main.rs");
   await app.press("id:parent-folder");
   await app.waitFor("id:entry-README.md");
   await app.press("id:entry-README.md");
   await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
   expect(app.value("id:file-view")).toBe("# Outpost");
+  expect(pathBreadcrumbSegments("a/b/c.rs")).toEqual([
+    { label: "a", folderPath: "a" },
+    { label: "b", folderPath: "a/b" },
+    { label: "c.rs", folderPath: null },
+  ]);
+  expect(pathBreadcrumbSegments("untitled:1")).toEqual([
+    { label: "Untitled-1", folderPath: null },
+  ]);
 });
 
 test("launches, reattaches, and ends daemon agent sessions", async () => {
