@@ -4,7 +4,7 @@ import { Menu } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
-import { createLanguageTools, LanguagePanels, language } from "./LanguageTools";
+import { createLanguageTools, LanguagePanels, language, languageLabel } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
 import { FileIcon } from "./fileIcons";
@@ -681,12 +681,21 @@ type ConflictCompareState = {
   layout: "split" | "unified";
 };
 
+export type EditorStatusInfo = {
+  cursor: { line: number; column: number } | null;
+  language: string | null;
+  problemsCount: number;
+  errorCount: number;
+  warningCount: number;
+};
+
 export function FileEditor(props: {
   editor: FileEditorState;
   folder: string;
   fontSize?: () => number;
   onFocusChange?: (focused: boolean) => void;
   onToolsReady?: (actions: { toggleProblems: () => void }) => void;
+  onStatusChange?: (status: EditorStatusInfo) => void;
   onError: (failure: unknown) => void;
 }) {
   const { editor } = props;
@@ -697,8 +706,32 @@ export function FileEditor(props: {
   const pathText = signal("");
   const drafts = signal<string[] | null>(null);
   const comparing = signal<ConflictCompareState | null>(null);
+  const cursorsByPath = signal<Record<string, { line: number; column: number }>>({});
   const editorFontSize = () => props.fontSize ? props.fontSize() : 13;
   const editorLineHeight = () => Math.round(editorFontSize() * 1.54);
+
+  effect(() => {
+    const active = editor.active();
+    const all = tools.allProblems();
+    let errorCount = 0;
+    let warningCount = 0;
+    for (const entry of all) {
+      if (entry.item.severity === "error") errorCount++;
+      else if (entry.item.severity === "warning") warningCount++;
+    }
+    if (!active) {
+      props.onStatusChange?.({ cursor: null, language: null, problemsCount: all.length, errorCount, warningCount });
+      return;
+    }
+    const cursor = cursorsByPath()[active.path] ?? { line: 1, column: 1 };
+    props.onStatusChange?.({
+      cursor,
+      language: isUntitledPath(active.path) ? "Plain Text" : languageLabel(active.path),
+      problemsCount: all.length,
+      errorCount,
+      warningCount,
+    });
+  });
 
   function perform(action: Promise<void>) { void action.catch(props.onError); }
 
@@ -1007,6 +1040,16 @@ export function FileEditor(props: {
                       onCompletionRequest={(event) => tools.completion(panel.id, event)}
                       onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
                       onChange={({ value }) => editor.edit(panel.id, value)}
+                      onSelectionChange={({ selections }) => {
+                        const head = selections[selections.length - 1]?.head;
+                        if (head) {
+                          const next = { line: head.line + 1, column: head.column + 1 };
+                          const prev = cursorsByPath()[panel.id];
+                          if (!prev || prev.line !== next.line || prev.column !== next.column) {
+                            cursorsByPath.set({ ...cursorsByPath(), [panel.id]: next });
+                          }
+                        }
+                      }}
                       style={{ flex: 1, minHeight: 0 }}
                     />
                   </View>

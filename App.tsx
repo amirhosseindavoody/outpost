@@ -5,7 +5,7 @@ import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import type { Sidebar } from "./src/session";
-import { createFileEditor, FileEditor } from "./src/FileEditor";
+import { createFileEditor, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
 import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPalette";
 import { FileIcon, isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton } from "./src/Icon";
@@ -57,6 +57,13 @@ function App() {
   const sidebar = signal<Sidebar>("explorer");
   const sidebarVisible = signal(true);
   const projectMenuOpen = signal(false);
+  const editorStatus = signal<EditorStatusInfo>({
+    cursor: null,
+    language: null,
+    problemsCount: 0,
+    errorCount: 0,
+    warningCount: 0,
+  });
   const agentSessions = signal<PtySession[]>([]);
   const selectedAgent = signal<PtySession | null>(null);
   const agentBusy = signal(false);
@@ -300,6 +307,15 @@ function App() {
     }
     if (sidebar() === "git" || gitStatus() !== null) {
       void runGit(loadGitStatus);
+    } else {
+      void Promise.resolve().then(async () => {
+        try {
+          const snapshot: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus());
+          if (!disposed) gitStatus.set(snapshot);
+        } catch {
+          // Optional git prefetch when connected workspace or test mock supports gitStatus.
+        }
+      });
     }
   }
 
@@ -1187,22 +1203,6 @@ function App() {
             </Button>
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy }}>
-            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspace()?.host || "Local"}</Text>
-            <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm }}>
-              {connectionLabel()}
-            </Text>
-            <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
-              <Button
-                testID="reconnect-now"
-                accessibilityLabel={connectionState() === "stopped" ? "Start server" : "Reconnect now"}
-                onPress={() => void triggerManualReconnect()}
-                style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}
-              >
-                <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>
-                  {connectionState() === "stopped" ? "Start server" : "Reconnect now"}
-                </Text>
-              </Button>
-            </If>
             <IconButton
               testID="open-quick-open"
               icon="folder-open"
@@ -1501,6 +1501,7 @@ function App() {
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
                     onFocusChange={(focused) => editorFocused.set(focused)}
                     onToolsReady={(actions) => { editorToolActions = actions; }}
+                    onStatusChange={(next) => editorStatus.set(next)}
                     onError={reportError} />
                 )}
               </Each>
@@ -1536,6 +1537,86 @@ function App() {
                   onFile={(location) => openFile(location.path, location)} />
               )}
             </Each>
+          </View>
+        </View>
+        <View
+          testID="status-bar"
+          style={{
+            height: layout.statusBarHeight,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: space.base,
+            backgroundColor: colors.surface,
+            borderTopWidth: 1,
+            borderColor: colors.border,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.section }}>
+            <If when={gitStatus()?.repo}>
+              <Button
+                testID="status-branch"
+                accessibilityLabel={"Git branch " + (gitStatus()!.branch || "HEAD")}
+                onPress={() => switchSidebar("git")}
+                hoverStyle={{ backgroundColor: colors.accent }}
+                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
+              >
+                <Icon name="git-branch" size={layout.iconXs} color={colors.muted} />
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{gitStatus()!.branch || "HEAD"}</Text>
+              </Button>
+            </If>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+              <Icon name={workspace()?.host ? "server" : "laptop"} size={layout.iconXs} color={connectionColor()} />
+              <Text testID="status-host" style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspace()?.host || "Local"}</Text>
+              <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm }}>{connectionLabel()}</Text>
+            </View>
+            <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
+              <Button
+                testID="reconnect-now"
+                accessibilityLabel={connectionState() === "stopped" ? "Start server" : "Reconnect now"}
+                onPress={() => void triggerManualReconnect()}
+                style={{ paddingHorizontal: space.cozy, height: 18, justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.selected }}
+              >
+                <Text style={{ color: colors.primary, fontSize: fontSize.label }}>
+                  {connectionState() === "stopped" ? "Start server" : "Reconnect now"}
+                </Text>
+              </Button>
+            </If>
+            <Button
+              testID="status-problems"
+              accessibilityLabel="Problems"
+              onPress={() => editorToolActions?.toggleProblems()}
+              tooltip={
+                <Tooltip placement="top" offset={4} style={styles.tooltip}>
+                  <Text style={styles.tooltipText}>
+                    {editorStatus().errorCount} errors, {editorStatus().warningCount} warnings
+                  </Text>
+                </Tooltip>
+              }
+              hoverStyle={{ backgroundColor: colors.accent }}
+              style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
+            >
+              <Icon
+                name="circle-alert"
+                size={layout.iconXs}
+                color={editorStatus().errorCount > 0 ? colors.destructive : editorStatus().warningCount > 0 ? colors.warning : colors.muted}
+              />
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                {editorStatus().problemsCount} {editorStatus().problemsCount === 1 ? "problem" : "problems"}
+              </Text>
+            </Button>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.group }}>
+            <If when={editorStatus().cursor}>
+              <Text testID="status-cursor" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                Ln {editorStatus().cursor!.line}, Col {editorStatus().cursor!.column}
+              </Text>
+            </If>
+            <If when={editorStatus().language}>
+              <Text testID="status-language" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                {editorStatus().language}
+              </Text>
+            </If>
           </View>
         </View>
       </If>

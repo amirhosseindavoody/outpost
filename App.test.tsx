@@ -10,6 +10,7 @@ import {
 import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
 import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
 import { fileIconAsset } from "./src/fileIcons";
+import { colors } from "./src/theme";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
 
@@ -1834,4 +1835,63 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   expect(app.shows("id:workspace-remove-Main")).toBe(false);
   await app.press("id:workspace-remove-Other");
   await app.waitUntil(() => !app.shows("id:workspace-select-Other"));
+});
+
+test("shows Athas status bar metrics, toggles sidebar, and colors git-changed explorer entries", async () => {
+  const stubs = modules();
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 700,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.list": () => JSON.stringify([{ name: "main.rs", kind: "file" }]),
+        "WorkspaceHost.gitStatus": () => JSON.stringify({
+          repo: true,
+          branch: "ui-athas",
+          entries: [{ path: "src/main.rs", staged: " ", unstaged: "M", original_path: null }],
+        }),
+        "WorkspaceHost.lspRequest": (path: string, _language: string, revision: number, feature: string) => JSON.stringify({
+          revision,
+          servers: [{
+            name: "rust-analyzer",
+            error: null,
+            result: feature === "diagnostics" && path === "src/main.rs"
+              ? [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 2 } }, message: "Sample warning", severity: 2, source: "rust" }]
+              : [],
+          }],
+        }),
+      },
+    },
+  });
+
+  await app.waitFor("id:status-bar");
+  await app.waitFor("id:status-branch");
+  expect(app.texts()).toContain("ui-athas");
+  expect(app.texts()).toContain("dev@lab");
+  expect(app.texts()).toContain("Connected");
+  expect(app.shows("id:status-problems")).toBe(true);
+  expect(app.spanStyle("id:entry-src >> text:src").color.startsWith(colors.git.modified)).toBe(true);
+  expect(app.spanStyle("id:entry-README.md >> text:README.md").color.startsWith(colors.foreground)).toBe(true);
+
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  expect(app.spanStyle("id:entry-main.rs >> text:main.rs").color.startsWith(colors.git.modified)).toBe(true);
+  await app.press("id:entry-main.rs");
+  await app.waitUntil(() => app.value("id:file-view") === "fn main() {}");
+
+  await app.waitFor("id:status-cursor");
+  await app.waitFor("id:status-language");
+  expect(app.texts()).toContain("Ln 1, Col 1");
+  expect(app.texts()).toContain("Rust");
+  await app.waitUntil(() => app.texts().includes("1 problem"));
+
+  await app.press("id:status-problems");
+  await app.waitFor("id:problems-panel");
+
+  await app.press("id:toggle-sidebar");
+  await app.waitUntil(() => !app.shows("id:entry-main.rs"));
+  await app.press("id:toggle-sidebar");
+  await app.waitFor("id:entry-main.rs");
 });

@@ -32,12 +32,47 @@ export type WorkspaceProblem = { path: string; item: EditorDiagnostic; related: 
 export type ProblemsScope = "workspace" | "file";
 
 const aliases: Record<string, string> = { py: "python", pyi: "python", rs: "rust", js: "javascript", jsx: "javascriptreact", ts: "typescript", tsx: "typescriptreact", md: "markdown", yml: "yaml", sh: "shellscript", cs: "csharp", cpp: "cpp", hpp: "cpp" };
+const languageNames: Record<string, string> = {
+  rust: "Rust",
+  typescript: "TypeScript",
+  typescriptreact: "TypeScript React",
+  javascript: "JavaScript",
+  javascriptreact: "JavaScript React",
+  python: "Python",
+  markdown: "Markdown",
+  json: "JSON",
+  jsonc: "JSON",
+  yaml: "YAML",
+  toml: "TOML",
+  shellscript: "Shell",
+  csharp: "C#",
+  cpp: "C++",
+  c: "C",
+  go: "Go",
+  html: "HTML",
+  css: "CSS",
+  scss: "SCSS",
+  svg: "SVG",
+  sql: "SQL",
+  zig: "Zig",
+  ruby: "Ruby",
+  swift: "Swift",
+  plaintext: "Plain Text",
+};
 const severities = ["error", "warning", "info", "hint"] as const;
 const linkStyle = { color: colors.primary, fontSize: fontSize.sm };
 
 export function language(path: string) {
   const ext = path.split("/").pop()?.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase();
   return ext ? aliases[ext] ?? ext : null;
+}
+
+/** Returns a human-readable language label for the status bar. */
+export function languageLabel(path: string | null | undefined): string {
+  if (!path) return "Plain Text";
+  const id = language(path);
+  if (!id) return "Plain Text";
+  return languageNames[id] ?? id.toUpperCase();
 }
 
 function range(value: Range | undefined): EditorRange | undefined {
