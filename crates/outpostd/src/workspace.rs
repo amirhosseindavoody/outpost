@@ -6,13 +6,23 @@ use cap_std::{
 };
 use outpost_protocol::{Entry, EntryKind};
 use rustix::fs::OFlags;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{env, fs};
 
 const FILE_LIMIT: usize = 1024 * 1024;
+const PAGE_LIMIT: usize = 64 * 1024;
+const PAGED_FILE_LIMIT: u64 = 64 * 1024 * 1024;
+
+pub struct FilePage {
+    pub offset: u64,
+    pub next_offset: u64,
+    pub eof: bool,
+    pub text: String,
+}
+
 const ENTRY_LIMIT: usize = 4096;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -159,6 +169,50 @@ impl Workspace {
         file.take(FILE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= FILE_LIMIT, "file is larger than 1 MiB");
         Ok(bytes)
+    }
+
+    /// Reads one window from a regular file. The window is at most 64 KiB.
+    pub fn read_page(&self, path: &str, offset: u64, limit: u32) -> Result<FilePage> {
+        let path = file_path(path)?;
+        let mut file = self
+            .dir
+            .open_with(
+                path,
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .with_context(|| format!("open {}", path.display()))?;
+        let metadata = file.metadata()?;
+        ensure!(metadata.is_file(), "only regular files can be read");
+        let len = metadata.len();
+        ensure!(len <= PAGED_FILE_LIMIT, "file is larger than 64 MiB");
+        ensure!(offset <= len, "page offset is past the end");
+        let want = (limit as usize).clamp(1, PAGE_LIMIT);
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = vec![0_u8; want];
+        let mut read = 0;
+        while read < want {
+            let n = file.read(&mut bytes[read..])?;
+            if n == 0 {
+                break;
+            }
+            read += n;
+        }
+        bytes.truncate(read);
+        let mut next_offset = offset + read as u64;
+        let mut eof = next_offset >= len;
+        if !eof && let Some(index) = bytes.iter().rposition(|byte| *byte == b'\n') {
+            bytes.truncate(index + 1);
+            next_offset = offset + bytes.len() as u64;
+            eof = next_offset >= len;
+        }
+        Ok(FilePage {
+            offset,
+            next_offset,
+            eof,
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+        })
     }
 
     /// Writes `bytes` to a workspace-relative regular file atomically, preserving or applying `permissions`.

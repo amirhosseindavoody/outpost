@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 22;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
@@ -160,6 +160,11 @@ pub enum Request {
     },
     BufferOpen {
         path: String,
+    },
+    FilePage {
+        path: String,
+        offset: u64,
+        limit: u32,
     },
     BufferDrafts,
     BufferEdit {
@@ -666,6 +671,13 @@ pub enum Response {
         proposal_id: String,
         applied_files: Vec<String>,
         buffers: Vec<WorkspaceEditBufferUpdate>,
+    },
+    FilePage {
+        path: String,
+        offset: u64,
+        next_offset: u64,
+        eof: bool,
+        text: String,
     },
     Buffer {
         path: String,

@@ -3878,3 +3878,57 @@ fn buffer_encoding_line_endings_reload_and_read_only() {
         Response::Error { .. }
     ));
 }
+
+#[test]
+fn file_page_reads_a_window_past_the_buffer_limit() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let mut big = vec![b'a'; 1024 * 1024 + 8];
+    big.extend(b"\nTAIL\n");
+    fs::write(root.join("big.txt"), &big).unwrap();
+    fs::write(root.join("small.txt"), "hello\n").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    match client.request(Request::BufferOpen { path: "big.txt".into() }) {
+        Response::Error { message } => assert!(message.contains("1 MiB"), "{message}"),
+        other => panic!("expected an error, got {other:?}"),
+    }
+    match client.request(Request::FilePage {
+        path: "small.txt".into(),
+        offset: 0,
+        limit: 100,
+    }) {
+        Response::FilePage { text, eof, offset, next_offset, path } => {
+            assert_eq!(path, "small.txt");
+            assert_eq!(text, "hello\n");
+            assert!(eof);
+            assert_eq!(offset, 0);
+            assert_eq!(next_offset, 6);
+        }
+        other => panic!("expected a page, got {other:?}"),
+    }
+    match client.request(Request::FilePage {
+        path: "big.txt".into(),
+        offset: 0,
+        limit: 65_536,
+    }) {
+        Response::FilePage { eof, offset, next_offset, text, .. } => {
+            assert!(!eof);
+            assert_eq!(offset, 0);
+            assert!(next_offset > 0 && next_offset <= 65_536);
+            assert!(text.len() <= 65_536);
+        }
+        other => panic!("expected a page, got {other:?}"),
+    }
+    match client.request(Request::FilePage {
+        path: "big.txt".into(),
+        offset: (1024 * 1024 + 8) as u64,
+        limit: 100,
+    }) {
+        Response::FilePage { text, eof, .. } => {
+            assert!(eof);
+            assert!(text.contains("TAIL"), "{text:?}");
+        }
+        other => panic!("expected a page, got {other:?}"),
+    }
+}

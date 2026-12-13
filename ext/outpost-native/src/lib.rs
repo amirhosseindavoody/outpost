@@ -1109,6 +1109,23 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// Read one window from a workspace file. The window is at most 64 KiB.
+    pub async fn file_page(path: String, offset: u64, limit: u32) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::FilePage { path, offset, limit },
+                |response| match response {
+                    Response::FilePage { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected file page response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Open or recover a revisioned workspace buffer.
     pub async fn buffer_open(path: String) -> Result<String, String> {
         buffer_request(Request::BufferOpen { path }).await

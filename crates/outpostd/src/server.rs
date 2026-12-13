@@ -726,6 +726,16 @@ impl Session {
                     servers: self.lsp.control(workspace, &lsp_config, &server, action)?,
                 }
             }
+            Request::FilePage { path, offset, limit } => {
+                let page = self.workspace()?.read_page(&path, offset, limit)?;
+                Response::FilePage {
+                    path,
+                    offset: page.offset,
+                    next_offset: page.next_offset,
+                    eof: page.eof,
+                    text: page.text,
+                }
+            }
             Request::BufferOpen { path } => buffers
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?

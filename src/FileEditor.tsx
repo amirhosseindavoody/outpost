@@ -154,6 +154,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const bookmarks = signal<Record<string, number[]>>({});
   const macro = signal<EditorCommand[]>([]);
   const recording = signal(false);
+  const filePage = signal<{ path: string; offset: number; nextOffset: number; eof: boolean; text: string; back: number[] } | null>(null);
   let playingMacro = false;
   const dockLayout = signal<DockAreaLayout | null>(null);
   const closing = signal<string | null>(null);
@@ -416,6 +417,23 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }, 30);
   }
 
+  async function showFilePage(path: string, offset: number, back: number[]) {
+    const raw = JSON.parse(await WorkspaceHost.filePage(path, offset, 65536)) as {
+      offset?: number;
+      next_offset?: number;
+      eof?: boolean;
+      text?: string;
+    };
+    filePage.set({
+      path,
+      offset: typeof raw.offset === "number" ? raw.offset : offset,
+      nextOffset: typeof raw.next_offset === "number" ? raw.next_offset : offset,
+      eof: raw.eof === true,
+      text: typeof raw.text === "string" ? raw.text : "",
+      back,
+    });
+  }
+
   function promotePreview(path: string | null) {
     if (path && previewPath() === path) previewPath.set(null);
   }
@@ -425,7 +443,18 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     const existing = find(path);
     let targetPath = existing?.path;
     if (!targetPath) {
-      const snapshot = parseSnapshot(await WorkspaceHost.bufferOpen(path));
+      let openedText: string;
+      try {
+        openedText = await WorkspaceHost.bufferOpen(path);
+      } catch (failure) {
+        const message = failure instanceof Error ? failure.message : String(failure);
+        if (message.includes("larger than 1 MiB")) {
+          await showFilePage(path, 0, []);
+          return;
+        }
+        throw failure;
+      }
+      const snapshot = parseSnapshot(openedText);
       if (!find(snapshot.path)) store({ ...snapshot, value: snapshot.text });
       targetPath = snapshot.path;
     }
@@ -1097,6 +1126,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     cursors.set({});
     nav.clear();
     applyPersistedExtras(undefined);
+    filePage.set(null);
   }
 
   function applyPersistedSearchOptions(saved?: PersistedSearchOptions) {
@@ -1327,7 +1357,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   return {
     active, files, selected, select, open, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
     nav, cursors, recordCursor, recordSelections, selections, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format, runCommand,
-    bookmarks, recording, macro, toggleBookmarkAtCaret, jumpBookmark, startMacro, stopMacro, playMacro, persistedExtras, applyPersistedExtras,
+    bookmarks, recording, macro, filePage, showFilePage, toggleBookmarkAtCaret, jumpBookmark, startMacro, stopMacro, playMacro, persistedExtras, applyPersistedExtras,
     showWhitespaces, indentGuides, activeLineHighlight, rulersFor, viewReadOnly, foldCount, savedFolds, rememberFolds,
     toggleWhitespace, toggleIndentGuides, toggleActiveLine, toggleRuler, toggleViewReadOnly, setViewDefaults,
     persistedViews, applyPersistedViews,
@@ -1870,10 +1900,35 @@ export function FileEditor(props: {
           );
         })()}
       </If>
-      <If when={editor.files().length > 0 && editor.dockLayout()} else={
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <Text style={muted}>Select a file or create one</Text>
+      <If when={editor.filePage()}>
+        <View testID="file-page" style={{ flex: 1, minHeight: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+            <Text testID="file-page-status" style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1 }}>
+              {editor.filePage()!.path} at byte {editor.filePage()!.offset}. Read only.
+            </Text>
+            <Button testID="file-page-prev" accessibilityLabel="Previous page" disabled={editor.filePage()!.back.length === 0} onPress={() => {
+              const page = editor.filePage();
+              if (!page || page.back.length === 0) return;
+              const back = page.back.slice(0, -1);
+              const offset = page.back[page.back.length - 1] ?? 0;
+              void editor.showFilePage(page.path, offset, back).catch(props.onError);
+            }} style={button}><Text style={accent}>Previous</Text></Button>
+            <Button testID="file-page-next" accessibilityLabel="Next page" disabled={editor.filePage()!.eof} onPress={() => {
+              const page = editor.filePage();
+              if (!page || page.eof) return;
+              void editor.showFilePage(page.path, page.nextOffset, [...page.back, page.offset]).catch(props.onError);
+            }} style={button}><Text style={accent}>Next</Text></Button>
+            <IconButton testID="file-page-close" icon="x" label="Close page" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => editor.filePage.set(null)} />
+          </View>
+          <Editor testID="file-page-view" readOnly value={editor.filePage()!.text} language={editor.filePage()!.path.split("/").pop()} fontFamily={font.mono} fontSize={editorFontSize()} lineHeight={editorLineHeight()} style={{ flex: 1, minHeight: 0 }} />
         </View>
+      </If>
+      <If when={!editor.filePage() && editor.files().length > 0 && editor.dockLayout()} else={
+        <If when={!editor.filePage()}>
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+            <Text style={muted}>Select a file or create one</Text>
+          </View>
+        </If>
       }>
         <If when={editor.active()?.stale || editor.active()?.conflict}>
           <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.comfy, paddingVertical: space.cozy, gap: space.snug, backgroundColor: colors.destructiveBg }}>

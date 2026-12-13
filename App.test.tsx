@@ -4153,3 +4153,52 @@ test("resizes the shared sidebar and the terminal dock", async () => {
   await app.drag("Resize terminal", { x: 0, y: -40 });
   await app.waitUntil(() => (app.layout("id:terminal-dock")?.height ?? 0) >= dockBefore + 20);
 });
+
+test("opens a large file as a read-only page", async () => {
+  const stubs = modules();
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => {
+          const opened = JSON.parse(stubs["outpost-native"]["WorkspaceHost.open"]());
+          opened.entries.push({ name: "big.bin", kind: "file" });
+          return JSON.stringify(opened);
+        },
+        "WorkspaceHost.openTarget": () => {
+          const opened = JSON.parse(stubs["outpost-native"]["WorkspaceHost.open"]());
+          opened.entries.push({ name: "big.bin", kind: "file" });
+          return JSON.stringify(opened);
+        },
+        "WorkspaceHost.list": (path: string) => {
+          const listed = JSON.parse(stubs["outpost-native"]["WorkspaceHost.list"](path));
+          if (path === "") listed.push({ name: "big.bin", kind: "file" });
+          return JSON.stringify(listed);
+        },
+        "WorkspaceHost.bufferOpen": (path: string) => {
+          if (path === "big.bin") throw new Error("file is larger than 1 MiB");
+          return stubs["outpost-native"]["WorkspaceHost.bufferOpen"](path);
+        },
+        "WorkspaceHost.filePage": (path: string, offset: number) => JSON.stringify({
+          type: "file_page",
+          path,
+          offset,
+          next_offset: offset + 4,
+          eof: offset > 0,
+          text: offset === 0 ? "PAGE" : "TAIL",
+        }),
+      },
+    },
+  });
+  await app.waitFor("id:entry-big.bin");
+  await app.press("id:entry-big.bin");
+  await app.waitFor("id:file-page-view");
+  expect(app.value("id:file-page-view")).toBe("PAGE");
+  expect(app.texts().some((text) => text.includes("Read only"))).toBe(true);
+  await app.press("id:file-page-next");
+  await app.waitUntil(() => app.value("id:file-page-view") === "TAIL");
+  await app.press("id:file-page-prev");
+  await app.waitUntil(() => app.value("id:file-page-view") === "PAGE");
+});
