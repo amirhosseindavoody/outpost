@@ -72,6 +72,8 @@ import {
 } from "./src/explorerOps";
 import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
 import { emacsBindings, extrasStatus, vimNormalBindings } from "./src/editorExtras";
+import { isMarkdownFile } from "./src/MarkdownPreview";
+import { activeHeadingIndex, markdownHeadings } from "./src/markdownOutline";
 import {
   SIDEBAR_DEFAULT,
   SIDEBAR_MAX,
@@ -125,6 +127,7 @@ function App() {
   const showHidden = signal(false);
   const showIgnored = signal(false);
   const foldersFirst = signal(true);
+  const markdownContents = signal(true);
   const cutPaths = signal<string[]>([]);
   let lastEntryPress = { path: "", time: 0 };
   const gitStatus = signal<GitStatusSnapshot | null>(null);
@@ -1203,6 +1206,21 @@ function App() {
     void listFolder(relative).catch(reportError);
   }
 
+  function outlineHeadings() {
+    if (!markdownContents()) return [];
+    const path = editor.selected();
+    if (!path || !isMarkdownFile(path)) return [];
+    const file = editor.files().find((entry) => entry.path === path);
+    return file ? markdownHeadings(file.value) : [];
+  }
+
+  function jumpMarkdownHeading(line: number) {
+    const path = editor.selected();
+    if (!path) return;
+    if (editor.markdownMode(path) === "preview") editor.setMarkdownMode("split", path);
+    editor.refs.get(path)?.goToLine(Math.max(0, line - 1));
+  }
+
   function openFile(path: string, location?: FileLocation, preview = false) {
     return run(async () => {
       await editor.open(path, location, true, preview);
@@ -1640,6 +1658,7 @@ function App() {
     { id: "wrap", label: "Toggle word wrap", detail: "Editor", icon: "wrap-text", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
     { id: "markdown-preview", label: "Toggle Markdown preview", detail: "Markdown", icon: "eye", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
     { id: "markdown-split", label: "Toggle Markdown split preview", detail: "Markdown", icon: "columns-2", run: () => editor.toggleMarkdownPreview("split") },
+    { id: "markdown-contents", label: "Toggle Markdown contents", detail: "Markdown", icon: "list-checks", run: () => { markdownContents.set(!markdownContents()); switchSidebar("explorer"); } },
     { id: "pin-tab", label: "Pin or unpin tab", detail: "Tabs", icon: "pin", shortcut: shortcut("pinTab"), run: () => editor.togglePin() },
     { id: "editor-split-right", label: "Split editor right", detail: "Tabs", icon: "columns-2", shortcut: shortcut("splitEditorRight"), run: () => editor.split("right") },
     { id: "editor-split-down", label: "Split editor down", detail: "Tabs", icon: "rows-2", shortcut: shortcut("splitEditorDown"), run: () => editor.split("bottom") },
@@ -2190,6 +2209,43 @@ function App() {
                     <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Save</Text></Button>
                     <Button testID="explorer-rename-cancel" onPress={() => renaming.set(false)} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text></Button>
                   </View>
+                </View>
+              </If>
+              <If when={markdownContents() && isMarkdownFile(editor.selected())}>
+                <View testID="markdown-contents" style={{ maxHeight: 180, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: space.cozy }}>CONTENTS</Text>
+                  <Scroll style={{ maxHeight: 152 }}>
+                    <View style={{ paddingHorizontal: space.cozy, paddingBottom: space.cozy, gap: 1 }}>
+                      <If when={outlineHeadings().length === 0}>
+                        <Text testID="markdown-contents-empty" style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>No headings</Text>
+                      </If>
+                      <Each of={outlineHeadings()} key={(heading) => `${heading.line}:${heading.text}`}>
+                        {(heading, index) => {
+                          const active = () => index() === activeHeadingIndex(outlineHeadings(), editor.cursors()[editor.selected() ?? ""]?.line ?? 1);
+                          return (
+                            <Button
+                              testID={"markdown-heading-" + heading().line}
+                              accessibilityLabel={heading().text || "Untitled heading"}
+                              onPress={() => jumpMarkdownHeading(heading().line)}
+                              hoverStyle={{ backgroundColor: colors.accent }}
+                              style={{
+                                height: layout.treeRowHeight,
+                                justifyContent: "center",
+                                paddingLeft: space.snug + Math.max(0, heading().level - 1) * space.base,
+                                paddingRight: space.snug,
+                                borderRadius: radius.base,
+                                backgroundColor: active() ? colors.selected : "transparent",
+                              }}
+                            >
+                              <Text testID={active() ? "markdown-heading-active" : undefined} class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>
+                                {heading().text || "Untitled heading"}
+                              </Text>
+                            </Button>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </Scroll>
                 </View>
               </If>
               <Scroll style={{ flex: 1, minHeight: 0 }}>

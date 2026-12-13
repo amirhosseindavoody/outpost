@@ -4202,3 +4202,43 @@ test("opens a large file as a read-only page", async () => {
   await app.press("id:file-page-prev");
   await app.waitUntil(() => app.value("id:file-page-view") === "PAGE");
 });
+
+test("jumps from the Markdown contents list", async () => {
+  const note = ["# Title", "", "## Section", "```", "# hidden", "```", "### Deep"].join("\n");
+  const stubs = modules();
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.bufferOpen": (path: string) => {
+          if (path === "README.md") {
+            return JSON.stringify({ path, text: note, revision: 0, dirty: false, conflict: false, exists: true });
+          }
+          return stubs["outpost-native"]["WorkspaceHost.bufferOpen"](path);
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:markdown-heading-1");
+  expect(app.shows("id:markdown-heading-5")).toBe(false);
+  await app.press("id:markdown-heading-7");
+  await app.waitUntil(() => app.texts().includes("Ln 7, Col 1"));
+  expect(app.texts()).toContain("Deep");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.waitFor("id:file-view");
+  await app.waitUntil(() => !app.shows("id:markdown-contents"));
+  await app.press("id:editor-tab-README.md");
+  await app.waitFor("id:markdown-contents");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Toggle Markdown contents");
+  await app.press("id:palette-markdown-contents");
+  await app.waitUntil(() => !app.shows("id:markdown-contents"));
+});
