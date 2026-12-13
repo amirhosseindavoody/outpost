@@ -11,6 +11,7 @@ import { FileIcon, isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
 import { DiffPane } from "./src/DiffPane";
+import { SearchPanel, WorkspaceReplacePreviewView, type WorkspaceReplacePreviewState } from "./src/SearchPanel";
 import { SettingsView, type SettingsScope } from "./src/SettingsView";
 import { gitEntryStatus, type GitDiffSnapshot, type GitEntry, type GitStatusSnapshot } from "./src/gitTree";
 import {
@@ -82,6 +83,9 @@ function App() {
   const gitStatus = signal<GitStatusSnapshot | null>(null);
   const gitLoading = signal(false);
   const activeDiff = signal<GitDiffSnapshot | null>(null);
+  const searchReplacePreview = signal<WorkspaceReplacePreviewState | null>(null);
+  const searchFocusSeq = signal(0);
+  const searchWithReplace = signal(false);
   const error = signal("");
   const busy = signal(false);
   const upgrade = signal<RemoteUpgrade | null>(null);
@@ -482,6 +486,12 @@ function App() {
     sidebar.set(tab);
     sidebarVisible.set(true);
     if (tab === "git") void runGit(loadGitStatus);
+    if (tab === "search") searchFocusSeq.set(searchFocusSeq() + 1);
+  }
+
+  function openSearchSidebar(withReplace = false) {
+    searchWithReplace.set(withReplace);
+    switchSidebar("search");
   }
 
   function activeWorkspaceName(): string {
@@ -580,6 +590,8 @@ function App() {
         selectionCursor = "";
         renaming.set(false);
         workspaceGeneration.set(workspaceGeneration() + 1);
+        searchReplacePreview.set(null);
+        activeDiff.set(null);
         sidebar.set("explorer");
         settingsOpen.set(null);
         await applyConnectedWorkspace(opened, false);
@@ -830,6 +842,7 @@ function App() {
     return run(async () => {
       await editor.open(path, location);
       activeDiff.set(null);
+      searchReplacePreview.set(null);
       settingsOpen.set(null);
     });
   }
@@ -838,6 +851,7 @@ function App() {
     return runGit(async () => {
       const diff: GitDiffSnapshot = JSON.parse(await WorkspaceHost.gitDiff(path));
       activeDiff.set(diff);
+      searchReplacePreview.set(null);
       settingsOpen.set(null);
     });
   }
@@ -938,7 +952,10 @@ function App() {
         showPalette("commands");
         break;
       case "search":
-        showPalette("search");
+        openSearchSidebar(false);
+        break;
+      case "replaceInFiles":
+        openSearchSidebar(true);
         break;
       case "settings":
         openSettings();
@@ -1058,7 +1075,9 @@ function App() {
 
   const commands = (): Command[] => [
     { id: "quick-open", label: "Quick open", detail: "Navigation", icon: "folder-open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
-    { id: "search", label: "Search in files", detail: "Search", icon: "search", shortcut: shortcut("search"), run: () => showPalette("search") },
+    { id: "search", label: "Search in files", detail: "Search", icon: "search", run: () => showPalette("search") },
+    { id: "workspace-search", label: "Search in workspace", detail: "Search", icon: "search", shortcut: shortcut("search"), run: () => openSearchSidebar(false) },
+    { id: "workspace-replace", label: "Replace in files", detail: "Search", icon: "search", shortcut: shortcut("replaceInFiles"), run: () => openSearchSidebar(true) },
     { id: "editor-find", label: "Find in file", detail: "Search", icon: "search", shortcut: shortcut("find"), run: () => editor.openFind("find") },
     { id: "editor-replace", label: "Replace in file", detail: "Search", icon: "search", shortcut: shortcut("replace"), run: () => editor.openFind("replace") },
     { id: "editor-query-replace", label: "Query replace in file", detail: "Search", icon: "search", shortcut: shortcut("queryReplace"), run: () => editor.openFind("queryReplace") },
@@ -1494,8 +1513,8 @@ function App() {
                 tooltipPlacement="right"
                 size={layout.controlLg}
                 iconSize={layout.activityIcon}
-                selected={palette() === "search"}
-                onPress={() => showPalette("search")}
+                selected={sidebarVisible() && sidebar() === "search"}
+                onPress={() => openSearchSidebar(false)}
               />
             </View>
             <View style={{ alignItems: "center", gap: space.snug }}>
@@ -1685,9 +1704,28 @@ function App() {
                 onStart={startAgent} onSelect={(session) => selectedAgent.set(session)} onClose={closeAgent}
                 onRefresh={loadAgents} onSettings={() => openSettings("daemon", "agents")} />
             </If>
+            <View style={{ flex: 1, minHeight: 0, display: sidebar() === "search" ? "flex" : "none" }}>
+              <Each of={[workspaceGeneration()]} key={(generation) => generation}>
+                {() => (
+                  <SearchPanel
+                    connected={() => connectionState() === "connected"}
+                    focusSeq={searchFocusSeq}
+                    openWithReplace={searchWithReplace}
+                    knownRevisions={() => editor.knownRevisions()}
+                    onOpenMatch={(location) => openFile(location.path, location)}
+                    onPreviewReplace={(next) => {
+                      activeDiff.set(null);
+                      settingsOpen.set(null);
+                      searchReplacePreview.set(next);
+                    }}
+                    onError={reportError}
+                  />
+                )}
+              </Each>
+            </View>
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || activeDiff() || switchingWorkspace() ? "none" : "flex" }}>
+            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || activeDiff() || searchReplacePreview() || switchingWorkspace() ? "none" : "flex" }}>
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
@@ -1726,6 +1764,20 @@ function App() {
             </Each>
             <Each of={settingsOpen() || !activeDiff() ? [] : [activeDiff()!]} key={(diff) => diff.path}>
               {(diff) => <DiffPane diff={diff()} onOpenFile={(path) => openFile(path)} onClose={() => activeDiff.set(null)} />}
+            </Each>
+            <Each of={settingsOpen() || !searchReplacePreview() ? [] : [searchReplacePreview()!.proposal_id]} key={(id) => id}>
+              {() => (
+                <WorkspaceReplacePreviewView
+                  preview={() => searchReplacePreview()!}
+                  knownRevisions={() => editor.knownRevisions()}
+                  onUpdate={(next) => searchReplacePreview.set(next)}
+                  onApplied={(_appliedFiles, buffers) => {
+                    editor.applyBufferUpdates(buffers);
+                    if (workspace()) void listFolder(folder()).catch(reportError);
+                    if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
+                  }}
+                />
+              )}
             </Each>
             <Each of={[workspaceGeneration()]} key={(generation) => generation}>
               {() => (

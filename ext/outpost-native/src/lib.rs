@@ -28,6 +28,7 @@ static DISCONNECT_REASON: Mutex<Option<String>> = Mutex::new(None);
 static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
 static LANGUAGE_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static SEARCH_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+static SEARCH_CANCEL_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static GIT_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
 
@@ -564,6 +565,9 @@ fn clear_background_clients() {
     if let Ok(mut client) = SEARCH_CLIENT.lock() {
         *client = None;
     }
+    if let Ok(mut client) = SEARCH_CANCEL_CLIENT.lock() {
+        *client = None;
+    }
     if let Ok(mut client) = GIT_CLIENT.lock() {
         *client = None;
     }
@@ -775,6 +779,9 @@ async fn background_request(
             | Response::LspResolvedMany { .. }
             | Response::QuickOpenResults { .. }
             | Response::WorkspaceSearchResults { .. }
+            | Response::WorkspaceSearchQueryResults { .. }
+            | Response::WorkspaceReplacePreviewed { .. }
+            | Response::WorkspaceReplaceApplied { .. }
             | Response::GitStatus { .. }
             | Response::GitDiff { .. } => {
                 serde_json::to_string(&response).map_err(|error| error.to_string())
@@ -1374,6 +1381,125 @@ impl WorkspaceHost {
     /// Search bounded workspace file contents on the daemon host.
     pub async fn workspace_search(query: String, limit: u16) -> Result<String, String> {
         background_request(&SEARCH_CLIENT, Request::WorkspaceSearch { query, limit }).await
+    }
+
+    /// Search workspace file contents and open buffers with options, globs, and cancellation ID.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn workspace_search_query(
+        search_id: Option<String>,
+        query: String,
+        limit: u16,
+        case_sensitive: bool,
+        whole_word: bool,
+        regex: bool,
+        include_json: String,
+        exclude_json: String,
+        respect_ignore: bool,
+    ) -> Result<String, String> {
+        let include: Vec<String> =
+            serde_json::from_str(&include_json).map_err(|error| error.to_string())?;
+        let exclude: Vec<String> =
+            serde_json::from_str(&exclude_json).map_err(|error| error.to_string())?;
+        background_request(
+            &SEARCH_CLIENT,
+            Request::WorkspaceSearchQuery {
+                search_id,
+                query,
+                limit,
+                case_sensitive,
+                whole_word,
+                regex,
+                include,
+                exclude,
+                respect_ignore,
+            },
+        )
+        .await
+    }
+
+    /// Cancel an active daemon-side workspace search.
+    pub async fn workspace_search_cancel(search_id: String) -> Result<(), String> {
+        background_request(
+            &SEARCH_CANCEL_CLIENT,
+            Request::WorkspaceSearchCancel { search_id },
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Compute a revision-checked preview for replacing across workspace files and open buffers.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn workspace_replace_preview(
+        query: String,
+        replacement: String,
+        case_sensitive: bool,
+        whole_word: bool,
+        regex: bool,
+        include_json: String,
+        exclude_json: String,
+        respect_ignore: bool,
+        files_json: Option<String>,
+        known_revisions_json: String,
+    ) -> Result<String, String> {
+        let include: Vec<String> =
+            serde_json::from_str(&include_json).map_err(|error| error.to_string())?;
+        let exclude: Vec<String> =
+            serde_json::from_str(&exclude_json).map_err(|error| error.to_string())?;
+        let files: Option<Vec<String>> = match files_json {
+            Some(raw) => Some(serde_json::from_str(&raw).map_err(|error| error.to_string())?),
+            None => None,
+        };
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        background_request(
+            &SEARCH_CLIENT,
+            Request::WorkspaceReplacePreview {
+                query,
+                replacement,
+                case_sensitive,
+                whole_word,
+                regex,
+                include,
+                exclude,
+                respect_ignore,
+                files,
+                known_revisions,
+            },
+        )
+        .await
+    }
+
+    /// Apply a previously previewed workspace replace transactionally across files and open buffers.
+    pub async fn workspace_replace_apply(
+        proposal_id: String,
+        known_revisions_json: String,
+        files_json: Option<String>,
+    ) -> Result<String, String> {
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        let files: Option<Vec<String>> = match files_json {
+            Some(raw) => Some(serde_json::from_str(&raw).map_err(|error| error.to_string())?),
+            None => None,
+        };
+        background_request(
+            &SEARCH_CLIENT,
+            Request::WorkspaceReplaceApply {
+                proposal_id,
+                known_revisions,
+                files,
+            },
+        )
+        .await
+    }
+
+    /// Discard a pending workspace replace preview proposal.
+    pub async fn workspace_replace_cancel(proposal_id: String) -> Result<(), String> {
+        background_request(
+            &SEARCH_CLIENT,
+            Request::WorkspaceReplaceCancel { proposal_id },
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Inspect Git repository status in the open workspace.

@@ -5,6 +5,7 @@ export type KeyAction =
   | "quickOpen"
   | "commands"
   | "search"
+  | "replaceInFiles"
   | "settings"
   | "save"
   | "saveAll"
@@ -44,6 +45,7 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "quickOpen", label: "Quick open" },
   { id: "commands", label: "Command palette" },
   { id: "search", label: "Search in files" },
+  { id: "replaceInFiles", label: "Replace in files" },
   { id: "settings", label: "Open settings" },
   { id: "save", label: "Save file" },
   { id: "saveAll", label: "Save all files" },
@@ -88,6 +90,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+p", action: "quickOpen", context: "global" },
   { key: "mod+shift+p", action: "commands", context: "global" },
   { key: "mod+shift+f", action: "search", context: "global" },
+  { key: "mod+shift+r", action: "replaceInFiles", context: "global" },
   { key: "mod+,", action: "settings", context: "global" },
   { key: "mod+s", action: "save", context: "global" },
   { key: "mod+shift+s", action: "saveAll", context: "global" },

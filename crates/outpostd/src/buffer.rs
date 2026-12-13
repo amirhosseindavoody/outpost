@@ -366,6 +366,40 @@ impl Buffers {
         })
     }
 
+    /// Snapshots open buffers and persisted dirty workspace drafts keyed by workspace-relative path.
+    pub fn snapshot_workspace(
+        &self,
+        workspace: &Workspace,
+    ) -> Result<HashMap<String, BufferInspect>> {
+        let mut out = HashMap::new();
+        for ((root, path), buffer) in &self.open {
+            if root != workspace.path() || buffer.untitled {
+                continue;
+            }
+            let disk = read_optional_disk_text(workspace, path)?;
+            let conflict = buffer.dirty() && disk != buffer.baseline;
+            out.insert(
+                path.clone(),
+                BufferInspect {
+                    text: buffer.text.clone(),
+                    revision: buffer.revision,
+                    dirty: buffer.dirty(),
+                    conflict,
+                    exists_on_disk: disk.is_some(),
+                },
+            );
+        }
+        for path in self.checkpoints.list(workspace.path())? {
+            if is_untitled(&path) || out.contains_key(&path) {
+                continue;
+            }
+            if let Some(inspected) = self.inspect_for_edit(workspace, &path)? {
+                out.insert(path, inspected);
+            }
+        }
+        Ok(out)
+    }
+
     /// Applies open-buffer mutations and clean-cache updates atomically, rolling back `Buffers` and draft checkpoints on error.
     pub fn apply_workspace_mutations(
         &mut self,

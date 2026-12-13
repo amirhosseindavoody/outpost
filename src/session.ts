@@ -1,6 +1,6 @@
 import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
 
-export type Sidebar = "explorer" | "git" | "agents";
+export type Sidebar = "explorer" | "git" | "agents" | "search";
 
 export type NamedWorkspace = { name: string; target: string };
 
@@ -147,7 +147,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ? raw.activeFile
       : null;
     const folder = typeof raw.folder === "string" ? raw.folder : "";
-    const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents"
+    const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents" || raw.sidebar === "search"
       ? raw.sidebar : undefined;
     const pinnedTabs = Array.isArray(raw.pinnedTabs)
       ? Array.from(new Set(raw.pinnedTabs.filter((item): item is string => typeof item === "string" && item.length > 0)))

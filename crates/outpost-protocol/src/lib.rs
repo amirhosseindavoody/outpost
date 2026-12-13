@@ -6,8 +6,12 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 17;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -70,6 +74,57 @@ pub enum Request {
     WorkspaceSearch {
         query: String,
         limit: u16,
+    },
+    WorkspaceSearchQuery {
+        #[serde(default)]
+        search_id: Option<String>,
+        query: String,
+        limit: u16,
+        #[serde(default = "default_true")]
+        case_sensitive: bool,
+        #[serde(default)]
+        whole_word: bool,
+        #[serde(default)]
+        regex: bool,
+        #[serde(default)]
+        include: Vec<String>,
+        #[serde(default)]
+        exclude: Vec<String>,
+        #[serde(default = "default_true")]
+        respect_ignore: bool,
+    },
+    WorkspaceSearchCancel {
+        search_id: String,
+    },
+    WorkspaceReplacePreview {
+        query: String,
+        replacement: String,
+        #[serde(default = "default_true")]
+        case_sensitive: bool,
+        #[serde(default)]
+        whole_word: bool,
+        #[serde(default)]
+        regex: bool,
+        #[serde(default)]
+        include: Vec<String>,
+        #[serde(default)]
+        exclude: Vec<String>,
+        #[serde(default = "default_true")]
+        respect_ignore: bool,
+        #[serde(default)]
+        files: Option<Vec<String>>,
+        #[serde(default)]
+        known_revisions: Vec<BufferRevision>,
+    },
+    WorkspaceReplaceApply {
+        proposal_id: String,
+        #[serde(default)]
+        known_revisions: Vec<BufferRevision>,
+        #[serde(default)]
+        files: Option<Vec<String>>,
+    },
+    WorkspaceReplaceCancel {
+        proposal_id: String,
     },
     BufferOpen {
         path: String,
@@ -374,6 +429,19 @@ pub struct SearchMatch {
     pub snippet: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceSearchMatch {
+    pub path: String,
+    pub line: u64,
+    pub column: u64,
+    pub match_len: u64,
+    pub snippet: String,
+    #[serde(default)]
+    pub open_buffer: bool,
+    #[serde(default)]
+    pub dirty: bool,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
@@ -445,6 +513,23 @@ pub enum Response {
     WorkspaceSearchResults {
         matches: Vec<SearchMatch>,
         truncated: bool,
+    },
+    WorkspaceSearchQueryResults {
+        search_id: Option<String>,
+        matches: Vec<WorkspaceSearchMatch>,
+        truncated: bool,
+        canceled: bool,
+    },
+    WorkspaceReplacePreviewed {
+        proposal_id: String,
+        files: Vec<WorkspaceEditFilePreview>,
+        total_matches: u32,
+        truncated: bool,
+    },
+    WorkspaceReplaceApplied {
+        proposal_id: String,
+        applied_files: Vec<String>,
+        buffers: Vec<WorkspaceEditBufferUpdate>,
     },
     Buffer {
         path: String,
@@ -706,6 +791,46 @@ mod tests {
             Request::WorkspaceConfigUpdate {
                 json: "{\"editor\":{\"wordWrap\":true}}".into(),
             },
+            Request::WorkspaceSearchQuery {
+                search_id: Some("ws-1".into()),
+                query: "needle".into(),
+                limit: 50,
+                case_sensitive: false,
+                whole_word: true,
+                regex: false,
+                include: vec!["src/**".into()],
+                exclude: vec!["*.lock".into()],
+                respect_ignore: true,
+            },
+            Request::WorkspaceSearchCancel {
+                search_id: "ws-1".into(),
+            },
+            Request::WorkspaceReplacePreview {
+                query: "foo_(\\d+)".into(),
+                replacement: "bar_$1".into(),
+                case_sensitive: true,
+                whole_word: false,
+                regex: true,
+                include: vec!["*.rs".into()],
+                exclude: vec![],
+                respect_ignore: true,
+                files: Some(vec!["src/main.rs".into()]),
+                known_revisions: vec![BufferRevision {
+                    path: "src/main.rs".into(),
+                    revision: 1,
+                }],
+            },
+            Request::WorkspaceReplaceApply {
+                proposal_id: "edit-2".into(),
+                known_revisions: vec![BufferRevision {
+                    path: "src/main.rs".into(),
+                    revision: 1,
+                }],
+                files: Some(vec!["src/main.rs".into()]),
+            },
+            Request::WorkspaceReplaceCancel {
+                proposal_id: "edit-2".into(),
+            },
         ];
         let mut bytes = Vec::new();
         for request in &requests {
@@ -857,6 +982,51 @@ mod tests {
                     source: "stderr".into(),
                     level: "info".into(),
                     message: "ready".into(),
+                }],
+            },
+            Response::WorkspaceSearchQueryResults {
+                search_id: Some("ws-1".into()),
+                matches: vec![WorkspaceSearchMatch {
+                    path: "src/main.rs".into(),
+                    line: 3,
+                    column: 5,
+                    match_len: 6,
+                    snippet: "let needle = 1;".into(),
+                    open_buffer: true,
+                    dirty: true,
+                }],
+                truncated: false,
+                canceled: false,
+            },
+            Response::WorkspaceReplacePreviewed {
+                proposal_id: "edit-2".into(),
+                files: vec![WorkspaceEditFilePreview {
+                    kind: WorkspaceEditKind::Edit,
+                    path: "src/main.rs".into(),
+                    new_path: None,
+                    old_text: "foo_1".into(),
+                    new_text: "bar_1".into(),
+                    old_exists: true,
+                    new_exists: true,
+                    open_buffer: true,
+                    dirty_before: false,
+                    edit_count: 1,
+                }],
+                total_matches: 1,
+                truncated: false,
+            },
+            Response::WorkspaceReplaceApplied {
+                proposal_id: "edit-2".into(),
+                applied_files: vec!["src/main.rs".into()],
+                buffers: vec![WorkspaceEditBufferUpdate {
+                    path: "src/main.rs".into(),
+                    old_path: None,
+                    text: "bar_1".into(),
+                    revision: 2,
+                    dirty: true,
+                    conflict: false,
+                    exists: true,
+                    deleted: false,
                 }],
             },
         ] {

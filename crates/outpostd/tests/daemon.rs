@@ -1871,6 +1871,373 @@ fn workspace_search_and_quick_open_respect_ignore_and_boundaries() {
     ));
 }
 
+#[test]
+fn workspace_search_query_filters_cancellation_and_replace() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("vendor")).unwrap();
+    fs::create_dir(root.join("docs")).unwrap();
+    fs::write(root.join(".gitignore"), "ignored.rs\n").unwrap();
+    fs::write(root.join("src/alpha.rs"), "λ foo_1 Foo foo_12 foobar\n").unwrap();
+    fs::write(root.join("src/beta.rs"), "foo_2 Foo\n").unwrap();
+    fs::write(root.join("src/ignored.rs"), "foo_9 Foo\n").unwrap();
+    fs::write(root.join("vendor/third.rs"), "foo_3 Foo\n").unwrap();
+    fs::write(root.join("docs/guide.md"), "foo_4 Foo\n").unwrap();
+
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    // 1. Open and dirty src/alpha.rs; search sees unsaved buffer content.
+    let Response::Buffer { revision, .. } = client.request(Request::BufferOpen {
+        path: "src/alpha.rs".into(),
+    }) else {
+        panic!("expected buffer open");
+    };
+    let Response::Buffer {
+        revision: alpha_rev,
+        ..
+    } = client.request(Request::BufferEdit {
+        path: "src/alpha.rs".into(),
+        revision,
+        text: "λ foo_1 Foo foo_12 foo_buffer\n".into(),
+    }) else {
+        panic!("expected buffer edit");
+    };
+
+    // Case-insensitive whole-word search scoped with include/exclude globs.
+    let Response::WorkspaceSearchQueryResults {
+        matches,
+        truncated,
+        canceled,
+        ..
+    } = client.request(Request::WorkspaceSearchQuery {
+        search_id: Some("q1".into()),
+        query: "foo".into(),
+        limit: 50,
+        case_sensitive: false,
+        whole_word: true,
+        regex: false,
+        include: vec!["src/**/*.rs".into()],
+        exclude: vec!["**/beta.rs".into()],
+        respect_ignore: true,
+    })
+    else {
+        panic!("expected workspace search query results");
+    };
+    assert!(!truncated);
+    assert!(!canceled);
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].path, "src/alpha.rs");
+    assert_eq!((matches[0].line, matches[0].column, matches[0].match_len), (1, 9, 3));
+    assert!(matches[0].open_buffer);
+    assert!(matches[0].dirty);
+
+    // Regex search with respect_ignore = false finds ignored.rs but respects explicit exclude.
+    let Response::WorkspaceSearchQueryResults { matches, .. } =
+        client.request(Request::WorkspaceSearchQuery {
+            search_id: Some("q2".into()),
+            query: r"foo_(\d+)".into(),
+            limit: 50,
+            case_sensitive: true,
+            whole_word: false,
+            regex: true,
+            include: vec!["*.rs".into()],
+            exclude: vec!["vendor/**".into()],
+            respect_ignore: false,
+        })
+    else {
+        panic!("expected regex results");
+    };
+    let paths: Vec<&str> = matches.iter().map(|m| m.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "src/alpha.rs",
+            "src/alpha.rs",
+            "src/beta.rs",
+            "src/ignored.rs"
+        ]
+    );
+
+    // Invalid regex errors safely.
+    assert!(matches!(
+        client.request(Request::WorkspaceSearchQuery {
+            search_id: None,
+            query: "[unclosed".into(),
+            limit: 10,
+            case_sensitive: true,
+            whole_word: false,
+            regex: true,
+            include: vec![],
+            exclude: vec![],
+            respect_ignore: true,
+        }),
+        Response::Error { .. }
+    ));
+
+    // Daemon-side cancellation (cancel queued before search executes).
+    assert_eq!(
+        client.request(Request::WorkspaceSearchCancel {
+            search_id: "cancel-me".into(),
+        }),
+        Response::Ok
+    );
+    let Response::WorkspaceSearchQueryResults {
+        search_id,
+        matches,
+        truncated,
+        canceled,
+    } = client.request(Request::WorkspaceSearchQuery {
+        search_id: Some("cancel-me".into()),
+        query: "foo".into(),
+        limit: 50,
+        case_sensitive: true,
+        whole_word: false,
+        regex: false,
+        include: vec![],
+        exclude: vec![],
+        respect_ignore: true,
+    })
+    else {
+        panic!("expected canceled query response");
+    };
+    assert_eq!(search_id.as_deref(), Some("cancel-me"));
+    assert!(canceled);
+    assert!(!truncated);
+    assert!(matches.is_empty());
+
+    // 2. Replace preview with regex capture groups, partial apply, and conflict checks.
+    let Response::WorkspaceReplacePreviewed {
+        proposal_id,
+        files,
+        total_matches,
+        truncated,
+    } = client.request(Request::WorkspaceReplacePreview {
+        query: r"foo_(\d+)".into(),
+        replacement: "bar_$1".into(),
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+        include: vec!["src/*.rs".into()],
+        exclude: vec![],
+        respect_ignore: true,
+        files: None,
+        known_revisions: vec![BufferRevision {
+            path: "src/alpha.rs".into(),
+            revision: alpha_rev,
+        }],
+    })
+    else {
+        panic!("expected replace preview");
+    };
+    assert!(!truncated);
+    assert_eq!(total_matches, 3);
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].path, "src/alpha.rs");
+    assert_eq!(files[0].kind, WorkspaceEditKind::Edit);
+    assert!(files[0].open_buffer);
+    assert!(files[0].dirty_before);
+    assert_eq!(files[0].edit_count, 2);
+    assert_eq!(files[0].new_text, "λ bar_1 Foo bar_12 foo_buffer\n");
+    assert_eq!(files[1].path, "src/beta.rs");
+    assert!(!files[1].open_buffer);
+    assert_eq!(files[1].new_text, "bar_2 Foo\n");
+
+    // Stale client known revision rejects apply without writing disk files.
+    assert!(matches!(
+        client.request(Request::WorkspaceReplaceApply {
+            proposal_id: proposal_id.clone(),
+            known_revisions: vec![BufferRevision {
+                path: "src/alpha.rs".into(),
+                revision: alpha_rev.saturating_sub(1),
+            }],
+            files: None,
+        }),
+        Response::Error { .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("src/beta.rs")).unwrap(),
+        "foo_2 Foo\n"
+    );
+    assert!(matches!(
+        client.request(Request::WorkspaceReplaceApply {
+            proposal_id,
+            known_revisions: vec![BufferRevision {
+                path: "src/alpha.rs".into(),
+                revision: alpha_rev,
+            }],
+            files: None,
+        }),
+        Response::Error { .. }
+    ));
+
+    // Partial selection on a fresh preview applies only src/beta.rs cleanly.
+    let Response::WorkspaceReplacePreviewed {
+        proposal_id: partial_proposal,
+        ..
+    } = client.request(Request::WorkspaceReplacePreview {
+        query: r"foo_(\d+)".into(),
+        replacement: "bar_$1".into(),
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+        include: vec!["src/*.rs".into()],
+        exclude: vec![],
+        respect_ignore: true,
+        files: None,
+        known_revisions: vec![BufferRevision {
+            path: "src/alpha.rs".into(),
+            revision: alpha_rev,
+        }],
+    })
+    else {
+        panic!("expected partial preview");
+    };
+    let Response::WorkspaceReplaceApplied {
+        applied_files,
+        buffers,
+        ..
+    } = client.request(Request::WorkspaceReplaceApply {
+        proposal_id: partial_proposal,
+        known_revisions: vec![BufferRevision {
+            path: "src/alpha.rs".into(),
+            revision: alpha_rev,
+        }],
+        files: Some(vec!["src/beta.rs".into()]),
+    })
+    else {
+        panic!("expected partial replace apply");
+    };
+    assert_eq!(applied_files, vec!["src/beta.rs"]);
+    assert!(buffers.is_empty());
+    assert_eq!(
+        fs::read_to_string(root.join("src/beta.rs")).unwrap(),
+        "bar_2 Foo\n"
+    );
+
+    // External disk drift prevents apply and keeps open buffer intact.
+    let Response::WorkspaceReplacePreviewed {
+        proposal_id: drift_proposal,
+        files: drift_files,
+        ..
+    } = client.request(Request::WorkspaceReplacePreview {
+        query: "Foo".into(),
+        replacement: "Baz".into(),
+        case_sensitive: true,
+        whole_word: true,
+        regex: false,
+        include: vec!["src/*.rs".into()],
+        exclude: vec![],
+        respect_ignore: true,
+        files: None,
+        known_revisions: vec![BufferRevision {
+            path: "src/alpha.rs".into(),
+            revision: alpha_rev,
+        }],
+    })
+    else {
+        panic!("expected drift replace preview");
+    };
+    assert_eq!(drift_files.len(), 2);
+    fs::write(root.join("src/beta.rs"), "bar_2 Foo external\n").unwrap();
+    assert!(matches!(
+        client.request(Request::WorkspaceReplaceApply {
+            proposal_id: drift_proposal,
+            known_revisions: vec![BufferRevision {
+                path: "src/alpha.rs".into(),
+                revision: alpha_rev,
+            }],
+            files: None,
+        }),
+        Response::Error { .. }
+    ));
+
+    // Preview remaining open buffer change + updated beta.rs and apply atomically.
+    let Response::WorkspaceReplacePreviewed {
+        proposal_id: cancel_id,
+        ..
+    } = client.request(Request::WorkspaceReplacePreview {
+        query: "Foo".into(),
+        replacement: "Quux".into(),
+        case_sensitive: true,
+        whole_word: true,
+        regex: false,
+        include: vec!["src/*.rs".into()],
+        exclude: vec![],
+        respect_ignore: true,
+        files: None,
+        known_revisions: vec![BufferRevision {
+            path: "src/alpha.rs".into(),
+            revision: alpha_rev,
+        }],
+    })
+    else {
+        panic!("expected cancelable preview");
+    };
+    assert_eq!(
+        client.request(Request::WorkspaceReplaceCancel {
+            proposal_id: cancel_id.clone(),
+        }),
+        Response::Ok
+    );
+    assert!(matches!(
+        client.request(Request::WorkspaceReplaceApply {
+            proposal_id: cancel_id,
+            known_revisions: vec![],
+            files: None,
+        }),
+        Response::Error { .. }
+    ));
+
+    let Response::WorkspaceReplacePreviewed {
+        proposal_id: final_id,
+        ..
+    } = client.request(Request::WorkspaceReplacePreview {
+        query: "Foo".into(),
+        replacement: "Quux".into(),
+        case_sensitive: true,
+        whole_word: true,
+        regex: false,
+        include: vec!["src/*.rs".into()],
+        exclude: vec![],
+        respect_ignore: true,
+        files: None,
+        known_revisions: vec![BufferRevision {
+            path: "src/alpha.rs".into(),
+            revision: alpha_rev,
+        }],
+    })
+    else {
+        panic!("expected final preview");
+    };
+    let Response::WorkspaceReplaceApplied {
+        applied_files,
+        buffers,
+        ..
+    } = client.request(Request::WorkspaceReplaceApply {
+        proposal_id: final_id,
+        known_revisions: vec![BufferRevision {
+            path: "src/alpha.rs".into(),
+            revision: alpha_rev,
+        }],
+        files: None,
+    })
+    else {
+        panic!("expected final apply");
+    };
+    assert_eq!(applied_files, vec!["src/alpha.rs", "src/beta.rs"]);
+    assert_eq!(buffers.len(), 1);
+    assert_eq!(buffers[0].path, "src/alpha.rs");
+    assert_eq!(buffers[0].text, "λ foo_1 Quux foo_12 foo_buffer\n");
+    assert!(buffers[0].dirty);
+    assert!(buffers[0].revision > alpha_rev);
+    assert_eq!(
+        fs::read_to_string(root.join("src/beta.rs")).unwrap(),
+        "bar_2 Quux external\n"
+    );
+}
+
 fn run_git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
         .current_dir(dir)

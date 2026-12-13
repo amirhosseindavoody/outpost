@@ -23,6 +23,7 @@ struct ServerState {
     active_sessions: AtomicUsize,
     socket_path: PathBuf,
     ptys: Mutex<crate::pty::Sessions>,
+    searches: crate::search::SearchRegistry,
 }
 
 impl ServerState {
@@ -72,6 +73,7 @@ pub fn listen() -> Result<()> {
         active_sessions: AtomicUsize::new(0),
         socket_path: path,
         ptys: Mutex::new(crate::pty::Sessions::new()),
+        searches: crate::search::SearchRegistry::default(),
     });
     for connection in listener.incoming() {
         let stream = connection?;
@@ -369,6 +371,106 @@ impl Session {
             }
             Request::WorkspaceSearch { query, limit } => {
                 crate::search::workspace_search(self.workspace()?, &query, limit)?
+            }
+            Request::WorkspaceSearchQuery {
+                search_id,
+                query,
+                limit,
+                case_sensitive,
+                whole_word,
+                regex,
+                include,
+                exclude,
+                respect_ignore,
+            } => {
+                let workspace = self.workspace()?;
+                let snapshot = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?
+                    .snapshot_workspace(workspace)?;
+                crate::search::workspace_search_query(
+                    workspace,
+                    &state.searches,
+                    &snapshot,
+                    search_id,
+                    crate::search::SearchOptions {
+                        query: &query,
+                        case_sensitive,
+                        whole_word,
+                        regex,
+                        include: &include,
+                        exclude: &exclude,
+                        respect_ignore,
+                    },
+                    limit,
+                )?
+            }
+            Request::WorkspaceSearchCancel { search_id } => {
+                state.searches.cancel(&search_id)?;
+                Response::Ok
+            }
+            Request::WorkspaceReplacePreview {
+                query,
+                replacement,
+                case_sensitive,
+                whole_word,
+                regex,
+                include,
+                exclude,
+                respect_ignore,
+                files,
+                known_revisions,
+            } => {
+                let workspace = self.workspace()?;
+                let guard = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?;
+                let prepared = crate::workspace_edit::prepare_workspace_replace(
+                    workspace,
+                    &guard,
+                    &query,
+                    &replacement,
+                    case_sensitive,
+                    whole_word,
+                    regex,
+                    &include,
+                    &exclude,
+                    respect_ignore,
+                    files.as_deref(),
+                    &known_revisions,
+                )?;
+                let proposal_id = self.proposals.store(prepared.pending)?;
+                Response::WorkspaceReplacePreviewed {
+                    proposal_id,
+                    files: prepared.previews,
+                    total_matches: prepared.total_matches,
+                    truncated: prepared.truncated,
+                }
+            }
+            Request::WorkspaceReplaceApply {
+                proposal_id,
+                known_revisions,
+                files,
+            } => {
+                let mut proposal = self.proposals.take(&proposal_id)?;
+                let workspace = self.workspace()?;
+                if let Some(files) = files {
+                    proposal.filter_paths(workspace, &files)?;
+                }
+                let mut guard = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?;
+                let (applied_files, updates) =
+                    proposal.execute(workspace, &mut guard, &known_revisions)?;
+                Response::WorkspaceReplaceApplied {
+                    proposal_id,
+                    applied_files,
+                    buffers: updates,
+                }
+            }
+            Request::WorkspaceReplaceCancel { proposal_id } => {
+                self.proposals.cancel(&proposal_id);
+                Response::Ok
             }
             Request::LspWorkspaceDiagnostics => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;

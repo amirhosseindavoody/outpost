@@ -13,6 +13,7 @@ import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayo
 import { fileIconAsset } from "./src/fileIcons";
 import { createNavigationHistory } from "./src/navigation";
 import { formatEditorSearchStatus, previewReplacementText } from "./src/editorSearch";
+import { groupSearchMatches, parseGlobList } from "./src/SearchPanel";
 import { colors } from "./src/theme";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
@@ -70,6 +71,36 @@ function modules() {
       "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" }),
       "WorkspaceHost.ptyClose": () => {},
       "WorkspaceHost.ptyResolve": (_id: string, path: string) => path,
+      "WorkspaceHost.workspaceSearchQuery": (
+        searchId: string | null,
+        _query: string,
+        _limit: number,
+        _caseSensitive: boolean,
+        _wholeWord: boolean,
+        _regex: boolean,
+        _includeJson: string,
+        _excludeJson: string,
+        _respectIgnore: boolean,
+      ): string | Promise<string> => JSON.stringify({ search_id: searchId, matches: [], truncated: false, canceled: false }),
+      "WorkspaceHost.workspaceSearchCancel": (_searchId: string) => {},
+      "WorkspaceHost.workspaceReplacePreview": (
+        _query: string,
+        _replacement: string,
+        _caseSensitive: boolean,
+        _wholeWord: boolean,
+        _regex: boolean,
+        _includeJson: string,
+        _excludeJson: string,
+        _respectIgnore: boolean,
+        _filesJson: string | null,
+        _knownRevisionsJson: string,
+      ) => JSON.stringify({ proposal_id: "replace-1", files: [], total_matches: 0, truncated: false }),
+      "WorkspaceHost.workspaceReplaceApply": (
+        _proposalId: string,
+        _knownRevisionsJson: string,
+        _filesJson: string | null,
+      ) => JSON.stringify({ proposal_id: "replace-1", applied_files: [], buffers: [] }),
+      "WorkspaceHost.workspaceReplaceCancel": (_proposalId: string) => {},
     },
   };
 }
@@ -3132,4 +3163,220 @@ test("supports in-buffer find, replace, query replace, search options, and termi
 
   // Persisted workspace search options survive state persistence.
   await app.waitUntil(() => stateJson.includes("editorSearch"));
+});
+
+test("workspace search and replace panel supports filters, cancellation, preview, conflicts, and buffer updates", async () => {
+  expect(parseGlobList("src/**/*.rs, tests/*.rs\ndocs/*.md")).toEqual([
+    "src/**/*.rs",
+    "tests/*.rs",
+    "docs/*.md",
+  ]);
+  expect(groupSearchMatches([
+    { path: "a.rs", line: 1, column: 1, match_len: 3, snippet: "foo", open_buffer: true, dirty: true },
+    { path: "a.rs", line: 2, column: 1, match_len: 3, snippet: "foo", open_buffer: false, dirty: false },
+    { path: "b.rs", line: 5, column: 2, match_len: 3, snippet: "foo", open_buffer: false, dirty: false },
+  ]).map((g) => [g.path, g.dirty, g.matches.length])).toEqual([
+    ["a.rs", true, 2],
+    ["b.rs", false, 1],
+  ]);
+
+  const queryCalls: Array<{
+    searchId: string | null;
+    query: string;
+    caseSensitive: boolean;
+    wholeWord: boolean;
+    regex: boolean;
+    include: string[];
+    exclude: string[];
+    respectIgnore: boolean;
+  }> = [];
+  const canceledIds: string[] = [];
+  let applyAttempt = 0;
+  let appliedSelection: string[] | null = null;
+  let mainText = "fn foo() {}\n// foo";
+  let mainRevision = 1;
+
+  const mods = modules();
+  const readMockBuffer = (path: string) => {
+    if (path === "src/main.rs") {
+      return JSON.stringify({ path, text: mainText, revision: mainRevision, dirty: false, conflict: false, exists: true });
+    }
+    return JSON.stringify({ path, text: "foo in other", revision: 1, dirty: false, conflict: false, exists: true });
+  };
+  mods["outpost-native"]["WorkspaceHost.bufferOpen"] = readMockBuffer;
+  mods["outpost-native"]["WorkspaceHost.bufferRefresh"] = readMockBuffer;
+  mods["outpost-native"]["WorkspaceHost.read"] = (path: string) => JSON.parse(readMockBuffer(path)).text;
+  mods["outpost-native"]["WorkspaceHost.workspaceSearchQuery"] = (
+    searchId: string | null,
+    query: string,
+    _limit: number,
+    caseSensitive: boolean,
+    wholeWord: boolean,
+    regex: boolean,
+    includeJson: string,
+    excludeJson: string,
+    respectIgnore: boolean,
+  ) => {
+    queryCalls.push({
+      searchId,
+      query,
+      caseSensitive,
+      wholeWord,
+      regex,
+      include: JSON.parse(includeJson),
+      exclude: JSON.parse(excludeJson),
+      respectIgnore,
+    });
+    if (query === "canceled_query") {
+      return JSON.stringify({
+        search_id: searchId,
+        matches: [],
+        truncated: false,
+        canceled: true,
+      });
+    }
+    return JSON.stringify({
+      search_id: searchId,
+      matches: [
+        { path: "src/main.rs", line: 1, column: 4, match_len: 3, snippet: "fn foo() {}", open_buffer: true, dirty: false },
+        { path: "src/other.rs", line: 1, column: 1, match_len: 3, snippet: "foo in other", open_buffer: false, dirty: false },
+      ],
+      truncated: false,
+      canceled: false,
+    });
+  };
+  mods["outpost-native"]["WorkspaceHost.workspaceSearchCancel"] = (searchId: string) => {
+    canceledIds.push(searchId);
+  };
+  mods["outpost-native"]["WorkspaceHost.workspaceReplacePreview"] = () => JSON.stringify({
+    proposal_id: "rep-1",
+    files: [
+      {
+        kind: "edit",
+        path: "src/main.rs",
+        old_text: "fn foo() {}\n// foo",
+        new_text: "fn bar() {}\n// bar",
+        old_exists: true,
+        new_exists: true,
+        open_buffer: true,
+        dirty_before: false,
+        edit_count: 2,
+      },
+      {
+        kind: "edit",
+        path: "src/other.rs",
+        old_text: "foo in other",
+        new_text: "bar in other",
+        old_exists: true,
+        new_exists: true,
+        open_buffer: false,
+        dirty_before: false,
+        edit_count: 1,
+      },
+    ],
+    total_matches: 3,
+    truncated: false,
+  });
+  mods["outpost-native"]["WorkspaceHost.workspaceReplaceApply"] = (
+    proposalId: string,
+    _knownRevisionsJson: string,
+    filesJson: string | null,
+  ) => {
+    applyAttempt++;
+    appliedSelection = filesJson ? JSON.parse(filesJson) : null;
+    if (applyAttempt === 1) {
+      throw new Error("file changed on disk after preview");
+    }
+    mainText = "fn bar() {}\n// bar";
+    mainRevision = 2;
+    return JSON.stringify({
+      proposal_id: proposalId,
+      applied_files: appliedSelection ?? [],
+      buffers: [
+        {
+          path: "src/main.rs",
+          text: mainText,
+          revision: mainRevision,
+          dirty: false,
+          conflict: false,
+          exists: true,
+          deleted: false,
+        },
+      ],
+    });
+  };
+
+  const app = await open("./App.tsx", { width: 1100, height: 720, clock: {}, modules: mods });
+  await app.waitFor("id:entry-src");
+  await app.press("id:activity-search");
+  await app.waitFor("id:search-panel");
+
+  // Trigger search and toggle case, word, regex, filters, and ignore flag.
+  await app.type("id:ws-search-query", "foo");
+  await app.clock!.fastForward(200);
+  await app.waitFor("id:ws-search-file-src/main.rs");
+  await app.waitFor("id:ws-search-match-src/main.rs:1:4");
+
+  await app.press("id:ws-search-case");
+  await app.press("id:ws-search-word");
+  await app.press("id:ws-search-regex");
+  await app.press("id:ws-search-filters-toggle");
+  await app.waitFor("id:ws-search-include");
+  await app.type("id:ws-search-include", "src/**/*.rs");
+  await app.type("id:ws-search-exclude", "vendor/**");
+  await app.press("id:ws-search-ignore");
+  await app.press("id:ws-search-refresh");
+  await app.waitUntil(() =>
+    queryCalls.some((c) =>
+      !c.caseSensitive &&
+      c.wholeWord &&
+      c.regex &&
+      !c.respectIgnore &&
+      c.include.includes("src/**/*.rs") &&
+      c.exclude.includes("vendor/**")),
+  );
+
+  // Clicking a match opens the file in the editor.
+  await app.press("id:ws-search-match-src/main.rs:1:4");
+  await app.waitFor("id:file-view");
+  expect(app.value("id:file-view")).toBe("fn foo() {}\n// foo");
+
+  // In-flight search cancellation invokes WorkspaceHost.workspaceSearchCancel, and canceled daemon responses update UI status.
+  await app.clear("id:ws-search-query");
+  await app.type("id:ws-search-query", "slow_query");
+  await app.waitFor("id:ws-search-cancel");
+  await app.press("id:ws-search-cancel");
+  await app.waitUntil(() => canceledIds.length > 0 && !app.shows("id:ws-search-cancel"));
+  expect(app.texts().some((text) => text.includes("Search canceled"))).toBe(true);
+
+  await app.clear("id:ws-search-query");
+  await app.type("id:ws-search-query", "canceled_query");
+  await app.press("id:ws-search-refresh");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Search canceled")));
+
+  // Replace preview, layout toggle, file checkbox selection, conflict reporting, and apply.
+  await app.clear("id:ws-search-query");
+  await app.type("id:ws-search-query", "foo");
+  await app.clock!.fastForward(200);
+  await app.press("id:ws-replace-toggle");
+  await app.waitFor("id:ws-replace-input");
+  await app.type("id:ws-replace-input", "bar");
+  await app.press("id:ws-replace-preview-btn");
+  await app.waitFor("id:ws-replace-preview-pane");
+  await app.waitFor("id:ws-replace-diff");
+
+  await app.press("id:ws-replace-layout");
+  await app.waitUntil(() => app.texts().some((text) => text === "Unified"));
+
+  // Uncheck src/other.rs so only src/main.rs is selected.
+  await app.press("id:ws-replace-select-src/other.rs");
+  await app.press("id:ws-replace-apply");
+  await app.waitFor("id:ws-replace-error");
+  expect(app.texts()).toContain("file changed on disk after preview");
+  expect(appliedSelection).toEqual(["src/main.rs"]);
+
+  // Retry succeeds and updates the open editor buffer cleanly.
+  await app.press("id:ws-replace-apply");
+  await app.waitUntil(() => !app.shows("id:ws-replace-preview-pane"));
+  await app.waitUntil(() => app.value("id:file-view") === "fn bar() {}\n// bar");
 });

@@ -82,6 +82,13 @@ pub struct PreparedWorkspaceEdit {
     pub pending: PendingWorkspaceEdit,
 }
 
+pub struct PreparedWorkspaceReplace {
+    pub previews: Vec<WorkspaceEditFilePreview>,
+    pub pending: PendingWorkspaceEdit,
+    pub total_matches: u32,
+    pub truncated: bool,
+}
+
 #[derive(Clone)]
 enum InitialExpectation {
     OpenBuffer {
@@ -637,7 +644,193 @@ pub fn prepare_workspace_edit(
     })
 }
 
+/// Validates workspace search-and-replace options, computes per-file diffs, and captures revision/disk expectations.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_workspace_replace(
+    workspace: &Workspace,
+    buffers: &Buffers,
+    query: &str,
+    replacement: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+    regex_mode: bool,
+    include: &[String],
+    exclude: &[String],
+    respect_ignore: bool,
+    files: Option<&[String]>,
+    known_revisions: &[BufferRevision],
+) -> Result<PreparedWorkspaceReplace> {
+    const MAX_REPLACE_FILES: usize = 500;
+    const MAX_REPLACE_BYTES: usize = 16 * 1024 * 1024;
+    ensure!(!replacement.contains('\0'), "replacement must not contain NUL");
+    let known_map = build_known_revisions(workspace, known_revisions)?;
+    let matcher = crate::search::Matcher::new(query, case_sensitive, whole_word, regex_mode)?;
+    let filter = crate::search::PathFilter::new(include, exclude)?;
+    let snapshot = buffers.snapshot_workspace(workspace)?;
+    let (candidates, mut truncated) = crate::search::collect_candidate_paths(
+        workspace,
+        &snapshot,
+        &filter,
+        respect_ignore,
+        files,
+    )?;
+
+    let mut expectations = Vec::new();
+    let mut disk_ops = Vec::new();
+    let mut buffer_mutations = Vec::new();
+    let mut previews = Vec::new();
+    let mut applied_files = Vec::new();
+    let mut total_matches = 0u32;
+    let mut scanned_bytes = 0usize;
+
+    for path in candidates {
+        if previews.len() >= MAX_REPLACE_FILES || scanned_bytes >= MAX_REPLACE_BYTES {
+            truncated = true;
+            break;
+        }
+        let open_entry = snapshot.get(&path);
+        let known_rev = known_map.get(&path).copied();
+        let old_text = if let Some(buf) = open_entry {
+            scanned_bytes += buf.text.len();
+            buf.text.clone()
+        } else {
+            let Ok((maybe_text, count, incomplete)) =
+                workspace.search_read(&path, MAX_REPLACE_BYTES.saturating_sub(scanned_bytes))
+            else {
+                continue;
+            };
+            scanned_bytes += count;
+            if incomplete {
+                truncated = true;
+            }
+            let Some(text) = maybe_text else {
+                continue;
+            };
+            text
+        };
+
+        let (new_text, edit_count) = matcher.replace_text(&old_text, replacement);
+        if edit_count == 0 || new_text == old_text {
+            continue;
+        }
+        ensure!(
+            new_text.len() <= BUFFER_LIMIT,
+            "replaced text in {path} exceeds 1 MiB"
+        );
+        ensure!(
+            !new_text.contains('\0'),
+            "replacement produced NUL byte in {path}"
+        );
+
+        let use_open_buffer = known_rev.is_some() || open_entry.is_some_and(|buf| buf.dirty);
+        let (open_buffer, dirty_before) = if use_open_buffer {
+            let inspected = match open_entry {
+                Some(_) => buffers.inspect_open_or_clean(workspace, &path)?,
+                None => buffers.inspect_open_or_clean(workspace, &path)?,
+            };
+            ensure!(
+                !inspected.conflict,
+                "file {path} changed externally; reload or keep before replacing"
+            );
+            if let Some(expected) = known_rev {
+                ensure!(
+                    inspected.revision == expected,
+                    "buffer revision changed for {path}; refresh before replacing"
+                );
+            }
+            expectations.push(InitialExpectation::OpenBuffer {
+                path: path.clone(),
+                expected_revision: inspected.revision,
+            });
+            buffer_mutations.push(BufferMutation::EditOpen {
+                path: path.clone(),
+                text: new_text.clone(),
+            });
+            (true, inspected.dirty)
+        } else {
+            let WorkspaceEntrySnapshot::File { bytes, .. } =
+                workspace.read_entry_snapshot(&path)?
+            else {
+                continue;
+            };
+            expectations.push(InitialExpectation::DiskFile {
+                path: path.clone(),
+                bytes,
+            });
+            disk_ops.push(DiskOp::Write {
+                path: path.clone(),
+                text: new_text.clone(),
+            });
+            buffer_mutations.push(BufferMutation::InvalidateCleanCache { path: path.clone() });
+            (false, false)
+        };
+
+        total_matches = total_matches.saturating_add(edit_count);
+        applied_files.push(path.clone());
+        previews.push(WorkspaceEditFilePreview {
+            kind: WorkspaceEditKind::Edit,
+            path,
+            new_path: None,
+            old_text,
+            new_text,
+            old_exists: true,
+            new_exists: true,
+            open_buffer,
+            dirty_before,
+            edit_count,
+        });
+    }
+
+    Ok(PreparedWorkspaceReplace {
+        previews,
+        pending: PendingWorkspaceEdit {
+            created_at: Instant::now(),
+            workspace_root: workspace.path().to_owned(),
+            expectations,
+            disk_ops,
+            buffer_mutations,
+            applied_files,
+        },
+        total_matches,
+        truncated,
+    })
+}
+
 impl PendingWorkspaceEdit {
+    /// Restricts a pending edit proposal to the explicitly selected `files`.
+    pub fn filter_paths(&mut self, workspace: &Workspace, files: &[String]) -> Result<()> {
+        let mut selected = HashSet::new();
+        for file in files {
+            selected.insert(workspace.relative_entry(file)?);
+        }
+        self.expectations.retain(|exp| match exp {
+            InitialExpectation::OpenBuffer { path, .. }
+            | InitialExpectation::DiskAbsent { path }
+            | InitialExpectation::DiskDirectory { path }
+            | InitialExpectation::DiskFile { path, .. } => selected.contains(path),
+        });
+        self.disk_ops.retain(|op| match op {
+            DiskOp::CreateEmpty { path } | DiskOp::Write { path, .. } | DiskOp::Delete { path, .. } => {
+                selected.contains(path)
+            }
+            DiskOp::Rename { from, to, .. } => selected.contains(from) || selected.contains(to),
+        });
+        self.buffer_mutations.retain(|mut_op| match mut_op {
+            BufferMutation::EditOpen { path, .. }
+            | BufferMutation::SyncDeletedOpen { path }
+            | BufferMutation::RefreshDiskOpen { path }
+            | BufferMutation::InvalidateCleanCache { path } => selected.contains(path),
+            BufferMutation::SyncRenamedOpen { old_path, new_path } => {
+                selected.contains(old_path) || selected.contains(new_path)
+            }
+        });
+        self.applied_files.retain(|path| selected.contains(path));
+        ensure!(
+            !self.applied_files.is_empty(),
+            "select at least one file to replace"
+        );
+        Ok(())
+    }
     /// Re-verifies every open buffer revision and disk snapshot under `buffers`, executes disk ops and buffer updates transactionally, and rolls back completely on failure.
     pub fn execute(
         self,

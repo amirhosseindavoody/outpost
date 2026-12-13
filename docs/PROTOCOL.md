@@ -1,4 +1,4 @@
-# Protocol v16
+# Protocol v17
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":16}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":17}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -24,6 +24,11 @@ The client sends one request at a time and receives one reply before it sends th
 | `workspace_config_update` | `json` | `workspace_config` with `path` and `json` |
 | `quick_open` | `query`, `limit` | `quick_open_results` with `paths` and `truncated` |
 | `workspace_search` | `query`, `limit` | `workspace_search_results` with `matches` and `truncated` |
+| `workspace_search_query` | optional `search_id`, `query`, `limit`, `case_sensitive`, `whole_word`, `regex`, `include`, `exclude`, `respect_ignore` | `workspace_search_query_results` with optional `search_id`, `matches`, `truncated`, and `canceled` |
+| `workspace_search_cancel` | `search_id` | `ok` |
+| `workspace_replace_preview` | `query`, `replacement`, options, optional `files`, `known_revisions` | `workspace_replace_previewed` with `proposal_id`, `files`, `total_matches`, and `truncated` |
+| `workspace_replace_apply` | `proposal_id`, `known_revisions`, optional `files` | `workspace_replace_applied` with `proposal_id`, `applied_files`, and `buffers` |
+| `workspace_replace_cancel` | `proposal_id` | `ok` |
 | `git_status` | | `git_status` with `repo`, `branch`, `entries` (`path`, `staged`, `unstaged`, optional `original_path`) |
 | `git_diff` | `path` | `git_diff` with `path`, `old_text`, `new_text`, `old_exists`, `new_exists`, `binary`, `truncated` |
 | `git_stage` | `path` | `ok` |
@@ -90,4 +95,4 @@ Both conflict choices require the current revision. The daemon checkpoints dirty
 
 Language requests use the daemon buffer at the requested revision. Supported features are `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, `workspace_symbols`, `rename`, `code_actions`, and `formatting`. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error. The daemon retains bounded stderr, `logMessage`, and lifecycle logs per server and keeps stopped servers off until started.
 
-Quick Open ranks case-insensitive path matches. Workspace search finds literal, case-sensitive matches and reports one-based lines and UTF-16 columns. Both respect ignore files and bound traversal and results.
+Quick Open ranks case-insensitive path matches. Legacy `workspace_search` runs literal case-sensitive search. `workspace_search_query` adds case, whole-word, regex, include and exclude globs, open-buffer search, and `search_id` cancellation. `workspace_replace_preview` stages literal or regex edits. `workspace_replace_apply` checks revisions and disk bytes before commit. Both respect ignore files unless `respect_ignore` is false.
