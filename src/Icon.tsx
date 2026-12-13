@@ -1,0 +1,202 @@
+import { Image, type ImageAsset, type ImageStyle, type StyleProp, type ViewStyle } from "nsh";
+import { Button, Tooltip, type AccessibilityRole } from "nsh/base";
+import { Text, type JSX } from "nsh";
+import { colors, layout, radius, styles } from "./theme";
+
+import arrowDown from "../assets/icons/arrow-down.svg";
+import arrowLeftRight from "../assets/icons/arrow-left-right.svg";
+import arrowUp from "../assets/icons/arrow-up.svg";
+import bot from "../assets/icons/bot.svg";
+import check from "../assets/icons/check.svg";
+import chevronDown from "../assets/icons/chevron-down.svg";
+import chevronLeft from "../assets/icons/chevron-left.svg";
+import chevronRight from "../assets/icons/chevron-right.svg";
+import chevronUp from "../assets/icons/chevron-up.svg";
+import chevronsUpDown from "../assets/icons/chevrons-up-down.svg";
+import circleAlert from "../assets/icons/circle-alert.svg";
+import code from "../assets/icons/code.svg";
+import columns2 from "../assets/icons/columns-2.svg";
+import command from "../assets/icons/command.svg";
+import copy from "../assets/icons/copy.svg";
+import download from "../assets/icons/download.svg";
+import ellipsis from "../assets/icons/ellipsis.svg";
+import eye from "../assets/icons/eye.svg";
+import filePen from "../assets/icons/file-pen.svg";
+import filePlus from "../assets/icons/file-plus.svg";
+import fileText from "../assets/icons/file-text.svg";
+import files from "../assets/icons/files.svg";
+import filter from "../assets/icons/filter.svg";
+import folderOpen from "../assets/icons/folder-open.svg";
+import gitBranch from "../assets/icons/git-branch.svg";
+import gitCommitHorizontal from "../assets/icons/git-commit-horizontal.svg";
+import history from "../assets/icons/history.svg";
+import info from "../assets/icons/info.svg";
+import laptop from "../assets/icons/laptop.svg";
+import minus from "../assets/icons/minus.svg";
+import panelLeft from "../assets/icons/panel-left.svg";
+import pencil from "../assets/icons/pencil.svg";
+import pinOff from "../assets/icons/pin-off.svg";
+import pin from "../assets/icons/pin.svg";
+import plus from "../assets/icons/plus.svg";
+import refreshCw from "../assets/icons/refresh-cw.svg";
+import rotateCcw from "../assets/icons/rotate-ccw.svg";
+import rows2 from "../assets/icons/rows-2.svg";
+import save from "../assets/icons/save.svg";
+import search from "../assets/icons/search.svg";
+import server from "../assets/icons/server.svg";
+import settings from "../assets/icons/settings.svg";
+import slidersHorizontal from "../assets/icons/sliders-horizontal.svg";
+import sparkles from "../assets/icons/sparkles.svg";
+import terminal from "../assets/icons/terminal.svg";
+import trash2 from "../assets/icons/trash-2.svg";
+import triangleAlert from "../assets/icons/triangle-alert.svg";
+import upload from "../assets/icons/upload.svg";
+import wifiOff from "../assets/icons/wifi-off.svg";
+import wifi from "../assets/icons/wifi.svg";
+import wrapText from "../assets/icons/wrap-text.svg";
+import x from "../assets/icons/x.svg";
+
+export const ICONS = {
+  "arrow-down": arrowDown,
+  "arrow-left-right": arrowLeftRight,
+  "arrow-up": arrowUp,
+  bot,
+  check,
+  "chevron-down": chevronDown,
+  "chevron-left": chevronLeft,
+  "chevron-right": chevronRight,
+  "chevron-up": chevronUp,
+  "chevrons-up-down": chevronsUpDown,
+  "circle-alert": circleAlert,
+  code,
+  "columns-2": columns2,
+  command,
+  copy,
+  download,
+  ellipsis,
+  eye,
+  "file-pen": filePen,
+  "file-plus": filePlus,
+  "file-text": fileText,
+  files,
+  filter,
+  "folder-open": folderOpen,
+  "git-branch": gitBranch,
+  "git-commit-horizontal": gitCommitHorizontal,
+  history,
+  info,
+  laptop,
+  minus,
+  "panel-left": panelLeft,
+  pencil,
+  pin,
+  "pin-off": pinOff,
+  plus,
+  "refresh-cw": refreshCw,
+  "rotate-ccw": rotateCcw,
+  "rows-2": rows2,
+  save,
+  search,
+  server,
+  settings,
+  "sliders-horizontal": slidersHorizontal,
+  sparkles,
+  terminal,
+  "trash-2": trash2,
+  "triangle-alert": triangleAlert,
+  upload,
+  wifi,
+  "wifi-off": wifiOff,
+  "wrap-text": wrapText,
+  x,
+} satisfies Record<string, ImageAsset>;
+
+export type IconName = keyof typeof ICONS;
+
+/** Renders a tinted monochrome SVG icon from the bundled Lucide set. */
+export function Icon(props: {
+  name: IconName;
+  size?: number;
+  color?: string;
+  testID?: string;
+  style?: StyleProp<ImageStyle>;
+}) {
+  const size = () => props.size ?? layout.icon;
+  return (
+    <Image
+      testID={props.testID}
+      src={ICONS[props.name]}
+      style={[
+        {
+          width: size(),
+          height: size(),
+          tintColor: props.color ?? colors.muted,
+          objectFit: "contain",
+        },
+        props.style,
+      ]}
+    />
+  );
+}
+
+/** Compact icon button with accessible label, tooltip, and Athas hover/selected states. */
+export function IconButton(props: {
+  icon: IconName;
+  label: string;
+  tooltip?: string;
+  tooltipPlacement?: "top" | "bottom" | "left" | "right";
+  size?: number;
+  iconSize?: number;
+  color?: string;
+  selected?: boolean;
+  disabled?: boolean;
+  testID?: string;
+  role?: AccessibilityRole | null;
+  hitSlop?: number;
+  onPress: () => void;
+  style?: StyleProp<ViewStyle>;
+  hoverStyle?: StyleProp<ViewStyle>;
+  selectedStyle?: StyleProp<ViewStyle>;
+  children?: JSX.Element;
+}) {
+  const boxSize = () => props.size ?? layout.controlSm;
+  const iconSize = () => props.iconSize ?? Math.min(layout.icon, Math.max(layout.iconXs, boxSize() - 8));
+  const iconColor = () => {
+    if (props.color) return props.color;
+    if (props.disabled) return colors.subtle;
+    return props.selected ? colors.foreground : colors.muted;
+  };
+  return (
+    <Button
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      role={props.role}
+      selected={props.selected}
+      disabled={props.disabled}
+      hitSlop={props.hitSlop}
+      onPress={props.onPress}
+      tooltip={
+        <Tooltip placement={props.tooltipPlacement ?? "bottom"} offset={4} style={styles.tooltip}>
+          <Text style={styles.tooltipText}>{props.tooltip ?? props.label}</Text>
+        </Tooltip>
+      }
+      style={[
+        {
+          width: boxSize(),
+          height: boxSize(),
+          borderRadius: radius.base,
+          alignItems: "center",
+          justifyContent: "center",
+        },
+        props.style,
+      ]}
+      hoverStyle={[{ backgroundColor: colors.accent }, props.hoverStyle]}
+      activeStyle={{ backgroundColor: colors.selected }}
+      selectedStyle={[{ backgroundColor: colors.selected }, props.selectedStyle]}
+      disabledStyle={{ opacity: 0.45 }}
+    >
+      <Icon name={props.icon} size={iconSize()} color={iconColor()} />
+      {props.children}
+    </Button>
+  );
+}
