@@ -104,6 +104,15 @@ export const styles = {
     color: colors.foreground,
     fontSize: fontSize.sm,
   },
+  popover: {
+    backgroundColor: colors.elevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: space.cozy,
+    gap: space.cozy,
+    boxShadow: "0 6px 18px rgba(0, 0, 0, 0.5)",
+  },
   input: {
     color: colors.foreground,
     fontSize: fontSize.base,

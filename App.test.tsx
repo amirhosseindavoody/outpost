@@ -1777,6 +1777,8 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   });
 
   const app = await open("./App.tsx", { width: 1280, height: 720, platform: "linux", modules: makeModules() });
+  await app.waitFor("id:project-switcher");
+  await app.press("id:project-switcher");
   await app.waitFor("id:workspace-rail");
   await app.waitFor("id:workspace-select-project");
   await app.waitFor("id:entry-README.md");
@@ -1784,6 +1786,8 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.waitUntil(() => app.value("id:file-view") === "project content");
 
   // Add second named workspace and switch to it cleanly without carrying open tabs across roots.
+  await app.press("id:project-switcher");
+  await app.waitFor("id:workspace-add");
   await app.press("id:workspace-add");
   await app.type("id:workspace-name", "Other");
   await app.type("id:workspace-target", "/home/dev/other");
@@ -1796,10 +1800,14 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.waitUntil(() => app.value("id:file-view") === "other content");
 
   // Switching back restores previous workspace's open tab and content.
+  await app.press("id:project-switcher");
+  await app.waitFor("id:workspace-select-project");
   await app.press("id:workspace-select-project");
   await app.waitUntil(() => currentTarget === "/home/dev/project" && app.value("id:file-view") === "project content");
 
   // Editing active workspace's name updates rail label without reconnect; editing root triggers immediate switch.
+  await app.press("id:project-switcher");
+  await app.waitFor("id:workspace-edit-project");
   await app.press("id:workspace-edit-project");
   await app.clear("id:workspace-name");
   await app.type("id:workspace-name", "Main");
@@ -1817,6 +1825,8 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.waitUntil(() => app.value("id:file-view") === "moved content");
 
   // Removing a non-active workspace succeeds while active entry stays protected.
+  await app.press("id:project-switcher");
+  await app.waitFor("id:workspace-rail");
   expect(app.shows("id:workspace-remove-Main")).toBe(false);
   await app.press("id:workspace-remove-Other");
   await app.waitUntil(() => !app.shows("id:workspace-select-Other"));

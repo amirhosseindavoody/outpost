@@ -1,5 +1,5 @@
 import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
-import { AlertDialog, Button, Input, Tab, Tabs } from "nsh/base";
+import { AlertDialog, Button, Input, Popover, Tooltip } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
@@ -8,6 +8,7 @@ import type { Sidebar } from "./src/session";
 import { createFileEditor, FileEditor } from "./src/FileEditor";
 import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPalette";
 import { entryGlyph } from "./src/fileGlyphs";
+import { Icon, IconButton } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
 import { DiffPane } from "./src/DiffPane";
 import { SettingsView, type SettingsScope } from "./src/SettingsView";
@@ -45,7 +46,7 @@ import {
   type DaemonStatusPayload,
 } from "./src/session";
 import type { PersistedEditorLayout } from "./src/dockLayout";
-import { colors, font, fontSize, radius, space } from "./src/theme";
+import { colors, font, fontSize, layout, radius, space, styles } from "./src/theme";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -54,6 +55,8 @@ type RemoteUpgrade = { host: string; pid: number; version: string };
 function App() {
   const workspace = signal<Workspace | null>(null);
   const sidebar = signal<Sidebar>("explorer");
+  const sidebarVisible = signal(true);
+  const projectMenuOpen = signal(false);
   const agentSessions = signal<PtySession[]>([]);
   const selectedAgent = signal<PtySession | null>(null);
   const agentBusy = signal(false);
@@ -434,7 +437,16 @@ function App() {
 
   function switchSidebar(tab: Sidebar) {
     sidebar.set(tab);
+    sidebarVisible.set(true);
     if (tab === "git") void runGit(loadGitStatus);
+  }
+
+  function activeWorkspaceName(): string {
+    const current = workspace();
+    if (!current) return "outpost";
+    const matched = workspaces().find((item) => isActiveWorkspaceItem(item, current));
+    if (matched) return matched.name;
+    return current.root.split("/").filter(Boolean).pop() || current.root;
   }
 
   function isActiveWorkspaceItem(item: NamedWorkspace, current = workspace()): boolean {
@@ -487,6 +499,7 @@ function App() {
 
   async function switchWorkspace(item: NamedWorkspace, approveUpgrade = false) {
     if (!approveUpgrade && isActiveWorkspaceItem(item)) return;
+    projectMenuOpen.set(false);
     await run(async () => {
       switchingWorkspace.set(true);
       editor.setConnected(false);
@@ -1004,36 +1017,211 @@ function App() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{
-        height: 44, flexDirection: "row", alignItems: "center", paddingHorizontal: space.section, gap: space.comfy,
+        height: layout.topBarHeight, flexDirection: "row", alignItems: "center", paddingHorizontal: space.base, gap: space.base,
         backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border,
       }}>
-        <Text style={{ color: colors.foreground, fontSize: fontSize.lg, fontWeight: 700 }}>outpost</Text>
-        <If when={workspace()}>
-          <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.base, flex: 1 }}>
-            {workspace()?.root}
-          </Text>
-          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspace()?.host || "Local"}</Text>
-          <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm }}>
-            {connectionLabel()}
-          </Text>
-          <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
-            <Button testID="reconnect-now" onPress={() => void triggerManualReconnect()}
-              style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
-              <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>
-                {connectionState() === "stopped" ? "Start server" : "Reconnect now"}
+        <If when={workspace()} else={
+          <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>outpost</Text>
+        }>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy }}>
+            <IconButton
+              testID="toggle-sidebar"
+              icon="panel-left"
+              label="Toggle sidebar"
+              size={layout.controlSm}
+              iconSize={layout.iconSm}
+              selected={sidebarVisible()}
+              onPress={() => sidebarVisible.set(!sidebarVisible())}
+            />
+            <Popover
+              open={projectMenuOpen()}
+              onOpenChange={({ open }) => projectMenuOpen.set(open)}
+              placement="bottom"
+              align="start"
+              offset={4}
+              popupStyle={[styles.popover, { width: 292, maxHeight: 420 }]}
+              trigger={
+                <Button
+                  testID="project-switcher"
+                  accessibilityLabel="Switch project"
+                  hasPopup
+                  expanded={projectMenuOpen()}
+                  selected={projectMenuOpen()}
+                  selectedStyle={{ backgroundColor: colors.selected }}
+                  hoverStyle={{ backgroundColor: colors.accent }}
+                  style={{
+                    height: layout.controlSm,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space.cozy,
+                    paddingHorizontal: space.base,
+                    borderRadius: radius.base,
+                    backgroundColor: colors.elevated,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    maxWidth: 240,
+                  }}
+                >
+                  <Icon name={workspace()?.host ? "server" : "laptop"} size={layout.iconXs} color={colors.muted} />
+                  <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>
+                    {activeWorkspaceName()}
+                  </Text>
+                  <Icon name="chevrons-up-down" size={layout.iconXs} color={colors.subtle} />
+                </Button>
+              }
+            >
+              <View testID="workspace-rail" style={{ minHeight: 0, maxHeight: 396 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.snug, paddingBottom: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
+                  <Text style={{ color: colors.muted, flex: 1, fontSize: fontSize.label, fontWeight: 600 }}>WORKSPACES</Text>
+                  <IconButton
+                    testID="workspace-add"
+                    icon="plus"
+                    label="Add workspace"
+                    size={layout.controlXs}
+                    iconSize={layout.iconXs}
+                    color={colors.primary}
+                    onPress={() => editWorkspace(null)}
+                  />
+                </View>
+                <Scroll style={{ maxHeight: 240, minHeight: 0 }}>
+                  <View style={{ paddingVertical: space.snug, gap: space.tight }}>
+                    <Each of={workspaces()} key={(item) => item.target}>
+                      {(item) => {
+                        const activeItem = () => isActiveWorkspaceItem(item());
+                        return (
+                          <View style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            borderRadius: radius.base,
+                            backgroundColor: activeItem() ? colors.selected : "transparent",
+                          }}>
+                            <Button
+                              testID={"workspace-select-" + item().name}
+                              selected={activeItem()}
+                              disabled={busy() || switchingWorkspace()}
+                              onPress={() => switchWorkspace(item())}
+                              hoverStyle={{ backgroundColor: colors.accent }}
+                              style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, flex: 1, minWidth: 0 }}
+                            >
+                              <Text class="truncate" style={{ color: activeItem() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: activeItem() ? 600 : 400 }}>{item().name}</Text>
+                              <Text class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label }}>{formatWorkspaceTarget(item().target)}</Text>
+                            </Button>
+                            <IconButton
+                              testID={"workspace-edit-" + item().name}
+                              icon="pencil"
+                              label={"Edit " + item().name}
+                              size={layout.controlXs}
+                              iconSize={layout.iconXs}
+                              onPress={() => editWorkspace(workspaces().indexOf(item()))}
+                            />
+                            <If when={!activeItem()}>
+                              <IconButton
+                                testID={"workspace-remove-" + item().name}
+                                icon="x"
+                                label={"Remove " + item().name}
+                                size={layout.controlXs}
+                                iconSize={layout.iconXs}
+                                onPress={() => removeWorkspace(workspaces().indexOf(item()))}
+                              />
+                            </If>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </Scroll>
+                <If when={workspaceForm()}>
+                  <View style={{ paddingTop: space.cozy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
+                    <Input testID="workspace-name" value={workspaceName()} placeholder="Name"
+                      onChange={({ value }) => workspaceName.set(value)}
+                      onSubmit={saveWorkspaceForm}
+                      style={styles.compactInput} />
+                    <Input testID="workspace-target" value={workspaceTargetInput()} placeholder="Path or user@host:path"
+                      autoCorrect={false} autoCapitalize="none"
+                      onChange={({ value }) => workspaceTargetInput.set(value)}
+                      onSubmit={saveWorkspaceForm}
+                      style={styles.compactInput} />
+                    <View style={{ flexDirection: "row", gap: space.cozy }}>
+                      <Button testID="workspace-save" onPress={saveWorkspaceForm} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+                        <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Save</Text>
+                      </Button>
+                      <Button testID="workspace-cancel" onPress={() => workspaceForm.set(false)} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}>
+                        <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text>
+                      </Button>
+                    </View>
+                  </View>
+                </If>
+              </View>
+            </Popover>
+          </View>
+          <View style={{ flex: 1, alignItems: "center", minWidth: 0 }}>
+            <Button
+              testID="top-command-trigger"
+              accessibilityLabel="Search or run a command"
+              onPress={() => showPalette("commands")}
+              tooltip={
+                <Tooltip placement="bottom" offset={4} style={styles.tooltip}>
+                  <Text style={styles.tooltipText}>Command Palette ({shortcut("commands") || "Ctrl+Shift+P"})</Text>
+                </Tooltip>
+              }
+              hoverStyle={{ backgroundColor: colors.accent }}
+              style={{
+                width: "100%",
+                maxWidth: 340,
+                height: layout.controlSm,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: space.cozy,
+                paddingHorizontal: space.base,
+                borderRadius: radius.base,
+                backgroundColor: colors.elevated,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+            >
+              <Icon name="search" size={layout.iconXs} color={colors.subtle} />
+              <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                {workspace()?.root ? `${activeWorkspaceName()} · Search or run a command` : "Search or run a command"}
               </Text>
             </Button>
-          </If>
-          <Button testID="open-quick-open" onPress={() => showPalette("files")} style={{ padding: space.snug }}>
-            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Quick open</Text>
-          </Button>
-          <Button testID="open-command-palette" onPress={() => showPalette("commands")} style={{ padding: space.snug }}>
-            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Commands</Text>
-          </Button>
-          <Button testID="open-settings" selected={settingsOpen() !== null} onPress={() => openSettings("local")}
-            selectedStyle={{ backgroundColor: colors.selected }} style={{ padding: space.snug, borderRadius: radius.base }}>
-            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Settings</Text>
-          </Button>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy }}>
+            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspace()?.host || "Local"}</Text>
+            <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm }}>
+              {connectionLabel()}
+            </Text>
+            <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
+              <Button
+                testID="reconnect-now"
+                accessibilityLabel={connectionState() === "stopped" ? "Start server" : "Reconnect now"}
+                onPress={() => void triggerManualReconnect()}
+                style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}
+              >
+                <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>
+                  {connectionState() === "stopped" ? "Start server" : "Reconnect now"}
+                </Text>
+              </Button>
+            </If>
+            <IconButton
+              testID="open-quick-open"
+              icon="folder-open"
+              label="Quick open"
+              tooltip={`Quick open (${shortcut("quickOpen") || "Ctrl+P"})`}
+              size={layout.controlSm}
+              iconSize={layout.iconSm}
+              onPress={() => showPalette("files")}
+            />
+            <IconButton
+              testID="open-command-palette"
+              icon="command"
+              label="Commands"
+              tooltip={`Commands (${shortcut("commands") || "Ctrl+Shift+P"})`}
+              size={layout.controlSm}
+              iconSize={layout.iconSm}
+              onPress={() => showPalette("commands")}
+            />
+          </View>
         </If>
       </View>
       <Each of={palette() ? [palette()!] : []} key={(mode) => mode}>
@@ -1092,89 +1280,107 @@ function App() {
         </View>
       }>
         <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
-          <View testID="workspace-rail" style={{ width: 158, minHeight: 0, backgroundColor: colors.surface, borderRightWidth: 1, borderColor: colors.border }}>
-            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.base, paddingVertical: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
-              <Text style={{ color: colors.foreground, flex: 1, fontSize: fontSize.sm, fontWeight: 600 }}>Workspaces</Text>
-              <Button testID="workspace-add" accessibilityLabel="Add workspace" onPress={() => editWorkspace(null)} style={{ paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base }}>
-                <Text style={{ color: colors.primary, fontSize: fontSize.base }}>+</Text>
-              </Button>
+          <View
+            testID="activity-bar"
+            style={{
+              width: layout.activityBarWidth,
+              paddingVertical: space.base,
+              alignItems: "center",
+              justifyContent: "space-between",
+              backgroundColor: colors.surface,
+              borderRightWidth: 1,
+              borderColor: colors.border,
+            }}
+          >
+            <View style={{ alignItems: "center", gap: space.snug }}>
+              <IconButton
+                testID="tab-explorer"
+                icon="files"
+                label="Explorer"
+                role="tab"
+                tooltipPlacement="right"
+                size={layout.controlLg}
+                iconSize={layout.activityIcon}
+                selected={sidebarVisible() && sidebar() === "explorer"}
+                onPress={() => switchSidebar("explorer")}
+              />
+              <IconButton
+                testID="tab-source-control"
+                icon="git-branch"
+                label={gitStatus()?.entries.length ? `Source Control (${gitStatus()!.entries.length})` : "Source Control"}
+                role="tab"
+                tooltipPlacement="right"
+                size={layout.controlLg}
+                iconSize={layout.activityIcon}
+                selected={sidebarVisible() && sidebar() === "git"}
+                onPress={() => switchSidebar("git")}
+              >
+                <If when={(gitStatus()?.entries.length ?? 0) > 0}>
+                  <View
+                    style={{
+                      position: "absolute",
+                      right: 3,
+                      top: 3,
+                      minWidth: 14,
+                      height: 14,
+                      paddingHorizontal: 3,
+                      borderRadius: 7,
+                      backgroundColor: colors.primary,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Text style={{ color: colors.foreground, fontSize: 9, fontWeight: 700 }}>
+                      {gitStatus()!.entries.length > 99 ? "99+" : String(gitStatus()!.entries.length)}
+                    </Text>
+                  </View>
+                </If>
+              </IconButton>
+              <IconButton
+                testID="tab-agents"
+                icon="bot"
+                label="Agents"
+                role="tab"
+                tooltipPlacement="right"
+                size={layout.controlLg}
+                iconSize={layout.activityIcon}
+                selected={sidebarVisible() && sidebar() === "agents"}
+                onPress={() => switchSidebar("agents")}
+              />
+              <IconButton
+                testID="activity-search"
+                icon="search"
+                label="Search in workspace"
+                tooltip={`Search in workspace (${shortcut("search") || "Ctrl+Shift+F"})`}
+                tooltipPlacement="right"
+                size={layout.controlLg}
+                iconSize={layout.activityIcon}
+                selected={palette() === "search"}
+                onPress={() => showPalette("search")}
+              />
             </View>
-            <Scroll style={{ flex: 1, minHeight: 0 }}>
-              <View style={{ padding: space.snug, gap: space.tight }}>
-                <Each of={workspaces()} key={(item) => item.target}>
-                  {(item) => {
-                    const activeItem = () => isActiveWorkspaceItem(item());
-                    return (
-                      <View style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        borderRadius: radius.base,
-                        backgroundColor: activeItem() ? colors.selected : "transparent",
-                      }}>
-                        <Button testID={"workspace-select-" + item().name} selected={activeItem()} disabled={busy() || switchingWorkspace()}
-                          onPress={() => switchWorkspace(item())} style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, flex: 1, minWidth: 0 }}>
-                          <Text class="truncate" style={{ color: activeItem() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: activeItem() ? 600 : 400 }}>{item().name}</Text>
-                          <Text class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label }}>{formatWorkspaceTarget(item().target)}</Text>
-                        </Button>
-                        <Button testID={"workspace-edit-" + item().name} accessibilityLabel={"Edit " + item().name}
-                          onPress={() => editWorkspace(workspaces().indexOf(item()))} style={{ paddingHorizontal: space.snug, paddingVertical: space.cozy }}>
-                          <Text style={{ color: colors.muted, fontSize: fontSize.label }}>✎</Text>
-                        </Button>
-                        <If when={!activeItem()}>
-                          <Button testID={"workspace-remove-" + item().name} accessibilityLabel={"Remove " + item().name}
-                            onPress={() => removeWorkspace(workspaces().indexOf(item()))} style={{ paddingHorizontal: space.snug, paddingVertical: space.cozy }}>
-                            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>×</Text>
-                          </Button>
-                        </If>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </Scroll>
-            <If when={workspaceForm()}>
-              <View style={{ padding: space.cozy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
-                <Input testID="workspace-name" value={workspaceName()} placeholder="Name"
-                  onChange={({ value }) => workspaceName.set(value)}
-                  onSubmit={saveWorkspaceForm}
-                  style={{ color: colors.foreground, backgroundColor: colors.background, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }} />
-                <Input testID="workspace-target" value={workspaceTargetInput()} placeholder="Path or user@host:path"
-                  autoCorrect={false} autoCapitalize="none"
-                  onChange={({ value }) => workspaceTargetInput.set(value)}
-                  onSubmit={saveWorkspaceForm}
-                  style={{ color: colors.foreground, backgroundColor: colors.background, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }} />
-                <View style={{ flexDirection: "row", gap: space.cozy }}>
-                  <Button testID="workspace-save" onPress={saveWorkspaceForm} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
-                    <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Save</Text>
-                  </Button>
-                  <Button testID="workspace-cancel" onPress={() => workspaceForm.set(false)} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}>
-                    <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text>
-                  </Button>
-                </View>
-              </View>
-            </If>
+            <View style={{ alignItems: "center", gap: space.snug }}>
+              <IconButton
+                testID="open-settings"
+                icon="settings"
+                label="Settings"
+                tooltip={`Settings (${shortcut("settings") || "Ctrl+,"})`}
+                tooltipPlacement="right"
+                size={layout.controlLg}
+                iconSize={layout.activityIcon}
+                selected={settingsOpen() !== null}
+                onPress={() => openSettings("local")}
+              />
+            </View>
           </View>
-          <View style={{ width: 248, minHeight: 0, backgroundColor: colors.surface, borderRightWidth: 1, borderColor: colors.border }}>
-            <Tabs orientation="horizontal" accessibilityLabel="Sidebar views"
-              style={{ flexDirection: "row", padding: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
-              <Tab testID="tab-explorer" selected={sidebar() === "explorer"} onPress={() => switchSidebar("explorer")}
-                selectedStyle={{ backgroundColor: colors.selected }}
-                style={{ paddingVertical: space.cozy, paddingHorizontal: space.comfy, borderRadius: radius.base, alignItems: "center" }}>
-                <Text style={{ color: sidebar() === "explorer" ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>Explorer</Text>
-              </Tab>
-              <Tab testID="tab-source-control" selected={sidebar() === "git"} onPress={() => switchSidebar("git")}
-                selectedStyle={{ backgroundColor: colors.selected }}
-                style={{ flex: 1, paddingVertical: space.cozy, paddingHorizontal: space.base, borderRadius: radius.base, alignItems: "center" }}>
-                <Text class="truncate" style={{ color: sidebar() === "git" ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>
-                  {gitStatus()?.entries.length ? `Source Control (${gitStatus()!.entries.length})` : "Source Control"}
-                </Text>
-              </Tab>
-              <Tab testID="tab-agents" selected={sidebar() === "agents"} onPress={() => switchSidebar("agents")}
-                selectedStyle={{ backgroundColor: colors.selected }}
-                style={{ paddingVertical: space.cozy, paddingHorizontal: space.base, borderRadius: radius.base }}>
-                <Text style={{ color: sidebar() === "agents" ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>Agents</Text>
-              </Tab>
-            </Tabs>
+          <View style={{
+            width: layout.sidebarWidth,
+            minHeight: 0,
+            backgroundColor: colors.surface,
+            borderRightWidth: 1,
+            borderColor: colors.border,
+            display: sidebarVisible() ? "flex" : "none",
+          }}>
             <View style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
               <View style={{ padding: space.section, gap: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
