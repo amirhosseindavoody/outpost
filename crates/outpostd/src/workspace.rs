@@ -269,6 +269,114 @@ impl Workspace {
         Ok(Some((bytes, truncated)))
     }
 
+    pub fn workspace_config_path(&self) -> String {
+        self.path
+            .join(".outpost/settings.json")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    pub fn read_workspace_config(&self) -> Result<String> {
+        let dir = match self.dir.symlink_metadata(".outpost") {
+            Ok(meta) => {
+                ensure!(
+                    !meta.file_type().is_symlink() && meta.is_dir(),
+                    ".outpost must be a directory"
+                );
+                self.dir
+                    .open_dir(".outpost")
+                    .context("open .outpost directory")?
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok("{}".to_owned());
+            }
+            Err(error) => return Err(error).context("inspect .outpost directory"),
+        };
+        let meta = match dir.symlink_metadata("settings.json") {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok("{}".to_owned());
+            }
+            Err(error) => return Err(error).context("inspect .outpost/settings.json"),
+        };
+        ensure!(
+            !meta.file_type().is_symlink() && meta.is_file(),
+            ".outpost/settings.json must be a regular file"
+        );
+        ensure!(
+            meta.len() <= FILE_LIMIT as u64,
+            ".outpost/settings.json exceeds 1 MiB"
+        );
+        let file = dir
+            .open_with(
+                "settings.json",
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .context("open .outpost/settings.json")?;
+        let mut bytes = Vec::new();
+        file.take(FILE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() <= FILE_LIMIT,
+            ".outpost/settings.json exceeds 1 MiB"
+        );
+        let text = String::from_utf8(bytes).context(".outpost/settings.json is not UTF-8")?;
+        validate_workspace_config(&text)?;
+        Ok(text)
+    }
+
+    pub fn write_workspace_config(&self, json: &str) -> Result<String> {
+        validate_workspace_config(json)?;
+        let dir = match self.dir.symlink_metadata(".outpost") {
+            Ok(meta) => {
+                ensure!(
+                    !meta.file_type().is_symlink() && meta.is_dir(),
+                    ".outpost must be a directory"
+                );
+                self.dir
+                    .open_dir(".outpost")
+                    .context("open .outpost directory")?
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.dir
+                    .create_dir(".outpost")
+                    .context("create .outpost directory")?;
+                self.dir
+                    .open_dir(".outpost")
+                    .context("open .outpost directory")?
+            }
+            Err(error) => return Err(error).context("inspect .outpost directory"),
+        };
+        match dir.symlink_metadata("settings.json") {
+            Ok(meta) => ensure!(
+                !meta.file_type().is_symlink() && meta.is_file(),
+                ".outpost/settings.json must be a regular file"
+            ),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("inspect .outpost/settings.json"),
+        }
+        let temp = format!(
+            ".settings-{}-{}.tmp",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        );
+        let mut file = dir
+            .open_with(&temp, OpenOptions::new().write(true).create_new(true))
+            .context("create temporary workspace settings")?;
+        let result = (|| -> Result<()> {
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            dir.rename(&temp, &dir, "settings.json")?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = dir.remove_file(&temp);
+        }
+        result.context("save .outpost/settings.json")?;
+        Ok(json.to_owned())
+    }
+
     pub fn remove_file(&self, path: &str) -> Result<()> {
         let path = file_path(path)?;
         ensure!(
@@ -289,6 +397,94 @@ fn file_path(path: &str) -> Result<&Path> {
         "expected a workspace-relative path without parent components"
     );
     Ok(path)
+}
+
+fn validate_workspace_config(json: &str) -> Result<()> {
+    ensure!(
+        json.len() <= FILE_LIMIT,
+        "workspace settings exceed 1 MiB"
+    );
+    ensure!(
+        !json.contains('\0'),
+        "workspace settings must not contain NUL bytes"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(json).context("invalid workspace settings JSON")?;
+    let obj = value
+        .as_object()
+        .context("workspace settings must be a JSON object")?;
+    ensure!(
+        !obj.contains_key("lsp"),
+        "language servers cannot be configured in workspace settings; use daemon settings"
+    );
+    if let Some(terminal) = obj.get("terminal") {
+        let terminal = terminal
+            .as_object()
+            .context("terminal settings must be a JSON object")?;
+        ensure!(
+            !terminal.contains_key("shell") && !terminal.contains_key("args"),
+            "terminal shell and args cannot be configured in workspace settings; use daemon settings"
+        );
+        if let Some(size) = terminal.get("fontSize")
+            && !size.is_null()
+        {
+            let size = size
+                .as_f64()
+                .context("terminal fontSize must be a number")?;
+            ensure!(
+                size.is_finite() && (8.0..=72.0).contains(&size),
+                "terminal fontSize must be between 8 and 72"
+            );
+        }
+    }
+    if let Some(editor) = obj.get("editor") {
+        let editor = editor
+            .as_object()
+            .context("editor settings must be a JSON object")?;
+        if let Some(size) = editor.get("fontSize")
+            && !size.is_null()
+        {
+            let size = size.as_f64().context("editor fontSize must be a number")?;
+            ensure!(
+                size.is_finite() && (8.0..=72.0).contains(&size),
+                "editor fontSize must be between 8 and 72"
+            );
+        }
+        if let Some(wrap) = editor.get("wordWrap")
+            && !wrap.is_null()
+        {
+            ensure!(
+                wrap.is_boolean(),
+                "editor wordWrap must be a boolean"
+            );
+        }
+    }
+    if let Some(explorer) = obj.get("explorer") {
+        let explorer = explorer
+            .as_object()
+            .context("explorer settings must be a JSON object")?;
+        if let Some(patterns) = explorer.get("hiddenPatterns")
+            && !patterns.is_null()
+        {
+            let patterns = patterns
+                .as_array()
+                .context("explorer hiddenPatterns must be an array")?;
+            ensure!(
+                patterns.len() <= 256,
+                "explorer hiddenPatterns may contain at most 256 patterns"
+            );
+            for pattern in patterns {
+                let pattern = pattern
+                    .as_str()
+                    .context("explorer hiddenPatterns entries must be strings")?;
+                ensure!(
+                    !pattern.contains('\0'),
+                    "explorer hiddenPatterns entries must not contain NUL"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

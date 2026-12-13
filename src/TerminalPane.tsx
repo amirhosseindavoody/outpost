@@ -9,8 +9,7 @@ type TerminalUpdate = { text: string; eof: boolean; dropped: number; cwd: string
 type Size = { rows: number; cols: number };
 
 const font = "monospace";
-const fontSize = 13;
-const lineHeight = 18;
+const defaultFontSize = 13;
 const buttonStyle = { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 4 };
 const buttonText = { color: "#8be0c2", fontSize: 12 };
 
@@ -36,6 +35,8 @@ export function terminalLocationAt(text: string, index: number): FileLocation | 
 }
 
 export function TerminalPane(props: {
+  fontSize?: () => number;
+  onFocusChange?: (focused: boolean) => void;
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
@@ -123,7 +124,9 @@ export function TerminalPane(props: {
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
         <Each of={tabs()} key={(tab) => tab.id}>
-          {(tab) => <TerminalSession id={tab().id} active={active() === tab().id} onDirectory={terminalDirectory} onFile={props.onFile} onError={props.onError} />}
+          {(tab) => <TerminalSession id={tab().id} active={active() === tab().id}
+            fontSize={props.fontSize} onFocusChange={props.onFocusChange}
+            onDirectory={terminalDirectory} onFile={props.onFile} onError={props.onError} />}
         </Each>
       </View>
     </View>
@@ -133,10 +136,14 @@ export function TerminalPane(props: {
 function TerminalSession(props: {
   id: number;
   active: boolean;
+  fontSize?: () => number;
+  onFocusChange?: (focused: boolean) => void;
   onDirectory: (id: number, cwd: string) => void;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
 }) {
+  const termFontSize = () => props.fontSize ? props.fontSize() : defaultFontSize;
+  const termLineHeight = () => Math.round(termFontSize() * 1.385);
   const status = signal("");
   const selection = signal("");
   const focused = signal(false);
@@ -156,6 +163,7 @@ function TerminalSession(props: {
   cleanup(() => {
     stopped = true;
     clearTimeout(timer);
+    if (focused()) props.onFocusChange?.(false);
   });
 
   effect(() => {
@@ -255,11 +263,11 @@ function TerminalSession(props: {
 
   async function openAt(x: number, y: number) {
     if (!terminal || scrolled || x < 0 || y < 0 || y >= frame.height) return;
-    const rowHeight = lineHeight * fontScale();
+    const rowHeight = termLineHeight() * fontScale();
     const row = Math.floor((y - Math.max(0, frame.height - size.rows * rowHeight)) / rowHeight);
     if (row < 0 || row >= size.rows) return;
     const context = new OffscreenCanvas(1, 1).getContext("2d");
-    context.font = `${fontSize * fontScale()}px ${font}`;
+    context.font = `${termFontSize() * fontScale()}px ${font}`;
     const cell = context.measureText("0000000000").width / 10 || frame.width / size.cols;
     const column = Math.floor(x / cell);
     const lines = (await terminal.text()).split("\n");
@@ -269,7 +277,8 @@ function TerminalSession(props: {
 
   return (
     <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, flexDirection: "column", display: props.active ? "flex" : "none" }}>
-      <View selectable onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)} onSelectionChange={(event) => {
+      <View selectable onFocusIn={() => { focused.set(true); props.onFocusChange?.(true); }}
+        onFocusOut={() => { focused.set(false); props.onFocusChange?.(false); }} onSelectionChange={(event) => {
         selection.set(event.text);
         if (!event.dragging && event.text) {
           void Clipboard.writeText(event.text).then((result) => {
@@ -288,7 +297,7 @@ function TerminalSession(props: {
           }
         }} style={{ flex: 1, minHeight: 0 }}>
         <Terminal testID={"terminal-surface-" + props.id} ref={(ref) => { terminal = ref; schedule(0); }}
-          fontFamily={font} fontSize={fontSize} lineHeight={lineHeight} cursorStyle={{ backgroundColor: "#8be0c2" }}
+          fontFamily={font} fontSize={termFontSize()} lineHeight={termLineHeight()} cursorStyle={{ backgroundColor: "#8be0c2" }}
           onData={({ data }) => send(data)}
           onResize={(next) => { size = next; pendingSize = next; schedule(0); }}
           onLayout={({ bounds }) => { frame = bounds.size; }}

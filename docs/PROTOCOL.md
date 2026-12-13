@@ -1,16 +1,21 @@
-# Protocol v6
+# Protocol v7
 
 The CLI and desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the daemon's private socket. It also accepts a matching daemon on the remote PATH. The launcher probes and installs or upgrades the executable before opening the protocol stream. SSH does not allocate its own terminal. The remote workspace path is sent in a frame. The gateway uses stdout for frames and stderr for errors.
 
 A frame is a four-byte unsigned big-endian length followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":6}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before sending the next. The first request must be `{"type":"hello","version":7}`. The daemon replies with its own version and closes on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
 | `open` | `path` | `opened` with canonical `root` |
 | `list` | `path` | `listed` with `entries`, each containing `name` and `kind` |
 | `read` | `path` | `file` with `text` |
+| `daemon_config` | | `daemon_config` with optional `path` and `json` |
+| `daemon_config_update` | `json` | `daemon_config` with optional `path` and `json` |
+| `daemon_reload` | | `daemon_config` with optional `path` and `json` |
+| `workspace_config` | | `workspace_config` with `path` and `json` |
+| `workspace_config_update` | `json` | `workspace_config` with `path` and `json` |
 | `quick_open` | `query`, `limit` | `quick_open_results` with `paths` and `truncated` |
 | `workspace_search` | `query`, `limit` | `workspace_search_results` with `matches` and `truncated` |
 | `git_status` | | `git_status` with `repo`, `branch`, `entries` (`path`, `staged`, `unstaged`, optional `original_path`) |
@@ -36,7 +41,7 @@ The client sends one request at a time and receives one reply before sending the
 | `terminal_resize` | `id`, `rows`, `cols` | `ok` |
 | `terminal_close` | `id` | `ok` |
 
-An open connection has one workspace at a time. Relative `open` paths resolve against the daemon user's home. The local launcher makes local paths absolute first. For `list` and `read`, paths are workspace-relative and cannot contain `..`. Entry kinds are `directory`, `file`, and `other`. Directories are limited to 4,096 entries. Names that cannot be represented in UTF-8 are omitted. Reads cover UTF-8 files up to 1 MiB and reject NUL bytes.
+An open connection has one workspace at a time. Daemon configuration requests (`daemon_config`, `daemon_config_update`, `daemon_reload`) operate on the daemon's configuration file (`OUTPOST_CONFIG`, `$XDG_CONFIG_HOME/outpost/config.json`, or `$HOME/.config/outpost/config.json`) without requiring an open workspace; reloads take effect immediately for new shells and changed/removed language servers. Workspace configuration requests (`workspace_config`, `workspace_config_update`) require an open workspace and read/write `<root>/.outpost/settings.json` while rejecting executable overrides (`terminal.shell`, `terminal.args`, `lsp`). Relative `open` paths resolve against the daemon user's home. The local launcher makes local paths absolute first. For `list` and `read`, paths are workspace-relative and cannot contain `..`. Entry kinds are `directory`, `file`, and `other`. Directories are limited to 4,096 entries. Names that cannot be represented in UTF-8 are omitted. Reads cover UTF-8 files up to 1 MiB and reject NUL bytes.
 
 Git requests scope paths relative to the workspace root and keep pathspecs literal. `git_diff` compares `HEAD` (following staged renames/copies) against the working tree, capping text sides at 1 MiB and marking binary files without returning raw bytes. `git_revert` restores tracked files (including staged changes and renames) to `HEAD`, whereas `git_remove_untracked` deletes untracked files only. `git_commit` requires the workspace to be the repository root.
 

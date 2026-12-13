@@ -1,4 +1,8 @@
-use crate::{buffer::Buffers, shell::Shell, workspace::Workspace};
+use crate::{
+    buffer::Buffers,
+    shell::{ConfigState, Shell},
+    workspace::Workspace,
+};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use outpost_protocol::{Request, Response, VERSION, local, read_frame, write_frame};
 use rustix::fs::{FlockOperation, OFlags};
@@ -26,7 +30,7 @@ pub fn listen() -> Result<()> {
         Err(error) => return Err(error.into()),
     }
 
-    let shell = Arc::new(crate::shell::Config::load()?);
+    let config = Arc::new(Mutex::new(ConfigState::load()?));
     let buffers = Arc::new(Mutex::new(Buffers::new()?));
     let path = dir.join("outpostd.sock");
     match fs::symlink_metadata(&path) {
@@ -39,10 +43,10 @@ pub fn listen() -> Result<()> {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     for connection in listener.incoming() {
         let stream = connection?;
-        let shell = Arc::clone(&shell);
+        let config = Arc::clone(&config);
         let buffers = Arc::clone(&buffers);
         thread::spawn(move || {
-            if let Err(error) = serve(&stream, &stream, &shell, &buffers) {
+            if let Err(error) = serve(&stream, &stream, &config, &buffers) {
                 eprintln!("client disconnected: {error:#}");
             }
         });
@@ -74,7 +78,7 @@ pub fn stdio() -> Result<()> {
 fn serve(
     mut input: impl Read,
     mut output: impl Write,
-    config: &crate::shell::Config,
+    config: &Mutex<ConfigState>,
     buffers: &Mutex<Buffers>,
 ) -> Result<()> {
     let Some(hello) = read_frame(&mut input)? else {
@@ -130,7 +134,7 @@ impl Session {
     fn request(
         &mut self,
         request: Request,
-        config: &crate::shell::Config,
+        config: &Mutex<ConfigState>,
         buffers: &Mutex<Buffers>,
     ) -> Result<Response> {
         Ok(match request {
@@ -156,6 +160,49 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
+            Request::DaemonConfig => {
+                let config = config
+                    .lock()
+                    .map_err(|_| anyhow!("daemon configuration unavailable"))?;
+                Response::DaemonConfig {
+                    path: config.path(),
+                    json: config.json().to_owned(),
+                }
+            }
+            Request::DaemonConfigUpdate { json } => {
+                let mut config = config
+                    .lock()
+                    .map_err(|_| anyhow!("daemon configuration unavailable"))?;
+                config.update(json)?;
+                Response::DaemonConfig {
+                    path: config.path(),
+                    json: config.json().to_owned(),
+                }
+            }
+            Request::DaemonReload => {
+                let mut config = config
+                    .lock()
+                    .map_err(|_| anyhow!("daemon configuration unavailable"))?;
+                config.reload()?;
+                Response::DaemonConfig {
+                    path: config.path(),
+                    json: config.json().to_owned(),
+                }
+            }
+            Request::WorkspaceConfig => {
+                let workspace = self.workspace()?;
+                Response::WorkspaceConfig {
+                    path: workspace.workspace_config_path(),
+                    json: workspace.read_workspace_config()?,
+                }
+            }
+            Request::WorkspaceConfigUpdate { json } => {
+                let workspace = self.workspace()?;
+                Response::WorkspaceConfig {
+                    path: workspace.workspace_config_path(),
+                    json: workspace.write_workspace_config(&json)?,
+                }
+            }
             Request::GitStatus => {
                 let status = crate::git::status(self.workspace()?)?;
                 Response::GitStatus {
@@ -227,9 +274,15 @@ impl Session {
                     unreachable!("buffer open always returns a snapshot")
                 };
                 ensure!(current == revision, "stale language request revision");
+                let lsp_config = config
+                    .lock()
+                    .map_err(|_| anyhow!("daemon configuration unavailable"))?
+                    .config()
+                    .lsp
+                    .clone();
                 self.lsp.request(
                     workspace,
-                    &config.lsp,
+                    &lsp_config,
                     path,
                     language,
                     text,
@@ -270,7 +323,13 @@ impl Session {
                 ensure!(self.shells.len() < 16, "terminal limit reached");
                 let id = self.next_id;
                 let next_id = id.checked_add(1).context("terminal IDs exhausted")?;
-                let (shell, program) = Shell::spawn(self.workspace()?, config, rows, cols)?;
+                let spawn_config = config
+                    .lock()
+                    .map_err(|_| anyhow!("daemon configuration unavailable"))?
+                    .config()
+                    .clone();
+                let (shell, program) =
+                    Shell::spawn(self.workspace()?, &spawn_config, rows, cols)?;
                 self.shells.insert(id, shell);
                 self.next_id = next_id;
                 Response::TerminalSpawned { id, shell: program }

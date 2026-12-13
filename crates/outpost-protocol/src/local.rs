@@ -45,6 +45,11 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
     Ok(path)
 }
 
+pub fn connect_existing() -> io::Result<UnixStream> {
+    let socket = runtime_dir()?.join("outpostd.sock");
+    UnixStream::connect(&socket)
+}
+
 pub fn connect_or_start(daemon: &OsStr) -> io::Result<UnixStream> {
     let socket = runtime_dir()?.join("outpostd.sock");
     match UnixStream::connect(&socket) {

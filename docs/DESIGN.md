@@ -14,7 +14,7 @@ A custom editor in the Rust extension would give direct control over rendering a
 
 ## Language servers
 
-The daemon starts `tombi lsp` for TOML, `ruff server` for Python diagnostics and formatting, and `ty server` for Python diagnostics, hover, completion, and definitions. It finds them on the daemon process's `PATH`. To specify another executable or argument list, set `lsp.servers` in the daemon's `config.json` and restart it. The list replaces the defaults. An empty list disables language servers.
+The daemon starts `tombi lsp` for TOML, `ruff server` for Python diagnostics and formatting, and `ty server` for Python diagnostics, hover, completion, and definitions. It finds them on the daemon process's `PATH`. Edit them in **Settings → Daemon** or set `lsp.servers` in the daemon's `config.json` and run `outpost reload` (or save in the Settings view) to restart only changed or removed servers without restarting `outpostd`. An empty list disables language servers.
 
 ```json
 {
@@ -33,3 +33,13 @@ The daemon starts `tombi lsp` for TOML, `ruff server` for Python diagnostics and
 ```
 
 The Problems panel shows active-file diagnostics, filters errors, and jumps to findings. Use Format for document formatting and F12 or Ctrl+click for definitions. The daemon supports both push and pull diagnostics. Push notifications without a document version are associated with the server's current document.
+
+## Settings and keybindings
+
+Configuration splits across three JSON files by authority:
+
+- Local client (`$OUTPOST_CLIENT_CONFIG`, `$XDG_CONFIG_HOME/outpost/client.json`, `%APPDATA%\outpost\client.json`, or `~/.config/outpost/client.json`): editor and terminal font size, word wrap, explorer hidden glob patterns, and context-aware `keybindings` (`global`, `editor`, `terminal`).
+- Daemon (`$OUTPOST_CONFIG`, `$XDG_CONFIG_HOME/outpost/config.json`, or `~/.config/outpost/config.json` on the daemon host): default `terminal.shell`/`terminal.args` and `lsp.servers`.
+- Workspace (`<root>/.outpost/settings.json` on the daemon host): per-workspace overrides for editor font size, terminal font size, word wrap, and explorer hidden patterns. Executable settings (`terminal.shell`, `terminal.args`, `lsp`) are rejected here.
+
+Keybindings resolve in order `user[context] > user[global] > default[context] > default[global]` with `"action": null` unbinding a shortcut. Context-specific bindings activate based on whether the editor, terminal, or another surface holds focus.

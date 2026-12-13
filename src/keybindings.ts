@@ -1,0 +1,150 @@
+import { keymap } from "nsh";
+import type { KeybindingContext, KeybindingRule } from "./settings";
+
+export type KeyAction =
+  | "quickOpen"
+  | "commands"
+  | "search"
+  | "settings"
+  | "save"
+  | "saveAll"
+  | "explorer"
+  | "sourceControl"
+  | "toggleWrap"
+  | "newTerminal"
+  | "refreshExplorer"
+  | "gitRefresh";
+
+export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
+  { id: "quickOpen", label: "Quick open" },
+  { id: "commands", label: "Command palette" },
+  { id: "search", label: "Search in files" },
+  { id: "settings", label: "Open settings" },
+  { id: "save", label: "Save file" },
+  { id: "saveAll", label: "Save all files" },
+  { id: "explorer", label: "Show Explorer" },
+  { id: "sourceControl", label: "Show Source Control" },
+  { id: "toggleWrap", label: "Toggle word wrap" },
+  { id: "newTerminal", label: "New terminal" },
+  { id: "refreshExplorer", label: "Refresh explorer" },
+  { id: "gitRefresh", label: "Refresh Source Control" },
+];
+
+export const ACTION_LABELS: Record<string, string> = Object.fromEntries(
+  ACTION_META.map((entry) => [entry.id, entry.label]),
+);
+
+export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
+  { key: "mod+p", action: "quickOpen", context: "global" },
+  { key: "mod+shift+p", action: "commands", context: "global" },
+  { key: "mod+shift+f", action: "search", context: "global" },
+  { key: "mod+,", action: "settings", context: "global" },
+  { key: "mod+s", action: "save", context: "global" },
+  { key: "mod+shift+s", action: "saveAll", context: "global" },
+  { key: "mod+b", action: "explorer", context: "global" },
+  { key: "mod+shift+g", action: "sourceControl", context: "global" },
+  { key: "alt+z", action: "toggleWrap", context: "editor" },
+  { key: "ctrl+shift+t", action: "newTerminal", context: "terminal" },
+];
+
+const MODIFIER_ORDER = ["mod", "cmd", "ctrl", "alt", "shift"];
+
+export function normalizeKeystroke(key: string): string {
+  const parts = key
+    .toLowerCase()
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => (part === "cmdorctrl" ? "mod" : part));
+  if (parts.length <= 1) return parts[0] ?? "";
+  const main = parts[parts.length - 1]!;
+  const mods = Array.from(new Set(parts.slice(0, -1))).sort((a, b) => {
+    const ia = MODIFIER_ORDER.indexOf(a);
+    const ib = MODIFIER_ORDER.indexOf(b);
+    if (ia === -1 && ib === -1) return a.localeCompare(b);
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  });
+  return [...mods, main].join("+");
+}
+
+export function usesModifierOrFunctionKey(key: string): boolean {
+  const parts = normalizeKeystroke(key).split("+").filter(Boolean);
+  if (parts.length > 1) {
+    return parts.slice(0, -1).some((mod) => mod !== "shift");
+  }
+  const single = parts[0] ?? "";
+  return /^f([1-9]|1[0-9]|2[0-4])$/.test(single);
+}
+
+export type EffectiveBinding = {
+  key: string;
+  action: string;
+};
+
+export function resolveBindingsForContext(
+  userRules: KeybindingRule[],
+  focusContext: KeybindingContext,
+): EffectiveBinding[] {
+  const defaults = new Map<string, { global?: string | null; local?: string | null }>();
+  const users = new Map<string, { global?: string | null; local?: string | null }>();
+
+  for (const rule of DEFAULT_KEYBINDINGS) {
+    const normalized = normalizeKeystroke(rule.key);
+    if (!normalized) continue;
+    const context = rule.context ?? "global";
+    const slot = defaults.get(normalized) ?? {};
+    if (context === "global") slot.global = rule.action;
+    else if (context === focusContext) slot.local = rule.action;
+    defaults.set(normalized, slot);
+  }
+
+  for (const rule of userRules) {
+    const normalized = normalizeKeystroke(rule.key);
+    if (!normalized) continue;
+    const context = rule.context ?? "global";
+    const slot = users.get(normalized) ?? {};
+    if (context === "global") slot.global = rule.action;
+    else if (context === focusContext) slot.local = rule.action;
+    users.set(normalized, slot);
+  }
+
+  const keys = new Set([...defaults.keys(), ...users.keys()]);
+  const bindings: EffectiveBinding[] = [];
+  for (const key of keys) {
+    const userSlot = users.get(key);
+    const defaultSlot = defaults.get(key);
+    let action: string | null | undefined;
+    if (focusContext !== "global" && userSlot && "local" in userSlot) {
+      action = userSlot.local;
+    } else if (userSlot && "global" in userSlot) {
+      action = userSlot.global;
+    } else if (focusContext !== "global" && defaultSlot && "local" in defaultSlot) {
+      action = defaultSlot.local;
+    } else if (defaultSlot && "global" in defaultSlot) {
+      action = defaultSlot.global;
+    }
+    if (typeof action === "string" && action.length > 0) {
+      bindings.push({ key, action });
+    }
+  }
+  return bindings;
+}
+
+export function shortcutForAction(
+  userRules: KeybindingRule[],
+  action: KeyAction,
+  focusContext: KeybindingContext,
+): string | undefined {
+  const active = resolveBindingsForContext(userRules, focusContext);
+  const match = active.find((binding) => binding.action === action);
+  if (match) return keymap.label(match.key);
+  const contextual = DEFAULT_KEYBINDINGS.find(
+    (rule) => rule.action === action && (!rule.context || rule.context === "global" || rule.context === focusContext),
+  );
+  if (!contextual) return undefined;
+  const stillBound = resolveBindingsForContext(userRules, contextual.context ?? "global")
+    .find((binding) => binding.action === action);
+  return stillBound ? keymap.label(stillBound.key) : undefined;
+}

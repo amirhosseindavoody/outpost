@@ -18,7 +18,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | SSH binary install, version upgrade, and saved remotes | shipped (#90, #95, #97) | M1 | done | Linux x86-64/ARM64 detection, local build or cache artifact, version verification, and consent before replacing an active daemon. Saved names come from client JSON. Loopback OpenSSH install and upgrade tested on x86-64. |
 | Workspace rail, name and root changes, and active-root switching | shipped (#98, #102) | M1 | planned | Scope workspace state and Git requests by daemon authority. |
 | Reconnect and restore workspaces, tabs, splits, Explorer state | partial (#55) | M1 | planned | Restore persisted layout and recoverable drafts. Daemon restart recreates shell processes. |
-| Server status, stop, restart, and config reload | partial (#88, #131, #139) | M1 | planned | Commands and useful status for local and remote instances. |
+| Server status, stop, restart, and config reload | partial (#88, #131, #139) | M1 | in progress | Live daemon config reload (`outpost reload` CLI, Settings UI, and command palette) updates shells and restarts changed LSP servers without restarting `outpostd`. Status, stop, and restart commands remain planned. |
 | Workspace trust and environment activation | open issue #157 | M2 | planned | Gate project-supplied tools and activate environments per root. |
 | Session memory measurements | shipped (#47) | M2 | planned | Log peak and average memory usage. |
 | Devcontainers and remote workspace lifecycle | open issue #167 | M3 | planned | Per-workspace authority for files, tools, terminals, and forwarded ports. |
@@ -62,7 +62,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | --- | --- | --- | --- | --- |
 | Daemon-backed file and folder browse | shipped | M0 | done | Folder navigation, parent, refresh, and open in viewer. |
 | Follow the last-selected terminal's cwd | shipped (#105, #131, #137) | M1 | done | Tracks Linux shell cwd via /proc and follows within the workspace. Editor focus preserves the last selected terminal. Tested with two PTYs and across tab changes. |
-| First-level live filtering, hide .git, and file type icons | shipped (#62, #83, #105, #107) | M1 | done | Case-insensitive filtering of the visible folder (preserved across same-folder refresh), hidden `.git` entry, and monospace file type glyphs. |
+| First-level live filtering, hide .git, and file type icons | shipped (#62, #83, #105, #107) | M1 | done | Case-insensitive filtering of the visible folder (preserved across same-folder refresh), configurable hidden glob patterns (`explorer.hiddenPatterns`, defaulting to `[".git"]`), and monospace file type glyphs. |
 | Rename, multi-select, copy paths, and batch delete | shipped (#56, #57, #107, #110) | M1 | planned | Operate on daemon paths and support keyboard range selection. |
 | Ignore rules, preview tabs, cut/paste, and keyboard reveal | open issue #165 | M2 | planned | Separate hidden and ignored files and handle move conflicts. |
 | Resizable Explorer, Source Control, workspace rail, and dock | partial (#122, #128) | M2 | planned | Shared sidebar width and visible resize handles. |
@@ -113,8 +113,8 @@ The fresh-gui column uses the reference checkout at `02b5824` and the supplied i
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | User shell config on daemon machine | shipped (#109) | M0 | done | JSON config under XDG config home with an explicit path override. |
-| Local, daemon, and per-workspace settings | partial (#61, #151) | M1 | planned | Typed controls plus JSON editing and readable defaults. Apply workspace settings on switch. |
-| Context-aware keybindings and defaults | shipped (#61, #151) | M1 | planned | Resolve terminal, editor, and global contexts and reload native shortcuts. |
+| Local, daemon, and per-workspace settings | partial (#61, #151) | M1 | done | Client (`client.json`), daemon (`config.json`), and workspace (`.outpost/settings.json`) JSON files with typed Settings view, raw JSON editor, live daemon reload without restart, and shell/LSP guards in workspace settings. |
+| Context-aware keybindings and defaults | shipped (#61, #151) | M1 | done | Resolve global, editor, and terminal focus contexts with built-in defaults, unbinding (`null`), and live Settings UI editing. |
 | Appearance, contrast, and separate UI/content zoom | partial (#102, #105, #128, #139) | M2 | planned | Preserve terminal ANSI contrast and reload client theme independently. |
 | Custom themes, grammars, and language packages | open issue #159 | M3 | planned | Register native highlighters and scoped editor themes. |
 | Localization | open issue #169 | M3 | planned | Menus, commands, dialogs, settings, and extensions. |

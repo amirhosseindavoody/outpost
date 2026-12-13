@@ -8,7 +8,14 @@ use outpost_protocol::{
 };
 use serde::Serialize;
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::{env, fs};
+
+const CONFIG_LIMIT: usize = 1024 * 1024;
+static NEXT_CLIENT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 static TARGET: OnceLock<Target> = OnceLock::new();
 static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
@@ -38,6 +45,279 @@ struct Workspace {
     root: String,
     host: Option<String>,
     entries: Vec<Entry>,
+}
+
+#[derive(Serialize)]
+struct ConfigPayload {
+    path: Option<String>,
+    json: String,
+}
+
+fn client_config_path() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("OUTPOST_CLIENT_CONFIG").filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    let directory = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            cfg!(windows)
+                .then(|| env::var_os("APPDATA"))
+                .flatten()
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .map(|home| home.join(".config"))
+        })?;
+    Some(directory.join("outpost/client.json"))
+}
+
+fn validate_client_config(json: &str) -> Result<(), String> {
+    if json.len() > CONFIG_LIMIT {
+        return Err("Client configuration exceeds 1 MiB".into());
+    }
+    if json.contains('\0') {
+        return Err("Client configuration must not contain NUL bytes".into());
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|error| format!("Invalid client JSON: {error}"))?;
+    let obj = value
+        .as_object()
+        .ok_or("Client configuration must be a JSON object")?;
+    if let Some(editor) = obj.get("editor") {
+        let editor = editor
+            .as_object()
+            .ok_or("editor settings must be a JSON object")?;
+        if let Some(size) = editor.get("fontSize")
+            && !size.is_null()
+        {
+            let size = size
+                .as_f64()
+                .ok_or("editor.fontSize must be a number")?;
+            if !size.is_finite() || !(8.0..=72.0).contains(&size) {
+                return Err("editor.fontSize must be between 8 and 72".into());
+            }
+        }
+        if let Some(wrap) = editor.get("wordWrap")
+            && !wrap.is_null()
+            && !wrap.is_boolean()
+        {
+            return Err("editor.wordWrap must be a boolean".into());
+        }
+    }
+    if let Some(terminal) = obj.get("terminal") {
+        let terminal = terminal
+            .as_object()
+            .ok_or("terminal settings must be a JSON object")?;
+        if let Some(size) = terminal.get("fontSize")
+            && !size.is_null()
+        {
+            let size = size
+                .as_f64()
+                .ok_or("terminal.fontSize must be a number")?;
+            if !size.is_finite() || !(8.0..=72.0).contains(&size) {
+                return Err("terminal.fontSize must be between 8 and 72".into());
+            }
+        }
+    }
+    if let Some(explorer) = obj.get("explorer") {
+        let explorer = explorer
+            .as_object()
+            .ok_or("explorer settings must be a JSON object")?;
+        if let Some(patterns) = explorer.get("hiddenPatterns")
+            && !patterns.is_null()
+        {
+            let patterns = patterns
+                .as_array()
+                .ok_or("explorer.hiddenPatterns must be an array")?;
+            if patterns.len() > 256 {
+                return Err("explorer.hiddenPatterns may contain at most 256 entries".into());
+            }
+            for pattern in patterns {
+                let pattern = pattern
+                    .as_str()
+                    .ok_or("explorer.hiddenPatterns entries must be strings")?;
+                if pattern.contains('\0') {
+                    return Err("explorer.hiddenPatterns entries must not contain NUL".into());
+                }
+            }
+        }
+    }
+    if let Some(keybindings) = obj.get("keybindings")
+        && !keybindings.is_null()
+    {
+        let bindings = keybindings
+            .as_array()
+            .ok_or("keybindings must be an array")?;
+        if bindings.len() > 256 {
+            return Err("keybindings may contain at most 256 entries".into());
+        }
+        for entry in bindings {
+            let entry = entry
+                .as_object()
+                .ok_or("Each keybinding entry must be an object")?;
+            let key = entry
+                .get("key")
+                .and_then(serde_json::Value::as_str)
+                .ok_or("Each keybinding requires a key string")?;
+            if key.trim().is_empty() || key.contains('\0') {
+                return Err("Keybinding key cannot be empty".into());
+            }
+            match entry.get("action") {
+                Some(serde_json::Value::String(action)) if !action.trim().is_empty() => {}
+                Some(serde_json::Value::Null) => {}
+                _ => return Err("Keybinding action must be a string or null".into()),
+            }
+            if let Some(context) = entry.get("context")
+                && !context.is_null()
+            {
+                let context = context
+                    .as_str()
+                    .ok_or("Keybinding context must be a string")?;
+                if !matches!(context, "global" | "editor" | "terminal") {
+                    return Err("Keybinding context must be global, editor, or terminal".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_client_config_at(path: Option<&Path>) -> Result<ConfigPayload, String> {
+    let Some(path) = path else {
+        return Ok(ConfigPayload {
+            path: None,
+            json: "{}".into(),
+        });
+    };
+    let path_str = path.to_string_lossy().into_owned();
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(format!("Client config {} must be a regular file", path.display()));
+            }
+            if meta.len() > CONFIG_LIMIT as u64 {
+                return Err(format!("Client config {} exceeds 1 MiB", path.display()));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ConfigPayload {
+                path: Some(path_str),
+                json: "{}".into(),
+            });
+        }
+        Err(error) => return Err(format!("Inspect {}: {error}", path.display())),
+    }
+    let file = fs::File::open(path).map_err(|error| format!("Read {}: {error}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(CONFIG_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Read {}: {error}", path.display()))?;
+    if bytes.len() > CONFIG_LIMIT {
+        return Err(format!("Client config {} exceeds 1 MiB", path.display()));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("Client config {} is not UTF-8", path.display()))?;
+    validate_client_config(&text)?;
+    Ok(ConfigPayload {
+        path: Some(path_str),
+        json: text,
+    })
+}
+
+fn write_client_config_at(path: Option<&Path>, json: String) -> Result<ConfigPayload, String> {
+    validate_client_config(&json)?;
+    let path = path.ok_or("Client configuration path is unavailable")?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(format!("Client config {} must be a regular file", path.display()));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Inspect {}: {error}", path.display())),
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or("Client configuration path must have a parent directory")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .map_err(|error| format!("Create {}: {error}", parent.display()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Create {}: {error}", parent.display()))?;
+    }
+    let temp = parent.join(format!(
+        ".outpost-client-{}-{}.tmp",
+        std::process::id(),
+        NEXT_CLIENT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&temp)
+        .map_err(|error| format!("Create {}: {error}", temp.display()))?;
+    let write_res = (|| -> std::io::Result<()> {
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)?;
+        Ok(())
+    })();
+    if let Err(error) = write_res {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("Write {}: {error}", path.display()));
+    }
+    Ok(ConfigPayload {
+        path: Some(path.to_string_lossy().into_owned()),
+        json,
+    })
+}
+
+fn daemon_config_request(request: Request) -> Result<String, String> {
+    with_client(|client| {
+        let response = client
+            .request(request)
+            .map_err(|error| format!("{error:#}"))?;
+        match response {
+            Response::DaemonConfig { path, json } => {
+                serde_json::to_string(&ConfigPayload { path, json })
+                    .map_err(|error| error.to_string())
+            }
+            _ => Err("Unexpected daemon configuration response".into()),
+        }
+    })
+}
+
+fn workspace_config_request(request: Request) -> Result<String, String> {
+    with_client(|client| {
+        let response = client
+            .request(request)
+            .map_err(|error| format!("{error:#}"))?;
+        match response {
+            Response::WorkspaceConfig { path, json } => serde_json::to_string(&ConfigPayload {
+                path: Some(path),
+                json,
+            })
+            .map_err(|error| error.to_string()),
+            _ => Err("Unexpected workspace configuration response".into()),
+        }
+    })
 }
 
 fn connection() -> Result<MutexGuard<'static, Option<Session>>, String> {
@@ -225,6 +505,61 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// Read the local desktop client configuration.
+    pub async fn client_config() -> Result<String, String> {
+        blocking(move || {
+            let payload = read_client_config_at(client_config_path().as_deref())?;
+            serde_json::to_string(&payload).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Validate and write the local desktop client configuration.
+    pub async fn client_config_update(json: String) -> Result<String, String> {
+        blocking(move || {
+            let payload = write_client_config_at(client_config_path().as_deref(), json)?;
+            serde_json::to_string(&payload).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read the daemon configuration JSON and file path.
+    pub async fn daemon_config() -> Result<String, String> {
+        blocking(move || daemon_config_request(Request::DaemonConfig))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Update and reload the daemon configuration JSON without restarting the daemon.
+    pub async fn daemon_config_update(json: String) -> Result<String, String> {
+        blocking(move || daemon_config_request(Request::DaemonConfigUpdate { json }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Reload the daemon configuration from disk without restarting the daemon.
+    pub async fn daemon_reload() -> Result<String, String> {
+        blocking(move || daemon_config_request(Request::DaemonReload))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Read the open workspace's .outpost/settings.json file.
+    pub async fn workspace_config() -> Result<String, String> {
+        blocking(move || workspace_config_request(Request::WorkspaceConfig))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Update the open workspace's .outpost/settings.json file.
+    pub async fn workspace_config_update(json: String) -> Result<String, String> {
+        blocking(move || workspace_config_request(Request::WorkspaceConfigUpdate { json }))
+            .await
+            .map_err(|error| error.to_string())?
     }
 
     /// Open or recover a revisioned workspace buffer.
@@ -457,7 +792,11 @@ impl WorkspaceHost {
 
 #[cfg(test)]
 mod tests {
-    use super::terminal_text;
+    use super::{
+        read_client_config_at, terminal_text, validate_client_config, write_client_config_at,
+    };
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn preserves_utf8_and_controls_across_output_frames() {
@@ -472,5 +811,38 @@ mod tests {
         );
         assert_eq!(terminal_text(&mut pending, vec![], true), "�");
         assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn reads_validates_and_writes_client_config_atomically() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "outpost-native-test-{}-{unique}",
+            std::process::id()
+        ));
+        let path = dir.join("outpost/client.json");
+
+        let empty = read_client_config_at(Some(&path)).unwrap();
+        assert_eq!(empty.json, "{}");
+        assert_eq!(empty.path.as_deref(), Some(path.to_str().unwrap()));
+
+        let valid = r#"{"editor":{"fontSize":15,"wordWrap":true},"explorer":{"hiddenPatterns":[".git","*.pyc"]},"keybindings":[{"key":"mod+k","action":"commands","context":"global"}]}"#;
+        let written = write_client_config_at(Some(&path), valid.into()).unwrap();
+        assert_eq!(written.json, valid);
+        assert_eq!(read_client_config_at(Some(&path)).unwrap().json, valid);
+
+        assert!(validate_client_config("[]").is_err());
+        assert!(validate_client_config(r#"{"editor":{"fontSize":4}}"#).is_err());
+        assert!(
+            validate_client_config(
+                r#"{"keybindings":[{"key":"mod+s","action":"save","context":"bad"}]}"#
+            )
+            .is_err()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

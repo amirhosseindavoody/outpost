@@ -1,0 +1,386 @@
+export type ConfigPayload = {
+  path: string | null;
+  json: string;
+};
+
+export type KeybindingContext = "global" | "editor" | "terminal";
+
+export type KeybindingRule = {
+  key: string;
+  action: string | null;
+  context?: KeybindingContext;
+};
+
+export type LspServerConfig = {
+  name: string;
+  command: string;
+  args: string[];
+  languages: string[];
+  features: string[];
+};
+
+export type BuiltInLspName = "tombi" | "ruff" | "ty";
+
+export type LspUiEntry = {
+  name: BuiltInLspName;
+  label: string;
+  enabled: boolean;
+  command: string;
+  argsText: string;
+  languages: string[];
+  features: string[];
+};
+
+export type EffectiveSettings = {
+  editorFontSize: number;
+  terminalFontSize: number;
+  wordWrap: boolean;
+  hiddenPatterns: string[];
+  keybindings: KeybindingRule[];
+};
+
+export const DEFAULT_FONT_SIZE = 13;
+export const DEFAULT_HIDDEN_PATTERNS = [".git"];
+
+export const DEFAULT_LSP_SERVERS: Record<BuiltInLspName, LspServerConfig> = {
+  tombi: {
+    name: "tombi",
+    command: "tombi",
+    args: ["lsp"],
+    languages: ["toml"],
+    features: ["diagnostics", "hover", "completion", "definition", "formatting"],
+  },
+  ruff: {
+    name: "ruff",
+    command: "ruff",
+    args: ["server"],
+    languages: ["python"],
+    features: ["diagnostics", "formatting"],
+  },
+  ty: {
+    name: "ty",
+    command: "ty",
+    args: ["server"],
+    languages: ["python"],
+    features: ["diagnostics", "hover", "completion", "definition"],
+  },
+};
+
+export const BUILT_IN_LSP_ORDER: Array<{ name: BuiltInLspName; label: string }> = [
+  { name: "tombi", label: "Tombi (TOML)" },
+  { name: "ruff", label: "Ruff (Python)" },
+  { name: "ty", label: "ty (Python)" },
+];
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function parseJsonObject(json: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(json || "{}");
+  if (!isPlainObject(parsed)) {
+    throw new Error("Configuration must be a JSON object");
+  }
+  return parsed;
+}
+
+export function tryParseJsonObject(json: string): Record<string, unknown> {
+  try {
+    return parseJsonObject(json);
+  } catch {
+    return {};
+  }
+}
+
+export function formatJsonObject(obj: Record<string, unknown>): string {
+  return JSON.stringify(obj, null, 2) + "\n";
+}
+
+function validFontSize(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 8 && value <= 72
+    ? value
+    : undefined;
+}
+
+function validStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+export function parseKeybindings(value: unknown): KeybindingRule[] {
+  if (!Array.isArray(value)) return [];
+  const rules: KeybindingRule[] = [];
+  for (const item of value) {
+    if (!isPlainObject(item)) continue;
+    const key = typeof item.key === "string" ? item.key.trim() : "";
+    if (!key) continue;
+    const action = typeof item.action === "string" ? item.action.trim() : item.action === null ? null : undefined;
+    if (action === undefined || action === "") continue;
+    const context = item.context === "editor" || item.context === "terminal" || item.context === "global"
+      ? item.context
+      : "global";
+    rules.push({ key, action, context });
+  }
+  return rules;
+}
+
+export function resolveEffectiveSettings(
+  clientJson: string,
+  workspaceJson: string,
+  storageSoftWrap?: boolean | null,
+): EffectiveSettings {
+  const client = tryParseJsonObject(clientJson);
+  const workspace = tryParseJsonObject(workspaceJson);
+  const clientEditor = isPlainObject(client.editor) ? client.editor : {};
+  const workspaceEditor = isPlainObject(workspace.editor) ? workspace.editor : {};
+  const clientTerminal = isPlainObject(client.terminal) ? client.terminal : {};
+  const workspaceTerminal = isPlainObject(workspace.terminal) ? workspace.terminal : {};
+  const clientExplorer = isPlainObject(client.explorer) ? client.explorer : {};
+  const workspaceExplorer = isPlainObject(workspace.explorer) ? workspace.explorer : {};
+
+  const editorFontSize = validFontSize(workspaceEditor.fontSize)
+    ?? validFontSize(clientEditor.fontSize)
+    ?? DEFAULT_FONT_SIZE;
+  const terminalFontSize = validFontSize(workspaceTerminal.fontSize)
+    ?? validFontSize(clientTerminal.fontSize)
+    ?? editorFontSize;
+  const wordWrap = typeof workspaceEditor.wordWrap === "boolean"
+    ? workspaceEditor.wordWrap
+    : typeof clientEditor.wordWrap === "boolean"
+      ? clientEditor.wordWrap
+      : typeof storageSoftWrap === "boolean"
+        ? storageSoftWrap
+        : false;
+  const hiddenPatterns = validStringList(workspaceExplorer.hiddenPatterns)
+    ?? validStringList(clientExplorer.hiddenPatterns)
+    ?? DEFAULT_HIDDEN_PATTERNS;
+
+  return {
+    editorFontSize,
+    terminalFontSize,
+    wordWrap,
+    hiddenPatterns,
+    keybindings: parseKeybindings(client.keybindings),
+  };
+}
+
+export function matchesGlob(name: string, pattern: string): boolean {
+  let n = 0;
+  let p = 0;
+  let star = -1;
+  let match = 0;
+  while (n < name.length) {
+    if (p < pattern.length && (pattern[p] === "?" || pattern[p] === name[n])) {
+      n++;
+      p++;
+    } else if (p < pattern.length && pattern[p] === "*") {
+      star = p++;
+      match = n;
+    } else if (star !== -1) {
+      p = star + 1;
+      n = ++match;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.length && pattern[p] === "*") p++;
+  return p === pattern.length;
+}
+
+export function isHiddenEntry(name: string, patterns: string[]): boolean {
+  return patterns.some((pattern) => {
+    const trimmed = pattern.trim();
+    return trimmed.length > 0 && matchesGlob(name, trimmed);
+  });
+}
+
+export function parsePatterns(text: string): string[] {
+  return text
+    .split(/[,\n]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function formatPatterns(patterns: string[]): string {
+  return patterns.join(", ");
+}
+
+export function parseArgs(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith("[")) {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) {
+      throw new Error("Arguments JSON must be an array of strings");
+    }
+    return parsed;
+  }
+  const args: string[] = [];
+  let current = "";
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < trimmed.length) {
+        current += trimmed[++i];
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      inToken = true;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        args.push(current);
+        current = "";
+        inToken = false;
+      }
+    } else if (ch === "\\" && i + 1 < trimmed.length) {
+      current += trimmed[++i];
+      inToken = true;
+    } else {
+      current += ch;
+      inToken = true;
+    }
+  }
+  if (quote) throw new Error("Unterminated quote in arguments");
+  if (inToken) args.push(current);
+  return args;
+}
+
+export function formatArgs(args: string[]): string {
+  return args.map((arg) => {
+    if (arg === "" || /[\s"'\\]/.test(arg)) {
+      return `"${arg.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+    }
+    return arg;
+  }).join(" ");
+}
+
+export function parseOptionalFontSize(text: string, label: string): number | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 8 || parsed > 72) {
+    throw new Error(`${label} must be a number between 8 and 72`);
+  }
+  return parsed;
+}
+
+export function parseLspUi(daemonObj: Record<string, unknown>): {
+  builtIn: LspUiEntry[];
+  custom: LspServerConfig[];
+} {
+  const lspObj = isPlainObject(daemonObj.lsp) ? daemonObj.lsp : {};
+  const configured = Array.isArray(lspObj.servers)
+    ? lspObj.servers.filter((item): item is LspServerConfig =>
+      isPlainObject(item) && typeof item.name === "string" && typeof item.command === "string")
+    : null;
+  const builtIn = BUILT_IN_LSP_ORDER.map(({ name, label }) => {
+    const fallback = DEFAULT_LSP_SERVERS[name];
+    const match = configured?.find((server) => server.name === name);
+    if (!configured) {
+      return {
+        name,
+        label,
+        enabled: true,
+        command: fallback.command,
+        argsText: formatArgs(fallback.args),
+        languages: [...fallback.languages],
+        features: [...fallback.features],
+      };
+    }
+    return {
+      name,
+      label,
+      enabled: Boolean(match),
+      command: match?.command ?? fallback.command,
+      argsText: formatArgs(Array.isArray(match?.args) ? match.args : fallback.args),
+      languages: Array.isArray(match?.languages) && match.languages.length
+        ? match.languages.filter((lang): lang is string => typeof lang === "string")
+        : [...fallback.languages],
+      features: Array.isArray(match?.features)
+        ? match.features.filter((feature): feature is string => typeof feature === "string")
+        : [...fallback.features],
+    };
+  });
+  const custom = (configured ?? []).filter(
+    (server) => server.name !== "tombi" && server.name !== "ruff" && server.name !== "ty",
+  );
+  return { builtIn, custom };
+}
+
+export function applyLspUi(
+  daemonObj: Record<string, unknown>,
+  builtIn: LspUiEntry[],
+  custom: LspServerConfig[],
+): void {
+  const nextServers: LspServerConfig[] = [];
+  for (const entry of builtIn) {
+    if (!entry.enabled) continue;
+    const command = entry.command.trim();
+    if (!command) {
+      throw new Error(`Command for ${entry.name} language server cannot be empty`);
+    }
+    nextServers.push({
+      name: entry.name,
+      command,
+      args: parseArgs(entry.argsText),
+      languages: entry.languages,
+      features: entry.features,
+    });
+  }
+  for (const extra of custom) {
+    nextServers.push(extra);
+  }
+  const hasExplicitLsp = isPlainObject(daemonObj.lsp) && "servers" in daemonObj.lsp;
+  const matchesDefaults = !custom.length
+    && nextServers.length === BUILT_IN_LSP_ORDER.length
+    && nextServers.every((server) => {
+      const def = DEFAULT_LSP_SERVERS[server.name as BuiltInLspName];
+      return def
+        && server.command === def.command
+        && JSON.stringify(server.args) === JSON.stringify(def.args);
+    });
+  if (!hasExplicitLsp && matchesDefaults) {
+    return;
+  }
+  const lspObj = isPlainObject(daemonObj.lsp) ? { ...daemonObj.lsp } : {};
+  lspObj.servers = nextServers;
+  daemonObj.lsp = lspObj;
+}
+
+export function setOrDelete(
+  obj: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  if (value === undefined) delete obj[key];
+  else obj[key] = value;
+}
+
+export function ensureNestedObject(
+  root: Record<string, unknown>,
+  key: string,
+): Record<string, unknown> {
+  const current = root[key];
+  if (isPlainObject(current)) {
+    const copy = { ...current };
+    root[key] = copy;
+    return copy;
+  }
+  const created: Record<string, unknown> = {};
+  root[key] = created;
+  return created;
+}
+
+export function pruneEmptySection(root: Record<string, unknown>, key: string): void {
+  const section = root[key];
+  if (isPlainObject(section) && Object.keys(section).length === 0) {
+    delete root[key];
+  }
+}

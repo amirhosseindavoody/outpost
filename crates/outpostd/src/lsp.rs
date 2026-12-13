@@ -18,10 +18,46 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 const DOCUMENT_LIMIT: usize = 128;
 const RESULT_LIMIT: usize = 512 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Config {
     #[serde(default = "defaults")]
     servers: Vec<ServerConfig>,
+}
+
+impl Config {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.servers.len() <= 8,
+            "at most eight language servers may be configured"
+        );
+        let mut names = HashSet::new();
+        for server in &self.servers {
+            ensure!(
+                !server.name.is_empty() && !server.command.is_empty(),
+                "server name and command are required"
+            );
+            ensure!(
+                !server.name.contains('\0') && !server.command.contains('\0'),
+                "language server configuration must not contain NUL"
+            );
+            ensure!(
+                names.insert(&server.name),
+                "language server names must be unique"
+            );
+            ensure!(
+                server.args.iter().all(|arg| !arg.contains('\0')),
+                "language server arguments must not contain NUL"
+            );
+            ensure!(
+                server
+                    .languages
+                    .iter()
+                    .all(|lang| !lang.is_empty() && !lang.contains('\0')),
+                "language server languages must be non-empty and not contain NUL"
+            );
+        }
+        Ok(())
+    }
 }
 
 impl Default for Config {
@@ -32,7 +68,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 struct ServerConfig {
     name: String,
     command: String,
@@ -81,6 +117,7 @@ struct Document {
     lsp_version: i64,
 }
 struct Server {
+    config: ServerConfig,
     child: Child,
     input: SyncSender<Vec<u8>>,
     output: Receiver<Result<Value, String>>,
@@ -116,10 +153,7 @@ impl Servers {
             !text.contains('\0'),
             "binary content cannot be sent to a language server"
         );
-        ensure!(
-            config.servers.len() <= 8,
-            "at most eight language servers may be configured"
-        );
+        config.validate()?;
         if matches!(
             feature,
             LspFeature::Hover | LspFeature::Completion | LspFeature::Definition
@@ -129,14 +163,12 @@ impl Servers {
                 "a position is required for this language feature"
             );
         }
-        let mut names = HashSet::new();
-        ensure!(
+        self.servers.retain(|name, running| {
             config
                 .servers
                 .iter()
-                .all(|server| names.insert(&server.name)),
-            "language server names must be unique"
-        );
+                .any(|server| server.name == *name && running.config == *server)
+        });
         let document = workspace.path().join(workspace.buffer_path(&path)?);
         let uri = file_uri(&document)?;
         let mut results = Vec::new();
@@ -224,6 +256,7 @@ impl Server {
             }
         });
         let mut server = Self {
+            config: config.clone(),
             child,
             input,
             output,

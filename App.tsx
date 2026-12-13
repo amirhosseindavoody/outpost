@@ -1,4 +1,4 @@
-import { batch, keymap, mount, Scroll, signal, Text, View } from "nsh";
+import { batch, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input, Tab, Tabs } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
@@ -8,7 +8,22 @@ import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPal
 import { entryGlyph } from "./src/fileGlyphs";
 import { SourceControl } from "./src/SourceControl";
 import { DiffPane } from "./src/DiffPane";
+import { SettingsView, type SettingsScope } from "./src/SettingsView";
 import type { GitDiffSnapshot, GitEntry, GitStatusSnapshot } from "./src/gitTree";
+import {
+  isHiddenEntry,
+  isPlainObject,
+  resolveEffectiveSettings,
+  tryParseJsonObject,
+  type ConfigPayload,
+  type KeybindingContext,
+} from "./src/settings";
+import {
+  resolveBindingsForContext,
+  shortcutForAction,
+  usesModifierOrFunctionKey,
+  type KeyAction,
+} from "./src/keybindings";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -39,6 +54,12 @@ function App() {
   const busy = signal(false);
   const upgrade = signal<RemoteUpgrade | null>(null);
   const palette = signal<PaletteMode | null>(null);
+  const settingsOpen = signal<SettingsScope | null>(null);
+  const clientConfig = signal<ConfigPayload>({ path: null, json: "{}" });
+  const daemonConfig = signal<ConfigPayload>({ path: null, json: "{}" });
+  const workspaceConfig = signal<ConfigPayload>({ path: null, json: "{}" });
+  const editorFocused = signal(false);
+  const terminalFocused = signal(false);
   let startTerminal: (() => Promise<void>) | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
   let navigation = 0;
@@ -47,6 +68,66 @@ function App() {
     if (folder() === parent) void listFolder(parent).catch(reportError);
     if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
   });
+
+  const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
+  const focusContext = (): KeybindingContext =>
+    terminalFocused() ? "terminal" : editorFocused() ? "editor" : "global";
+
+  function syncExplicitWrap(clientJson: string, workspaceJson: string) {
+    const wsEditor = tryParseJsonObject(workspaceJson).editor;
+    if (isPlainObject(wsEditor) && typeof wsEditor.wordWrap === "boolean") {
+      editor.applyDefaultWrap(wsEditor.wordWrap, true);
+      return;
+    }
+    const clientEditor = tryParseJsonObject(clientJson).editor;
+    if (isPlainObject(clientEditor) && typeof clientEditor.wordWrap === "boolean") {
+      editor.applyDefaultWrap(clientEditor.wordWrap, true);
+    }
+  }
+
+  async function loadClientConfig() {
+    try {
+      const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
+      clientConfig.set(loaded);
+      syncExplicitWrap(loaded.json, workspaceConfig().json);
+    } catch (failure) {
+      reportError(failure);
+    }
+  }
+
+  async function loadRemoteConfigs() {
+    try {
+      const [daemonRaw, workspaceRaw] = await Promise.all([
+        WorkspaceHost.daemonConfig(),
+        WorkspaceHost.workspaceConfig(),
+      ]);
+      const nextDaemon: ConfigPayload = JSON.parse(daemonRaw);
+      const nextWorkspace: ConfigPayload = JSON.parse(workspaceRaw);
+      batch(() => {
+        daemonConfig.set(nextDaemon);
+        workspaceConfig.set(nextWorkspace);
+      });
+      syncExplicitWrap(clientConfig().json, nextWorkspace.json);
+    } catch (failure) {
+      reportError(failure);
+    }
+  }
+
+  async function reloadDaemonConfig() {
+    await run(async () => {
+      const reloaded: ConfigPayload = JSON.parse(await WorkspaceHost.daemonReload());
+      daemonConfig.set(reloaded);
+    });
+  }
+
+  function openSettings(initialScope: SettingsScope = "local") {
+    if (!workspace() && initialScope !== "local") return;
+    settingsOpen.set(settingsOpen() === initialScope ? null : initialScope);
+    if (settingsOpen()) {
+      void loadClientConfig();
+      if (workspace()) void loadRemoteConfigs();
+    }
+  }
 
   function reportError(failure: unknown) {
     error.set(failure instanceof Error ? failure.message : String(failure));
@@ -112,6 +193,7 @@ function App() {
         gitStatus.set(null);
         activeDiff.set(null);
       });
+      void loadRemoteConfigs();
       if (sidebar() === "git") void runGit(loadGitStatus);
     });
   }
@@ -131,10 +213,13 @@ function App() {
     });
   }
 
-  const nonGitEntries = () => entries().filter((entry) => entry.name !== ".git");
+  const unhiddenEntries = () => {
+    const patterns = effective().hiddenPatterns;
+    return entries().filter((entry) => !isHiddenEntry(entry.name, patterns));
+  };
   const visibleEntries = () => {
     const query = explorerFilter().trim().toLowerCase();
-    return nonGitEntries().filter((entry) => !query || entry.name.toLowerCase().includes(query));
+    return unhiddenEntries().filter((entry) => !query || entry.name.toLowerCase().includes(query));
   };
 
   function followDirectory(cwd: string) {
@@ -153,6 +238,7 @@ function App() {
     return run(async () => {
       await editor.open(path, location);
       activeDiff.set(null);
+      settingsOpen.set(null);
     });
   }
 
@@ -160,6 +246,7 @@ function App() {
     return runGit(async () => {
       const diff: GitDiffSnapshot = JSON.parse(await WorkspaceHost.gitDiff(path));
       activeDiff.set(diff);
+      settingsOpen.set(null);
     });
   }
 
@@ -231,23 +318,81 @@ function App() {
     if (workspace()) palette.set(palette() === mode ? null : mode);
   }
 
-  const commands: Command[] = [
-    { id: "quick-open", label: "Quick open", shortcut: keymap.label("mod+p"), run: () => showPalette("files") },
-    { id: "search", label: "Search in files", shortcut: keymap.label("mod+shift+f"), run: () => showPalette("search") },
-    { id: "save", label: "Save file", shortcut: keymap.label("mod+s"), run: () => editor.save() },
-    { id: "save-all", label: "Save all files", shortcut: keymap.label("mod+shift+s"), run: editor.saveAll },
-    { id: "wrap", label: "Toggle word wrap", run: editor.toggleWrap },
-    { id: "terminal", label: "New terminal", run: () => startTerminal?.() },
-    { id: "refresh", label: "Refresh explorer", run: () => navigate(folder()) },
-    { id: "filter-explorer", label: "Filter explorer", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
-    { id: "explorer", label: "Show Explorer", run: () => switchSidebar("explorer") },
-    { id: "source-control", label: "Show Source Control", run: () => switchSidebar("git") },
-    { id: "git-refresh", label: "Refresh Source Control", run: () => runGit(loadGitStatus) },
-  ];
-  keymap.bind("mod+p", () => showPalette("files"));
-  keymap.bind("mod+shift+p", () => showPalette("commands"), { when: "always" });
-  keymap.bind("mod+shift+f", () => showPalette("search"), { when: "always" });
+  function runKeyAction(action: string) {
+    switch (action) {
+      case "quickOpen":
+        showPalette("files");
+        break;
+      case "commands":
+        showPalette("commands");
+        break;
+      case "search":
+        showPalette("search");
+        break;
+      case "settings":
+        openSettings();
+        break;
+      case "save":
+        void editor.save().catch(reportError);
+        break;
+      case "saveAll":
+        void editor.saveAll().catch(reportError);
+        break;
+      case "explorer":
+        switchSidebar("explorer");
+        break;
+      case "sourceControl":
+        switchSidebar("git");
+        break;
+      case "toggleWrap":
+        void editor.toggleWrap().catch(reportError);
+        break;
+      case "newTerminal":
+        void startTerminal?.();
+        break;
+      case "refreshExplorer":
+        if (workspace()) void navigate(folder());
+        break;
+      case "gitRefresh":
+        if (workspace()) void runGit(loadGitStatus);
+        break;
+    }
+  }
 
+  const shortcut = (action: KeyAction) =>
+    shortcutForAction(effective().keybindings, action, focusContext());
+
+  const commands = (): Command[] => [
+    { id: "quick-open", label: "Quick open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
+    { id: "search", label: "Search in files", shortcut: shortcut("search"), run: () => showPalette("search") },
+    { id: "settings", label: "Open Settings", shortcut: shortcut("settings"), run: () => openSettings("local") },
+    { id: "daemon-reload", label: "Reload daemon config", run: reloadDaemonConfig },
+    { id: "save", label: "Save file", shortcut: shortcut("save"), run: () => editor.save() },
+    { id: "save-all", label: "Save all files", shortcut: shortcut("saveAll"), run: editor.saveAll },
+    { id: "wrap", label: "Toggle word wrap", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
+    { id: "terminal", label: "New terminal", shortcut: shortcut("newTerminal"), run: () => startTerminal?.() },
+    { id: "refresh", label: "Refresh explorer", shortcut: shortcut("refreshExplorer"), run: () => navigate(folder()) },
+    { id: "filter-explorer", label: "Filter explorer", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
+    { id: "explorer", label: "Show Explorer", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
+    { id: "source-control", label: "Show Source Control", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
+    { id: "git-refresh", label: "Refresh Source Control", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
+  ];
+
+  effect(() => {
+    const activeBindings = resolveBindingsForContext(effective().keybindings, focusContext());
+    const disposers = activeBindings.map(({ key, action }) =>
+      keymap.bind(
+        key,
+        () => runKeyAction(action),
+        usesModifierOrFunctionKey(key) ? { when: "always", overFocused: true } : { when: "notEditing" },
+      )
+    );
+    return () => {
+      for (const dispose of disposers) dispose();
+    };
+  });
+
+  void loadClientConfig();
   void connect();
 
   return (
@@ -268,10 +413,14 @@ function App() {
           <Button testID="open-command-palette" onPress={() => showPalette("commands")} style={{ padding: 5 }}>
             <Text style={{ color: color.accent, fontSize: 12 }}>Commands</Text>
           </Button>
+          <Button testID="open-settings" selected={settingsOpen() !== null} onPress={() => openSettings("local")}
+            selectedStyle={{ backgroundColor: color.selected }} style={{ padding: 5, borderRadius: 4 }}>
+            <Text style={{ color: color.accent, fontSize: 12 }}>Settings</Text>
+          </Button>
         </If>
       </View>
       <Each of={palette() ? [palette()!] : []} key={(mode) => mode}>
-        {(mode) => <CommandPalette mode={mode()} commands={commands} openPaths={editor.files().map((file) => file.path)}
+        {(mode) => <CommandPalette mode={mode()} commands={commands()} openPaths={editor.files().map((file) => file.path)}
           close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)} />}
       </Each>
       <If when={error()}>
@@ -372,7 +521,7 @@ function App() {
                   </Each>
                   <If when={!visibleEntries().length}>
                     <Text style={{ color: color.muted, padding: 8, fontSize: 13 }}>
-                      {nonGitEntries().length ? "No matching files or folders" : "This folder is empty"}
+                      {unhiddenEntries().length ? "No matching files or folders" : "This folder is empty"}
                     </Text>
                   </If>
                 </View>
@@ -387,13 +536,33 @@ function App() {
             </View>
           </View>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            <View style={{ flex: 1, minHeight: 0, display: activeDiff() ? "none" : "flex" }}>
-              <FileEditor editor={editor} folder={folder()} onError={reportError} />
+            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || activeDiff() ? "none" : "flex" }}>
+              <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
+                onFocusChange={(focused) => editorFocused.set(focused)} onError={reportError} />
             </View>
-            <Each of={activeDiff() ? [activeDiff()!] : []} key={(diff) => diff.path}>
+            <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => scope}>
+              {(scope) => (
+                <SettingsView initialScope={scope()}
+                  clientConfig={clientConfig()} daemonConfig={daemonConfig()} workspaceConfig={workspaceConfig()}
+                  hasWorkspace={workspace() !== null}
+                  onClientSaved={(payload) => {
+                    clientConfig.set(payload);
+                    syncExplicitWrap(payload.json, workspaceConfig().json);
+                  }}
+                  onDaemonSaved={(payload) => daemonConfig.set(payload)}
+                  onWorkspaceSaved={(payload) => {
+                    workspaceConfig.set(payload);
+                    syncExplicitWrap(clientConfig().json, payload.json);
+                  }}
+                  onClose={() => settingsOpen.set(null)} />
+              )}
+            </Each>
+            <Each of={settingsOpen() || !activeDiff() ? [] : [activeDiff()!]} key={(diff) => diff.path}>
               {(diff) => <DiffPane diff={diff()} onOpenFile={(path) => openFile(path)} onClose={() => activeDiff.set(null)} />}
             </Each>
-            <TerminalPane onDirectory={followDirectory} onError={reportError} onSpawnReady={(spawn) => { startTerminal = spawn; }}
+            <TerminalPane fontSize={() => effective().terminalFontSize}
+              onFocusChange={(focused) => terminalFocused.set(focused)}
+              onDirectory={followDirectory} onError={reportError} onSpawnReady={(spawn) => { startTerminal = spawn; }}
               onFile={(location) => openFile(location.path, location)} />
           </View>
         </View>

@@ -1,4 +1,4 @@
-import { Scroll, Storage, Text, View, cleanup, keymap, signal } from "nsh";
+import { Scroll, Storage, Text, View, cleanup, signal } from "nsh";
 import { Button, Editor, Input, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
@@ -23,6 +23,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const timers = new Map<string, number>();
   const operations = new Map<string, Promise<unknown>>();
   const wrapDefault = signal(false);
+  const storageWrap = signal<boolean | null>(null);
   const wraps = signal<Record<string, boolean>>({});
   let wrapChanged = false;
   const find = (path: string | null) => files().find((file) => file.path === path);
@@ -37,11 +38,20 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   });
 
   void Storage.getItem("editor.softWrap").then((value) => {
-    if (!disposed && !wrapChanged) wrapDefault.set(value === "true");
+    if (!disposed) {
+      if (value === "true" || value === "false") storageWrap.set(value === "true");
+      if (!wrapChanged) wrapDefault.set(value === "true");
+    }
   }).catch(onError);
 
   function wrap(path = selected()) {
     return path ? wraps()[path] ?? wrapDefault() : wrapDefault();
+  }
+
+  function applyDefaultWrap(enabled: boolean, resetTabs = false) {
+    wrapChanged = true;
+    wrapDefault.set(enabled);
+    if (resetTabs) wraps.set({});
   }
 
   function toggleWrap() {
@@ -51,6 +61,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     const enabled = !wrap(path);
     wraps.set({ ...wraps(), [path]: enabled });
     wrapDefault.set(enabled);
+    storageWrap.set(enabled);
     return Storage.setItem("editor.softWrap", String(enabled));
   }
 
@@ -282,21 +293,31 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     }
   }
 
-  return { active, files, selected, select, open, edit, save, saveAll, saveAs, close, closeDraft, closing, resolve, refs, wrap, toggleWrap, synchronize, syncExternal };
+  return {
+    active, files, selected, select, open, edit, save, saveAll, saveAs, close,
+    closeDraft, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
+    synchronize, syncExternal,
+  };
 }
 
 export type FileEditorState = ReturnType<typeof createFileEditor>;
 
-export function FileEditor(props: { editor: FileEditorState; folder: string; onError: (failure: unknown) => void }) {
+export function FileEditor(props: {
+  editor: FileEditorState;
+  folder: string;
+  fontSize?: () => number;
+  onFocusChange?: (focused: boolean) => void;
+  onError: (failure: unknown) => void;
+}) {
   const { editor } = props;
   const tools = createLanguageTools(editor, props.onError);
   const form = signal<"new" | "save-as" | null>(null);
   const pathText = signal("");
   const drafts = signal<string[] | null>(null);
+  const editorFontSize = () => props.fontSize ? props.fontSize() : 13;
+  const editorLineHeight = () => Math.round(editorFontSize() * 1.54);
 
   function perform(action: Promise<void>) { void action.catch(props.onError); }
-  keymap.bind("mod+s", () => perform(editor.save()), { when: "always", overFocused: true });
-  keymap.bind("mod+shift+s", () => perform(editor.saveAll()), { when: "always", overFocused: true });
 
   function showForm(kind: "new" | "save-as") {
     const file = editor.active();
@@ -397,6 +418,8 @@ export function FileEditor(props: { editor: FileEditorState; folder: string; onE
                 <Editor testID={editor.selected() === file().path ? "file-view" : "file-view-" + file().path}
                   ref={(ref) => { editor.refs.set(file().path, ref); }} value={file().value}
                   language={file().path.split("/").pop()} softWrap={editor.wrap(file().path)}
+                  fontSize={editorFontSize()} lineHeight={editorLineHeight()}
+                  onFocus={() => props.onFocusChange?.(true)} onBlur={() => props.onFocusChange?.(false)}
                   diagnostics={tools.items(file().path)} completion completionTriggerCharacters={[".", ":"]}
                   onHover={(event) => { void tools.hover(file().path, event); }} onHoverEnd={tools.clearHover}
                   onCompletionRequest={(event) => tools.completion(file().path, event)}

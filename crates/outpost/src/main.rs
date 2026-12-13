@@ -12,7 +12,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost remotes"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost remotes\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]"
         );
         return Ok(());
     }
@@ -23,6 +23,28 @@ fn main() -> Result<()> {
     if args == ["remotes"] {
         for (name, target) in remotes::load()? {
             println!("{name}\t{target}");
+        }
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "reload") {
+        let host = Target::daemon_target_from_arguments(&args[1..])?;
+        let mut client = match host.as_deref() {
+            Some(host) => {
+                ensure!(
+                    outpost::remote::running(host)
+                        .with_context(|| format!("inspect outpostd on {host}"))?
+                        .is_some(),
+                    "outpostd on {host} is not running"
+                );
+                Client::connect_daemon_ssh(host)?
+            }
+            None => Client::connect_existing_local()?,
+        };
+        let path = client.reload_daemon()?;
+        if let Some(path) = path {
+            println!("Reloaded outpostd configuration ({path})");
+        } else {
+            println!("Reloaded outpostd configuration");
         }
         return Ok(());
     }

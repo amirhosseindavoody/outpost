@@ -20,6 +20,9 @@ function modules() {
       "WorkspaceHost.bufferOpen": getBuffer,
       "WorkspaceHost.bufferRefresh": getBuffer,
       "WorkspaceHost.lspRequest": (_path: string, _language: string, revision: number) => JSON.stringify({ revision, servers: [] }),
+      "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: "{}" }),
+      "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" }),
+      "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
     },
   };
 }
@@ -461,4 +464,198 @@ test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, a
   entries = [];
   await app.press("id:sc-refresh");
   await app.waitFor("id:sc-not-repo");
+});
+
+test("edits local, daemon, and workspace settings live and reloads daemon config", async () => {
+  const stubs = modules();
+  let clientJson = "{}";
+  let daemonJson = "{}";
+  let workspaceJson = "{}";
+  let reloadCalls = 0;
+  const rootEntries = [
+    { name: ".git", kind: "directory" },
+    { name: "dist", kind: "directory" },
+    { name: "cache.pyc", kind: "file" },
+    { name: "README.md", kind: "file" },
+  ];
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 750,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: null, entries: rootEntries }),
+        "WorkspaceHost.list": () => JSON.stringify(rootEntries),
+        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+          clientJson = json;
+          return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
+        },
+        "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: daemonJson }),
+        "WorkspaceHost.daemonConfigUpdate": (json: string) => {
+          daemonJson = json;
+          return JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: daemonJson });
+        },
+        "WorkspaceHost.daemonReload": () => {
+          reloadCalls++;
+          daemonJson = JSON.stringify({ terminal: { shell: "/bin/fish", args: ["-i"] } });
+          return JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: daemonJson });
+        },
+        "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: workspaceJson }),
+        "WorkspaceHost.workspaceConfigUpdate": (json: string) => {
+          workspaceJson = json;
+          return JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: workspaceJson });
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-README.md");
+  expect(app.shows("id:entry-dist")).toBe(true);
+  expect(app.shows("id:entry-cache.pyc")).toBe(true);
+
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  expect(app.texts()).toContain("File: /home/dev/.config/outpost/client.json");
+
+  await app.type("id:settings-local-editor-font-size", "16");
+  await app.type("id:settings-local-terminal-font-size", "15");
+  await app.press("id:settings-local-word-wrap");
+  await app.type("id:settings-local-hidden-patterns", ".git, *.pyc, dist");
+  await app.type("id:settings-kb-key", "mod+j");
+  await app.press("id:settings-kb-context-editor");
+  await app.press("id:settings-kb-pick-toggleWrap");
+  await app.press("id:settings-add-keybinding");
+  await app.press("id:settings-save");
+  await app.waitFor("id:settings-status");
+
+  const savedClient = JSON.parse(clientJson);
+  expect(savedClient.editor.fontSize).toBe(16);
+  expect(savedClient.terminal.fontSize).toBe(15);
+  expect(savedClient.editor.wordWrap).toBe(true);
+  expect(savedClient.explorer.hiddenPatterns).toEqual([".git", "*.pyc", "dist"]);
+  expect(savedClient.keybindings).toEqual([{ key: "mod+j", action: "toggleWrap", context: "editor" }]);
+  expect(app.shows("id:entry-dist")).toBe(false);
+  expect(app.shows("id:entry-cache.pyc")).toBe(false);
+  expect(app.shows("id:entry-README.md")).toBe(true);
+
+  await app.press("id:settings-scope-daemon");
+  await app.waitFor("id:settings-daemon-shell");
+  expect(app.texts()).toContain("File: /home/dev/.config/outpost/config.json");
+  await app.type("id:settings-daemon-shell", "/bin/zsh");
+  await app.type("id:settings-daemon-args", "-l -i");
+  await app.press("id:settings-lsp-tombi-enabled");
+  await app.clear("id:settings-lsp-ty-command");
+  await app.type("id:settings-lsp-ty-command", "/opt/bin/ty");
+  await app.press("id:settings-save");
+  await app.waitFor("id:settings-status");
+
+  const savedDaemon = JSON.parse(daemonJson);
+  expect(savedDaemon.terminal).toEqual({ shell: "/bin/zsh", args: ["-l", "-i"] });
+  expect(savedDaemon.lsp.servers.map((server: { name: string }) => server.name)).toEqual(["ruff", "ty"]);
+  expect(savedDaemon.lsp.servers[1].command).toBe("/opt/bin/ty");
+
+  await app.press("id:settings-daemon-reload");
+  await app.waitUntil(() => reloadCalls === 1);
+  expect(app.value("id:settings-daemon-shell")).toBe("/bin/fish");
+
+  await app.press("id:settings-scope-workspace");
+  await app.waitFor("id:settings-workspace-word-wrap-off");
+  expect(app.texts()).toContain("File: /home/dev/project/.outpost/settings.json");
+  await app.press("id:settings-workspace-word-wrap-off");
+  await app.type("id:settings-workspace-hidden-patterns", ".git");
+  await app.press("id:settings-save");
+  await app.waitFor("id:settings-status");
+
+  const savedWorkspace = JSON.parse(workspaceJson);
+  expect(savedWorkspace.editor.wordWrap).toBe(false);
+  expect(savedWorkspace.explorer.hiddenPatterns).toEqual([".git"]);
+  expect(app.shows("id:entry-dist")).toBe(true);
+  expect(app.shows("id:entry-cache.pyc")).toBe(true);
+
+  await app.press("id:settings-toggle-raw");
+  await app.waitFor("id:settings-raw-json");
+  expect(JSON.parse(app.value("id:settings-raw-json") ?? "{}").editor.wordWrap).toBe(false);
+
+  await app.press("id:settings-close");
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+  expect(app.shows("id:settings-view")).toBe(false);
+});
+
+test("applies context-aware keybindings across global, editor, and terminal focus", async () => {
+  const stubs = modules();
+  let clientJson = JSON.stringify({
+    keybindings: [
+      { key: "mod+k", action: "toggleWrap", context: "editor" },
+      { key: "mod+s", action: null, context: "terminal" },
+    ],
+  });
+  let savedCount = 0;
+  let reloadCalls = 0;
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 750,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+          clientJson = json;
+          return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
+        },
+        "WorkspaceHost.daemonReload": () => {
+          reloadCalls++;
+          return JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" });
+        },
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => JSON.stringify({
+          path, text, revision: revision + 1, dirty: true, conflict: false, exists: true,
+        }),
+        "WorkspaceHost.bufferSave": (path: string, revision: number) => {
+          savedCount++;
+          return JSON.stringify({ path, text: "edited# Outpost", revision, dirty: false, conflict: false, exists: true });
+        },
+        "WorkspaceHost.terminalSpawn": () => JSON.stringify({ id: 1, shell: "/bin/bash" }),
+        "WorkspaceHost.terminalExchange": () => JSON.stringify({ cwd: "/home/dev/project", text: "", dropped: 0, eof: false }),
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+
+  // While focus is not on the editor, editor-only mod+k should NOT trigger toggleWrap.
+  await app.type("id:explorer-filter", "r");
+  await app.keyboard.press("mod+k");
+  expect(app.accessibility("id:editor-wrap")?.selected ?? false).toBe(false);
+  await app.press("id:clear-explorer-filter");
+
+  // Focusing the editor enables editor-scoped mod+k.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+k");
+  await app.waitUntil(() => app.accessibility("id:editor-wrap")?.selected === true);
+
+  // Modify the file, then spawn/focus terminal where mod+s is unbound.
+  await app.type("id:file-view", "edited");
+  await app.waitFor("text:Unsaved");
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-surface-1");
+  await app.type("id:terminal-surface-1", " ");
+  await app.keyboard.press("mod+s");
+  expect(savedCount).toBe(0);
+
+  // Refocusing the editor restores global mod+s and saves the file.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+s");
+  await app.waitUntil(() => savedCount === 1);
+
+  // Command palette includes Reload daemon config.
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-daemon-reload");
+  await app.press("id:palette-daemon-reload");
+  await app.waitUntil(() => reloadCalls === 1);
 });

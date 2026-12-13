@@ -272,6 +272,13 @@ fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// Return the currently running remote daemon if any.
+pub fn running(host: &str) -> Result<Option<RunningDaemon>> {
+    super::Target::ssh(host, ".".into())?;
+    let probe = parse_probe(&run(host, PROBE)?)?;
+    Ok(probe.running)
+}
+
 /// Check, install and upgrade a remote daemon. Call again with the exact
 /// returned running daemon to authorize replacing it. The remote rechecks the
 /// lock owner immediately before stopping it.

@@ -1373,3 +1373,281 @@ fn git_stage_unstage_commit_and_subdirectory_scoping() {
         "two edited\n"
     );
 }
+
+#[test]
+fn daemon_configuration_update_and_reload_without_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let shell_one = temp.path().join("shell-one.sh");
+    let shell_two = temp.path().join("shell-two.sh");
+    fs::write(&shell_one, "#!/bin/sh\nprintf 'SHELL_ONE:%s\\n' \"$1\"\n").unwrap();
+    fs::write(&shell_two, "#!/bin/sh\nprintf 'SHELL_TWO:%s\\n' \"$1\"\n").unwrap();
+    fs::set_permissions(&shell_one, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&shell_two, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let daemon = Daemon::start_with_config(temp, serde_json::json!({}));
+    let config_path = daemon.temp.path().join("config.json");
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    assert_eq!(
+        client.request(Request::Hello { version: VERSION }),
+        Response::Hello { version: VERSION }
+    );
+
+    let Response::DaemonConfig { path, json } = client.request(Request::DaemonConfig) else {
+        panic!("expected daemon config");
+    };
+    assert_eq!(path.as_deref(), config_path.to_str());
+    assert_eq!(json, "{}");
+
+    // Invalid config is rejected without altering the live configuration.
+    assert!(matches!(
+        client.request(Request::DaemonConfigUpdate {
+            json: "[]".into()
+        }),
+        Response::Error { .. }
+    ));
+
+    let first_cfg = serde_json::json!({
+        "terminal": { "shell": shell_one, "args": ["arg1"] }
+    })
+    .to_string();
+    let Response::DaemonConfig { json, .. } = client.request(Request::DaemonConfigUpdate {
+        json: first_cfg.clone(),
+    }) else {
+        panic!("expected updated daemon config");
+    };
+    assert_eq!(json, first_cfg);
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), first_cfg);
+
+    assert_eq!(
+        client.request(Request::Open {
+            path: workspace.to_str().unwrap().into()
+        }),
+        Response::Opened {
+            root: workspace.to_str().unwrap().into()
+        }
+    );
+    let Response::TerminalSpawned { id: first_id, .. } =
+        client.request(Request::TerminalSpawn { rows: 24, cols: 80 })
+    else {
+        panic!("expected first terminal");
+    };
+    let mut first_out = String::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let Response::TerminalOutput { data, eof, .. } =
+            client.request(Request::TerminalRead { id: first_id })
+        else {
+            panic!("expected terminal output");
+        };
+        first_out.push_str(&String::from_utf8_lossy(&data));
+        if first_out.contains("SHELL_ONE:arg1") && eof {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        first_out.contains("SHELL_ONE:arg1"),
+        "expected SHELL_ONE output, got {first_out:?}"
+    );
+
+    // Edit config on disk directly and reload without restarting outpostd.
+    let second_cfg = serde_json::json!({
+        "terminal": { "shell": shell_two, "args": ["arg2"] }
+    })
+    .to_string();
+    fs::write(&config_path, &second_cfg).unwrap();
+    let Response::DaemonConfig { json, .. } = client.request(Request::DaemonReload) else {
+        panic!("expected reloaded daemon config");
+    };
+    assert_eq!(json, second_cfg);
+
+    // Invalid config on disk causes reload to fail while keeping the previous config active.
+    fs::write(&config_path, "{not-valid-json").unwrap();
+    assert!(matches!(
+        client.request(Request::DaemonReload),
+        Response::Error { .. }
+    ));
+    let Response::DaemonConfig { json, .. } = client.request(Request::DaemonConfig) else {
+        panic!("expected daemon config after failed reload");
+    };
+    assert_eq!(json, second_cfg);
+
+    let Response::TerminalSpawned { id: second_id, .. } =
+        client.request(Request::TerminalSpawn { rows: 24, cols: 80 })
+    else {
+        panic!("expected second terminal");
+    };
+    let mut second_out = String::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let Response::TerminalOutput { data, eof, .. } =
+            client.request(Request::TerminalRead { id: second_id })
+        else {
+            panic!("expected terminal output");
+        };
+        second_out.push_str(&String::from_utf8_lossy(&data));
+        if second_out.contains("SHELL_TWO:arg2") && eof {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        second_out.contains("SHELL_TWO:arg2"),
+        "expected SHELL_TWO output, got {second_out:?}"
+    );
+}
+
+#[test]
+fn daemon_reload_restarts_changed_language_servers() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("lsp.py");
+    fs::write(
+        &script,
+        r#"import json, sys
+tag = sys.argv[1]
+def read():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b'\r\n', b'\n'):
+            break
+        name, _, value = line.decode().partition(':')
+        if name.lower() == 'content-length':
+            length = int(value.strip())
+    return json.loads(sys.stdin.buffer.read(length))
+def send(msg):
+    body = json.dumps(msg).encode()
+    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
+    sys.stdout.buffer.flush()
+while True:
+    msg = read()
+    if msg is None:
+        break
+    method = msg.get('method')
+    if method == 'initialize':
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'capabilities': {'textDocumentSync': 1}}})
+    elif method == 'textDocument/hover':
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'tag': tag}})
+"#,
+    )
+    .unwrap();
+
+    let cfg_v1 = serde_json::json!({"lsp": {"servers": [
+        {"name": "fake", "command": "python3", "args": [&script, "v1"], "languages": ["python"], "features": ["hover"]}
+    ]}});
+    let daemon = Daemon::start_with_config(temp, cfg_v1);
+    let workspace = daemon.workspace();
+    fs::write(workspace.join("main.py"), "x = 1\n").unwrap();
+
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    assert!(matches!(
+        client.request(Request::BufferOpen {
+            path: "main.py".into()
+        }),
+        Response::Buffer { revision: 0, .. }
+    ));
+    let Response::LspResult { servers, .. } = client.request(Request::LspRequest {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 0,
+        feature: LspFeature::Hover,
+        position: Some(LspPosition {
+            line: 0,
+            character: 0,
+        }),
+    }) else {
+        panic!("expected LSP v1 result");
+    };
+    assert_eq!(servers[0].result.as_ref().unwrap()["tag"], "v1");
+
+    let cfg_v2 = serde_json::json!({"lsp": {"servers": [
+        {"name": "fake", "command": "python3", "args": [&script, "v2"], "languages": ["python"], "features": ["hover"]}
+    ]}})
+    .to_string();
+    assert!(matches!(
+        client.request(Request::DaemonConfigUpdate { json: cfg_v2 }),
+        Response::DaemonConfig { .. }
+    ));
+    let Response::LspResult { servers, .. } = client.request(Request::LspRequest {
+        path: "main.py".into(),
+        language: "python".into(),
+        revision: 0,
+        feature: LspFeature::Hover,
+        position: Some(LspPosition {
+            line: 0,
+            character: 0,
+        }),
+    }) else {
+        panic!("expected LSP v2 result");
+    };
+    assert_eq!(servers[0].result.as_ref().unwrap()["tag"], "v2");
+}
+
+#[test]
+fn workspace_configuration_roundtrip_and_safety() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let mut client = daemon.stdio();
+    assert_eq!(
+        client.request(Request::Hello { version: VERSION }),
+        Response::Hello { version: VERSION }
+    );
+
+    assert!(matches!(
+        client.request(Request::WorkspaceConfig),
+        Response::Error { .. }
+    ));
+    assert_eq!(
+        client.request(Request::Open {
+            path: root.to_str().unwrap().into()
+        }),
+        Response::Opened {
+            root: root.to_str().unwrap().into()
+        }
+    );
+
+    let Response::WorkspaceConfig { path, json } = client.request(Request::WorkspaceConfig) else {
+        panic!("expected empty workspace config");
+    };
+    assert!(path.ends_with(".outpost/settings.json"));
+    assert_eq!(json, "{}");
+
+    for unsafe_json in [
+        r#"{"lsp":{"servers":[]}}"#,
+        r#"{"terminal":{"shell":"/bin/sh"}}"#,
+        r#"{"terminal":{"args":["-c"]}}"#,
+        r#"{"editor":{"fontSize":100}}"#,
+    ] {
+        assert!(matches!(
+            client.request(Request::WorkspaceConfigUpdate {
+                json: unsafe_json.into()
+            }),
+            Response::Error { .. }
+        ));
+    }
+
+    let valid = r#"{"editor":{"fontSize":15,"wordWrap":true},"explorer":{"hiddenPatterns":[".git","target"]}}"#;
+    let Response::WorkspaceConfig { json, .. } = client.request(Request::WorkspaceConfigUpdate {
+        json: valid.into(),
+    }) else {
+        panic!("expected saved workspace config");
+    };
+    assert_eq!(json, valid);
+    assert_eq!(
+        fs::read_to_string(root.join(".outpost/settings.json")).unwrap(),
+        valid
+    );
+
+    let outside = daemon.temp.path().join("outside.json");
+    fs::write(&outside, r#"{"editor":{"fontSize":12}}"#).unwrap();
+    fs::remove_file(root.join(".outpost/settings.json")).unwrap();
+    symlink(&outside, root.join(".outpost/settings.json")).unwrap();
+    assert!(matches!(
+        client.request(Request::WorkspaceConfig),
+        Response::Error { .. }
+    ));
+}

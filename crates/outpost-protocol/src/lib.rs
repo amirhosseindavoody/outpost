@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,15 @@ pub enum Request {
     },
     Read {
         path: String,
+    },
+    DaemonConfig,
+    DaemonConfigUpdate {
+        json: String,
+    },
+    DaemonReload,
+    WorkspaceConfig,
+    WorkspaceConfigUpdate {
+        json: String,
     },
     GitStatus,
     GitDiff {
@@ -194,6 +203,14 @@ pub enum Response {
     File {
         text: String,
     },
+    DaemonConfig {
+        path: Option<String>,
+        json: String,
+    },
+    WorkspaceConfig {
+        path: String,
+        json: String,
+    },
     GitStatus {
         repo: bool,
         branch: String,
@@ -317,6 +334,15 @@ mod tests {
             Request::GitRevert {
                 path: "src/main.rs".into(),
             },
+            Request::DaemonConfig,
+            Request::DaemonConfigUpdate {
+                json: "{\"terminal\":{}}".into(),
+            },
+            Request::DaemonReload,
+            Request::WorkspaceConfig,
+            Request::WorkspaceConfigUpdate {
+                json: "{\"editor\":{\"wordWrap\":true}}".into(),
+            },
         ];
         let mut bytes = Vec::new();
         for request in &requests {
@@ -352,6 +378,14 @@ mod tests {
                 new_exists: true,
                 binary: false,
                 truncated: false,
+            },
+            Response::DaemonConfig {
+                path: Some("/home/dev/.config/outpost/config.json".into()),
+                json: "{}".into(),
+            },
+            Response::WorkspaceConfig {
+                path: "/home/dev/project/.outpost/settings.json".into(),
+                json: "{}".into(),
             },
         ] {
             bytes.clear();

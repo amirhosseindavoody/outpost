@@ -75,6 +75,38 @@ impl Target {
         target.absolute()
     }
 
+    pub fn daemon_target_from_arguments(args: &[String]) -> Result<Option<String>> {
+        match args {
+            [] => Ok(None),
+            [command, remote] if command == "ssh" => {
+                if let Some((host, _)) = remote_parts(remote) {
+                    Ok(Some(Self::ssh(host, ".".into())?.into_host()?))
+                } else if let Ok(Target::Ssh { host, .. }) =
+                    remotes::lookup(&remotes::load()?, remote)
+                {
+                    Ok(Some(host))
+                } else {
+                    Ok(Some(Self::ssh(remote, ".".into())?.into_host()?))
+                }
+            }
+            [target] if !target.starts_with('-') => {
+                if let Some((host, _)) = remote_parts(target) {
+                    Ok(Some(Self::ssh(host, ".".into())?.into_host()?))
+                } else {
+                    Ok(Some(Self::ssh(target, ".".into())?.into_host()?))
+                }
+            }
+            _ => bail!("usage: outpost reload [ssh <[user@]host[:path] | name> | [user@]host]"),
+        }
+    }
+
+    fn into_host(self) -> Result<String> {
+        match self {
+            Self::Ssh { host, .. } => Ok(host),
+            Self::Local(_) => bail!("expected an SSH host"),
+        }
+    }
+
     pub fn absolute(self) -> Result<Self> {
         let Self::Local(path) = self else {
             return Ok(self);
@@ -129,9 +161,59 @@ impl Client {
             ),
             Target::Ssh { host, path } => (Self::ssh(host)?, path.as_str()),
         };
-        let hello = client
+        client.handshake(&target)?;
+        let Response::Opened { root } = client.request(Request::Open { path: path.into() })? else {
+            bail!("unexpected workspace response")
+        };
+        client.root = root;
+        Ok(client)
+    }
+
+    #[cfg(unix)]
+    pub fn connect_existing_local() -> Result<Self> {
+        let socket = outpost_protocol::local::runtime_dir()
+            .context("resolve outpostd runtime directory")?
+            .join("outpostd.sock");
+        Self::connect_existing_socket(&socket)
+    }
+
+    #[cfg(unix)]
+    fn connect_existing_socket(socket: &std::path::Path) -> Result<Self> {
+        let stream = match std::os::unix::net::UnixStream::connect(socket) {
+            Ok(stream) => stream,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                bail!("outpostd is not running");
+            }
+            Err(error) => return Err(error).context("connect to running outpostd"),
+        };
+        let mut client = Self::new(stream.try_clone()?, stream, None);
+        client.handshake(&Target::Local(PathBuf::from(".")))?;
+        Ok(client)
+    }
+
+    #[cfg(not(unix))]
+    pub fn connect_existing_local() -> Result<Self> {
+        bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
+    }
+
+    pub fn connect_daemon_ssh(host: &str) -> Result<Self> {
+        let mut client = Self::ssh(host)?;
+        client.handshake(&Target::Ssh {
+            host: host.into(),
+            path: ".".into(),
+        })?;
+        Ok(client)
+    }
+
+    fn handshake(&mut self, target: &Target) -> Result<()> {
+        let hello = self
             .request(Request::Hello { version: VERSION })
-            .with_context(|| match &target {
+            .with_context(|| match target {
                 Target::Local(_) => "handshake with local outpostd".to_owned(),
                 Target::Ssh { host, .. } => {
                     format!("handshake with outpostd over SSH to {host}")
@@ -144,11 +226,7 @@ impl Client {
             version == VERSION,
             "outpostd protocol version {version} does not match client version {VERSION}"
         );
-        let Response::Opened { root } = client.request(Request::Open { path: path.into() })? else {
-            bail!("unexpected workspace response")
-        };
-        client.root = root;
-        Ok(client)
+        Ok(())
     }
 
     fn new(
@@ -231,6 +309,13 @@ impl Client {
         }
     }
 
+    pub fn reload_daemon(&mut self) -> Result<Option<String>> {
+        match self.request(Request::DaemonReload)? {
+            Response::DaemonConfig { path, .. } => Ok(path),
+            _ => bail!("unexpected daemon configuration response"),
+        }
+    }
+
     pub fn request(&mut self, request: Request) -> Result<Response> {
         write_frame(&mut self.output, &request)?;
         match read_frame(&mut self.input)?.context("outpostd closed the connection")? {
@@ -301,5 +386,61 @@ mod tests {
         );
         assert!(Target::parse("-oProxyCommand:foo").is_err());
         assert!(Target::from_arguments(&["ssh".into(), "./local".into()]).is_err());
+        assert_eq!(Target::daemon_target_from_arguments(&[]).unwrap(), None);
+        assert_eq!(
+            Target::daemon_target_from_arguments(&["ssh".into(), "dev@lab:/src".into()]).unwrap(),
+            Some("dev@lab".into())
+        );
+        assert_eq!(
+            Target::daemon_target_from_arguments(&["ssh".into(), "dev@lab".into()]).unwrap(),
+            Some("dev@lab".into())
+        );
+        assert!(Target::daemon_target_from_arguments(&["ssh".into(), "-bad".into()]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn connect_existing_socket_errors_when_absent_and_reloads_when_listening() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("outpost-cli-test-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("outpostd.sock");
+        assert!(
+            Client::connect_existing_socket(&socket)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("not running")
+        );
+
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(
+                read_frame(&mut stream).unwrap(),
+                Some(Request::Hello { version: VERSION })
+            );
+            write_frame(&mut stream, &Response::Hello { version: VERSION }).unwrap();
+            assert_eq!(read_frame(&mut stream).unwrap(), Some(Request::DaemonReload));
+            write_frame(
+                &mut stream,
+                &Response::DaemonConfig {
+                    path: Some("/tmp/config.json".into()),
+                    json: "{}".into(),
+                },
+            )
+            .unwrap();
+        });
+
+        let mut client = Client::connect_existing_socket(&socket).unwrap();
+        assert_eq!(
+            client.reload_daemon().unwrap().as_deref(),
+            Some("/tmp/config.json")
+        );
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

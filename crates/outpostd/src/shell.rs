@@ -2,17 +2,22 @@ use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};
 use outpost_protocol::Response;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use rustix::fs::OFlags;
 use serde::Deserialize;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::{env, fs, mem, thread};
 
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 const READ_LIMIT: usize = 64 * 1024;
+const CONFIG_LIMIT: usize = 1024 * 1024;
+static NEXT_CONFIG_TEMP: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 pub struct Config {
     #[serde(default)]
     terminal: TerminalConfig,
@@ -20,17 +25,25 @@ pub struct Config {
     pub lsp: crate::lsp::Config,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 struct TerminalConfig {
     shell: Option<String>,
     #[serde(default)]
     args: Vec<String>,
 }
 
-impl Config {
+pub struct ConfigState {
+    path: Option<PathBuf>,
+    required: bool,
+    json: String,
+    config: Config,
+}
+
+impl ConfigState {
     pub fn load() -> Result<Self> {
         let override_path = env::var_os("OUTPOST_CONFIG");
-        let path = override_path.as_ref().map(PathBuf::from).or_else(|| {
+        let required = override_path.is_some();
+        let path = override_path.map(PathBuf::from).or_else(|| {
             env::var_os("XDG_CONFIG_HOME")
                 .map(PathBuf::from)
                 .filter(|dir| dir.is_absolute())
@@ -42,18 +55,164 @@ impl Config {
                 })
                 .map(|dir| dir.join("outpost/config.json"))
         });
-        let Some(path) = path else {
-            return Ok(Self::default());
+        let Some(path) = path.as_ref() else {
+            let json = "{}".to_owned();
+            let config = Config::default();
+            return Ok(Self {
+                path,
+                required,
+                json,
+                config,
+            });
         };
-        match fs::read(&path) {
-            Ok(data) => {
-                serde_json::from_slice(&data).with_context(|| format!("parse {}", path.display()))
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound && override_path.is_none() => {
-                Ok(Self::default())
-            }
-            Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
+        let (json, config) = Self::read_file(path, required)?;
+        Ok(Self {
+            path: Some(path.to_owned()),
+            required,
+            json,
+            config,
+        })
+    }
+
+    pub fn path(&self) -> Option<String> {
+        self.path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
+    }
+
+    pub fn json(&self) -> &str {
+        &self.json
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn reload(&mut self) -> Result<()> {
+        let Some(path) = self.path.as_ref() else {
+            self.json = "{}".to_owned();
+            self.config = Config::default();
+            return Ok(());
+        };
+        let (json, config) = Self::read_file(path, self.required)?;
+        self.json = json;
+        self.config = config;
+        Ok(())
+    }
+
+    pub fn update(&mut self, json: String) -> Result<()> {
+        let config = Self::parse(&json)?;
+        let path = self
+            .path
+            .as_ref()
+            .context("daemon configuration path is unavailable")?;
+        match fs::symlink_metadata(path) {
+            Ok(meta) => ensure!(
+                !meta.file_type().is_symlink() && meta.is_file(),
+                "configuration path must be a regular file"
+            ),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| format!("inspect {}", path.display())),
         }
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .context("configuration path must have a parent directory")?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .with_context(|| format!("create {}", parent.display()))?;
+        let temp = parent.join(format!(
+            ".outpost-config-{}-{}.tmp",
+            std::process::id(),
+            NEXT_CONFIG_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+            .open(&temp)
+            .with_context(|| format!("create {}", temp.display()))?;
+        let result = (|| -> Result<()> {
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            fs::rename(&temp, path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result.with_context(|| format!("write {}", path.display()))?;
+        self.json = json;
+        self.config = config;
+        Ok(())
+    }
+
+    fn read_file(path: &Path, required: bool) -> Result<(String, Config)> {
+        match fs::symlink_metadata(path) {
+            Ok(meta) => {
+                ensure!(
+                    !meta.file_type().is_symlink() && meta.is_file(),
+                    "configuration path {} must be a regular file",
+                    path.display()
+                );
+                ensure!(
+                    meta.len() <= CONFIG_LIMIT as u64,
+                    "configuration {} exceeds 1 MiB",
+                    path.display()
+                );
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !required => {
+                return Ok(("{}".to_owned(), Config::default()));
+            }
+            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::NOFOLLOW).bits() as i32)
+            .open(path)
+            .with_context(|| format!("read {}", path.display()))?;
+        let mut bytes = Vec::new();
+        file.take(CONFIG_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() <= CONFIG_LIMIT,
+            "configuration {} exceeds 1 MiB",
+            path.display()
+        );
+        let text =
+            String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8", path.display()))?;
+        let config = Self::parse(&text).with_context(|| format!("parse {}", path.display()))?;
+        Ok((text, config))
+    }
+
+    fn parse(json: &str) -> Result<Config> {
+        ensure!(json.len() <= CONFIG_LIMIT, "configuration exceeds 1 MiB");
+        ensure!(
+            !json.contains('\0'),
+            "configuration must not contain NUL bytes"
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(json).context("invalid configuration JSON")?;
+        ensure!(
+            value.is_object(),
+            "configuration must be a JSON object"
+        );
+        let config: Config = serde_json::from_value(value).context("parse configuration")?;
+        if let Some(shell) = &config.terminal.shell {
+            ensure!(!shell.is_empty(), "terminal shell cannot be empty");
+            ensure!(
+                !shell.contains('\0'),
+                "terminal shell must not contain NUL"
+            );
+        }
+        ensure!(
+            config.terminal.args.iter().all(|arg| !arg.contains('\0')),
+            "terminal shell args must not contain NUL"
+        );
+        config.lsp.validate()?;
+        Ok(config)
     }
 }
 

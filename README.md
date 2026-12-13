@@ -27,7 +27,7 @@ Use Ctrl+P for **Quick open**, Ctrl+Shift+P for **Commands**, and Ctrl+Shift+F t
 
 Use **+ Terminal** to start a shell. Drag to copy terminal text, paste with Ctrl+Shift+V, or Ctrl+click a workspace file path such as `src/main.rs:12:4`. The explorer follows the selected shell inside the workspace.
 
-The daemon's default shell comes from `~/.config/outpost/config.json` (or `$XDG_CONFIG_HOME/outpost/config.json`). For example, `{"terminal":{"shell":"/usr/bin/fish","args":[]}}` selects fish on the daemon host. If the configured executable cannot start, outpost tries `$SHELL` and then `/bin/sh`. Restart the daemon to reload the file. After a local protocol upgrade, stop the old daemon before opening the desktop app.
+The daemon's default shell and language servers live in `~/.config/outpost/config.json` on the daemon host (`OUTPOST_CONFIG` or `$XDG_CONFIG_HOME/outpost/config.json`). Local UI preferences and keybindings live in `~/.config/outpost/client.json` (`OUTPOST_CLIENT_CONFIG`, `$XDG_CONFIG_HOME/outpost/client.json`, or `%APPDATA%\outpost\client.json`), and per-workspace UI overrides live in `<workspace>/.outpost/settings.json`. Open **Settings** (Ctrl+,) in the app to edit shell, font size, word wrap, Tombi/Ruff/ty server paths, explorer hidden patterns, and context-aware keybindings. Run `outpost reload [ssh <[user@]host[:path] | name>]` or use **Reload daemon config** to reload `config.json` without restarting `outpostd`. If a configured shell fails to start, outpost falls back to `$SHELL` and then `/bin/sh`. After a local protocol upgrade, stop the old daemon before opening the desktop app.
 
 ## Portable Windows client
 
