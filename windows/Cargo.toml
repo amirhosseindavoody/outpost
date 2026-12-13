@@ -12,7 +12,7 @@ name = "outpost"
 path = "src/main.rs"
 
 [dependencies]
-nsh-base = { version = "=0.9.0", default-features = false, features = ["editor", "highlight"] }
+nsh-base = { version = "=0.9.0", default-features = false, features = ["editor", "highlight", "term"] }
 nsh-core = "=0.9.0"
 nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["js"] }
 outpost = { path = "../crates/outpost" }
