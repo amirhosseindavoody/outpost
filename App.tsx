@@ -71,6 +71,7 @@ import {
   type ExplorerEntry,
 } from "./src/explorerOps";
 import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
+import { emacsBindings, extrasStatus, vimNormalBindings } from "./src/editorExtras";
 import {
   SIDEBAR_DEFAULT,
   SIDEBAR_MAX,
@@ -330,6 +331,7 @@ function App() {
         }
       }
       editor.applyPersistedViews(saved.editorViews);
+      editor.applyPersistedExtras(saved.editorExtras);
       for (const path of saved.tabs) {
         try {
           await editor.open(path);
@@ -392,6 +394,7 @@ function App() {
       showIgnored: showIgnored(),
       foldersFirst: foldersFirst(),
     });
+    const editorExtras = editor.persistedExtras();
     const storedSidebarWidth = sidebarWidth() === SIDEBAR_DEFAULT ? undefined : clampSize(sidebarWidth(), SIDEBAR_MIN, SIDEBAR_MAX);
     const storedTerminalHeight = terminalHeight() === TERMINAL_DEFAULT ? undefined : clampSize(terminalHeight(), TERMINAL_MIN, TERMINAL_MAX);
     const rail = workspaces();
@@ -412,6 +415,7 @@ function App() {
       explorer,
       sidebarWidth: storedSidebarWidth,
       terminalHeight: storedTerminalHeight,
+      editorExtras,
     }, rail);
   });
 
@@ -1574,6 +1578,26 @@ function App() {
       icon: "code" as const,
       run: () => editor.runCommand(action.command),
     })),
+    { id: "editor-bookmark", label: "Toggle bookmark", detail: "Editor", icon: "pin", run: () => editor.toggleBookmarkAtCaret() },
+    { id: "editor-bookmark-next", label: "Next bookmark", detail: "Editor", icon: "chevron-down", run: () => editor.jumpBookmark(1) },
+    { id: "editor-bookmark-previous", label: "Previous bookmark", detail: "Editor", icon: "chevron-up", run: () => editor.jumpBookmark(-1) },
+    { id: "editor-macro-start", label: "Start macro recording", detail: "Editor", icon: "code", run: () => editor.startMacro() },
+    { id: "editor-macro-stop", label: "Stop macro recording", detail: "Editor", icon: "code", run: () => editor.stopMacro() },
+    { id: "editor-macro-play", label: "Play macro", detail: "Editor", icon: "code", run: () => editor.playMacro() },
+    ...emacsBindings.map((item) => ({
+      id: "emacs-" + item.command,
+      label: item.label,
+      detail: "Emacs",
+      icon: "code" as const,
+      run: () => editor.runCommand(item.command),
+    })),
+    ...vimNormalBindings.map((item) => ({
+      id: "vim-" + item.command,
+      label: item.label,
+      detail: "Vim",
+      icon: "code" as const,
+      run: () => editor.runCommand(item.command),
+    })),
     { id: "editor-toggle-whitespace", label: "Toggle whitespace", detail: "Editor", icon: "eye", run: () => editor.toggleWhitespace() },
     { id: "editor-toggle-guides", label: "Toggle indent guides", detail: "Editor", icon: "code", run: () => editor.toggleIndentGuides() },
     { id: "editor-toggle-active-line", label: "Toggle current line highlight", detail: "Editor", icon: "code", run: () => editor.toggleActiveLine() },
@@ -2551,6 +2575,11 @@ function App() {
             <If when={editorStatus().cursor}>
               <Text testID="status-cursor" style={{ color: colors.muted, fontSize: fontSize.sm }}>
                 Ln {editorStatus().cursor!.line}, Col {editorStatus().cursor!.column}
+              </Text>
+            </If>
+            <If when={extrasStatus("default", (editor.bookmarks()[editor.selected() ?? ""] ?? []).length > 0, editor.recording(), editor.macro().length) !== ""}>
+              <Text testID="editor-extras-status" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                {extrasStatus("default", (editor.bookmarks()[editor.selected() ?? ""] ?? []).length > 0, editor.recording(), editor.macro().length)}
               </Text>
             </If>
             <If when={editorStatus().language}>

@@ -26,6 +26,8 @@ The client applies input locally and sends bounded UTF-8 snapshots. The daemon s
 
 A custom editor in the Rust extension would give direct control over the display and the buffer API. However, it would require separate work for input, accessibility, and Windows integration. A WebView editor would add a browser runtime and a second UI stack. The Native Shell widget lets outpost start with a native editor and focus on the client–daemon buffer API.
 
+You can record up to 32 editor commands and play them again. Toggle a bookmark on the caret line. Next and previous jump between bookmarks. The command palette lists a small Emacs set and a small Vim set. Native Shell Editor keeps its own keys. The app cannot replace those chords in Native Shell 0.9.
+
 ## Markdown preview
 
 `.md`, `.markdown`, and `.mdx` tabs offer **Source**, **Preview**, and **Split** views. They use the Native Shell `TextView` (`Text` and `View` elements without a WebView). The preview renders CommonMark and GitHub Flavored Markdown and updates live as you edit. It supports tables, task checkboxes wired to buffer edits, alerts, footnotes, syntax-highlighted code blocks, and KaTeX math.

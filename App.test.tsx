@@ -4038,6 +4038,75 @@ test("shows an exited agent and reports a lost session after restart", async () 
   expect(app.texts().some((text) => text.includes("Agent processes are new."))).toBe(true);
 });
 
+test("records an editor macro and bookmarks a line", async () => {
+  let text = "fn main() {}\nsecond\n";
+  const snap = (path: string) => JSON.stringify({
+    path, text, revision: 1, dirty: false, conflict: false, exists: true,
+  });
+  const stubs = modules();
+  let stateJson = "{}";
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+        "WorkspaceHost.bufferOpen": (path: string) => path === "src/main.rs" ? snap(path) : stubs["outpost-native"]["WorkspaceHost.bufferOpen"](path),
+        "WorkspaceHost.bufferRefresh": (path: string) => path === "src/main.rs" ? snap(path) : stubs["outpost-native"]["WorkspaceHost.bufferRefresh"](path),
+        "WorkspaceHost.bufferEdit": (path: string, _revision: number, next: string) => {
+          text = next;
+          return snap(path);
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.press("id:entry-main.rs");
+  await app.waitFor("id:file-view");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Toggle bookmark");
+  await app.press("id:palette-editor-bookmark");
+  await app.waitFor("id:editor-extras-status");
+  expect(app.texts().some((text) => text.includes("Bookmark"))).toBe(true);
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Start macro recording");
+  await app.press("id:palette-editor-macro-start");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Recording")));
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Transform to uppercase");
+  await app.press("id:palette-editor-uppercase");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("FN"));
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Stop macro recording");
+  await app.press("id:palette-editor-macro-stop");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Macro")) && !app.texts().some((text) => text.includes("Recording")));
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Transform to lowercase");
+  await app.press("id:palette-editor-lowercase");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("fn main"));
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Play macro");
+  await app.press("id:palette-editor-macro-play");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("FN"));
+  await app.waitUntil(() => {
+    const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"]?.editorExtras;
+    return Array.isArray(saved?.bookmarks?.["src/main.rs"]) && saved.macro?.[0] === "transformToUppercase";
+  });
+  const before = app.value("id:file-view") ?? "";
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "delete to line end");
+  await app.press("id:palette-emacs-deleteToLineEnd");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").length < before.length);
+});
+
 test("resizes the shared sidebar and the terminal dock", async () => {
   const stubs = modules();
   let stateJson = JSON.stringify({

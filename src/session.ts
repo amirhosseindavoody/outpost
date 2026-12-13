@@ -12,6 +12,7 @@ import {
   readStoredSize,
 } from "./panelSize";
 import { sanitizeTerminalScrollback, type SavedTerminalScrollback } from "./terminalScroll";
+import { sanitizeEditorExtras, type PersistedEditorExtras } from "./editorExtras";
 
 export type Sidebar = "explorer" | "git" | "agents" | "search";
 
@@ -47,6 +48,7 @@ export type PersistedWorkspaceState = {
   explorer?: ExplorerViewOptions;
   sidebarWidth?: number;
   terminalHeight?: number;
+  editorExtras?: PersistedEditorExtras;
 };
 
 export type DaemonStatusPayload = {
@@ -181,6 +183,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       : normalizeExplorerView(sanitizeExplorerView(raw.explorer));
     const sidebarWidth = readStoredSize(raw.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX, SIDEBAR_DEFAULT);
     const terminalHeight = readStoredSize(raw.terminalHeight, TERMINAL_MIN, TERMINAL_MAX, TERMINAL_DEFAULT);
+    const editorExtras = sanitizeEditorExtras(raw.editorExtras);
     const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
       ? raw.activeDiffId
       : null;
@@ -200,6 +203,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ...(explorer ? { explorer } : {}),
       ...(sidebarWidth !== undefined ? { sidebarWidth } : {}),
       ...(terminalHeight !== undefined ? { terminalHeight } : {}),
+      ...(editorExtras ? { editorExtras } : {}),
     };
   } catch {
     return null;
@@ -248,6 +252,8 @@ export function updateWorkspaceStateDoc(
   else delete next.sidebarWidth;
   if (state.terminalHeight !== undefined) next.terminalHeight = state.terminalHeight;
   else delete next.terminalHeight;
+  if (state.editorExtras) next.editorExtras = state.editorExtras;
+  else delete next.editorExtras;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

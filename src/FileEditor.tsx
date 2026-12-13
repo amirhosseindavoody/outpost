@@ -21,6 +21,15 @@ import {
   type PersistedSearchOptions,
 } from "./editorSearch";
 import { remapMovedPath } from "./explorerOps";
+import {
+  bookmarkDecorations,
+  nextBookmark,
+  previousBookmark,
+  pushMacro,
+  sanitizeEditorExtras,
+  toggleBookmark,
+  type PersistedEditorExtras,
+} from "./editorExtras";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
@@ -142,6 +151,10 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   const selected = signal<string | null>(null);
   const pinned = signal<string[]>([]);
   const previewPath = signal<string | null>(null);
+  const bookmarks = signal<Record<string, number[]>>({});
+  const macro = signal<EditorCommand[]>([]);
+  const recording = signal(false);
+  let playingMacro = false;
   const dockLayout = signal<DockAreaLayout | null>(null);
   const closing = signal<string | null>(null);
   const connected = signal(true);
@@ -612,6 +625,63 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   function runCommand(command: EditorCommand, path = selected()) {
     if (!path) return;
     refs.get(path)?.run(command);
+    if (recording() && !playingMacro) macro.set(pushMacro(macro(), command));
+  }
+
+  function caretLine(path: string): number {
+    const cursor = cursors()[path];
+    if (cursor) return Math.max(0, cursor.line - 1);
+    const head = selections(path).slice(-1)[0]?.head;
+    return head?.line ?? 0;
+  }
+
+  function toggleBookmarkAtCaret(path = selected()) {
+    if (!path) return;
+    const current = bookmarks();
+    bookmarks.set({ ...current, [path]: toggleBookmark(current[path] ?? [], caretLine(path)) });
+  }
+
+  function jumpBookmark(direction: 1 | -1, path = selected()) {
+    if (!path) return;
+    const target = direction > 0
+      ? nextBookmark(bookmarks()[path] ?? [], caretLine(path))
+      : previousBookmark(bookmarks()[path] ?? [], caretLine(path));
+    if (target === null) return;
+    refs.get(path)?.goToLine(target);
+  }
+
+  function startMacro() {
+    macro.set([]);
+    recording.set(true);
+  }
+
+  function stopMacro() {
+    recording.set(false);
+  }
+
+  function playMacro(path = selected()) {
+    if (!path || recording()) return;
+    const ref = refs.get(path);
+    playingMacro = true;
+    try {
+      for (const command of macro()) ref?.run(command);
+    } finally {
+      playingMacro = false;
+    }
+  }
+
+  function persistedExtras(): PersistedEditorExtras | undefined {
+    return sanitizeEditorExtras({
+      bookmarks: bookmarks(),
+      macro: macro(),
+    });
+  }
+
+  function applyPersistedExtras(saved?: PersistedEditorExtras) {
+    const clean = sanitizeEditorExtras(saved);
+    bookmarks.set(clean?.bookmarks ?? {});
+    macro.set(clean?.macro ?? []);
+    recording.set(false);
   }
 
   function format(path = selected()) {
@@ -997,6 +1067,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     cursors.set(moveRecord(cursors()));
     selectionMap.set(moveRecord(selectionMap()));
     views.set(moveRecord(views()));
+    bookmarks.set(moveRecord(bookmarks()));
   }
 
   function clearWorkspace() {
@@ -1025,6 +1096,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     markdownModes.set({});
     cursors.set({});
     nav.clear();
+    applyPersistedExtras(undefined);
   }
 
   function applyPersistedSearchOptions(saved?: PersistedSearchOptions) {
@@ -1255,6 +1327,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   return {
     active, files, selected, select, open, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
     nav, cursors, recordCursor, recordSelections, selections, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format, runCommand,
+    bookmarks, recording, macro, toggleBookmarkAtCaret, jumpBookmark, startMacro, stopMacro, playMacro, persistedExtras, applyPersistedExtras,
     showWhitespaces, indentGuides, activeLineHighlight, rulersFor, viewReadOnly, foldCount, savedFolds, rememberFolds,
     toggleWhitespace, toggleIndentGuides, toggleActiveLine, toggleRuler, toggleViewReadOnly, setViewDefaults,
     persistedViews, applyPersistedViews,
@@ -1450,6 +1523,7 @@ export function FileEditor(props: {
       }));
     }
     items.push(...occurrenceDecorations(value, editor.selections(path)));
+    items.push(...bookmarkDecorations(editor.bookmarks()[path] ?? [], colors.primary));
     return items;
   }
 
