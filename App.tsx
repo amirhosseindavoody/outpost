@@ -5,7 +5,7 @@ import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import { AskOverlay } from "./src/AskOverlay";
-import { askMessage, editorAskContext } from "./src/askContext";
+import { askMessage, editorAskContext, insertAnswer } from "./src/askContext";
 import type { Sidebar } from "./src/session";
 import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
 import { editorActions } from "./src/editorCommands";
@@ -135,6 +135,7 @@ function App() {
   });
   const agentSessions = signal<PtySession[]>([]);
   const selectedAgent = signal<PtySession | null>(null);
+  const agentAnswer = signal("");
   const agentBusy = signal(false);
   const agentNotice = signal<string | null>(null);
   const knownAgentIds = new Set<string>();
@@ -494,6 +495,7 @@ function App() {
         conflictStages.set({});
         agentSessions.set([]);
         selectedAgent.set(null);
+        agentAnswer.set("");
         knownAgentIds.clear();
         agentNotice.set(null);
         checkAgentLoss = false;
@@ -982,6 +984,32 @@ function App() {
     });
   }
 
+  function showAgent(session: PtySession) {
+    if (selectedAgent()?.id !== session.id) agentAnswer.set("");
+    selectedAgent.set(session);
+  }
+
+  function rememberAgentAnswer(id: string, text: string) {
+    if (selectedAgent()?.id === id) agentAnswer.set(text);
+  }
+
+  function insertAgentAnswer() {
+    const answer = agentAnswer();
+    const path = editor.selected();
+    if (!answer.trim() || !path || editor.filePage()?.path === path) return;
+    const file = editor.files().find((item) => item.path === path);
+    if (!file || file.readOnly || editor.viewReadOnly(path)) return;
+    const selection = editor.selections(path).at(-1) ?? null;
+    const cursor = editor.cursors()[path];
+    const caret = cursor
+      ? { line: Math.max(0, cursor.line - 1), column: Math.max(0, cursor.column - 1) }
+      : null;
+    const next = insertAnswer(file.value, answer, caret, selection);
+    if (!next) return;
+    editor.refs.get(path)?.edit([{ range: next.range, text: answer }]);
+    editor.edit(path, next.text);
+  }
+
   function askAgent(name: string, question: string) {
     const message = `${askMessage(currentAskContext(), question)}\r`;
     askOpen.set(false);
@@ -991,7 +1019,7 @@ function App() {
       if (!disposed) {
         knownAgentIds.add(session.id);
         agentSessions.set([...agentSessions(), session]);
-        selectedAgent.set(session);
+        showAgent(session);
         switchSidebar("agents");
       }
     });
@@ -1003,7 +1031,7 @@ function App() {
       if (!disposed) {
         knownAgentIds.add(session.id);
         agentSessions.set([...agentSessions(), session]);
-        selectedAgent.set(session);
+        showAgent(session);
       }
     });
   }
@@ -1014,7 +1042,10 @@ function App() {
       if (!disposed) {
         knownAgentIds.delete(id);
         agentSessions.set(agentSessions().filter((session) => session.id !== id));
-        if (selectedAgent()?.id === id) selectedAgent.set(null);
+        if (selectedAgent()?.id === id) {
+          selectedAgent.set(null);
+          agentAnswer.set("");
+        }
       }
     });
   }
@@ -1768,6 +1799,7 @@ function App() {
     { id: "source-control", label: "Show Source Control", detail: "View", icon: "git-branch", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
     { id: "agents", label: "Show Agents", detail: "View", icon: "bot", run: () => switchSidebar("agents") },
     { id: "ask-agent", label: "Ask agent", detail: "Agents", icon: "bot", run: () => askOpen.set(true) },
+    { id: "insert-answer", label: "Insert answer", detail: "Agents", icon: "bot", run: () => insertAgentAnswer() },
     { id: "git-refresh", label: "Refresh Source Control", detail: "Git", icon: "refresh-cw", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
     { id: "git-pull", label: "Git: Pull", detail: "Git", icon: "download", run: pullRepo },
     { id: "git-push", label: "Git: Push", detail: "Git", icon: "upload", run: pushRepo },
@@ -2454,7 +2486,7 @@ function App() {
               <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agentSessions()}
                 selected={selectedAgent()?.id ?? null} busy={agentBusy() || connectionState() !== "connected"}
                 notice={agentNotice()}
-                onStart={startAgent} onSelect={(session) => selectedAgent.set(session)} onClose={closeAgent}
+                onStart={startAgent} onSelect={showAgent} onClose={closeAgent}
                 onRefresh={loadAgents} onSettings={() => openSettings("daemon", "agents")} />
             </If>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "search" ? "flex" : "none" }}>
@@ -2647,7 +2679,9 @@ function App() {
                   onScrollback={terminalScrollback.set}
                   onCaptureChange={terminalCapture.set}
                   onOpenChange={(open) => terminalOpen.set(open)}
-                  agent={selectedAgent()} onHideAgent={() => selectedAgent.set(null)}
+                  agent={selectedAgent()} agentAnswer={agentAnswer()}
+                  onAgentTranscript={rememberAgentAnswer} onInsertAnswer={insertAgentAnswer}
+                  onHideAgent={() => selectedAgent.set(null)}
                   onFocusChange={(focused) => terminalFocused.set(focused)}
                   onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
                   onFile={(location) => openFile(location.path, location)} />

@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { askContextExcerptLabel, askMessage, editorAskContext } from "./askContext";
+import { askContextExcerptLabel, askMessage, editorAskContext, insertAnswer } from "./askContext";
 
 test("uses the selection and keeps the caret line when the selection is empty", () => {
   const text = "alpha\r\nbeta\ngamma\n";
@@ -35,4 +35,37 @@ test("uses the first line when the caret is missing and caps a long excerpt", ()
 
   const empty = editorAskContext({ path: null, text: "", caret: null, selection: null });
   expect(askMessage(empty, "hello")).toBe("Question:\nhello");
+});
+
+test("inserts an answer at the caret and replaces a selection", () => {
+  const text = "alpha\nbeta\ngamma\n";
+  const atCaret = insertAnswer(
+    text,
+    "X",
+    { line: 1, column: 2 },
+    { anchor: { line: 1, column: 1 }, head: { line: 1, column: 1 } },
+  );
+  expect(atCaret?.text).toBe("alpha\nbeXta\ngamma\n");
+  expect(atCaret?.range).toEqual({
+    start: { line: 1, column: 2 },
+    end: { line: 1, column: 2 },
+  });
+
+  const replaced = insertAnswer(text, "YES", null, {
+    anchor: { line: 2, column: 4 },
+    head: { line: 2, column: 1 },
+  });
+  expect(replaced?.text).toBe("alpha\nbeta\ngYESa\n");
+  expect(replaced?.range).toEqual({
+    start: { line: 2, column: 1 },
+    end: { line: 2, column: 4 },
+  });
+
+  const atHead = insertAnswer("abcd", "Q", null, {
+    anchor: { line: 0, column: 2 },
+    head: { line: 0, column: 2 },
+  });
+  expect(atHead?.text).toBe("abQcd");
+  expect(insertAnswer(text, "", { line: 0, column: 0 }, null)).toBe(null);
+  expect(insertAnswer("", "hi", null, null)?.text).toBe("hi");
 });

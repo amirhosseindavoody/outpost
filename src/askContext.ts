@@ -49,6 +49,49 @@ export function selectionText(text: string, selection: AskSelection | null): str
   return text.slice(from, to);
 }
 
+function offsetToPoint(text: string, offset: number): AskPoint {
+  const spans = linesOf(text);
+  const clamped = Math.max(0, Math.min(offset, text.length));
+  for (let line = 0; line < spans.length; line += 1) {
+    const span = spans[line]!;
+    const next = line + 1 < spans.length ? spans[line + 1]!.start : text.length + 1;
+    if (clamped < next || line === spans.length - 1) {
+      return { line, column: Math.max(0, Math.min(span.text.length, clamped - span.start)) };
+    }
+  }
+  return { line: 0, column: 0 };
+}
+
+export type AnswerEdit = {
+  text: string;
+  range: { start: AskPoint; end: AskPoint };
+};
+
+export function insertAnswer(
+  text: string,
+  answer: string,
+  caret: AskPoint | null,
+  selection: AskSelection | null,
+): AnswerEdit | null {
+  if (!answer) return null;
+  let start: number;
+  let end: number;
+  if (selection && selectionText(text, selection)) {
+    const anchor = pointOffset(text, selection.anchor);
+    const head = pointOffset(text, selection.head);
+    start = Math.min(anchor, head);
+    end = Math.max(anchor, head);
+  } else {
+    const point = caret ?? selection?.head ?? { line: 0, column: 0 };
+    start = pointOffset(text, point);
+    end = start;
+  }
+  return {
+    text: text.slice(0, start) + answer + text.slice(end),
+    range: { start: offsetToPoint(text, start), end: offsetToPoint(text, end) },
+  };
+}
+
 function clip(text: string): { text: string; truncated: boolean } {
   if (text.length <= CONTEXT_LIMIT) return { text, truncated: false };
   return { text: text.slice(0, CONTEXT_LIMIT), truncated: true };

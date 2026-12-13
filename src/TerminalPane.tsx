@@ -220,6 +220,9 @@ export function TerminalPane(props: {
   onScrollback?: (items: SavedTerminalScrollback[]) => void;
   onCaptureChange?: (active: boolean) => void;
   agent?: PtySession | null;
+  agentAnswer?: string;
+  onAgentTranscript?: (id: string, text: string) => void;
+  onInsertAnswer?: () => void;
   onHideAgent?: () => void;
   onFocusChange?: (focused: boolean) => void;
   onDirectory: (cwd: string) => void;
@@ -683,6 +686,15 @@ export function TerminalPane(props: {
           <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>TERMINAL</Text>
         </View>
         <If when={props.agent}>
+          <Button
+            testID="insert-agent-answer"
+            accessibilityLabel="Insert answer"
+            disabled={!props.agentAnswer?.trim()}
+            onPress={() => props.onInsertAnswer?.()}
+            style={buttonStyle}
+          >
+            <Text style={buttonText}>Insert answer</Text>
+          </Button>
           <Button testID="hide-agent-terminal" accessibilityLabel="Hide agent terminal" onPress={props.onHideAgent}
             hoverStyle={{ backgroundColor: colors.accent }}
             style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, height: layout.controlXs, borderRadius: radius.base, backgroundColor: colors.selected }}>
@@ -766,6 +778,7 @@ export function TerminalPane(props: {
               connected={props.connected}
               onFocusChange={(isFocused) => setInputFocus(agent().id, isFocused)}
               onDirectory={() => {}}
+              onTranscript={(text) => props.onAgentTranscript?.(agent().id, text)}
               onFile={props.onFile}
               onError={props.onError}
             />

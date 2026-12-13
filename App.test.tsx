@@ -4356,3 +4356,63 @@ test("sends the open file and question to a configured agent", async () => {
   expect(sent.some((text) => text.includes("File: README.md") && text.includes("# Outpost") && text.includes("why is this here"))).toBe(true);
   await app.waitFor("id:agent-session-ask-1");
 });
+
+test("inserts the agent answer at the caret", async () => {
+  const stubs = modules();
+  const sessions: Array<{ id: string; agent: string; command: string; status: string }> = [];
+  let edited = "";
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.daemonConfig": () => JSON.stringify({
+          path: "/home/dev/.config/outpost/config.json",
+          json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
+        }),
+        "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
+        "WorkspaceHost.ptySpawn": (agent: string) => {
+          const session = { id: "ask-1", agent, command: "test-agent", status: "running" };
+          sessions.push(session);
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.ptyExchange": (_id: string, offset: number, input: string) => {
+          const text = offset === 0 ? "ANSWER" : "";
+          return JSON.stringify({
+            text,
+            offset: offset === 0 ? text.length : offset + input.length,
+            dropped: 0,
+            eof: false,
+            cwd: "/home/dev/project",
+          });
+        },
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          edited = text;
+          return JSON.stringify({
+            path, text, revision: revision + 1, dirty: true, conflict: false, exists: true,
+          });
+        },
+      },
+    },
+  });
+  await app.press("id:entry-README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Ask agent");
+  await app.press("id:palette-ask-agent");
+  await app.waitFor("id:ask-overlay");
+  await app.type("id:ask-question", "rewrite this");
+  await app.press("id:ask-agent-Test Agent");
+  await app.waitFor("id:insert-agent-answer");
+  await app.waitFor("text:ANSWER");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Insert answer");
+  await app.waitFor("id:palette-insert-answer");
+  await app.press("id:close-palette");
+  await app.press("id:insert-agent-answer");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("ANSWER"));
+  expect(app.value("id:file-view")).toContain("ANSWER");
+  await app.clock?.fastForward(300);
+  await app.waitUntil(() => edited.includes("ANSWER"));
+});
