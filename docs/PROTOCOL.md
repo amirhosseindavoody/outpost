@@ -1,4 +1,4 @@
-# Protocol v19
+# Protocol v20
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":19}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":20}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ Writes can contain at most 64 KiB. To change the workspace, close its terminals 
 
 `terminal_exchange` applies the resize and input before it drains output and reports the shell cwd. Linux tracks the shell process cwd through `/proc`. `terminal_resolve` starts relative paths at that cwd and checks the resolved file against the workspace boundary.
 
-Workspace PTYs stay open until the client closes them or the daemon exits. A session has a string `id`, `command`, and optional `agent` name. Agent names come from the daemon configuration. An exchange replays up to 64 KiB from the caller's byte offset and does not consume bytes for other clients. Start at zero for a fresh view. The daemon keeps the latest 1 MiB per PTY and reports skipped bytes if the requested offset fell out of history.
+Workspace PTYs stay open until the client closes them or the daemon exits. A session has a string `id`, `command`, and optional `agent` name. Agent names come from the daemon configuration. Each session also reports `running` or `exited`. An exited session includes `exit_code` when the process has one. A daemon restart starts a new process. Earlier agent conversations are not restored. An exchange replays up to 64 KiB from the caller's byte offset and does not consume bytes for other clients. Start at zero for a fresh view. The daemon keeps the latest 1 MiB per PTY and reports skipped bytes if the requested offset fell out of history.
 
 Clients that share a workspace share buffers. An edit replaces the stored text and must send the current revision. The editor text uses LF line endings. The daemon restores the file encoding and the line ending on save. Supported encodings are UTF-8, UTF-16 LE, UTF-16 BE, and Latin-1. `buffer` also reports `bom`, `eol`, `read_only`, and `lossy`. `buffer_reload_as` reads the file again in the named encoding. `buffer_set_format` marks the buffer unsaved when the format changes. `check` reads external changes. `reload` takes the disk copy. `keep` keeps the draft and uses the disk copy as the baseline.
 

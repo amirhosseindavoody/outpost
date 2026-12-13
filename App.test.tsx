@@ -192,6 +192,7 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
   await app.press("id:tab-agents");
   await app.waitFor("id:agent-session-existing");
   expect(app.shows("id:agent-status-existing")).toBe(true);
+  expect(app.texts().some((text) => text.includes("Running"))).toBe(true);
   expect(app.texts()).toContain("AGENTS");
   expect(app.texts().some((text) => text.includes("/usr/bin/test-agent"))).toBe(true);
   await app.press("id:agent-session-existing");
@@ -3805,4 +3806,40 @@ test("folds a block, toggles whitespace, and locks the view", async () => {
   const before = app.value("id:file-view");
   await app.type("id:file-view", "Z");
   expect(app.value("id:file-view")).toBe(before);
+});
+
+test("shows an exited agent and reports a lost session after restart", async () => {
+  const sessions = [{ id: "live", agent: "Test Agent", command: "test-agent", status: "exited", exit_code: 7 }];
+  let opened = 0;
+  let failList = false;
+  const stubs = modules()["outpost-native"];
+  const baseOpen = stubs["WorkspaceHost.open"];
+  Object.assign(stubs, {
+    "WorkspaceHost.daemonConfig": () => JSON.stringify({
+      path: "/config",
+      json: '{"agents":[{"name":"Test Agent","command":"test-agent"}]}',
+    }),
+    "WorkspaceHost.open": () => {
+      opened += 1;
+      if (opened > 1) sessions.splice(0, sessions.length);
+      return baseOpen();
+    },
+    "WorkspaceHost.ptyList": () => {
+      if (failList) {
+        failList = false;
+        throw new Error("Disconnected from outpostd: closed");
+      }
+      return JSON.stringify(sessions);
+    },
+  });
+  const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": stubs } });
+  await app.waitFor("id:tab-agents");
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-session-live");
+  expect(app.texts().some((text) => text.includes("Exited 7"))).toBe(true);
+  failList = true;
+  await app.press("id:refresh-agents");
+  await app.waitUntil(() => opened >= 2);
+  await app.waitFor("id:agent-restart-notice");
+  expect(app.texts().some((text) => text.includes("Agent processes are new."))).toBe(true);
 });

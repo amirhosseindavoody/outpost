@@ -1,6 +1,6 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Popover } from "nsh/base";
-import type { PtySession } from "./TerminalPane";
+import { agentStatusText, type PtySession } from "./TerminalPane";
 import { tryParseJsonObject } from "./settings";
 import { Icon, IconButton } from "./Icon";
 import { colors, fontSize, layout, radius, space, styles } from "./theme";
@@ -16,6 +16,7 @@ export function AgentsPanel(props: {
   sessions: PtySession[];
   selected: string | null;
   busy: boolean;
+  notice: string | null;
   onStart: (name: string) => void;
   onSelect: (session: PtySession) => void;
   onClose: (id: string) => void;
@@ -99,6 +100,17 @@ export function AgentsPanel(props: {
           <IconButton testID="agents-settings" icon="sliders-horizontal" label="Agent settings" size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onSettings} />
         </View>
       </View>
+      <If when={Boolean(props.notice)}>
+        <View testID="agent-restart-notice" style={{
+          margin: space.cozy,
+          paddingHorizontal: space.comfy,
+          paddingVertical: space.cozy,
+          borderRadius: radius.base,
+          backgroundColor: colors.warningBg,
+        }}>
+          <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{props.notice}</Text>
+        </View>
+      </If>
       <If when={props.sessions.length > 0} else={
         <View
           testID="agents-empty"
@@ -220,15 +232,15 @@ export function AgentsPanel(props: {
                           width: 7,
                           height: 7,
                           borderRadius: 4,
-                          backgroundColor: colors.success,
+                          backgroundColor: session().status === "exited" ? colors.muted : colors.success,
                         }}
                       />
                       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                         <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: isSelected() ? 600 : 500 }}>
                           {session().agent}
                         </Text>
-                        <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
-                          {session().command} · {isSelected() ? "Attached" : "Running"}
+                        <Text class="truncate" testID={"agent-state-" + session().id} style={{ color: colors.muted, fontSize: fontSize.label }}>
+                          {session().command} · {agentStatusText(session())}
                         </Text>
                       </View>
                     </Button>

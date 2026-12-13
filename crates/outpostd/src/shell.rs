@@ -1,6 +1,6 @@
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};
-use outpost_protocol::Response;
+use outpost_protocol::{PtyStatus, Response};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rustix::fs::OFlags;
 use serde::Deserialize;
@@ -417,6 +417,18 @@ impl Shell {
 
     pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
         self.master.resize(size(rows, cols)?)
+    }
+
+    pub fn process_status(&mut self) -> Result<(PtyStatus, Option<i32>)> {
+        let eof = self.output.lock().unwrap().eof;
+        match self.child.try_wait()? {
+            Some(status) => {
+                let code = i32::try_from(status.exit_code()).unwrap_or(i32::MAX);
+                Ok((PtyStatus::Exited, Some(code)))
+            }
+            None if eof => Ok((PtyStatus::Exited, None)),
+            None => Ok((PtyStatus::Running, None)),
+        }
     }
 
     pub fn cwd(&mut self) -> Result<&std::path::Path> {

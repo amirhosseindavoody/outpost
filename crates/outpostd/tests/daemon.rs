@@ -2,7 +2,7 @@
 
 use outpost_protocol::{
     BufferRefreshAction, BufferRevision, EntryKind, GitDiffRef, GitHunkAction, LspFeature,
-    LspPosition, LspServerAction, LspServerState, Request, Response, TerminalSize, VERSION,
+    LspPosition, LspServerAction, LspServerState, PtyStatus, Request, Response, TerminalSize, VERSION,
     WorkspaceEditKind, read_frame, write_frame,
 };
 use std::fs;
@@ -224,6 +224,69 @@ fn configured_agent_sessions_survive_disconnect_and_replay_in_the_same_workspace
     assert!(String::from_utf8(output).unwrap().contains("reply:hello again"));
     assert_eq!(resumed.request(Request::PtyClose { id }), Response::Ok);
     assert_eq!(resumed.request(Request::PtyList), Response::PtyList { sessions: vec![] });
+}
+
+#[test]
+fn agent_exit_status_stays_visible_until_the_session_closes() {
+    let project = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start_with_config(project, serde_json::json!({
+        "agents": [{
+            "name": "Quick",
+            "command": "/bin/sh",
+            "args": ["-c", "printf 'done\\n'; exit 7"]
+        }]
+    }));
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let Response::PtySpawned { session } = client.request(Request::PtySpawn {
+        agent: Some("Quick".into()),
+        size: TerminalSize { rows: 24, cols: 80 },
+    }) else {
+        panic!("expected agent PTY");
+    };
+    assert_eq!(session.status, PtyStatus::Running);
+    assert_eq!(session.exit_code, None);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut listed = None;
+    while Instant::now() < deadline {
+        let Response::PtyList { sessions } = client.request(Request::PtyList) else {
+            panic!("expected PTY list");
+        };
+        let current = sessions.into_iter().find(|item| item.id == session.id);
+        if current.as_ref().is_some_and(|item| item.status == PtyStatus::Exited) {
+            listed = current;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let listed = listed.expect("agent did not report an exit");
+    assert_eq!(listed.exit_code, Some(7));
+    assert_eq!(listed.agent.as_deref(), Some("Quick"));
+    let mut output = Vec::new();
+    let mut cursor = 0u64;
+    let mut saw_eof = false;
+    let output_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < output_deadline {
+        let Response::PtyUpdate { data, offset, eof, .. } = client.request(Request::PtyExchange {
+            id: session.id.clone(),
+            offset: cursor,
+            data: vec![],
+            size: None,
+        }) else {
+            panic!("expected retained output");
+        };
+        output.extend(data);
+        cursor = offset;
+        if eof {
+            saw_eof = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(saw_eof, "exited agent output did not reach eof");
+    assert!(String::from_utf8_lossy(&output).contains("done"));
+    assert_eq!(client.request(Request::PtyClose { id: session.id }), Response::Ok);
 }
 
 #[test]

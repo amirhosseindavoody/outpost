@@ -8,7 +8,20 @@ import { colors, font as themeFont, fontSize, layout, radius, space } from "./th
 
 export type FileLocation = { path: string; line?: number; column?: number };
 
-export type PtySession = { id: string; command: string; agent: string | null };
+export type PtySession = {
+  id: string;
+  command: string;
+  agent: string | null;
+  status?: "running" | "exited";
+  exit_code?: number | null;
+};
+
+export function agentStatusText(session: PtySession): string {
+  if (session.status === "exited") {
+    return typeof session.exit_code === "number" ? `Exited ${session.exit_code}` : "Exited";
+  }
+  return "Running";
+}
 type ShellPane = { key: number; tabs: PtySession[]; active: string | null };
 type TerminalUpdate = { text: string; eof: boolean; dropped: number; cwd: string; offset?: number };
 type Size = { rows: number; cols: number };

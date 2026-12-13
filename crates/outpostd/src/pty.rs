@@ -3,7 +3,7 @@ use crate::{
     workspace::Workspace,
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use outpost_protocol::{PtySession, TerminalSize};
+use outpost_protocol::{PtySession, PtyStatus, TerminalSize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -33,12 +33,23 @@ impl Sessions {
         }
     }
 
-    pub fn list(&self, workspace: &Workspace) -> Vec<PtySession> {
-        self.sessions
-            .values()
-            .filter(|session| session.root == workspace.path())
-            .map(|session| session.info.clone())
-            .collect()
+    pub fn list(&mut self, workspace: &Workspace) -> Result<Vec<PtySession>> {
+        let mut sessions = Vec::new();
+        for session in self.sessions.values_mut() {
+            if session.root != workspace.path() {
+                continue;
+            }
+            let mut shell = session
+                .shell
+                .lock()
+                .map_err(|_| anyhow!("workspace PTY unavailable"))?;
+            let (status, exit_code) = shell.process_status()?;
+            drop(shell);
+            session.info.status = status;
+            session.info.exit_code = exit_code;
+            sessions.push(session.info.clone());
+        }
+        Ok(sessions)
     }
 
     pub fn spawn(
@@ -76,6 +87,8 @@ impl Sessions {
             id: format!("{:x}-{serial}", self.epoch),
             command,
             agent,
+            status: PtyStatus::Running,
+            exit_code: None,
         };
         self.sessions.insert(
             serial,

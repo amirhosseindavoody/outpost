@@ -837,7 +837,7 @@ impl Session {
                 Response::Ok
             }
             Request::PtyList => Response::PtyList {
-                sessions: state.ptys()?.list(self.workspace()?),
+                sessions: state.ptys()?.list(self.workspace()?)?,
             },
             Request::PtySpawn { agent, size } => {
                 let config = config

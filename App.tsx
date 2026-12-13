@@ -87,7 +87,11 @@ function App() {
   const agentSessions = signal<PtySession[]>([]);
   const selectedAgent = signal<PtySession | null>(null);
   const agentBusy = signal(false);
+  const agentNotice = signal<string | null>(null);
+  const knownAgentIds = new Set<string>();
+  let checkAgentLoss = false;
   let agentRequest = 0;
+  let agentPoll: number | undefined;
   const folder = signal("");
   const entries = signal<Entry[]>([]);
   const explorerFilter = signal("");
@@ -174,6 +178,7 @@ function App() {
   cleanup(() => {
     disposed = true;
     clearTimeout(reconnectTimer);
+    clearTimeout(agentPoll);
   });
 
   const editor = createFileEditor(reportError, (path) => {
@@ -374,6 +379,7 @@ function App() {
 
   function startReconnect() {
     if (disposed || intentionalStop || connectionState() === "reconnecting" || connectionState() === "upgrade") return;
+    if (knownAgentIds.size > 0) checkAgentLoss = true;
     scheduleNextReconnect(0);
   }
 
@@ -396,6 +402,9 @@ function App() {
         conflictStages.set({});
         agentSessions.set([]);
         selectedAgent.set(null);
+        knownAgentIds.clear();
+        agentNotice.set(null);
+        checkAgentLoss = false;
       }
       connectionState.set("connected");
       reconnectAttempt.set(0);
@@ -420,6 +429,7 @@ function App() {
         reportError(failure);
       }
     }
+    await loadAgents();
     if (sidebar() === "git" || gitStatus() !== null) {
       void runGit(loadGitStatus);
     } else {
@@ -495,6 +505,7 @@ function App() {
     clearReconnectTimer();
     editor.setConnected(false);
     connectionState.set("reconnecting");
+    if (knownAgentIds.size > 0) checkAgentLoss = true;
     await run(async () => {
       const reopened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.daemonRestart());
       if ("upgrade" in reopened) {
@@ -792,17 +803,34 @@ function App() {
     try {
       const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
       if (disposed || request !== agentRequest) return;
-      agentSessions.set(sessions.filter((session) => session.agent !== null));
+      const agents = sessions.filter((session) => session.agent !== null);
+      if (checkAgentLoss) {
+        const missing = [...knownAgentIds].filter((id) => !agents.some((session) => session.id === id));
+        agentNotice.set(missing.length
+          ? "The daemon restarted. Agent processes are new. Earlier conversations were not restored."
+          : null);
+        checkAgentLoss = false;
+      }
+      knownAgentIds.clear();
+      for (const session of agents) knownAgentIds.add(session.id);
+      agentSessions.set(agents);
       const selected = selectedAgent();
-      if (selected && !sessions.some((session) => session.id === selected.id)) selectedAgent.set(null);
+      if (selected && !agents.some((session) => session.id === selected.id)) selectedAgent.set(null);
     } catch (failure) {
       if (!disposed && request === agentRequest) reportError(failure);
     }
   }
 
   effect(() => {
-    const active = sidebar() === "agents" || selectedAgent() !== null;
-    if (active && connectionState() === "connected") void loadAgents();
+    const active = (sidebar() === "agents" || selectedAgent() !== null) && connectionState() === "connected";
+    clearTimeout(agentPoll);
+    agentPoll = undefined;
+    if (!active) return;
+    const tick = () => {
+      void loadAgents();
+      agentPoll = setTimeout(tick, 2000);
+    };
+    tick();
   });
 
   async function changeAgent(change: () => Promise<void>) {
@@ -822,6 +850,7 @@ function App() {
     return changeAgent(async () => {
       const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(name, 24, 80));
       if (!disposed) {
+        knownAgentIds.add(session.id);
         agentSessions.set([...agentSessions(), session]);
         selectedAgent.set(session);
       }
@@ -832,6 +861,7 @@ function App() {
     return changeAgent(async () => {
       await WorkspaceHost.ptyClose(id);
       if (!disposed) {
+        knownAgentIds.delete(id);
         agentSessions.set(agentSessions().filter((session) => session.id !== id));
         if (selectedAgent()?.id === id) selectedAgent.set(null);
       }
@@ -2028,6 +2058,7 @@ function App() {
             <If when={sidebar() === "agents"}>
               <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agentSessions()}
                 selected={selectedAgent()?.id ?? null} busy={agentBusy() || connectionState() !== "connected"}
+                notice={agentNotice()}
                 onStart={startAgent} onSelect={(session) => selectedAgent.set(session)} onClose={closeAgent}
                 onRefresh={loadAgents} onSettings={() => openSettings("daemon", "agents")} />
             </If>
