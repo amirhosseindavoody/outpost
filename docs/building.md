@@ -62,7 +62,7 @@ Language servers run on the daemon host. You can also configure commands, argume
 
 ## Portable Windows client
 
-On Windows, use Native Shell 0.9.0 and the MSVC Rust toolchain. Build the embedded client to connect to a Linux daemon over OpenSSH. Windows runtime verification is in progress.
+On Windows, use Native Shell 0.9.0 and the MSVC Rust toolchain. Build the embedded client to connect to a Linux daemon over OpenSSH.
 
 1. Run these commands from your Windows checkout:
 

@@ -2,7 +2,7 @@
 
 outpost is an open-source agentic development environment with a native desktop application and a headless daemon. Open local workspaces on Linux, or connect over SSH to a Linux host.
 
-![Outpost on Linux showing the explorer, a Rust source file, and two terminal tabs](docs/screenshot.png)
+![The outpost Windows client connected over SSH to a Linux daemon, with Source Control, a Markdown file, and a terminal](docs/screenshot.png)
 
 ## Features
 
@@ -17,7 +17,7 @@ outpost is an open-source agentic development environment with a native desktop 
 - **Source Control:** You can inspect diffs against `HEAD`. You can also stage, unstage, commit, pull, push, revert, or delete changed files.
 - **Navigation and search:** You can use Quick Open (`Ctrl+P`), the Command Palette (`Ctrl+Shift+P`), and file-content search (`Ctrl+Shift+F`).
 - **Settings and keybindings:** outpost uses layered local, daemon, and per-workspace JSON settings (`Ctrl+,`). It supports live daemon config reloads and context-aware keybindings.
-- **Platforms:** outpost provides a native Linux desktop application and a headless Linux daemon. A portable Windows client over SSH to Linux is in progress and under test.
+- **Platforms:** outpost provides a native Linux desktop application and a headless Linux daemon. A portable Windows client connects over SSH to a Linux daemon.
 
 Run `outpost` locally with `outpost /path/to/project`, or connect over SSH with `outpost ssh user@host:/path`. To build from source, see [docs/building.md](docs/building.md).
 

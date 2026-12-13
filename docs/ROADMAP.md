@@ -124,6 +124,6 @@ The fresh-gui column uses the reference checkout at `02b5824` and the issue arch
 | Feature | fresh-gui status | outpost milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | Linux native app and headless Linux build | shipped (#48, #95) | M0 | done | outpost supports source builds and headless checks. |
-| Portable Windows client and Windows-to-Linux SSH | shipped (#81, #83, #85, #88, #95, #98, #110, #114) | M1 | in progress | Workspace crates and `ext/outpost-native` cross-check for `x86_64-pc-windows-msvc`. Windows desktop and Windows-to-Linux SSH runtime checks cannot run on Linux and remain pending. |
+| Portable Windows client and Windows-to-Linux SSH | shipped (#81, #83, #85, #88, #95, #98, #110, #114) | M1 | done | The portable Windows client passed a test in a Windows 11 VM against a Linux daemon over SSH. The test covered connect, edit and save, terminal, Source Control, and reconnect. Commit eea3f72 enables the nsh-base `term` feature in `windows/Cargo.toml`. Without this feature, the client bundle does not load. |
 | Release artifacts, installers, updates, and uninstall | partial (#48, #95), open issue #170 | M2 | planned | This item adds checksums, Linux ABI coverage, platform smoke tests, and coordinated upgrades. |
 | Additional architectures and platforms | open issue #170 | M3 | planned | Audit the native backends before you claim support. |
