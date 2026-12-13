@@ -6,6 +6,7 @@ use cap_std::{
 use outpost_protocol::{Entry, EntryKind};
 use rustix::fs::OFlags;
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{env, fs};
@@ -221,6 +222,62 @@ impl Workspace {
         ensure!(bytes.len() <= FILE_LIMIT, "file is larger than 1 MiB");
         ensure!(!bytes.contains(&0), "binary files cannot be viewed");
         String::from_utf8(bytes).context("file is not UTF-8")
+    }
+
+    pub fn read_diff_bytes(&self, path: &str, limit: usize) -> Result<Option<(Vec<u8>, bool)>> {
+        let path = file_path(path)?;
+        ensure!(
+            path != Path::new("."),
+            "expected a workspace-relative file path"
+        );
+        let meta = match self.dir.symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).with_context(|| format!("inspect {}", path.display())),
+        };
+        if meta.is_dir() {
+            return Ok(None);
+        }
+        if meta.file_type().is_symlink() {
+            let target = self
+                .dir
+                .read_link_contents(path)
+                .with_context(|| format!("read symlink {}", path.display()))?;
+            let mut bytes = target.into_os_string().into_vec();
+            let truncated = bytes.len() > limit;
+            if truncated {
+                bytes.truncate(limit);
+            }
+            return Ok(Some((bytes, truncated)));
+        }
+        ensure!(meta.is_file(), "only regular files can be diffed");
+        let file = self
+            .dir
+            .open_with(
+                path,
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .with_context(|| format!("open {}", path.display()))?;
+        let mut bytes = Vec::new();
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        let truncated = bytes.len() > limit;
+        if truncated {
+            bytes.truncate(limit);
+        }
+        Ok(Some((bytes, truncated)))
+    }
+
+    pub fn remove_file(&self, path: &str) -> Result<()> {
+        let path = file_path(path)?;
+        ensure!(
+            path != Path::new("."),
+            "expected a workspace-relative file path"
+        );
+        self.dir
+            .remove_file(path)
+            .with_context(|| format!("remove {}", path.display()))
     }
 }
 

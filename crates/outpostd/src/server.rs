@@ -156,6 +156,46 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
+            Request::GitStatus => {
+                let status = crate::git::status(self.workspace()?)?;
+                Response::GitStatus {
+                    repo: status.repo,
+                    branch: status.branch,
+                    entries: status.entries,
+                }
+            }
+            Request::GitDiff { path } => {
+                let diff = crate::git::diff(self.workspace()?, &path)?;
+                Response::GitDiff {
+                    path: diff.path,
+                    old_text: diff.old_text,
+                    new_text: diff.new_text,
+                    old_exists: diff.old_exists,
+                    new_exists: diff.new_exists,
+                    binary: diff.binary,
+                    truncated: diff.truncated,
+                }
+            }
+            Request::GitStage { path } => {
+                crate::git::stage(self.workspace()?, &path)?;
+                Response::Ok
+            }
+            Request::GitUnstage { path } => {
+                crate::git::unstage(self.workspace()?, &path)?;
+                Response::Ok
+            }
+            Request::GitRevert { path } => {
+                crate::git::revert(self.workspace()?, &path)?;
+                Response::Ok
+            }
+            Request::GitRemoveUntracked { path } => {
+                crate::git::remove_untracked(self.workspace()?, &path)?;
+                Response::Ok
+            }
+            Request::GitCommit { message } => {
+                crate::git::commit(self.workspace()?, &message)?;
+                Response::Ok
+            }
             Request::QuickOpen { query, limit } => {
                 crate::search::quick_open(self.workspace()?, &query, limit)?
             }

@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,25 @@ pub enum Request {
     },
     Read {
         path: String,
+    },
+    GitStatus,
+    GitDiff {
+        path: String,
+    },
+    GitStage {
+        path: String,
+    },
+    GitUnstage {
+        path: String,
+    },
+    GitRevert {
+        path: String,
+    },
+    GitRemoveUntracked {
+        path: String,
+    },
+    GitCommit {
+        message: String,
     },
     QuickOpen {
         query: String,
@@ -153,6 +172,14 @@ pub enum EntryKind {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitEntry {
+    pub path: String,
+    pub staged: char,
+    pub unstaged: char,
+    pub original_path: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
     Hello {
@@ -166,6 +193,20 @@ pub enum Response {
     },
     File {
         text: String,
+    },
+    GitStatus {
+        repo: bool,
+        branch: String,
+        entries: Vec<GitEntry>,
+    },
+    GitDiff {
+        path: String,
+        old_text: String,
+        new_text: String,
+        old_exists: bool,
+        new_exists: bool,
+        binary: bool,
+        truncated: bool,
     },
     QuickOpenResults {
         paths: Vec<String>,
@@ -269,6 +310,13 @@ mod tests {
                 id: 42,
                 data: vec![0, 27, 255],
             },
+            Request::GitStatus,
+            Request::GitDiff {
+                path: "src/main.rs".into(),
+            },
+            Request::GitRevert {
+                path: "src/main.rs".into(),
+            },
         ];
         let mut bytes = Vec::new();
         for request in &requests {
@@ -280,14 +328,36 @@ mod tests {
         }
         assert_eq!(read_frame::<Request>(&mut reader).unwrap(), None);
 
-        let output = Response::TerminalOutput {
-            data: vec![195, 169],
-            dropped: 17,
-            eof: true,
-        };
-        bytes.clear();
-        write_frame(&mut bytes, &output).unwrap();
-        assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(output));
+        for response in [
+            Response::TerminalOutput {
+                data: vec![195, 169],
+                dropped: 17,
+                eof: true,
+            },
+            Response::GitStatus {
+                repo: true,
+                branch: "main".into(),
+                entries: vec![GitEntry {
+                    path: "src/new.rs".into(),
+                    staged: 'R',
+                    unstaged: 'M',
+                    original_path: Some("src/old.rs".into()),
+                }],
+            },
+            Response::GitDiff {
+                path: "src/main.rs".into(),
+                old_text: "old".into(),
+                new_text: "new".into(),
+                old_exists: true,
+                new_exists: true,
+                binary: false,
+                truncated: false,
+            },
+        ] {
+            bytes.clear();
+            write_frame(&mut bytes, &response).unwrap();
+            assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(response));
+        }
     }
 
     #[test]

@@ -1020,3 +1020,356 @@ fn workspace_search_and_quick_open_respect_ignore_and_boundaries() {
         Response::Error { .. }
     ));
 }
+
+fn run_git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {:?} failed", args);
+}
+
+fn init_git_repo(dir: &Path) {
+    run_git(dir, &["init", "-b", "main"]);
+    run_git(dir, &["config", "user.name", "Test"]);
+    run_git(dir, &["config", "user.email", "test@example.com"]);
+}
+
+#[test]
+fn git_reports_non_repositories_and_unborn_branches() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    assert_eq!(
+        client.request(Request::GitStatus),
+        Response::GitStatus {
+            repo: false,
+            branch: String::new(),
+            entries: vec![],
+        }
+    );
+    assert!(matches!(
+        client.request(Request::GitDiff {
+            path: "a.txt".into()
+        }),
+        Response::Error { .. }
+    ));
+
+    init_git_repo(&root);
+    fs::write(root.join("staged.txt"), "hello\n").unwrap();
+    run_git(&root, &["add", "staged.txt"]);
+
+    let Response::GitStatus {
+        repo,
+        branch,
+        entries,
+    } = client.request(Request::GitStatus)
+    else {
+        panic!("expected git status");
+    };
+    assert!(repo);
+    assert_eq!(branch, "main");
+    assert_eq!(entries.len(), 1);
+    assert_eq!((&*entries[0].path, entries[0].staged, entries[0].unstaged), ("staged.txt", 'A', ' '));
+
+    assert_eq!(
+        client.request(Request::GitDiff {
+            path: "staged.txt".into()
+        }),
+        Response::GitDiff {
+            path: "staged.txt".into(),
+            old_text: String::new(),
+            new_text: "hello\n".into(),
+            old_exists: false,
+            new_exists: true,
+            binary: false,
+            truncated: false,
+        }
+    );
+
+    assert_eq!(
+        client.request(Request::GitRevert {
+            path: "staged.txt".into()
+        }),
+        Response::Ok
+    );
+    assert!(!root.join("staged.txt").exists());
+    assert_eq!(
+        client.request(Request::GitStatus),
+        Response::GitStatus {
+            repo: true,
+            branch: "main".into(),
+            entries: vec![],
+        }
+    );
+}
+
+#[test]
+fn git_status_diff_revert_and_remove_untracked() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    init_git_repo(&root);
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("tracked.txt"), "base\n").unwrap();
+    fs::write(root.join("deleted.txt"), "gone\n").unwrap();
+    fs::write(root.join("renamed.txt"), "before\n").unwrap();
+    fs::write(root.join("nested/sub.txt"), "sub\n").unwrap();
+    fs::write(root.join("binary.bin"), [0, 1, 2]).unwrap();
+    fs::write(root.join(":(glob)lit.txt"), "literal\n").unwrap();
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-m", "initial"]);
+
+    fs::write(root.join("tracked.txt"), "staged\n").unwrap();
+    run_git(&root, &["add", "tracked.txt"]);
+    fs::write(root.join("tracked.txt"), "unstaged\n").unwrap();
+    fs::remove_file(root.join("deleted.txt")).unwrap();
+    run_git(&root, &["mv", "renamed.txt", "moved.txt"]);
+    fs::write(root.join("moved.txt"), "after\n").unwrap();
+    fs::write(root.join("nested/sub.txt"), "sub changed\n").unwrap();
+    fs::write(root.join("binary.bin"), [0, 9, 8]).unwrap();
+    fs::write(root.join(":(glob)lit.txt"), "literal edited\n").unwrap();
+    fs::write(root.join("added.txt"), "new tracked\n").unwrap();
+    run_git(&root, &["add", "added.txt"]);
+    fs::write(root.join("untracked.txt"), "fresh\n").unwrap();
+
+    let outside = daemon.temp.path().join("outside");
+    fs::write(&outside, "secret outside").unwrap();
+    symlink(&outside, root.join("link")).unwrap();
+
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    let Response::GitStatus {
+        repo,
+        branch,
+        entries,
+    } = client.request(Request::GitStatus)
+    else {
+        panic!("expected git status");
+    };
+    assert!(repo);
+    assert_eq!(branch, "main");
+    let find = |path: &str| entries.iter().find(|entry| entry.path == path).unwrap();
+    assert_eq!((find("tracked.txt").staged, find("tracked.txt").unstaged), ('M', 'M'));
+    assert_eq!((find("deleted.txt").staged, find("deleted.txt").unstaged), (' ', 'D'));
+    assert_eq!(
+        (
+            find("moved.txt").staged,
+            find("moved.txt").unstaged,
+            find("moved.txt").original_path.as_deref()
+        ),
+        ('R', 'M', Some("renamed.txt"))
+    );
+    assert_eq!((find("added.txt").staged, find("added.txt").unstaged), ('A', ' '));
+    assert_eq!((find("untracked.txt").staged, find("untracked.txt").unstaged), ('?', '?'));
+
+    assert_eq!(
+        client.request(Request::GitDiff {
+            path: "tracked.txt".into()
+        }),
+        Response::GitDiff {
+            path: "tracked.txt".into(),
+            old_text: "base\n".into(),
+            new_text: "unstaged\n".into(),
+            old_exists: true,
+            new_exists: true,
+            binary: false,
+            truncated: false,
+        }
+    );
+    assert_eq!(
+        client.request(Request::GitDiff {
+            path: "deleted.txt".into()
+        }),
+        Response::GitDiff {
+            path: "deleted.txt".into(),
+            old_text: "gone\n".into(),
+            new_text: String::new(),
+            old_exists: true,
+            new_exists: false,
+            binary: false,
+            truncated: false,
+        }
+    );
+    assert_eq!(
+        client.request(Request::GitDiff {
+            path: "moved.txt".into()
+        }),
+        Response::GitDiff {
+            path: "moved.txt".into(),
+            old_text: "before\n".into(),
+            new_text: "after\n".into(),
+            old_exists: true,
+            new_exists: true,
+            binary: false,
+            truncated: false,
+        }
+    );
+    assert_eq!(
+        client.request(Request::GitDiff {
+            path: "untracked.txt".into()
+        }),
+        Response::GitDiff {
+            path: "untracked.txt".into(),
+            old_text: String::new(),
+            new_text: "fresh\n".into(),
+            old_exists: false,
+            new_exists: true,
+            binary: false,
+            truncated: false,
+        }
+    );
+    assert_eq!(
+        client.request(Request::GitDiff {
+            path: "binary.bin".into()
+        }),
+        Response::GitDiff {
+            path: "binary.bin".into(),
+            old_text: String::new(),
+            new_text: String::new(),
+            old_exists: true,
+            new_exists: true,
+            binary: true,
+            truncated: false,
+        }
+    );
+    assert!(matches!(
+        client.request(Request::GitDiff {
+            path: ":(glob)lit.txt".into()
+        }),
+        Response::GitDiff { ref old_text, ref new_text, .. } if old_text == "literal\n" && new_text == "literal edited\n"
+    ));
+    let Response::GitDiff { new_text, .. } = client.request(Request::GitDiff {
+        path: "link".into(),
+    }) else {
+        panic!("expected link diff");
+    };
+    assert!(!new_text.contains("secret outside"));
+
+    for bad in ["untracked.txt", "../outside", "/etc/passwd", "."] {
+        assert!(matches!(
+            client.request(Request::GitRevert { path: bad.into() }),
+            Response::Error { .. }
+        ));
+    }
+    for path in ["tracked.txt", "deleted.txt", "moved.txt", "added.txt", ":(glob)lit.txt"] {
+        assert_eq!(
+            client.request(Request::GitRevert { path: path.into() }),
+            Response::Ok,
+            "failed to revert {path}"
+        );
+    }
+    assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "base\n");
+    assert_eq!(fs::read_to_string(root.join("deleted.txt")).unwrap(), "gone\n");
+    assert_eq!(fs::read_to_string(root.join("renamed.txt")).unwrap(), "before\n");
+    assert!(!root.join("moved.txt").exists());
+    assert!(!root.join("added.txt").exists());
+    assert_eq!(fs::read_to_string(root.join(":(glob)lit.txt")).unwrap(), "literal\n");
+
+    for bad in ["nested/sub.txt", "nested", "../outside", "."] {
+        assert!(matches!(
+            client.request(Request::GitRemoveUntracked { path: bad.into() }),
+            Response::Error { .. }
+        ));
+    }
+    assert_eq!(
+        client.request(Request::GitRemoveUntracked {
+            path: "untracked.txt".into()
+        }),
+        Response::Ok
+    );
+    assert!(!root.join("untracked.txt").exists());
+    assert_eq!(
+        client.request(Request::GitRemoveUntracked {
+            path: "link".into()
+        }),
+        Response::Ok
+    );
+    assert!(!root.join("link").exists());
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "secret outside");
+}
+
+#[test]
+fn git_stage_unstage_commit_and_subdirectory_scoping() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    init_git_repo(&root);
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("outside.txt"), "one\n").unwrap();
+    fs::write(root.join("sub/inside.txt"), "two\n").unwrap();
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-m", "init"]);
+
+    fs::write(root.join("outside.txt"), "one edited\n").unwrap();
+    fs::write(root.join("sub/inside.txt"), "two edited\n").unwrap();
+    run_git(&root, &["mv", "outside.txt", "outside-moved.txt"]);
+
+    let mut root_client = daemon.stdio();
+    root_client.open(&root);
+    assert_eq!(
+        root_client.request(Request::GitUnstage {
+            path: "outside-moved.txt".into()
+        }),
+        Response::Ok
+    );
+    let Response::GitStatus { entries, .. } = root_client.request(Request::GitStatus) else {
+        panic!("expected status");
+    };
+    assert!(entries.iter().any(|entry| entry.path == "outside.txt" && entry.unstaged == 'D'));
+    assert!(entries.iter().any(|entry| entry.path == "outside-moved.txt" && entry.staged == '?'));
+
+    assert_eq!(
+        root_client.request(Request::GitStage {
+            path: "sub/inside.txt".into()
+        }),
+        Response::Ok
+    );
+    assert_eq!(
+        root_client.request(Request::GitCommit {
+            message: "update inside".into()
+        }),
+        Response::Ok
+    );
+
+    fs::write(root.join("sub/inside.txt"), "two again\n").unwrap();
+    let mut sub_client = daemon.stdio();
+    sub_client.open(&root.join("sub"));
+    let Response::GitStatus { entries, .. } = sub_client.request(Request::GitStatus) else {
+        panic!("expected sub status");
+    };
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, "inside.txt");
+    assert_eq!(
+        sub_client.request(Request::GitDiff {
+            path: "inside.txt".into()
+        }),
+        Response::GitDiff {
+            path: "inside.txt".into(),
+            old_text: "two edited\n".into(),
+            new_text: "two again\n".into(),
+            old_exists: true,
+            new_exists: true,
+            binary: false,
+            truncated: false,
+        }
+    );
+    assert!(matches!(
+        sub_client.request(Request::GitCommit {
+            message: "blocked".into()
+        }),
+        Response::Error { .. }
+    ));
+    assert_eq!(
+        sub_client.request(Request::GitRevert {
+            path: "inside.txt".into()
+        }),
+        Response::Ok
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("sub/inside.txt")).unwrap(),
+        "two edited\n"
+    );
+}
