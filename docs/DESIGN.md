@@ -64,6 +64,10 @@ The Problems panel shows workspace push diagnostics and diagnostics for open fil
 
 Use **Format**, the **Format document** command, or `Alt+Shift+F` to format a document. Enable **Format on save** in **Settings** (`editor.formatOnSave` in local or workspace settings), and use **F12** or **Ctrl+click** for definitions. Completions expand snippets and apply additional edits such as imports. Type `(` or `,`, or press `Mod+Shift+Space`, to view signature help. Press `Shift+F12` for references, `Mod+F12` for implementations, `Mod+Shift+O` for document symbols, and `Mod+T` for workspace symbols. Press `Alt+[` and `Alt+]` to move backward and forward in navigation history. Press `F2` or choose **Rename Symbol** to rename identifiers across open buffers and disk files. Press `Mod+.` or choose **Code Actions** to view fixes and server commands. Multi-file edits open a diff preview and roll back all changes if any step fails. Click **LSP** in the status bar or run **Language servers** to view server states and retained logs. You can start, stop, or restart individual servers. Stopped servers remain inactive across diagnostic polls until you start or restart them. The daemon supports both push and pull diagnostics, and push notifications without a document version apply to the server's current document.
 
+## Appearance
+
+Content zoom changes the editor font and the terminal font. UI zoom is saved in the client settings. It scales the status host text. Native Shell 0.9 does not scale the rest of the chrome. Terminal ANSI colors are not remapped. The client settings reload without a daemon restart.
+
 ## Settings and keybindings
 
 Configuration splits across three JSON files by authority:

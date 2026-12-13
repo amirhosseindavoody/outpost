@@ -31,10 +31,12 @@ import { SearchPanel, WorkspaceReplacePreviewView, type WorkspaceReplacePreviewS
 import { SettingsView, type SettingsScope } from "./src/SettingsView";
 import { gitEntryStatus, type GitDiffSnapshot, type GitEntry, type GitStatusSnapshot } from "./src/gitTree";
 import {
+  clampZoom,
   isHiddenEntry,
   isPlainObject,
   resolveEffectiveSettings,
   tryParseJsonObject,
+  validZoom,
   type ConfigPayload,
   type KeybindingContext,
 } from "./src/settings";
@@ -530,6 +532,19 @@ function App() {
         }
       });
     }
+  }
+
+  async function bumpZoom(kind: "uiZoom" | "contentZoom", delta: number) {
+    const current = tryParseJsonObject(clientConfig().json);
+    const appearance = isPlainObject(current.appearance) ? { ...current.appearance } : {};
+    const next = clampZoom((validZoom(appearance[kind]) ?? 100) + delta);
+    if (next === 100) delete appearance[kind];
+    else appearance[kind] = next;
+    const document: Record<string, unknown> = { ...current };
+    if (Object.keys(appearance).length === 0) delete document.appearance;
+    else document.appearance = appearance;
+    const payload: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document)));
+    clientConfig.set(payload);
   }
 
   async function refreshWorkspaceTrust() {
@@ -1695,6 +1710,11 @@ function App() {
     { id: "markdown-preview", label: "Toggle Markdown preview", detail: "Markdown", icon: "eye", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
     { id: "markdown-split", label: "Toggle Markdown split preview", detail: "Markdown", icon: "columns-2", run: () => editor.toggleMarkdownPreview("split") },
     { id: "markdown-contents", label: "Toggle Markdown contents", detail: "Markdown", icon: "list-checks", run: () => { markdownContents.set(!markdownContents()); switchSidebar("explorer"); } },
+    { id: "zoom-content-in", label: "Increase content zoom", detail: "Appearance", icon: "chevron-up", run: () => { void bumpZoom("contentZoom", 10).catch(reportError); } },
+    { id: "zoom-content-out", label: "Decrease content zoom", detail: "Appearance", icon: "chevron-down", run: () => { void bumpZoom("contentZoom", -10).catch(reportError); } },
+    { id: "zoom-ui-in", label: "Increase UI zoom", detail: "Appearance", icon: "chevron-up", run: () => { void bumpZoom("uiZoom", 10).catch(reportError); } },
+    { id: "zoom-ui-out", label: "Decrease UI zoom", detail: "Appearance", icon: "chevron-down", run: () => { void bumpZoom("uiZoom", -10).catch(reportError); } },
+    { id: "zoom-reset", label: "Reset zoom", detail: "Appearance", icon: "rotate-ccw", run: () => { void bumpZoom("contentZoom", 100 - effective().contentZoom).then(() => bumpZoom("uiZoom", 100 - effective().uiZoom)).catch(reportError); } },
     { id: "pin-tab", label: "Pin or unpin tab", detail: "Tabs", icon: "pin", shortcut: shortcut("pinTab"), run: () => editor.togglePin() },
     { id: "editor-split-right", label: "Split editor right", detail: "Tabs", icon: "columns-2", shortcut: shortcut("splitEditorRight"), run: () => editor.split("right") },
     { id: "editor-split-down", label: "Split editor down", detail: "Tabs", icon: "rows-2", shortcut: shortcut("splitEditorDown"), run: () => editor.split("bottom") },
@@ -2624,7 +2644,13 @@ function App() {
             </If>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
               <Icon name={workspace()?.host ? "server" : "laptop"} size={layout.iconXs} color={connectionColor()} />
-              <Text testID="status-host" style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspace()?.host || "Local"}</Text>
+              <Text testID="status-host" style={{ color: colors.muted, fontSize: Math.round(fontSize.sm * effective().uiZoom / 100) }}>{workspace()?.host || "Local"}</Text>
+              <If when={effective().uiZoom !== 100}>
+                <Text testID="zoom-ui" style={{ color: colors.muted, fontSize: fontSize.sm }}>{`UI ${effective().uiZoom}`}</Text>
+              </If>
+              <If when={effective().contentZoom !== 100}>
+                <Text testID="zoom-content" style={{ color: colors.muted, fontSize: fontSize.sm }}>{`Content ${effective().contentZoom}`}</Text>
+              </If>
               <If when={workspaceTrust()?.environment && workspaceTrust()!.environment !== "none" && workspaceTrust()!.choice === "trusted"}>
                 <Text testID="workspace-env" style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspaceTrust()!.environment}</Text>
               </If>

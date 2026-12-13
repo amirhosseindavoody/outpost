@@ -441,6 +441,21 @@ fn validate_client_config(json: &str) -> Result<(), String> {
             }
         }
     }
+    if let Some(appearance) = obj.get("appearance") {
+        let appearance = appearance
+            .as_object()
+            .ok_or("appearance settings must be a JSON object")?;
+        for key in ["uiZoom", "contentZoom"] {
+            if let Some(zoom) = appearance.get(key)
+                && !zoom.is_null()
+            {
+                let zoom = zoom.as_f64().ok_or(format!("appearance.{key} must be a number"))?;
+                if !zoom.is_finite() || !(80.0..=200.0).contains(&zoom) {
+                    return Err(format!("appearance.{key} must be between 80 and 200"));
+                }
+            }
+        }
+    }
     if let Some(keybindings) = obj.get("keybindings")
         && !keybindings.is_null()
     {
@@ -2069,6 +2084,8 @@ mod tests {
 
         assert!(validate_client_config("[]").is_err());
         assert!(validate_client_config(r#"{"editor":{"fontSize":4}}"#).is_err());
+        assert!(validate_client_config(r#"{"appearance":{"contentZoom":150,"uiZoom":80}}"#).is_ok());
+        assert!(validate_client_config(r#"{"appearance":{"contentZoom":70}}"#).is_err());
         assert!(
             validate_client_config(
                 r#"{"keybindings":[{"key":"mod+s","action":"save","context":"bad"}]}"#

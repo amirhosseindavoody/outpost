@@ -46,9 +46,14 @@ export type EffectiveSettings = {
   rulers: number[];
   hiddenPatterns: string[];
   keybindings: KeybindingRule[];
+  uiZoom: number;
+  contentZoom: number;
 };
 
 export const DEFAULT_FONT_SIZE = 13;
+export const DEFAULT_ZOOM = 100;
+export const MIN_ZOOM = 80;
+export const MAX_ZOOM = 200;
 export const DEFAULT_HIDDEN_PATTERNS = [".git"];
 
 export const DEFAULT_LSP_SERVERS: Record<BuiltInLspName, LspServerConfig> = {
@@ -128,6 +133,21 @@ export function tryParseJsonObject(json: string): Record<string, unknown> {
 
 export function formatJsonObject(obj: Record<string, unknown>): string {
   return JSON.stringify(obj, null, 2) + "\n";
+}
+
+export function validZoom(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const rounded = Math.round(value);
+  if (rounded < MIN_ZOOM || rounded > MAX_ZOOM) return undefined;
+  return rounded;
+}
+
+export function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value)));
+}
+
+export function zoomedFontSize(base: number, zoom: number): number {
+  return Math.min(72, Math.max(8, Math.round(base * zoom / 100)));
 }
 
 function validFontSize(value: unknown): number | undefined {
@@ -221,10 +241,13 @@ export function resolveEffectiveSettings(
   const hiddenPatterns = validStringList(workspaceExplorer.hiddenPatterns)
     ?? validStringList(clientExplorer.hiddenPatterns)
     ?? DEFAULT_HIDDEN_PATTERNS;
+  const appearance = isPlainObject(client.appearance) ? client.appearance : {};
+  const uiZoom = validZoom(appearance.uiZoom) ?? DEFAULT_ZOOM;
+  const contentZoom = validZoom(appearance.contentZoom) ?? DEFAULT_ZOOM;
 
   return {
-    editorFontSize,
-    terminalFontSize,
+    editorFontSize: zoomedFontSize(editorFontSize, contentZoom),
+    terminalFontSize: zoomedFontSize(terminalFontSize, contentZoom),
     wordWrap,
     formatOnSave,
     autoSave,
@@ -235,6 +258,8 @@ export function resolveEffectiveSettings(
     rulers,
     hiddenPatterns,
     keybindings: parseKeybindings(client.keybindings),
+    uiZoom,
+    contentZoom,
   };
 }
 

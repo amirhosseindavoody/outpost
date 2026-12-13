@@ -4282,3 +4282,33 @@ test("keeps language tools off until the workspace is trusted", async () => {
   expect(app.texts()).toContain("venv");
   await app.waitUntil(() => lspCalls > 0);
 });
+
+test("keeps UI zoom separate from content zoom", async () => {
+  const stubs = modules();
+  let clientJson = JSON.stringify({ appearance: { uiZoom: 120, contentZoom: 150 } });
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+          clientJson = json;
+          return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:zoom-content");
+  expect(app.texts()).toContain("Content 150");
+  expect(app.texts()).toContain("UI 120");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Increase content zoom");
+  await app.press("id:palette-zoom-content-in");
+  await app.waitUntil(() => app.texts().includes("Content 160"));
+  expect(app.texts()).toContain("UI 120");
+  const saved = JSON.parse(clientJson) as { appearance?: { contentZoom?: number; uiZoom?: number } };
+  expect(saved.appearance?.contentZoom).toBe(160);
+  expect(saved.appearance?.uiZoom).toBe(120);
+});
