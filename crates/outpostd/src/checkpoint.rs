@@ -41,6 +41,19 @@ fn default_eol() -> String {
     "lf".into()
 }
 
+/// Draft files are named by [`Checkpoints::path`]: 64 lowercase hex digits plus `.json`.
+/// The same directory also holds the client's `state.json`, which is not a draft.
+fn is_draft_checkpoint_name(name: &std::ffi::OsStr) -> bool {
+    let bytes = name.as_bytes();
+    let Some(hex) = bytes.strip_suffix(b".json") else {
+        return false;
+    };
+    hex.len() == 64
+        && hex
+            .iter()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub struct Checkpoints {
     dir: PathBuf,
 }
@@ -142,10 +155,11 @@ impl Checkpoints {
     pub fn list(&self, root: &Path) -> Result<Vec<String>> {
         let mut paths = Vec::new();
         for entry in fs::read_dir(&self.dir).context("list draft checkpoints")? {
-            let file = entry?.path();
-            if file.extension().is_none_or(|extension| extension != "json") {
+            let entry = entry?;
+            if !is_draft_checkpoint_name(&entry.file_name()) {
                 continue;
             }
+            let file = entry.path();
             let Some(draft) = self.read(&file)? else {
                 continue;
             };
@@ -191,5 +205,36 @@ impl Checkpoints {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error).context("remove draft checkpoint"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_ignores_state_json() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("state.json"), b"{}").unwrap();
+        let root = PathBuf::from("/tmp/project");
+        let checkpoints = Checkpoints {
+            dir: dir.path().to_path_buf(),
+        };
+        checkpoints
+            .save(&Draft {
+                root: root.clone(),
+                path: "a.txt".into(),
+                untitled: false,
+                text: "hello".into(),
+                baseline: None,
+                revision: 1,
+                encoding: default_encoding(),
+                bom: false,
+                eol: default_eol(),
+                lossy: false,
+                format_dirty: false,
+            })
+            .unwrap();
+        assert_eq!(checkpoints.list(&root).unwrap(), vec!["a.txt".to_string()]);
     }
 }
