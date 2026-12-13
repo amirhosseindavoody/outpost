@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 23;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
@@ -51,6 +51,10 @@ pub enum Request {
     WorkspaceConfig,
     WorkspaceConfigUpdate {
         json: String,
+    },
+    WorkspaceTrust,
+    WorkspaceTrustSet {
+        choice: TrustChoice,
     },
     GitStatus,
     GitDiff {
@@ -331,6 +335,14 @@ fn default_pty_status() -> PtyStatus {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum TrustChoice {
+    Restricted,
+    Trusted,
+    Blocked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PtyStatus {
     Running,
     Exited,
@@ -589,6 +601,12 @@ pub enum Response {
     },
     Opened {
         root: String,
+    },
+    WorkspaceTrust {
+        choice: TrustChoice,
+        environment: String,
+        environment_path: Option<String>,
+        applied: bool,
     },
     Listed {
         entries: Vec<Entry>,
@@ -1010,6 +1028,10 @@ mod tests {
             Request::WorkspaceReplaceCancel {
                 proposal_id: "edit-2".into(),
             },
+            Request::WorkspaceTrust,
+            Request::WorkspaceTrustSet {
+                choice: TrustChoice::Trusted,
+            },
         ];
         let mut bytes = Vec::new();
         for request in &requests {
@@ -1249,6 +1271,12 @@ mod tests {
                     status: "A".into(),
                     original_path: None,
                 }],
+            },
+            Response::WorkspaceTrust {
+                choice: TrustChoice::Restricted,
+                environment: "venv".into(),
+                environment_path: Some("/home/dev/project/.venv/bin".into()),
+                applied: false,
             },
             Response::GitConflictContents {
                 path: "src/main.rs".into(),

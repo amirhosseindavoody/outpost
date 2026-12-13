@@ -277,6 +277,7 @@ impl Shell {
         config: &Config,
         rows: u16,
         cols: u16,
+        extra_env: &[(String, String)],
     ) -> Result<(Self, String)> {
         let mut programs = Vec::new();
         if let Some(program) = &config.terminal.shell {
@@ -286,7 +287,7 @@ impl Shell {
             programs.push((program, &[]));
         }
         programs.push(("/bin/sh".to_owned(), &[]));
-        Self::spawn_programs(workspace, programs, rows, cols)
+        Self::spawn_programs(workspace, programs, rows, cols, extra_env)
     }
 
     pub fn spawn_agent(
@@ -294,12 +295,14 @@ impl Shell {
         agent: &AgentConfig,
         rows: u16,
         cols: u16,
+        extra_env: &[(String, String)],
     ) -> Result<(Self, String)> {
         Self::spawn_programs(
             workspace,
             vec![(agent.command.clone(), &agent.args)],
             rows,
             cols,
+            extra_env,
         )
         .with_context(|| format!("launch {}", agent.name))
     }
@@ -309,6 +312,7 @@ impl Shell {
         programs: Vec<(String, &[String])>,
         rows: u16,
         cols: u16,
+        extra_env: &[(String, String)],
     ) -> Result<(Self, String)> {
         let pair = native_pty_system().openpty(size(rows, cols)?)?;
         let mut reader = pair.master.try_clone_reader()?;
@@ -320,6 +324,9 @@ impl Shell {
             command.args(args);
             command.cwd(workspace.path());
             command.env("TERM", "xterm-256color");
+            for (key, value) in extra_env {
+                command.env(key, value);
+            }
             match pair.slave.spawn_command(command) {
                 Ok(process) => {
                     child = Some((process, program));

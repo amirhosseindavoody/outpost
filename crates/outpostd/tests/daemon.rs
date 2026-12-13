@@ -2,7 +2,7 @@
 
 use outpost_protocol::{
     BufferRefreshAction, BufferRevision, EntryKind, GitDiffRef, GitHunkAction, LspFeature,
-    LspPosition, LspServerAction, LspServerState, PtyStatus, Request, Response, TerminalSize, VERSION,
+    LspPosition, LspServerAction, LspServerState, PtyStatus, Request, Response, TerminalSize, TrustChoice, VERSION,
     WorkspaceEditKind, read_frame, write_frame,
 };
 use std::fs;
@@ -148,6 +148,15 @@ impl StdioDaemon {
                 root: workspace.to_str().unwrap().into()
             }
         );
+    }
+
+    fn trust(&mut self) {
+        let Response::WorkspaceTrust { choice, .. } = self.request(Request::WorkspaceTrustSet {
+            choice: TrustChoice::Trusted,
+        }) else {
+            panic!("expected workspace trust");
+        };
+        assert_eq!(choice, TrustChoice::Trusted);
     }
 }
 
@@ -1018,6 +1027,7 @@ while True:
     fs::write(workspace.join("other.py"), "other").unwrap();
     let mut client = daemon.stdio();
     client.open(&workspace);
+    client.trust();
     let request = |revision, feature| Request::LspRequest {
         path: "space #.py".into(),
         language: "python".into(),
@@ -1366,6 +1376,7 @@ while True:
 
     let mut client = daemon.stdio();
     client.open(&workspace);
+    client.trust();
 
     // Open main.py and make a dirty uncommitted buffer edit so main.py is dirty in Buffers.
     assert!(matches!(
@@ -1705,6 +1716,7 @@ while True:
 
     let mut client = daemon.stdio();
     client.open(&workspace);
+    client.trust();
 
     // Initially both configured servers are stopped.
     let Response::LspServerStatuses { servers } = client.request(Request::LspServerStatus) else {
@@ -3172,6 +3184,7 @@ while True:
 
     let mut client = daemon.stdio();
     client.open(&workspace);
+    client.trust();
     assert!(matches!(
         client.request(Request::BufferOpen {
             path: "main.py".into()
@@ -3931,4 +3944,108 @@ fn file_page_reads_a_window_past_the_buffer_limit() {
         }
         other => panic!("expected a page, got {other:?}"),
     }
+}
+
+#[test]
+fn workspace_trust_gates_language_servers_and_activates_a_venv() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = serde_json::json!({"lsp": {"servers": [
+        {"name": "fake", "command": "/bin/true", "args": [], "languages": ["python"], "features": ["diagnostics"]}
+    ]}});
+    let daemon = Daemon::start_with_config(temp, config);
+    let root = daemon.workspace();
+    fs::write(root.join("Pipfile"), "").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    match client.request(Request::WorkspaceTrust) {
+        Response::WorkspaceTrust { choice, environment, applied, .. } => {
+            assert_eq!(choice, TrustChoice::Restricted);
+            assert_eq!(environment, "pipenv");
+            assert!(!applied);
+        }
+        other => panic!("expected trust status, got {other:?}"),
+    }
+    match client.request(Request::LspServerControl {
+        server: "fake".into(),
+        action: LspServerAction::Start,
+    }) {
+        Response::Error { message } => assert!(message.contains("not trusted"), "{message}"),
+        other => panic!("expected a trust error, got {other:?}"),
+    }
+
+    fs::create_dir_all(root.join(".venv/bin")).unwrap();
+    match client.request(Request::WorkspaceTrust) {
+        Response::WorkspaceTrust { environment, applied, environment_path, .. } => {
+            assert_eq!(environment, "venv");
+            assert!(!applied);
+            assert!(environment_path.unwrap_or_default().ends_with(".venv/bin"));
+        }
+        other => panic!("expected venv status, got {other:?}"),
+    }
+    client.trust();
+    match client.request(Request::WorkspaceTrust) {
+        Response::WorkspaceTrust { choice, applied, .. } => {
+            assert_eq!(choice, TrustChoice::Trusted);
+            assert!(applied);
+        }
+        other => panic!("expected trusted status, got {other:?}"),
+    }
+
+    let Response::PtySpawned { session } = client.request(Request::PtySpawn {
+        agent: None,
+        size: TerminalSize { rows: 24, cols: 80 },
+    }) else {
+        panic!("expected a terminal");
+    };
+    let mut output = Vec::new();
+    let mut offset = 0;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let command = "printf '%s\\n' \"$VIRTUAL_ENV\"\n";
+    let mut sent = false;
+    while Instant::now() < deadline {
+        let Response::PtyUpdate { data, offset: next, eof, .. } = client.request(Request::PtyExchange {
+            id: session.id.clone(),
+            offset,
+            data: if sent { Vec::new() } else { command.as_bytes().to_vec() },
+            size: None,
+        }) else {
+            panic!("expected terminal output");
+        };
+        sent = true;
+        output.extend(data);
+        offset = next;
+        if eof || String::from_utf8_lossy(&output).contains(".venv") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let text = String::from_utf8_lossy(&output);
+    assert!(text.contains(".venv"), "{text:?}");
+
+    assert!(matches!(
+        client.request(Request::WorkspaceTrustSet { choice: TrustChoice::Blocked }),
+        Response::WorkspaceTrust { choice: TrustChoice::Blocked, applied: false, .. }
+    ));
+    assert!(matches!(
+        client.request(Request::PtySpawn {
+            agent: None,
+            size: TerminalSize { rows: 24, cols: 80 },
+        }),
+        Response::Error { message } if message.contains("blocked")
+    ));
+
+    let mut other = daemon.stdio();
+    other.open(&root);
+    assert!(matches!(
+        other.request(Request::WorkspaceTrust),
+        Response::WorkspaceTrust { choice: TrustChoice::Blocked, .. }
+    ));
+    let other_root = daemon.temp.path().join("other-root");
+    fs::create_dir(&other_root).unwrap();
+    let mut separate = daemon.stdio();
+    separate.open(&other_root);
+    assert!(matches!(
+        separate.request(Request::WorkspaceTrust),
+        Response::WorkspaceTrust { choice: TrustChoice::Restricted, environment, .. } if environment == "none"
+    ));
 }

@@ -202,6 +202,28 @@ fn checked_lsp_document(
     Ok((path, text, read_lsp_config(config)?))
 }
 
+fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<Response> {
+    let choice = crate::trust::choice_for(workspace.path());
+    let report = crate::trust::detect(workspace.path());
+    Ok(Response::WorkspaceTrust {
+        choice,
+        environment: report.kind.to_owned(),
+        environment_path: report
+            .path
+            .as_ref()
+            .map(|path| path.display().to_string()),
+        applied: choice == outpost_protocol::TrustChoice::Trusted && report.applicable,
+    })
+}
+
+fn terminal_environment(workspace: &crate::workspace::Workspace) -> Result<Vec<(String, String)>> {
+    let choice = crate::trust::choice_for(workspace.path());
+    if choice == outpost_protocol::TrustChoice::Blocked {
+        bail!("workspace is blocked");
+    }
+    Ok(crate::trust::terminal_env(workspace.path(), choice))
+}
+
 impl Session {
     fn workspace(&self) -> Result<&Workspace> {
         self.workspace.as_ref().context("open a workspace first")
@@ -315,6 +337,15 @@ impl Session {
                     path: workspace.workspace_config_path(),
                     json: workspace.read_workspace_config()?,
                 }
+            }
+            Request::WorkspaceTrust => workspace_trust_response(self.workspace()?)?,
+            Request::WorkspaceTrustSet { choice } => {
+                let root = self.workspace()?.path().to_owned();
+                crate::trust::set_choice(&root, choice)?;
+                if choice != outpost_protocol::TrustChoice::Trusted {
+                    self.lsp = crate::lsp::Servers::default();
+                }
+                workspace_trust_response(self.workspace()?)?
             }
             Request::WorkspaceConfigUpdate { json } => {
                 let workspace = self.workspace()?;
@@ -533,7 +564,12 @@ impl Session {
             }
             Request::LspWorkspaceDiagnostics => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
-                self.lsp.workspace_diagnostics(workspace)?
+                if !crate::trust::is_trusted(workspace.path()) {
+                    self.lsp = crate::lsp::Servers::default();
+                    Response::LspWorkspaceDiagnostics { reports: Vec::new() }
+                } else {
+                    self.lsp.workspace_diagnostics(workspace)?
+                }
             }
             Request::LspResolve { uri } => Response::LspResolved {
                 path: crate::lsp::resolve_uri(self.workspace()?, &uri)?,
@@ -791,7 +827,9 @@ impl Session {
                     .map_err(|_| anyhow!("daemon configuration unavailable"))?
                     .config()
                     .clone();
-                let (shell, program) = Shell::spawn(self.workspace()?, &spawn_config, rows, cols)?;
+                let workspace = self.workspace()?;
+                let extra = terminal_environment(workspace)?;
+                let (shell, program) = Shell::spawn(workspace, &spawn_config, rows, cols, &extra)?;
                 self.shells.insert(id, shell);
                 self.next_id = next_id;
                 Response::TerminalSpawned { id, shell: program }
@@ -858,10 +896,10 @@ impl Session {
                     .map_err(|_| anyhow!("daemon configuration unavailable"))?
                     .config()
                     .clone();
+                let workspace = self.workspace()?;
+                let extra = terminal_environment(workspace)?;
                 Response::PtySpawned {
-                    session: state
-                        .ptys()?
-                        .spawn(self.workspace()?, &config, agent, size)?,
+                    session: state.ptys()?.spawn(workspace, &config, agent, size, &extra)?,
                 }
             }
             Request::PtyExchange {

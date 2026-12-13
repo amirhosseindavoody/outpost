@@ -36,6 +36,10 @@ Workspace-relative links open target files in the editor with `#L<line>` or `:li
 
 The Contents list shows headings in the active Markdown file. A click moves the caret to that line. The list follows the caret. The list skips fenced code. Native Shell 0.9 TextView is not an editor. It does not give block source ranges. Compose mode cannot change the source. The preview and the source do not scroll together.
 
+## Workspace trust
+
+A new workspace stays restricted until you trust it. Restricted mode does not start language servers. Blocked mode does not start terminals. The daemon remembers the choice for that root. A trusted workspace puts `.venv/bin` on `PATH` for new terminals. The daemon detects direnv, mise, pipenv, and poetry. It does not run those tools.
+
 ## Language servers
 
 The daemon starts `tombi lsp` for TOML and `ruff server` for Python diagnostics, code actions, and format. It starts `ty server` for Python diagnostics, hover, completion, signature help, definitions, references, implementations, symbols, rename, and code actions. The daemon finds these tools on its `PATH`. You can edit them in **Settings → Daemon** or set `lsp.servers` in the daemon `config.json`. Then run `outpost reload`, or save in the Settings view, to restart only changed or removed servers and keep `outpostd` active. An empty list disables language servers.

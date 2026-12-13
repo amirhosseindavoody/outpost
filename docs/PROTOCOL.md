@@ -1,4 +1,4 @@
-# Protocol v22
+# Protocol v23
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":22}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":23}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -22,6 +22,8 @@ The client sends one request at a time and receives one reply before it sends th
 | `daemon_stop` | | `ok` (followed by daemon socket unlink and exit) |
 | `workspace_config` | | `workspace_config` with `path` and `json` |
 | `workspace_config_update` | `json` | `workspace_config` with `path` and `json` |
+| `workspace_trust` | | `workspace_trust` with `choice`, `environment`, optional `environment_path`, and `applied` |
+| `workspace_trust_set` | `choice` (`restricted`, `trusted`, or `blocked`) | `workspace_trust` |
 | `quick_open` | `query`, `limit` | `quick_open_results` with `paths` and `truncated` |
 | `workspace_search` | `query`, `limit` | `workspace_search_results` with `matches` and `truncated` |
 | `workspace_search_query` | optional `search_id`, `query`, `limit`, `case_sensitive`, `whole_word`, `regex`, `include`, `exclude`, `respect_ignore` | `workspace_search_query_results` with optional `search_id`, `matches`, `truncated`, and `canceled` |

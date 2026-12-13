@@ -58,6 +58,7 @@ impl Sessions {
         config: &Config,
         agent: Option<String>,
         size: TerminalSize,
+        extra_env: &[(String, String)],
     ) -> Result<PtySession> {
         ensure!(
             self.sessions.len() < 64,
@@ -79,9 +80,9 @@ impl Sessions {
                 .iter()
                 .find(|entry| &entry.name == name)
                 .with_context(|| format!("unknown configured agent {name}"))?;
-            Shell::spawn_agent(workspace, agent, size.rows, size.cols)?
+            Shell::spawn_agent(workspace, agent, size.rows, size.cols, extra_env)?
         } else {
-            Shell::spawn(workspace, config, size.rows, size.cols)?
+            Shell::spawn(workspace, config, size.rows, size.cols, extra_env)?
         };
         let info = PtySession {
             id: format!("{:x}-{serial}", self.epoch),

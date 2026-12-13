@@ -90,8 +90,29 @@ type Entry = ExplorerEntry;
 type Workspace = { root: string; host: string | null; entries: Entry[] };
 type RemoteUpgrade = { host: string; pid: number; version: string };
 
+type WorkspaceTrustState = {
+  choice: "restricted" | "trusted" | "blocked";
+  environment: string;
+  environment_path: string | null;
+  applied: boolean;
+};
+
+function trustState(value: unknown): WorkspaceTrustState | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const choice = record.choice;
+  if (choice !== "restricted" && choice !== "trusted" && choice !== "blocked") return null;
+  return {
+    choice,
+    environment: typeof record.environment === "string" ? record.environment : "none",
+    environment_path: typeof record.environment_path === "string" ? record.environment_path : null,
+    applied: record.applied === true,
+  };
+}
+
 function App() {
   const workspace = signal<Workspace | null>(null);
+  const workspaceTrust = signal<WorkspaceTrustState | null>(null);
   const sidebar = signal<Sidebar>("explorer");
   const sidebarVisible = signal(true);
   const sidebarWidth = signal(SIDEBAR_DEFAULT);
@@ -478,6 +499,7 @@ function App() {
       error.set("");
     });
     editor.setConnected(true);
+    void refreshWorkspaceTrust();
     void loadRemoteConfigs();
     if (isReconnect) {
       try {
@@ -508,6 +530,20 @@ function App() {
         }
       });
     }
+  }
+
+  async function refreshWorkspaceTrust() {
+    try {
+      const payload = trustState(JSON.parse(await WorkspaceHost.workspaceTrust()));
+      if (!disposed && payload) workspaceTrust.set(payload);
+    } catch {
+      // Keep the previous choice when the daemon does not answer.
+    }
+  }
+
+  async function setWorkspaceTrust(choice: WorkspaceTrustState["choice"]) {
+    const payload = trustState(JSON.parse(await WorkspaceHost.workspaceTrustSet(choice)));
+    if (payload) workspaceTrust.set(payload);
   }
 
   async function attemptReconnect(approveUpgrade = false, nextFailureAttempt = reconnectAttempt()) {
@@ -2390,10 +2426,30 @@ function App() {
               >
                 <ResizablePanel>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+            <If when={workspaceTrust() && workspaceTrust()!.choice !== "trusted"}>
+              <View testID="workspace-trust" style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.warningBg, borderBottomWidth: 1, borderColor: colors.border }}>
+                <Text testID="workspace-trust-status" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
+                  {workspaceTrust()!.choice === "blocked"
+                    ? "This workspace is blocked. Terminals and project tools stay off."
+                    : "This workspace is restricted. Project tools stay off."}
+                  {workspaceTrust()!.environment !== "none" ? ` Detected ${workspaceTrust()!.environment}.` : ""}
+                </Text>
+                <Button testID="workspace-trust-trust" accessibilityLabel="Trust workspace" onPress={() => { void setWorkspaceTrust("trusted").catch(reportError); }} style={{ paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected }}>
+                  <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Trust</Text>
+                </Button>
+                <Button testID="workspace-trust-restrict" accessibilityLabel="Restrict workspace" onPress={() => { void setWorkspaceTrust("restricted").catch(reportError); }} style={{ paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Restrict</Text>
+                </Button>
+                <Button testID="workspace-trust-block" accessibilityLabel="Block workspace" onPress={() => { void setWorkspaceTrust("blocked").catch(reportError); }} style={{ paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base }}>
+                  <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>Block</Text>
+                </Button>
+              </View>
+            </If>
             <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || historyOpen() || activeDiffItem() || searchReplacePreview() || switchingWorkspace() ? "none" : "flex" }}>
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
+                    languageToolsEnabled={() => !workspaceTrust() || workspaceTrust()!.choice === "trusted"}
                     liveBaseText={(path) => {
                       const bases = liveBases();
                       return Object.prototype.hasOwnProperty.call(bases, path) ? bases[path] : undefined;
@@ -2569,6 +2625,9 @@ function App() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
               <Icon name={workspace()?.host ? "server" : "laptop"} size={layout.iconXs} color={connectionColor()} />
               <Text testID="status-host" style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspace()?.host || "Local"}</Text>
+              <If when={workspaceTrust()?.environment && workspaceTrust()!.environment !== "none" && workspaceTrust()!.choice === "trusted"}>
+                <Text testID="workspace-env" style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspaceTrust()!.environment}</Text>
+              </If>
               <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm }}>{connectionLabel()}</Text>
             </View>
             <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>

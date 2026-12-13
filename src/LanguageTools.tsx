@@ -448,7 +448,7 @@ function convertDiagnostic(raw: Diagnostic, fallbackSource: string): { item: Edi
 export function createLanguageTools(
   editor: FileEditorState,
   onError: (failure: unknown) => void,
-  options?: { onWorkspaceFilesMutated?: (paths: string[]) => void },
+  options?: { onWorkspaceFilesMutated?: (paths: string[]) => void; trusted?: () => boolean },
 ) {
   const problems = signal(false);
   const errorsOnly = signal(false);
@@ -531,7 +531,12 @@ export function createLanguageTools(
     return keymap.bind({ escape: cancelRename }, { when: "always", overFocused: true });
   });
 
+  function toolsAllowed() {
+    return options?.trusted ? options.trusted() : true;
+  }
+
   async function call(path: string, feature: Feature, position?: EditorPosition) {
+    if (!toolsAllowed()) return;
     const id = language(path);
     if (!id || editor.selected() !== path) return;
     const file = await editor.synchronize(path);
@@ -575,7 +580,7 @@ export function createLanguageTools(
   }
 
   async function collect() {
-    if (!editor.connected()) return;
+    if (!editor.connected() || !toolsAllowed()) return;
     const file = editor.active();
     if (file && language(file.path) && file.value === file.text && !file.stale) {
       const result = await call(file.path, "diagnostics");
@@ -667,7 +672,7 @@ export function createLanguageTools(
   }
 
   async function controlServer(serverName: string, action: LspServerAction) {
-    if (serverBusy() === serverName || disposed) return;
+    if (serverBusy() === serverName || disposed || !toolsAllowed()) return;
     serverBusy.set(serverName);
     selectedServerName.set(serverName);
     try {

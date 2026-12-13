@@ -1434,10 +1434,12 @@ export function FileEditor(props: {
   liveBaseText?: (path: string) => string | null | undefined;
   mergeStages?: (path: string) => { base: string | null; current: string | null; incoming: string | null } | null;
   onError: (failure: unknown) => void;
+  languageToolsEnabled?: () => boolean;
 }) {
   const { editor } = props;
   const tools = createLanguageTools(editor, props.onError, {
     onWorkspaceFilesMutated: props.onWorkspaceFilesMutated,
+    trusted: props.languageToolsEnabled,
   });
   props.onToolsReady?.({
     toggleProblems: () => tools.problems.set(!tools.problems()),

@@ -1109,6 +1109,40 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// Read the trust choice and detected environment for the open workspace.
+    pub async fn workspace_trust() -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::WorkspaceTrust, |response| match response {
+                Response::WorkspaceTrust { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected workspace trust response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Remember a trust choice for the open workspace root.
+    pub async fn workspace_trust_set(choice: String) -> Result<String, String> {
+        let choice = match choice.as_str() {
+            "trusted" => outpost_protocol::TrustChoice::Trusted,
+            "blocked" => outpost_protocol::TrustChoice::Blocked,
+            "restricted" => outpost_protocol::TrustChoice::Restricted,
+            _ => return Err("trust choice must be trusted, restricted, or blocked".into()),
+        };
+        blocking(move || {
+            with_client_request(Request::WorkspaceTrustSet { choice }, |response| match response {
+                Response::WorkspaceTrust { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected workspace trust response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Read one window from a workspace file. The window is at most 64 KiB.
     pub async fn file_page(path: String, offset: u64, limit: u32) -> Result<String, String> {
         blocking(move || {

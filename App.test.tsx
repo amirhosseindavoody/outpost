@@ -34,6 +34,12 @@ function modules() {
         { name: "binary", kind: "file" },
       ] : root),
       "WorkspaceHost.bufferOpen": getBuffer,
+      "WorkspaceHost.workspaceTrust": () => JSON.stringify({
+        choice: "trusted", environment: "none", environment_path: null, applied: false,
+      }),
+      "WorkspaceHost.workspaceTrustSet": (choice: string) => JSON.stringify({
+        choice, environment: "none", environment_path: null, applied: false,
+      }),
       "WorkspaceHost.bufferDrafts": () => JSON.stringify({ paths: [] }),
       "WorkspaceHost.bufferRefresh": getBuffer,
       "WorkspaceHost.bufferReloadAs": (path: string, revision: number, encoding: string) => JSON.stringify({
@@ -4241,4 +4247,38 @@ test("jumps from the Markdown contents list", async () => {
   await app.type("id:palette-query", "Toggle Markdown contents");
   await app.press("id:palette-markdown-contents");
   await app.waitUntil(() => !app.shows("id:markdown-contents"));
+});
+
+test("keeps language tools off until the workspace is trusted", async () => {
+  const stubs = modules();
+  let trust = { choice: "restricted", environment: "venv", environment_path: "/home/dev/project/.venv/bin", applied: false };
+  let lspCalls = 0;
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.workspaceTrust": () => JSON.stringify(trust),
+        "WorkspaceHost.workspaceTrustSet": (choice: string) => {
+          trust = { ...trust, choice, applied: choice === "trusted" };
+          return JSON.stringify(trust);
+        },
+        "WorkspaceHost.lspWorkspaceDiagnostics": () => {
+          lspCalls += 1;
+          return JSON.stringify({ reports: [] });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:workspace-trust");
+  expect(app.texts().some((text) => text.includes("restricted"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("Detected venv"))).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  expect(lspCalls).toBe(0);
+  await app.press("id:workspace-trust-trust");
+  await app.waitUntil(() => !app.shows("id:workspace-trust"));
+  await app.waitFor("id:workspace-env");
+  expect(app.texts()).toContain("venv");
+  await app.waitUntil(() => lspCalls > 0);
 });

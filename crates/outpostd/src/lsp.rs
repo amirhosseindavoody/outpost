@@ -345,6 +345,10 @@ impl Servers {
         allow_auto_start: bool,
     ) -> Result<&mut Server> {
         let name = server_config.name.clone();
+        ensure!(
+            crate::trust::is_trusted(workspace.path()),
+            "workspace is not trusted"
+        );
         ensure!(!self.stopped.contains(&name), "language server {name} is stopped");
         self.check_running_health();
         if !self.servers.contains_key(&name) {
