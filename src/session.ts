@@ -1,6 +1,7 @@
 import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
 import { sanitizeEditorViews, type EditorViewState } from "./editorView";
 import { sanitizeDiffTabs, type PersistedDiffTab } from "./gitReview";
+import { sanitizeTerminalScrollback, type SavedTerminalScrollback } from "./terminalScroll";
 
 export type Sidebar = "explorer" | "git" | "agents" | "search";
 
@@ -32,6 +33,7 @@ export type PersistedWorkspaceState = {
   diffTabs?: PersistedDiffTab[];
   activeDiffId?: string | null;
   editorViews?: Record<string, EditorViewState>;
+  terminalScrollback?: SavedTerminalScrollback[];
 };
 
 export type DaemonStatusPayload = {
@@ -160,6 +162,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
     const editorSearch = extractEditorSearchOptions(raw.editorSearch);
     const diffTabs = sanitizeDiffTabs(raw.diffTabs);
     const editorViews = sanitizeEditorViews(raw.editorViews);
+    const terminalScrollback = sanitizeTerminalScrollback(raw.terminalScrollback);
     const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
       ? raw.activeDiffId
       : null;
@@ -175,6 +178,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       diffTabs,
       activeDiffId,
       editorViews,
+      terminalScrollback: terminalScrollback.length ? terminalScrollback : undefined,
     };
   } catch {
     return null;
@@ -215,6 +219,8 @@ export function updateWorkspaceStateDoc(
   else delete next.activeDiffId;
   if (state.editorViews) next.editorViews = state.editorViews;
   else delete next.editorViews;
+  if (state.terminalScrollback?.length) next.terminalScrollback = state.terminalScrollback;
+  else delete next.terminalScrollback;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

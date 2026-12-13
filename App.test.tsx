@@ -297,6 +297,99 @@ test("uses OSC title and OSC 7 directory ahead of the tracked cwd", async () => 
   expect(app.texts().some((text) => text.includes("\x1b]0;"))).toBe(false);
 });
 
+test("searches scrollback, captures keys, holds output, restarts, and restores text", async () => {
+  const stubs = modules();
+  let stateJson = "{}";
+  let nextId = 0;
+  let extra = "";
+  let endFirst = false;
+  const inputs: string[] = [];
+  const closed: string[] = [];
+  const shellText = () => `alpha\r\nbeta alpha\r\n${extra}`;
+  const liveModules = () => ({
+    "outpost-native": {
+      ...stubs["outpost-native"],
+      "WorkspaceHost.clientState": () => stateJson,
+      "WorkspaceHost.clientStateUpdate": (json: string) => {
+        stateJson = json;
+        return json;
+      },
+      "WorkspaceHost.ptyList": () => "[]",
+      "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: String(++nextId), command: "/bin/bash", agent: null }),
+      "WorkspaceHost.ptyClose": (id: string) => { closed.push(id); },
+      "WorkspaceHost.ptyExchange": (id: string, offset: number, input: string) => {
+        if (input) inputs.push(input);
+        const full = shellText();
+        return JSON.stringify({
+          text: full.slice(Math.min(offset, full.length)),
+          offset: full.length,
+          dropped: 0,
+          eof: endFirst && id === "1",
+          cwd: "/home/dev/project",
+        });
+      },
+    },
+  });
+  const app = await open("./App.tsx", { width: 1100, height: 760, modules: liveModules() });
+  await app.press("id:new-terminal");
+  await app.waitFor("text:alpha");
+  await app.press("id:terminal-find-toggle-1");
+  await app.waitFor("id:terminal-find-query-1");
+  await app.type("id:terminal-find-query-1", "alpha");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("1 of 2: alpha")));
+  await app.press("id:terminal-find-next-1");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("2 of 2: beta alpha")));
+
+  await app.press("id:terminal-hold-1");
+  await app.waitFor("text:Holding output");
+  extra = "held-line\r\n";
+  await app.waitFor("text:Holding 1 line");
+  expect(app.texts().includes("held-line")).toBe(false);
+  await app.press("id:terminal-follow-1");
+  await app.waitFor("text:held-line");
+
+  await app.press("id:terminal-send-1");
+  await app.wait(100);
+  expect(inputs.some((input) => input.includes("held-line"))).toBe(true);
+
+  await app.press("id:terminal-capture-1");
+  await app.waitFor("text:Keyboard capture. Press Escape to release.");
+  await app.keyboard.press("mod+p");
+  expect(app.shows("id:command-palette")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("Keyboard capture")));
+  await app.keyboard.press("mod+p");
+  await app.waitFor("id:command-palette");
+  await app.press("id:close-palette");
+
+  await app.waitUntil(() => stateJson.includes("held-line"));
+  const saved = stateJson;
+  endFirst = true;
+  await app.waitFor("id:terminal-restart-1");
+  await app.press("id:terminal-restart-1");
+  await app.waitFor("id:terminal-tab-2");
+  expect(app.shows("id:terminal-tab-1")).toBe(false);
+  expect(closed).toContain("1");
+
+  const restored = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientState": () => saved,
+        "WorkspaceHost.clientStateUpdate": (json: string) => json,
+        "WorkspaceHost.ptyList": () => "[]",
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "restored", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 1, dropped: 0, eof: false, cwd: "/home/dev/project" }),
+        "WorkspaceHost.ptyClose": () => {},
+      },
+    },
+  });
+  await restored.waitFor("text:Previous shell ended.");
+  await restored.waitFor("text:held-line");
+});
+
 test("recognizes a path and its one-based location at the clicked column", async () => {
   const log = 'error: "some folder/main.rs":28:9: details';
   expect(terminalLocationAt(log, 16)).toEqual({ path: "some folder/main.rs", line: 28, column: 9 });

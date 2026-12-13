@@ -1,9 +1,19 @@
 import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, signal } from "nsh";
 import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
-import { Button, Terminal, type TerminalRef } from "nsh/base";
+import { Button, Input, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { isDisconnectError, type TerminalAxis, type TerminalLayout } from "./session";
 import { scanTerminalOsc, type OscAction } from "./terminalOsc";
+import {
+  findInScrollback,
+  lastScrollbackLine,
+  matchLabel,
+  plainTerminalText,
+  retainScrollback,
+  stepMatch,
+  type SavedTerminalScrollback,
+  type ScrollPolicy,
+} from "./terminalScroll";
 import { Icon, IconButton } from "./Icon";
 import { colors, font as themeFont, fontSize, layout, radius, space } from "./theme";
 
@@ -198,12 +208,17 @@ export function terminalLocationAt(text: string, index: number): FileLocation | 
   }
 }
 
+type SessionAction = "find" | "capture" | "send" | "follow";
+
 export function TerminalPane(props: {
   fontSize?: () => number;
   connected?: () => boolean;
   restored?: () => boolean;
   savedTerminals?: () => TerminalLayout | null | undefined;
+  savedScrollback?: () => SavedTerminalScrollback[] | undefined;
   onLayout?: (layout: TerminalLayout) => void;
+  onScrollback?: (items: SavedTerminalScrollback[]) => void;
+  onCaptureChange?: (active: boolean) => void;
   agent?: PtySession | null;
   onHideAgent?: () => void;
   onFocusChange?: (focused: boolean) => void;
@@ -214,6 +229,11 @@ export function TerminalPane(props: {
     spawn: () => Promise<void>;
     splitRight: () => Promise<void>;
     splitDown: () => Promise<void>;
+    findScrollback: () => void;
+    toggleCapture: () => void;
+    sendSelection: () => void;
+    toggleFollow: () => void;
+    restartFocused: () => Promise<void>;
   }) => void;
 }) {
   const panes = signal<ShellPane[]>([{ key: 1, tabs: [], active: null }]);
@@ -222,6 +242,12 @@ export function TerminalPane(props: {
   const spawning = signal(false);
   const directories = new Map<string, string>();
   const titles = signal<Record<string, string>>({});
+  const records = new Map<string, SavedTerminalScrollback>();
+  const replays = new Map<string, string>();
+  const initialPolicies = new Map<string, ScrollPolicy>();
+  const captureIds = new Set<string>();
+  const sessionAction = signal<{ id: string; name: SessionAction; nonce: number } | null>(null);
+  let publishTimer: number | undefined;
   const closedLocally = new Set<string>();
   const activeInputs = new Set<string>();
   let history: string[] = [];
@@ -233,7 +259,29 @@ export function TerminalPane(props: {
   cleanup(() => {
     disposed = true;
     activeInputs.clear();
+    clearTimeout(publishTimer);
   });
+
+  function publishScrollback() {
+    clearTimeout(publishTimer);
+    publishTimer = setTimeout(() => {
+      if (!disposed) props.onScrollback?.([...records.values()]);
+    }, 40);
+  }
+
+  function rememberRecord(id: string, patch: Partial<SavedTerminalScrollback>) {
+    const prev = records.get(id) ?? { id, title: "", cwd: "", policy: "follow" as const, text: "" };
+    const next = { ...prev, ...patch, id };
+    if (
+      records.has(id)
+      && prev.title === next.title
+      && prev.cwd === next.cwd
+      && prev.policy === next.policy
+      && prev.text === next.text
+    ) return;
+    records.set(id, next);
+    publishScrollback();
+  }
 
   function setInputFocus(id: string, isFocused: boolean) {
     if (isFocused) activeInputs.add(id);
@@ -293,6 +341,51 @@ export function TerminalPane(props: {
     return [...byId.values()];
   }
 
+  async function restoreLostShells(saved: TerminalLayout, savedBack: SavedTerminalScrollback[]): Promise<boolean> {
+    const oldIds = saved.panes.flat().filter((id) => id);
+    if (!oldIds.length) return false;
+    spawning.set(true);
+    try {
+      const spawned: PtySession[] = [];
+      const idMap = new Map<string, string>();
+      for (const oldId of oldIds) {
+        const session = await requestShell();
+        if (!session) break;
+        idMap.set(oldId, session.id);
+        const prior = savedBack.find((item) => item.id === oldId);
+        if (prior?.text) {
+          replays.set(session.id, `Previous shell ended.\n${prior.text}`);
+        }
+        if (prior?.title) {
+          const nextTitles = { ...titles() };
+          nextTitles[session.id] = prior.title;
+          titles.set(nextTitles);
+        }
+        if (prior?.cwd) directories.set(session.id, prior.cwd);
+        if (prior?.policy === "hold") initialPolicies.set(session.id, "hold");
+        spawned.push(session);
+        rememberRecord(session.id, {
+          title: prior?.title ?? "",
+          cwd: prior?.cwd ?? "",
+          policy: prior?.policy === "hold" ? "hold" : "follow",
+          text: prior?.text ? `Previous shell ended.\n${prior.text}` : "",
+        });
+      }
+      if (!spawned.length) return false;
+      const remapped: TerminalLayout = {
+        axis: saved.axis,
+        panes: saved.panes.map((pane) => pane.map((id) => idMap.get(id)).filter((id): id is string => Boolean(id))),
+        active: saved.active.map((id) => (id ? idMap.get(id) ?? null : null)),
+      };
+      placeShells(spawned, remapped);
+      const cwd = spawned.map((session) => directories.get(session.id)).find(Boolean);
+      if (cwd) props.onDirectory(cwd);
+      return true;
+    } finally {
+      if (!disposed) spawning.set(false);
+    }
+  }
+
   function placeShells(shells: PtySession[], saved: TerminalLayout | null | undefined) {
     const byId = new Map(shells.map((shell) => [shell.id, shell]));
     const used = new Set<string>();
@@ -342,12 +435,15 @@ export function TerminalPane(props: {
     if (!props.connected?.() || props.restored?.() === false) return;
     const generation = ++attachGeneration;
     void (async () => {
+      const savedLayout = props.savedTerminals?.() ?? null;
+      const savedBack = props.savedScrollback?.() ?? [];
       const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
       if (disposed || generation !== attachGeneration) return;
       const shells = shellSessions(sessions);
       if (!placed) {
         placed = true;
-        placeShells(shells, props.savedTerminals?.());
+        if (!shells.length && savedLayout && await restoreLostShells(savedLayout, savedBack)) return;
+        placeShells(shells, savedLayout);
       } else reconcile(shells);
     })().catch((failure) => {
       if (!disposed) props.onError(failure);
@@ -370,9 +466,8 @@ export function TerminalPane(props: {
     remember(session.id);
   }
 
-  async function createShell() {
-    if (spawning() || props.connected?.() === false) return;
-    spawning.set(true);
+  async function requestShell(): Promise<PtySession | undefined> {
+    if (props.connected?.() === false) return;
     try {
       const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(null, 24, 80));
       if (disposed) {
@@ -382,6 +477,14 @@ export function TerminalPane(props: {
       return session;
     } catch (failure) {
       if (!disposed) props.onError(failure);
+    }
+  }
+
+  async function createShell() {
+    if (spawning()) return;
+    spawning.set(true);
+    try {
+      return await requestShell();
     } finally {
       if (!disposed) spawning.set(false);
     }
@@ -392,6 +495,53 @@ export function TerminalPane(props: {
     if (!session) return;
     const index = Math.max(0, panes().findIndex((pane) => pane.active === focused() || pane.tabs.some((tab) => tab.id === focused())));
     addSession(index, session);
+  }
+
+  function focusedId(): string | null {
+    return focused();
+  }
+
+  function runSessionAction(name: SessionAction) {
+    const id = focusedId();
+    if (!id) return;
+    sessionAction.set({ id, name, nonce: (sessionAction()?.nonce ?? 0) + 1 });
+  }
+
+  async function restart(id: string) {
+    const session = await createShell();
+    if (!session) return;
+    const current = panes();
+    if (!current.some((pane) => pane.tabs.some((tab) => tab.id === id))) {
+      await WorkspaceHost.ptyClose(session.id).catch(() => {});
+      return;
+    }
+    panes.set(current.map((pane) => {
+      if (!pane.tabs.some((tab) => tab.id === id)) return pane;
+      return {
+        ...pane,
+        tabs: pane.tabs.map((tab) => (tab.id === id ? session : tab)),
+        active: pane.active === id ? session.id : pane.active,
+      };
+    }));
+    directories.delete(id);
+    records.delete(id);
+    replays.delete(id);
+    captureIds.delete(id);
+    props.onCaptureChange?.(captureIds.size > 0);
+    if (titles()[id]) {
+      const nextTitles = { ...titles() };
+      delete nextTitles[id];
+      titles.set(nextTitles);
+    }
+    initialPolicies.delete(id);
+    closedLocally.add(id);
+    if (focused() === id) remember(session.id);
+    publishScrollback();
+    try {
+      await WorkspaceHost.ptyClose(id);
+    } catch (failure) {
+      if (!disposed) props.onError(failure);
+    }
   }
 
   async function split(targetAxis: TerminalAxis = "row") {
@@ -445,6 +595,11 @@ export function TerminalPane(props: {
   async function close(id: string) {
     closedLocally.add(id);
     directories.delete(id);
+    records.delete(id);
+    replays.delete(id);
+    captureIds.delete(id);
+    props.onCaptureChange?.(captureIds.size > 0);
+    publishScrollback();
     if (titles()[id]) {
       const nextTitles = { ...titles() };
       delete nextTitles[id];
@@ -473,6 +628,7 @@ export function TerminalPane(props: {
   }
 
   function terminalDirectory(id: string, cwd: string) {
+    rememberRecord(id, { cwd });
     if (directories.get(id) !== cwd) {
       directories.set(id, cwd);
       if (focused() === id) props.onDirectory(cwd);
@@ -480,12 +636,19 @@ export function TerminalPane(props: {
   }
 
   function terminalTitle(id: string, title: string) {
+    rememberRecord(id, { title });
     const current = titles();
     if ((current[id] ?? "") === title) return;
     const next = { ...current };
     if (title) next[id] = title;
     else delete next[id];
     titles.set(next);
+  }
+
+  function sessionCapture(id: string, active: boolean) {
+    if (active) captureIds.add(id);
+    else captureIds.delete(id);
+    props.onCaptureChange?.(captureIds.size > 0);
   }
 
   function tabLabel(tab: PtySession): string {
@@ -498,6 +661,14 @@ export function TerminalPane(props: {
     spawn,
     splitRight: () => split("row"),
     splitDown: () => split("column"),
+    findScrollback: () => runSessionAction("find"),
+    toggleCapture: () => runSessionAction("capture"),
+    sendSelection: () => runSessionAction("send"),
+    toggleFollow: () => runSessionAction("follow"),
+    restartFocused: async () => {
+      const id = focused();
+      if (id) await restart(id);
+    },
   });
 
   return (
@@ -562,10 +733,16 @@ export function TerminalPane(props: {
                       fontSize={props.fontSize}
                       connected={props.connected}
                       onActivate={() => activate(tab().id)}
-                      onRestart={() => { void close(tab().id).then(spawn); }}
+                      onRestart={() => { void restart(tab().id); }}
                       onFocusChange={(isFocused) => setInputFocus(tab().id, isFocused)}
                       onTitle={(title) => terminalTitle(tab().id, title)}
                       onDirectory={(cwd) => terminalDirectory(tab().id, cwd)}
+                      onTranscript={(text) => rememberRecord(tab().id, { text })}
+                      onPolicy={(policy) => rememberRecord(tab().id, { policy })}
+                      onCapture={(active) => sessionCapture(tab().id, active)}
+                      replay={replays.get(tab().id) ?? ""}
+                      initialPolicy={initialPolicies.get(tab().id) ?? "follow"}
+                      action={sessionAction}
                       onFile={props.onFile}
                       onError={props.onError}
                     />
@@ -606,6 +783,12 @@ function TerminalSession(props: {
   onFocusChange?: (focused: boolean) => void;
   onTitle?: (title: string) => void;
   onDirectory: (cwd: string) => void;
+  onTranscript?: (text: string) => void;
+  onPolicy?: (policy: ScrollPolicy) => void;
+  onCapture?: (active: boolean) => void;
+  replay?: string;
+  initialPolicy?: ScrollPolicy;
+  action?: () => { id: string; name: SessionAction; nonce: number } | null;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
 }) {
@@ -618,6 +801,13 @@ function TerminalSession(props: {
   const mouseTracking = signal(false);
   const altScreenActive = signal(false);
   const mouseBypass = signal(false);
+  const findOpen = signal(false);
+  const findQuery = signal("");
+  const matchIndex = signal(0);
+  const transcript = signal("");
+  const policy = signal<ScrollPolicy>(props.initialPolicy ?? "follow");
+  const capturing = signal(false);
+  const matches = () => findInScrollback(transcript(), findQuery(), false);
 
   const modes = createTerminalModeState();
   let terminal: TerminalRef | undefined;
@@ -636,6 +826,10 @@ function TerminalSession(props: {
   let partialEscape = "";
   let oscPending = "";
   let oscDirectory: string | undefined;
+  let held = "";
+  let swallowEscape = false;
+  let didReplay = false;
+  let seenAction = 0;
   let pressedButton: number | null = null;
   let lastMotionKey = "";
   let wheelCarry = 0;
@@ -669,6 +863,25 @@ function TerminalSession(props: {
     return keymap.bind("ctrl+shift+v", () => { void paste(); }, { when: "always", overFocused: true });
   });
 
+  effect(() => {
+    if (!capturing() || !props.focused) return;
+    return keymap.bind("escape", () => {
+      swallowEscape = true;
+      queueMicrotask(() => { swallowEscape = false; });
+      releaseCapture();
+    }, { when: "always", overFocused: true });
+  });
+
+  effect(() => {
+    const next = props.action?.();
+    if (!next || next.id !== props.id || next.nonce === seenAction) return;
+    seenAction = next.nonce;
+    if (next.name === "find") findOpen.set(true);
+    else if (next.name === "capture") toggleCapture();
+    else if (next.name === "send") void sendSelection();
+    else toggleFollow();
+  });
+
   function syncModeSignals() {
     const nextMouse = modes.mouseMode !== 0;
     const nextAlt = modes.altScreen;
@@ -677,17 +890,47 @@ function TerminalSession(props: {
     if (!nextMouse && !nextAlt && mouseBypass()) mouseBypass.set(false);
   }
 
+  function heldLineCount(): number {
+    const breaks = held.split("\n").length - 1;
+    return Math.max(1, breaks);
+  }
+
+  function holdingStatus(): string {
+    const count = heldLineCount();
+    return `Holding ${count} ${count === 1 ? "line" : "lines"}`;
+  }
+
   function flushSyncBuffer() {
     clearTimeout(syncTimer);
     syncTimer = undefined;
-    if (syncBuffer) {
-      terminal?.write(syncBuffer);
+    if (!syncBuffer) return;
+    if (policy() === "hold") {
+      held += syncBuffer;
       syncBuffer = "";
+      status.set(holdingStatus());
+      return;
     }
+    terminal?.write(syncBuffer);
+    syncBuffer = "";
+  }
+
+  function rememberTranscript(chunk: string) {
+    const plain = plainTerminalText(chunk);
+    if (!plain) return;
+    const next = retainScrollback(transcript() + plain);
+    if (next === transcript()) return;
+    transcript.set(next);
+    props.onTranscript?.(next);
   }
 
   function appendWrite(chunk: string) {
     if (!chunk) return;
+    rememberTranscript(chunk);
+    if (policy() === "hold") {
+      held += chunk;
+      status.set(holdingStatus());
+      return;
+    }
     if (!modes.inSyncUpdate && !syncBuffer) {
       terminal?.write(chunk);
       return;
@@ -712,8 +955,57 @@ function TerminalSession(props: {
     }
   }
 
+  function releaseCapture() {
+    if (!capturing()) return;
+    capturing.set(false);
+    props.onCapture?.(false);
+    if (status().startsWith("Keyboard capture")) status.set("");
+  }
+
+  function toggleCapture() {
+    const next = !capturing();
+    capturing.set(next);
+    props.onCapture?.(next);
+    status.set(next ? "Keyboard capture. Press Escape to release." : "");
+  }
+
+  function setPolicy(next: ScrollPolicy) {
+    if (policy() === next) return;
+    if (next === "follow") {
+      policy.set("follow");
+      props.onPolicy?.("follow");
+      const chunk = syncBuffer + held;
+      syncBuffer = "";
+      held = "";
+      clearTimeout(syncTimer);
+      syncTimer = undefined;
+      if (chunk) terminal?.write(chunk);
+      if (status().startsWith("Holding")) status.set("");
+      return;
+    }
+    policy.set("hold");
+    props.onPolicy?.("hold");
+    status.set(held ? holdingStatus() : "Holding output");
+  }
+
+  function toggleFollow() {
+    setPolicy(policy() === "hold" ? "follow" : "hold");
+  }
+
+  function sendSelection() {
+    const selected = selection().replace(/\r?\n/g, "\r");
+    const line = selected || lastScrollbackLine(transcript());
+    if (!line) return;
+    send(selected ? line : `${line}\r`);
+  }
+
   function send(data: string) {
     if (!data || stopped || props.connected?.() === false) return;
+    if (data === "\x1b" && (capturing() || swallowEscape)) {
+      swallowEscape = false;
+      releaseCapture();
+      return;
+    }
     scrolled = false;
     queued += data;
     schedule(0);
@@ -963,6 +1255,13 @@ function TerminalSession(props: {
             testID={"terminal-surface-" + props.id}
             ref={(ref) => {
               terminal = ref;
+              if (!didReplay && props.replay) {
+                didReplay = true;
+                transcript.set(retainScrollback(props.replay));
+                props.onTranscript?.(transcript());
+                terminal.write(props.replay.replace(/\n/g, "\r\n"));
+                status.set("Showing saved scrollback from the previous shell.");
+              }
               schedule(0);
             }}
             scrollback={scrollbackLines}
@@ -1049,26 +1348,46 @@ function TerminalSession(props: {
           />
         </If>
       </View>
-      <If when={status() || selection() || ended() || mouseTracking() || altScreenActive()}>
-        <View style={{ height: 24, paddingHorizontal: space.base, flexDirection: "row", alignItems: "center", gap: space.base, backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border }}>
-          <Text testID={"terminal-status-" + props.id} style={{ color: colors.muted, fontSize: fontSize.label }}>{status()}</Text>
-          <If when={mouseTracking() || altScreenActive()}>
-            <Button testID={"terminal-mouse-mode-" + props.id} onPress={() => mouseBypass.set(!mouseBypass())}>
-              <Text style={buttonText}>{mouseBypass() ? "Capture mouse" : "Select text"}</Text>
-            </Button>
-          </If>
-          <If when={props.onRestart && ended() && (!props.connected || props.connected())}>
-            <Button testID={"terminal-restart-" + props.id} onPress={props.onRestart}>
-              <Text style={buttonText}>Restart shell</Text>
-            </Button>
-          </If>
-          <If when={selection()}>
-            <Button testID={"terminal-open-selection-" + props.id} onPress={() => open(parseTerminalLocation(selection()))}>
-              <Text style={buttonText}>Open selected path</Text>
-            </Button>
-          </If>
+      <If when={findOpen()}>
+        <View testID={"terminal-find-" + props.id} style={{ height: 28, paddingHorizontal: space.base, flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border }}>
+          <Input
+            testID={"terminal-find-query-" + props.id}
+            value={findQuery()}
+            placeholder="Find in scrollback"
+            onChange={({ value }) => { findQuery.set(value); matchIndex.set(0); }}
+            style={{ flex: 1, height: 22, color: colors.foreground, fontSize: fontSize.sm, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.snug }}
+          />
+          <Text testID={"terminal-find-status-" + props.id} style={{ color: colors.muted, fontSize: fontSize.label, maxWidth: 280 }}>{matchLabel(findQuery(), matches(), matchIndex())}</Text>
+          <Button testID={"terminal-find-prev-" + props.id} onPress={() => matchIndex.set(stepMatch(matchIndex(), matches().length, -1))}><Text style={buttonText}>Prev</Text></Button>
+          <Button testID={"terminal-find-next-" + props.id} onPress={() => matchIndex.set(stepMatch(matchIndex(), matches().length, 1))}><Text style={buttonText}>Next</Text></Button>
+          <Button testID={"terminal-find-close-" + props.id} onPress={() => findOpen.set(false)}><Text style={buttonText}>Close</Text></Button>
         </View>
       </If>
+      <View style={{ paddingHorizontal: space.base, paddingVertical: space.tight, gap: space.tight, backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
+        <Button testID={"terminal-find-toggle-" + props.id} onPress={() => findOpen.set(!findOpen())}><Text style={buttonText}>Find</Text></Button>
+        <Button testID={"terminal-capture-" + props.id} onPress={toggleCapture}><Text style={buttonText}>{capturing() ? "Capturing" : "Capture keys"}</Text></Button>
+        <Button testID={"terminal-send-" + props.id} onPress={sendSelection}><Text style={buttonText}>Send line</Text></Button>
+        <Button testID={"terminal-hold-" + props.id} onPress={() => setPolicy("hold")}><Text style={buttonText}>Hold output</Text></Button>
+        <Button testID={"terminal-follow-" + props.id} onPress={() => setPolicy("follow")}><Text style={buttonText}>Follow output</Text></Button>
+        </View>
+        <Text testID={"terminal-status-" + props.id} style={{ color: colors.muted, fontSize: fontSize.label }}>{status()}</Text>
+        <If when={mouseTracking() || altScreenActive()}>
+          <Button testID={"terminal-mouse-mode-" + props.id} onPress={() => mouseBypass.set(!mouseBypass())}>
+            <Text style={buttonText}>{mouseBypass() ? "Capture mouse" : "Select text"}</Text>
+          </Button>
+        </If>
+        <If when={props.onRestart && ended() && (!props.connected || props.connected())}>
+          <Button testID={"terminal-restart-" + props.id} onPress={props.onRestart}>
+            <Text style={buttonText}>Restart shell</Text>
+          </Button>
+        </If>
+        <If when={selection()}>
+          <Button testID={"terminal-open-selection-" + props.id} onPress={() => open(parseTerminalLocation(selection()))}>
+            <Text style={buttonText}>Open selected path</Text>
+          </Button>
+        </If>
+      </View>
     </View>
   );
 }

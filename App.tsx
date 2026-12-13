@@ -63,6 +63,7 @@ import {
   type DaemonStatusPayload,
 } from "./src/session";
 import type { PersistedEditorLayout } from "./src/dockLayout";
+import type { SavedTerminalScrollback } from "./src/terminalScroll";
 import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
@@ -138,6 +139,9 @@ function App() {
   const restored = signal(false);
   const savedTerminals = signal<TerminalLayout | null>(null);
   const terminalLayout = signal<TerminalLayout | undefined>(undefined);
+  const terminalScrollback = signal<SavedTerminalScrollback[]>([]);
+  const terminalCapture = signal(false);
+  let initialTerminalScrollback: SavedTerminalScrollback[] = [];
   const workspaces = signal<NamedWorkspace[]>([]);
   const workspaceForm = signal(false);
   const workspaceName = signal("");
@@ -147,7 +151,16 @@ function App() {
   const switchingWorkspace = signal(false);
   let pendingWorkspace: NamedWorkspace | null = null;
   let terminalActions:
-    | { spawn: () => Promise<void>; splitRight: () => Promise<void>; splitDown: () => Promise<void> }
+    | {
+        spawn: () => Promise<void>;
+        splitRight: () => Promise<void>;
+        splitDown: () => Promise<void>;
+        findScrollback: () => void;
+        toggleCapture: () => void;
+        sendSelection: () => void;
+        toggleFollow: () => void;
+        restartFocused: () => Promise<void>;
+      }
     | undefined;
   let editorToolActions:
     | {
@@ -273,6 +286,8 @@ function App() {
     try {
       workspaces.set(extractWorkspaceRail(cachedClientState, opened));
       const saved = extractWorkspaceState(cachedClientState, workspaceStateKey(opened.root, opened.host));
+      initialTerminalScrollback = saved?.terminalScrollback ?? [];
+      terminalScrollback.set(initialTerminalScrollback);
       savedTerminals.set(saved?.terminals ?? null);
       if (!saved) return;
       if (saved.folder) {
@@ -329,6 +344,7 @@ function App() {
     const currentFolder = folder();
     const activeSidebar = sidebar();
     const terminals = terminalLayout();
+    const scrollback = terminalScrollback();
     const editorLayout: PersistedEditorLayout | undefined = editor.persistedLayout();
     const pinnedTabs = editor.pinned();
     const editorSearch = editor.persistedSearchOptions();
@@ -347,6 +363,7 @@ function App() {
       folder: currentFolder,
       sidebar: activeSidebar,
       terminals,
+      terminalScrollback: scrollback,
       editorLayout,
       pinnedTabs,
       editorSearch,
@@ -773,6 +790,9 @@ function App() {
         editor.clearWorkspace();
         terminalLayout.set(undefined);
         savedTerminals.set(null);
+        initialTerminalScrollback = [];
+        terminalScrollback.set([]);
+        terminalCapture.set(false);
         terminalFocused.set(false);
         editorFocused.set(false);
         explorerSelectMode.set(false);
@@ -1477,6 +1497,11 @@ function App() {
     { id: "terminal", label: "New terminal", detail: "Terminal", icon: "terminal", shortcut: shortcut("newTerminal"), run: () => terminalActions?.spawn() },
     { id: "terminal-split-right", label: "Split terminal right", detail: "Terminal", icon: "columns-2", shortcut: shortcut("splitTerminal"), run: () => terminalActions?.splitRight() },
     { id: "terminal-split-down", label: "Split terminal down", detail: "Terminal", icon: "rows-2", shortcut: shortcut("splitTerminalDown"), run: () => terminalActions?.splitDown() },
+    { id: "terminal-find", label: "Find in terminal scrollback", detail: "Terminal", icon: "search", run: () => terminalActions?.findScrollback() },
+    { id: "terminal-capture", label: "Toggle terminal keyboard capture", detail: "Terminal", icon: "terminal", run: () => terminalActions?.toggleCapture() },
+    { id: "terminal-send", label: "Send terminal selection", detail: "Terminal", icon: "terminal", run: () => terminalActions?.sendSelection() },
+    { id: "terminal-follow", label: "Toggle terminal output follow", detail: "Terminal", icon: "chevrons-up-down", run: () => terminalActions?.toggleFollow() },
+    { id: "terminal-restart", label: "Restart terminal", detail: "Terminal", icon: "rotate-ccw", run: () => terminalActions?.restartFocused() },
     { id: "refresh", label: "Refresh explorer", detail: "Explorer", icon: "refresh-cw", shortcut: shortcut("refreshExplorer"), run: () => navigate(folder()) },
     { id: "filter-explorer", label: "Filter explorer", detail: "Explorer", icon: "filter", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
     { id: "explorer", label: "Show Explorer", detail: "View", icon: "files", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
@@ -1490,6 +1515,7 @@ function App() {
   ];
 
   effect(() => {
+    if (terminalCapture()) return;
     const activeBindings = resolveBindingsForContext(effective().keybindings, focusContext());
     const disposers: Array<() => void> = [];
     for (const { key, action } of activeBindings) {
@@ -2206,6 +2232,9 @@ function App() {
                 <TerminalPane fontSize={() => effective().terminalFontSize}
                   connected={() => connectionState() === "connected"}
                   restored={restored} savedTerminals={savedTerminals} onLayout={terminalLayout.set}
+                  savedScrollback={() => initialTerminalScrollback}
+                  onScrollback={terminalScrollback.set}
+                  onCaptureChange={terminalCapture.set}
                   agent={selectedAgent()} onHideAgent={() => selectedAgent.set(null)}
                   onFocusChange={(focused) => terminalFocused.set(focused)}
                   onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}

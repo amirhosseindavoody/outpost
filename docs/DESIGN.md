@@ -8,6 +8,8 @@ The socket lives in a private user-owned directory. Remote connections inherit O
 
 The client reads OSC sequences from the PTY stream before the terminal draws them. OSC 0 and OSC 2 set the tab title. After the shell sends OSC 7, that path is the terminal directory until the next OSC 7. Before the first OSC 7, the client uses the directory tracked from `/proc`. OSC 52 copies at most 256 KiB to the clipboard. The client does not answer an OSC 52 read.
 
+Find searches the saved scrollback and lists each match. Next and previous select another match. Native Shell 0.9 has no terminal scroll offset. The terminal view keeps its place. Hold output keeps new text until you choose Follow output. Keyboard capture sends keys to the shell. Escape leaves capture in the client. Restart replaces an exited shell in the same tab. The client stores at most 64 KiB and 4000 lines for each terminal. A daemon restart starts a new process. The saved scrollback is shown above that process.
+
 ## Built-in editor
 
 The TSX application uses the Rust-backed `Editor` widget from Native Shell (see [Native Shell Editor](https://nsh.dev/elements/editor.md)). It loads daemon-owned buffers and uses revision checks for edits and saves. Its built-in highlighter uses the file name to infer the language. The widget provides desktop text input, IME, selections, and code display as the editor grows. It runs multi-cursor edits, comments, and line operations. A column selection uses Alt+Shift drag. On Linux, use Control+Alt drag. The editor folds by indentation and can show whitespace, indent guides, and column rulers. It highlights other copies of the selected word. It keeps folds and those choices for each file. Language-server fold ranges are not requested.
