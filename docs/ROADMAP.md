@@ -1,0 +1,129 @@
+# Roadmap
+
+- **M0 — Bootstrap.** Native Linux explorer and file viewer, one daemon per user, and a shared protocol for local and SSH connections.
+- **M1 — Local and remote daily driver.** Remote install, writable editor, recoverable workspaces, terminal UI, and everyday navigation, Git, and language tools.
+- **M2 — Parity.** Cover fresh-gui's advanced editing, workspace, terminal, Git, and release workflows.
+- **M3 — Beyond.** Add the workflows in the parity backlog and develop outpost's own extension and workspace integrations.
+
+The fresh-gui column uses the reference checkout at `02b5824` and the supplied issue archive through [#171](https://github.com/amirhosseindavoody/fresh-gui/issues/171). Issue numbers beside shipped or partial features identify their history. “Done” applies to the outpost behavior described in that row.
+
+## Remote/daemon
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Versioned client–daemon protocol | shipped | M0 | done | Length-prefixed JSON, strict version handshake, framing tests. |
+| Private local socket and singleton attach-or-start | shipped (#18) | M0 | done | Per-user directory and lifetime lock. fresh-gui uses a loopback socket with a token. |
+| Concurrent clients with one open root per connection | shipped | M0 | done | File operations are relative to the open workspace. |
+| Stdio over SSH to a Linux daemon | n/a | M0 | done | Uses a preinstalled daemon. fresh-gui uses SSH forwarding. |
+| SSH binary install, version upgrade, and saved remotes | shipped (#90, #95, #97) | M1 | planned | Select a compatible Linux binary and obtain consent before replacing a running daemon. |
+| Workspace rail, name and root changes, and active-root switching | shipped (#98, #102) | M1 | planned | Scope workspace state and Git requests by daemon authority. |
+| Reconnect and restore workspaces, tabs, splits, Explorer state | partial (#55) | M1 | planned | Restore persisted layout and recoverable drafts. Daemon restart recreates shell processes. |
+| Server status, stop, restart, and config reload | partial (#88, #131, #139) | M1 | planned | Commands and useful status for local and remote instances. |
+| Workspace trust and environment activation | open issue #157 | M2 | planned | Gate project-supplied tools and activate environments per root. |
+| Session memory measurements | shipped (#47) | M2 | planned | Log peak and average memory usage. |
+| Devcontainers and remote workspace lifecycle | open issue #167 | M3 | planned | Per-workspace authority for files, tools, terminals, and forwarded ports. |
+
+## Terminal
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Workspace PTY spawn, byte I/O, resize, and close | shipped (#90, #109) | M0 | done | Bounded polling and daemon integration tests, including the child shell's cwd and dimensions. |
+| Configurable default shell and arguments | shipped (#109) | M0 | done | Daemon user config accepts names and absolute paths for fish, zsh, bash, pwsh, and other executables. |
+| Native terminal pane and interactive shell keys | shipped (#90, #109, #114) | M1 | planned | Wire Native Shell Terminal to daemon PTYs, with visible cursor and responsive input. |
+| TUI rendering, mouse reporting, resize, and scrolling | partial (#105, #126, #134, #137, #139) | M1 | planned | Exercise fish/zsh, Textual, and alternate-screen redraw at different scale factors. |
+| Clipboard, copy on selection, word or path selection | shipped (#128, #131) | M1 | planned | Include copy feedback, paste, and Ctrl+C interrupt when there is no selection. |
+| Ctrl+click file paths, including line and column | shipped (#117, #128, #131) | M1 | planned | Resolve on the daemon, also from logs and Markdown. |
+| Terminal tabs, split placement, and active working directory | shipped (#46, #90, #102, #122) | M1 | planned | New terminal should open in its originating split. |
+| OSC title, clipboard, and working directory integration | shipped (#109, #137) | M2 | planned | Use OSC 7 or tracked cwd for the last selected terminal. |
+| Scrollback search, keyboard capture, restart, and persistence | open issue #164 | M2 | planned | Include send selection, scroll policy, and retained bounded scrollback. |
+
+## Editor
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Native read-only file viewer | shipped | M0 | done | Uses Native Shell Editor with language inferred from the filename, for UTF-8 files up to 1 MiB. |
+| Writable buffers, new file, save, and revisioned edits | shipped (#141) | M1 | planned | Daemon-owned rope, grouped edits, undo/redo, Save As and Save All. |
+| Dirty and untitled draft recovery | shipped (#142) | M1 | planned | Checkpoint on the daemon and support save, discard, and cancel on close. |
+| Reload external changes and handle conflicting drafts | shipped (#143) | M1 | planned | Clean buffers reload, dirty buffers offer compare, reload, and keep. |
+| Word wrap toggle and default | shipped (#132) | M1 | planned | Per-view toggle with a user-configured default. |
+| Tab reorder, pin, bulk close, and dock splits | shipped (#46, #107, #122) | M1 | planned | Include keyboard/palette actions and persist split placement. |
+| Language highlighting and log tokens | shipped (#107, #133) | M1 | planned | Carry over common languages and highlighting for timestamps, levels, and paths. |
+| Markdown preview and Mermaid | partial (#52, #107, #122) | M1 | planned | Render inline formatting, tables, math, and Mermaid. The fresh-gui preview is block-based. |
+| Markdown outline and synchronized compose mode | open issue #166 | M2 | planned | Editable rendered blocks, headings, and accurate source ranges. |
+| Large-file paging and incremental saves | partial (#144) | M2 | planned | Bounded viewport reads, offset navigation, recovery journal, and measured limits. |
+| Multi-cursor, column selections, and smart editing | partial (#153) | M2 | planned | Include expand and occurrence selections, comment/bracket actions, and line operations. |
+| Encoding, BOM, EOL, auto-save, and save policy | partial (#156) | M2 | planned | Include whitespace trimming and final newline. Paged support differs in fresh-gui. |
+| Folding, rulers, whitespace, and view decorations | open issue #154 | M2 | planned | Preserve state per buffer and view. |
+| Macros, bookmarks, and alternate keymaps | open issue #155 | M2 | planned | Include keyboard recording and Emacs/Vim workflows. |
+
+## Explorer
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Daemon-backed file and folder browse | shipped | M0 | done | Folder navigation, parent, refresh, and open in viewer. |
+| Follow the last-selected terminal's cwd | shipped (#105, #131, #137) | M1 | planned | Track cwd across editor focus, restore previous terminal on close, share with Source Control. |
+| First-level live filtering, hide .git, and file type icons | shipped (#62, #83, #105, #107) | M1 | planned | Filter the visible folder, maintain tree state, and distinguish file types. |
+| Rename, multi-select, copy paths, and batch delete | shipped (#56, #57, #107, #110) | M1 | planned | Operate on daemon paths and support keyboard range selection. |
+| Ignore rules, preview tabs, cut/paste, and keyboard reveal | open issue #165 | M2 | planned | Separate hidden and ignored files and handle move conflicts. |
+| Resizable Explorer, Source Control, workspace rail, and dock | partial (#122, #128) | M2 | planned | Shared sidebar width and visible resize handles. |
+
+## LSP
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Configurable servers with user-specified commands and args | shipped (#113) | M1 | planned | Daemon-host Tombi for TOML and Ruff plus ty for Python, with per-server feature routing. |
+| Problems, diagnostic filters, and formatting | shipped (#113, #152) | M1 | planned | Include related locations, quick fixes, range formatting, and format on save. |
+| Completion, hover, and signature help | partial (#145) | M2 | planned | Discard stale replies and apply completion edits and imports atomically. |
+| Definitions, references, implementations, and symbols | shipped (#146) | M2 | planned | Include declarations, type definitions, workspace symbols, and back/forward history. |
+| Rename, code actions, and workspace edits | partial (#147) | M2 | planned | Preview and revision-check open-file and disk changes, with rollback on failure. |
+| Server status, logs, and lifecycle controls | shipped (#152) | M2 | planned | Inspect, start, stop, and restart individual servers. |
+
+## Agents/AI integration
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Agent sessions per workspace | open issue #163 | M1 | planned | Launch supported coding-agent CLIs on the daemon with explicit user approval settings. |
+| Ask overlay and editor context | partial (#49, #107) | M2 | planned | fresh-gui ships Ask Copilot through its CLI. |
+| Resume agent conversations and show background status | open issue #163 | M2 | planned | Track provider session IDs and restore where supported. |
+| Extensions, commands, virtual buffers and native surfaces | open issue #158 | M3 | planned | Outpost extension API with workspace permissions. |
+| CLI automation, blocking editor mode, scripting, tours, dashboard | open issue #168 | M3 | planned | Command registration and daemon-side workspace automation. |
+
+## Git
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Source Control tree and per-file revert | shipped (#88, #92, #120, #139) | M1 | planned | Group staged/unstaged changes by directory. Confirm restores and untracked-file deletion. |
+| Stage, unstage, commit, pull, push | shipped (#88, #107) | M1 | planned | Run on the daemon in the active repository. |
+| Editable split diffs and persistent diff tabs | partial (#88, #135, #139) | M2 | planned | Keep scroll synchronized, highlight additions, and allow saving the working copy. |
+| Git history, live diffs, review and hunk navigation | open issue #160 | M2 | planned | Include per-hunk actions and revision-aware reviews. |
+| Merge-conflict navigation and resolution | open issue #161 | M2 | planned | Current, incoming, and base with per-conflict actions. |
+| Worktree lifecycle and workspace status | open issue #162 | M3 | planned | Branch, task and optional PR metadata, plus safe cleanup. |
+
+## Search
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Quick open and path completion | shipped (#117, #126, #128, #131, #150) | M1 | planned | Fuzzy files, left-aligned results, exact paths and locations, open buffers, and line jumps. |
+| Command palette and command registry | shipped (#117, #150) | M1 | planned | Shared actions for save, terminal splits, formatting, and other shortcuts. |
+| In-buffer find, replace, and query replace | partial (#148) | M2 | planned | Case, word, regex, selection scope, match-by-match review, and bounded paged search. |
+| Workspace search and replace | partial (#149) | M2 | planned | Daemon scan, include/ignore and cancellation, preview, and conflict checks from the workspace root. |
+
+## Settings
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| User shell config on daemon machine | shipped (#109) | M0 | done | JSON config under XDG config home with an explicit path override. |
+| Local, daemon, and per-workspace settings | partial (#61, #151) | M1 | planned | Typed controls plus JSON editing and readable defaults. Apply workspace settings on switch. |
+| Context-aware keybindings and defaults | shipped (#61, #151) | M1 | planned | Resolve terminal, editor, and global contexts and reload native shortcuts. |
+| Appearance, contrast, and separate UI/content zoom | partial (#102, #105, #128, #139) | M2 | planned | Preserve terminal ANSI contrast and reload client theme independently. |
+| Custom themes, grammars, and language packages | open issue #159 | M3 | planned | Register native highlighters and scoped editor themes. |
+| Localization | open issue #169 | M3 | planned | Menus, commands, dialogs, settings, and extensions. |
+
+## Packaging/platforms
+
+| Feature | fresh-gui status | outpost milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| Linux native app and headless Linux build | shipped (#48, #95) | M0 | done | Source builds and headless checks. |
+| Portable Windows client and Windows-to-Linux SSH | shipped (#81, #83, #85, #88, #95, #98, #110, #114) | M1 | in progress | ProcScope-style host cross-built an x64 executable. Windows runtime verification is pending. |
+| Release artifacts, installers, updates, and uninstall | partial (#48, #95), open issue #170 | M2 | planned | Checksums, Linux ABI coverage, platform smoke tests, and coordinated upgrades. |
+| Additional architectures and platforms | open issue #170 | M3 | planned | Audit the native backends before claiming support. |
