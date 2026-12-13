@@ -1618,7 +1618,7 @@ test("renders Markdown preview and split mode with Mermaid fallback and link rou
   expect(app.shows("id:markdown-mode-preview")).toBe(false);
 
   // Navigate to docs/guide.md in Explorer.
-  await app.press("text:↑ Parent folder");
+  await app.press("id:parent-folder");
   await app.waitFor("id:entry-docs");
   await app.press("id:entry-docs");
   await app.waitFor("id:entry-guide.md");

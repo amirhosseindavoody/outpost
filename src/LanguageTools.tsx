@@ -4,7 +4,8 @@ import { Button, Input, type EditorCompletionItem, type EditorCompletionRequest,
 import { WorkspaceHost } from "outpost-native";
 import type { FileEditorState } from "./FileEditor";
 import { isDisconnectError } from "./session";
-import { colors, font, fontSize, radius, space } from "./theme";
+import { IconButton } from "./Icon";
+import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
 
 type Feature = "diagnostics" | "hover" | "completion" | "definition" | "formatting";
@@ -349,9 +350,7 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
             <Button testID="filter-problems" onPress={() => tools.errorsOnly.set(!tools.errorsOnly())}>
               <Text style={linkStyle}>{tools.errorsOnly() ? "Errors only" : "All severities"}</Text>
             </Button>
-            <Button testID="close-problems" accessibilityLabel="Close problems" onPress={() => tools.problems.set(false)}>
-              <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>×</Text>
-            </Button>
+            <IconButton testID="close-problems" icon="x" label="Close problems" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.problems.set(false)} />
           </View>
           <Scroll style={{ minHeight: 0 }}>
             <If when={!rows().length && !errors().length}>

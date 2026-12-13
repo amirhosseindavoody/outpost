@@ -2,7 +2,8 @@ import { Scroll, Text, View, effect, keymap, signal } from "nsh";
 import { Button, Input } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
-import { colors, fontSize, radius, space } from "./theme";
+import { IconButton } from "./Icon";
+import { colors, fontSize, layout, radius, space } from "./theme";
 
 export type PaletteMode = "commands" | "files" | "search";
 export type Command = { id: string; label: string; shortcut?: string; run: () => void | Promise<void> };
@@ -108,7 +109,7 @@ export function CommandPalette(props: {
     <View testID="command-palette" style={{ padding: space.base, gap: space.cozy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
       <View style={{ flexDirection: "row", alignItems: "center" }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, flex: 1 }}>{title[props.mode]}</Text>
-        <Button testID="close-palette" onPress={props.close} style={{ padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Close</Text></Button>
+        <IconButton testID="close-palette" icon="x" label="Close" size={layout.controlXs} iconSize={layout.iconXs} onPress={props.close} />
       </View>
       <Input testID="palette-query" autoFocus value={query()} placeholder={prompt[props.mode]} autoCorrect={false} autoCapitalize="none"
         onChange={({ value }) => query.set(value)} onSubmit={() => { void execute(); }}

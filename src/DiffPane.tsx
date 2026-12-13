@@ -1,7 +1,8 @@
 import { Text, View, signal } from "nsh";
 import { Button, DiffView, type DiffStats } from "nsh/base";
 import type { GitDiffSnapshot } from "./gitTree";
-import { colors, fontSize, radius, space } from "./theme";
+import { Icon, IconButton } from "./Icon";
+import { colors, fontSize, layout as themeLayout, radius, space } from "./theme";
 
 function diffSummary(diff: GitDiffSnapshot) {
   if (diff.binary) return "Binary";
@@ -34,23 +35,17 @@ export function DiffPane(props: {
           </Text>
         </If>
         <If when={!props.diff.binary}>
-          <Button testID="diff-layout" onPress={() => layout.set(layout() === "split" ? "unified" : "split")}
-            style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+          <Button testID="diff-layout" accessibilityLabel="Toggle diff layout" onPress={() => layout.set(layout() === "split" ? "unified" : "split")}
+            hoverStyle={{ backgroundColor: colors.accent }}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, height: themeLayout.controlSm, borderRadius: radius.base, backgroundColor: colors.selected }}>
+            <Icon name={layout() === "split" ? "columns-2" : "rows-2"} size={themeLayout.iconXs} color={colors.foreground} />
             <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{layout() === "split" ? "Split" : "Unified"}</Text>
           </Button>
         </If>
         <If when={props.diff.new_exists && !props.diff.binary}>
-          <Button testID="diff-open-file" onPress={() => props.onOpenFile(props.diff.path)}
-            style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}
-            hoverStyle={{ backgroundColor: colors.accent }}>
-            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Open file</Text>
-          </Button>
+          <IconButton testID="diff-open-file" icon="file-text" label="Open file" size={themeLayout.controlSm} iconSize={themeLayout.iconSm} onPress={() => props.onOpenFile(props.diff.path)} />
         </If>
-        <Button testID="diff-close" onPress={props.onClose}
-          style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}
-          hoverStyle={{ backgroundColor: colors.accent }}>
-          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Close</Text>
-        </Button>
+        <IconButton testID="diff-close" icon="x" label="Close diff" size={themeLayout.controlSm} iconSize={themeLayout.iconSm} onPress={props.onClose} />
       </View>
       <If when={props.diff.binary} else={
         <View style={{ flex: 1, minHeight: 0 }}>

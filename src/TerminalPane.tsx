@@ -3,7 +3,8 @@ import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
 import { Button, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { isDisconnectError, type TerminalAxis, type TerminalLayout } from "./session";
-import { colors, font as themeFont, fontSize, radius, space } from "./theme";
+import { Icon, IconButton } from "./Icon";
+import { colors, font as themeFont, fontSize, layout, radius, space } from "./theme";
 
 export type FileLocation = { path: string; line?: number; column?: number };
 
@@ -468,25 +469,25 @@ export function TerminalPane(props: {
 
   return (
     <View style={{ height: open() ? "39%" : 36, minHeight: open() ? 130 : 36, backgroundColor: colors.background, borderTopWidth: 1, borderColor: colors.border }}>
-      <View style={{ height: 34, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, paddingHorizontal: space.cozy, gap: space.snug, borderBottomWidth: open() ? 1 : 0, borderColor: colors.border }}>
-        <Button testID="new-terminal" disabled={spawning()} onPress={() => { void spawn(); }} style={buttonStyle}>
-          <Text style={buttonText}>+ Terminal</Text>
-        </Button>
-        <Button testID="split-terminal" disabled={spawning()} onPress={() => { void split("row"); }} style={buttonStyle}>
-          <Text style={buttonText}>Split right</Text>
-        </Button>
-        <Button testID="split-terminal-down" disabled={spawning()} onPress={() => { void split("column"); }} style={buttonStyle}>
-          <Text style={buttonText}>Split down</Text>
-        </Button>
-        <If when={canMove()}>
-          <Button testID="move-terminal-split" onPress={moveToSplit} style={buttonStyle}>
-            <Text style={buttonText}>Move split</Text>
+      <View style={{ height: 32, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, paddingHorizontal: space.base, gap: space.snug, borderBottomWidth: open() ? 1 : 0, borderColor: colors.border }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, flex: 1 }}>
+          <Icon name="terminal" size={layout.iconXs} color={colors.muted} />
+          <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>TERMINAL</Text>
+        </View>
+        <If when={props.agent}>
+          <Button testID="hide-agent-terminal" accessibilityLabel="Hide agent terminal" onPress={props.onHideAgent}
+            hoverStyle={{ backgroundColor: colors.accent }}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.cozy, height: layout.controlXs, borderRadius: radius.base, backgroundColor: colors.selected }}>
+            <Icon name="bot" size={layout.iconXs} color={colors.foreground} />
+            <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>{props.agent?.agent}</Text>
+            <Icon name="x" size={layout.iconXs} color={colors.muted} />
           </Button>
         </If>
-        <If when={props.agent}>
-          <Button testID="hide-agent-terminal" onPress={props.onHideAgent} style={buttonStyle}>
-            <Text style={buttonText}>{props.agent?.agent} ×</Text>
-          </Button>
+        <IconButton testID="new-terminal" icon="plus" label="New terminal" disabled={spawning()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void spawn(); }} />
+        <IconButton testID="split-terminal" icon="columns-2" label="Split terminal right" disabled={spawning()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void split("row"); }} />
+        <IconButton testID="split-terminal-down" icon="rows-2" label="Split terminal down" disabled={spawning()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void split("column"); }} />
+        <If when={canMove()}>
+          <IconButton testID="move-terminal-split" icon="arrow-left-right" label="Move terminal split" size={layout.controlSm} iconSize={layout.iconSm} onPress={moveToSplit} />
         </If>
       </View>
       <View style={{ flex: 1, minHeight: 0, flexDirection: axis() }}>
@@ -505,13 +506,11 @@ export function TerminalPane(props: {
                   <View style={{ flexDirection: "row", gap: space.snug, alignItems: "center", paddingHorizontal: space.snug }}>
                     <Each of={pane().tabs} key={(tab) => tab.id}>
                       {(tab) => (
-                        <View style={{ flexDirection: "row", alignItems: "center", borderRadius: radius.base, backgroundColor: pane().active === tab().id ? colors.selected : "transparent" }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", paddingRight: space.tight, borderRadius: radius.base, backgroundColor: pane().active === tab().id ? colors.selected : "transparent" }}>
                           <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)} style={buttonStyle}>
                             <Text style={{ color: pane().active === tab().id ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{tab().command.split("/").pop()} {tab().id}</Text>
                           </Button>
-                          <Button testID={"close-terminal-" + tab().id} accessibilityLabel="Close terminal" onPress={() => { void close(tab().id); }} style={buttonStyle}>
-                            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>×</Text>
-                          </Button>
+                          <IconButton testID={"close-terminal-" + tab().id} icon="x" label="Close terminal" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void close(tab().id); }} />
                         </View>
                       )}
                     </Each>

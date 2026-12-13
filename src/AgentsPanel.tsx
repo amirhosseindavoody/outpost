@@ -2,7 +2,8 @@ import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import type { PtySession } from "./TerminalPane";
 import { tryParseJsonObject } from "./settings";
-import { colors, fontSize, radius, space } from "./theme";
+import { IconButton } from "./Icon";
+import { colors, fontSize, layout, radius, space } from "./theme";
 
 export function configuredAgents(json: string): string[] {
   const { agents } = tryParseJsonObject(json);
@@ -24,9 +25,12 @@ export function AgentsPanel(props: {
   return (
     <Scroll style={{ flex: 1 }}>
       <View style={{ padding: space.comfy, gap: space.base }}>
-        <View style={{ flexDirection: "row", gap: space.section }}>
-          <Button onPress={props.onRefresh} disabled={props.busy}><Text style={{ color: colors.primary }}>Refresh</Text></Button>
-          <Button onPress={props.onSettings}><Text style={{ color: colors.primary }}>Agent settings</Text></Button>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.snug }}>
+          <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>AGENTS</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+            <IconButton testID="refresh-agents" icon="refresh-cw" label="Refresh agents" disabled={props.busy} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
+            <IconButton testID="agents-settings" icon="sliders-horizontal" label="Agent settings" size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onSettings} />
+          </View>
         </View>
         <Each of={props.names} key={(name) => name}>
           {(name) => <Button testID={"start-agent-" + name()} disabled={props.busy} onPress={() => props.onStart(name())}
@@ -42,10 +46,8 @@ export function AgentsPanel(props: {
                 <Text style={{ color: colors.foreground }}>{session().agent}</Text>
                 <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>{session().command}</Text>
               </Button>
-              <Button testID={"close-agent-" + session().id} accessibilityLabel="End agent session" disabled={props.busy}
-                onPress={() => props.onClose(session().id)} style={{ padding: space.base }}>
-                <Text style={{ color: colors.muted }}>×</Text>
-              </Button>
+              <IconButton testID={"close-agent-" + session().id} icon="x" label="End agent session" disabled={props.busy}
+                size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onClose(session().id)} />
             </View>
           )}
         </Each>

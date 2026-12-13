@@ -1,6 +1,7 @@
 import { Scroll, Text, View, effect, signal } from "nsh";
 import { Button, Editor, Input, Tab, Tabs } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
+import { IconButton } from "./Icon";
 import {
   ACTION_LABELS,
   ACTION_META,
@@ -30,7 +31,7 @@ import {
   type LspUiEntry,
 } from "./settings";
 
-import { colors, font, fontSize, radius, space } from "./theme";
+import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 export type SettingsScope = "local" | "daemon" | "workspace";
 
@@ -379,9 +380,7 @@ export function SettingsView(props: {
           </If>
         </Tabs>
         <If when={scope() === "daemon"}>
-          <Button testID="settings-daemon-reload" disabled={busy()} onPress={reloadDaemon} style={button}>
-            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Reload from disk</Text>
-          </Button>
+          <IconButton testID="settings-daemon-reload" icon="refresh-cw" label="Reload from disk" disabled={busy()} size={layout.controlSm} iconSize={layout.iconSm} onPress={reloadDaemon} />
         </If>
         <Button testID="settings-toggle-raw" disabled={busy()} onPress={toggleRaw} style={button}>
           <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{rawMode() ? "Form" : "Edit JSON"}</Text>
@@ -389,9 +388,7 @@ export function SettingsView(props: {
         <Button testID="settings-save" disabled={busy()} onPress={save} style={{ ...button, backgroundColor: colors.selected }}>
           <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>Save</Text>
         </Button>
-        <Button testID="settings-close" onPress={props.onClose} style={button}>
-          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Close</Text>
-        </Button>
+        <IconButton testID="settings-close" icon="x" label="Close settings" size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
       </View>
 
       <View style={{

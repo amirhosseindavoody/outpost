@@ -1,13 +1,14 @@
 import { Scroll, Storage, Text, View, cleanup, effect, signal } from "nsh";
 import type { Point } from "nsh";
 import { Menu } from "nsh/desktop";
-import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorRef } from "nsh/base";
+import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./TerminalPane";
 import { createLanguageTools, LanguagePanels, language } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
-import { colors, fontSize, radius, space } from "./theme";
+import { Icon, IconButton } from "./Icon";
+import { colors, fontSize, layout, radius, space, styles } from "./theme";
 import {
   applyPinnedOrder,
   bulkCloseTargets,
@@ -804,21 +805,35 @@ export function FileEditor(props: {
 
   return (
     <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
-      <View style={{ flexDirection: "row", paddingHorizontal: space.cozy, minHeight: 34, gap: space.snug, alignItems: "center", backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+      <View style={{ flexDirection: "row", paddingHorizontal: space.base, height: layout.tabBarHeight, gap: space.snug, alignItems: "center", backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
         <View style={{ flex: 1 }} />
-        <Button testID="new-untitled" onPress={() => perform(editor.newUntitled())} style={button}><Text style={accent}>New untitled</Text></Button>
-        <Button testID="new-file" onPress={() => showForm("new")} style={button}><Text style={accent}>New file</Text></Button>
-        <Button testID="recovered-drafts" onPress={() => perform(showDrafts())} style={button}><Text style={accent}>Drafts</Text></Button>
-        <Button testID="lsp-problems" onPress={() => tools.problems.set(!tools.problems())} style={button}>
-          <Text style={accent}>Problems{tools.allProblems().length ? ` (${tools.allProblems().length})` : ""}</Text>
+        <IconButton testID="new-untitled" icon="file-plus" label="New untitled" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.newUntitled())} />
+        <IconButton testID="new-file" icon="file-pen" label="New file" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("new")} />
+        <IconButton testID="recovered-drafts" icon="history" label="Drafts" tooltip="Recovered drafts" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(showDrafts())} />
+        <Button
+          testID="lsp-problems"
+          accessibilityLabel="Problems"
+          selected={tools.problems()}
+          onPress={() => tools.problems.set(!tools.problems())}
+          tooltip={
+            <Tooltip placement="bottom" offset={4} style={styles.tooltip}>
+              <Text style={styles.tooltipText}>Problems{tools.allProblems().length ? ` (${tools.allProblems().length})` : ""}</Text>
+            </Tooltip>
+          }
+          selectedStyle={{ backgroundColor: colors.selected }}
+          hoverStyle={{ backgroundColor: colors.accent }}
+          style={{ height: layout.controlSm, paddingHorizontal: space.cozy, borderRadius: radius.base, flexDirection: "row", alignItems: "center", gap: space.snug }}
+        >
+          <Icon name="circle-alert" size={layout.iconSm} color={tools.allProblems().length ? colors.warning : colors.muted} />
+          <If when={tools.allProblems().length > 0}>
+            <Text style={{ color: colors.warning, fontSize: fontSize.label, fontWeight: 600 }}>{tools.allProblems().length}</Text>
+          </If>
         </Button>
         <If when={editor.active()}>
-          <Button testID="save-file" onPress={() => perform(editor.save())} style={button}><Text style={accent}>Save</Text></Button>
-          <Button testID="save-file-as" onPress={() => showForm("save-as")} style={button}><Text style={accent}>Save As</Text></Button>
-          <Button testID="editor-wrap" selected={editor.wrap()} onPress={() => perform(editor.toggleWrap())} style={button} selectedStyle={{ backgroundColor: colors.selected }}><Text style={accent}>Wrap</Text></Button>
-          <Button testID="tab-actions" onPress={() => { const active = editor.selected(); if (active) openTabMenu(active); }} style={button}>
-            <Text style={accent}>Tabs</Text>
-          </Button>
+          <IconButton testID="save-file" icon="save" label="Save" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.save())} />
+          <IconButton testID="save-file-as" icon="copy" label="Save As" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("save-as")} />
+          <IconButton testID="editor-wrap" icon="wrap-text" label="Toggle word wrap" selected={editor.wrap()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.toggleWrap())} />
+          <IconButton testID="tab-actions" icon="ellipsis" label="Tab actions" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { const active = editor.selected(); if (active) openTabMenu(active); }} />
         </If>
       </View>
       <If when={form()}>
@@ -851,35 +866,27 @@ export function FileEditor(props: {
           <Text style={muted}>Select a file or create one</Text>
         </View>
       }>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, padding: space.base, borderBottomWidth: 1, borderColor: colors.border }}>
-          <Text testID="file-path" class="truncate" style={{ color: colors.foreground, flex: 1, fontSize: fontSize.base }}>{editor.active() ? bufferLabel(editor.active()!.path) : ""}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, height: 30, backgroundColor: colors.background, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Text testID="file-path" class="truncate" style={{ color: colors.muted, flex: 1, fontSize: fontSize.sm }}>{editor.active() ? bufferLabel(editor.active()!.path) : ""}</Text>
           <Text testID="file-state" style={muted}>{editor.active() && dirty(editor.active()!) ? "Unsaved" : "Saved"}</Text>
           <If when={isMarkdownFile(editor.active()?.path)}>
-            <View style={{ flexDirection: "row", gap: space.tight, backgroundColor: colors.surface, padding: space.tight, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}>
-              <Button testID="markdown-mode-source" selected={editor.markdownMode() === "source"}
-                onPress={() => editor.setMarkdownMode("source")} style={button} selectedStyle={{ backgroundColor: colors.selected }}>
-                <Text style={{ color: editor.markdownMode() === "source" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Source</Text>
-              </Button>
-              <Button testID="markdown-mode-preview" selected={editor.markdownMode() === "preview"}
-                onPress={() => editor.setMarkdownMode("preview")} style={button} selectedStyle={{ backgroundColor: colors.selected }}>
-                <Text style={{ color: editor.markdownMode() === "preview" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Preview</Text>
-              </Button>
-              <Button testID="markdown-mode-split" selected={editor.markdownMode() === "split"}
-                onPress={() => editor.setMarkdownMode("split")} style={button} selectedStyle={{ backgroundColor: colors.selected }}>
-                <Text style={{ color: editor.markdownMode() === "split" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Split</Text>
-              </Button>
+            <View style={{ flexDirection: "row", gap: space.tight, backgroundColor: colors.surface, padding: space.hair, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}>
+              <IconButton testID="markdown-mode-source" icon="code" label="Source" tooltip="Markdown source" selected={editor.markdownMode() === "source"}
+                size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("source")} />
+              <IconButton testID="markdown-mode-preview" icon="eye" label="Preview" tooltip="Markdown preview" selected={editor.markdownMode() === "preview"}
+                size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("preview")} />
+              <IconButton testID="markdown-mode-split" icon="columns-2" label="Split preview" tooltip="Split source and preview" selected={editor.markdownMode() === "split"}
+                size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("split")} />
             </View>
           </If>
           <If when={!isUntitledPath(editor.active()?.path)}>
-            <Button testID="lsp-format" onPress={() => perform(editor.format())} style={button}><Text style={accent}>Format</Text></Button>
+            <IconButton testID="lsp-format" icon="sparkles" label="Format document" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format())} />
           </If>
         </View>
         <If when={editor.active()?.stale || editor.active()?.conflict}>
-          <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.snug, backgroundColor: colors.destructiveBg }}>
+          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.comfy, paddingVertical: space.cozy, gap: space.snug, backgroundColor: colors.destructiveBg }}>
             <Text testID="file-conflict" style={{ color: colors.destructive, fontSize: fontSize.sm, flex: 1 }}>{editor.active()?.stale ? "The daemon has a newer version" : "The file changed on disk"}</Text>
-            <Button testID="compare-conflict" onPress={() => perform(toggleCompare())} style={button}>
-              <Text style={accent}>{activeCompare() ? "Hide compare" : "Compare"}</Text>
-            </Button>
+            <IconButton testID="compare-conflict" icon="arrow-left-right" label={activeCompare() ? "Hide compare" : "Compare"} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(toggleCompare())} />
             <Button testID="reload-file" onPress={() => perform(editor.resolve("reload").then(() => comparing.set(null)))} style={button}><Text style={accent}>{editor.active()?.stale ? "Use daemon version" : "Reload disk"}</Text></Button>
             <Button testID="keep-file" onPress={() => perform(editor.resolve("keep").then(() => comparing.set(null)))} style={button}><Text style={accent}>Keep my edits</Text></Button>
           </View>
@@ -890,15 +897,14 @@ export function FileEditor(props: {
               <Text style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1 }}>
                 Comparing {activeCompare()!.oldLabel} vs {activeCompare()!.newLabel}
               </Text>
-              <Button testID="conflict-compare-layout" onPress={() => {
+              <Button testID="conflict-compare-layout" accessibilityLabel="Toggle compare layout" onPress={() => {
                 const cmp = activeCompare();
                 if (cmp) comparing.set({ ...cmp, layout: cmp.layout === "split" ? "unified" : "split" });
-              }} style={button}>
-                <Text style={accent}>{activeCompare()!.layout === "split" ? "Split" : "Unified"}</Text>
+              }} style={{ ...button, flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.selected }}>
+                <Icon name={activeCompare()!.layout === "split" ? "columns-2" : "rows-2"} size={layout.iconXs} color={colors.foreground} />
+                <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{activeCompare()!.layout === "split" ? "Split" : "Unified"}</Text>
               </Button>
-              <Button testID="close-conflict-compare" onPress={() => comparing.set(null)} style={button}>
-                <Text style={muted}>Close compare</Text>
-              </Button>
+              <IconButton testID="close-conflict-compare" icon="x" label="Close compare" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => comparing.set(null)} />
             </View>
             <DiffView
               testID="conflict-diff-view"
@@ -941,35 +947,23 @@ export function FileEditor(props: {
                   paddingLeft: space.cozy,
                 }}>
                 <If when={pinActive()}>
-                  <Text testID={"editor-tab-pin-" + tab.panel} style={{ color: colors.primary, fontSize: fontSize.label }}>★</Text>
+                  <Icon testID={"editor-tab-pin-" + tab.panel} name="pin" size={layout.iconXs} color={colors.primary} />
                 </If>
                 <Text style={{ color: isGlobalSelected() || tab.active ? colors.foreground : colors.muted, fontSize: fontSize.sm, paddingVertical: space.snug, paddingRight: space.tight }}>
                   {tabLabel(tab.panel)}{tabFile() && dirty(tabFile()!) ? " ●" : ""}
                 </Text>
-                <Button onPress={() => editor.close(tab.panel)} testID={"close-file-" + tab.panel} accessibilityLabel="Close file" style={iconBtn}>
-                  <Text style={muted}>×</Text>
-                </Button>
+                <IconButton testID={"close-file-" + tab.panel} icon="x" label="Close file" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
               </View>
             );
           }}
           renderToolbar={(tab) => (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              <Button testID={"editor-pin-" + tab.panel} onPress={() => editor.togglePin(tab.panel)} style={iconBtn}>
-                <Text style={accent}>{editor.isPinned(tab.panel) ? "Unpin" : "Pin"}</Text>
-              </Button>
-              <Button testID={"editor-move-left-" + tab.panel} onPress={() => editor.moveTab(-1, tab.panel)} style={iconBtn}>
-                <Text style={muted}>◀</Text>
-              </Button>
-              <Button testID={"editor-move-right-" + tab.panel} onPress={() => editor.moveTab(1, tab.panel)} style={iconBtn}>
-                <Text style={muted}>▶</Text>
-              </Button>
+              <IconButton testID={"editor-pin-" + tab.panel} icon={editor.isPinned(tab.panel) ? "pin-off" : "pin"} label={editor.isPinned(tab.panel) ? "Unpin tab" : "Pin tab"} selected={editor.isPinned(tab.panel)} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.togglePin(tab.panel)} />
+              <IconButton testID={"editor-move-left-" + tab.panel} icon="chevron-left" label="Move tab left" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.moveTab(-1, tab.panel)} />
+              <IconButton testID={"editor-move-right-" + tab.panel} icon="chevron-right" label="Move tab right" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.moveTab(1, tab.panel)} />
               <If when={editor.canSplit(tab.panel)}>
-                <Button testID={"editor-split-right-" + tab.panel} onPress={() => editor.split("right", tab.panel)} style={iconBtn}>
-                  <Text style={accent}>Split R</Text>
-                </Button>
-                <Button testID={"editor-split-down-" + tab.panel} onPress={() => editor.split("bottom", tab.panel)} style={iconBtn}>
-                  <Text style={accent}>Split D</Text>
-                </Button>
+                <IconButton testID={"editor-split-right-" + tab.panel} icon="columns-2" label="Split editor right" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.split("right", tab.panel)} />
+                <IconButton testID={"editor-split-down-" + tab.panel} icon="rows-2" label="Split editor down" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.split("bottom", tab.panel)} />
               </If>
             </View>
           )}

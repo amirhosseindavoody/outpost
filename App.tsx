@@ -1231,9 +1231,7 @@ function App() {
       <If when={serverNotice()}>
         <View testID="server-status-banner" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
           <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{serverNotice()}</Text>
-          <Button testID="close-server-banner" onPress={() => serverNotice.set("")} style={{ padding: space.tight }}>
-            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Dismiss</Text>
-          </Button>
+          <IconButton testID="close-server-banner" icon="x" label="Dismiss" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => serverNotice.set("")} />
         </View>
       </If>
       <If when={workspace() && upgrade()}>
@@ -1387,9 +1385,7 @@ function App() {
                   <Text testID="folder-path" class="truncate" style={{ flex: 1, color: colors.muted, fontSize: fontSize.sm }}>
                     {folder() || "Workspace root"}
                   </Text>
-                  <Button testID="refresh-explorer" onPress={() => navigate(folder())} disabled={busy()} style={{ padding: space.snug }}>
-                    <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Refresh</Text>
-                  </Button>
+                  <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => navigate(folder())} />
                 </View>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
                   <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
@@ -1397,18 +1393,19 @@ function App() {
                     onChange={({ value }) => explorerFilter.set(value)}
                     style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
                   <If when={explorerFilter()}>
-                    <Button testID="clear-explorer-filter" onPress={() => explorerFilter.set("")} style={{ padding: space.snug }}>
-                      <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>×</Text>
-                    </Button>
+                    <IconButton testID="clear-explorer-filter" icon="x" label="Clear filter" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => explorerFilter.set("")} />
                   </If>
                 </View>
               </View>
               <If when={explorerSelection().length > 0}>
-                <View style={{ padding: space.cozy, gap: space.tight, minWidth: 0 }}>
-                  <Button testID="explorer-copy-path" onPress={() => copyExplorerPaths(true)} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Copy path</Text></Button>
-                  <Button testID="explorer-copy-relative" onPress={() => copyExplorerPaths(false)} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Copy relative path</Text></Button>
-                  <Button testID="explorer-rename" disabled={explorerSelection().length !== 1} onPress={() => { renameName.set(explorerSelection()[0].split("/").pop() ?? ""); renaming.set(true); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Rename</Text></Button>
-                  <Button testID="explorer-delete" onPress={() => { void deleteExplorerSelection(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>Delete</Text></Button>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.base, paddingVertical: space.cozy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{explorerSelection().length} selected</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+                    <IconButton testID="explorer-copy-path" icon="copy" label="Copy path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(true)} />
+                    <IconButton testID="explorer-copy-relative" icon="file-text" label="Copy relative path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(false)} />
+                    <IconButton testID="explorer-rename" icon="pencil" label="Rename" disabled={explorerSelection().length !== 1} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { renameName.set(explorerSelection()[0].split("/").pop() ?? ""); renaming.set(true); }} />
+                    <IconButton testID="explorer-delete" icon="trash-2" label="Delete" color={colors.destructive} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void deleteExplorerSelection(); }} />
+                  </View>
                 </View>
               </If>
               <If when={renaming()}>
@@ -1423,9 +1420,10 @@ function App() {
               <Scroll style={{ flex: 1, minHeight: 0 }}>
                 <View style={{ padding: space.cozy, gap: space.tight }}>
                   <If when={folder()}>
-                    <Button testID="parent-folder" onPress={() => navigate(folder().split("/").slice(0, -1).join("/"))}
-                      disabled={busy()} style={{ padding: space.base, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
-                      <Text style={{ color: colors.primary, fontSize: fontSize.base }}>↑ Parent folder</Text>
+                    <Button testID="parent-folder" accessibilityLabel="Parent folder" onPress={() => navigate(folder().split("/").slice(0, -1).join("/"))}
+                      disabled={busy()} style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, paddingVertical: space.cozy, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
+                      <Icon name="arrow-up" size={layout.iconXs} color={colors.primary} />
+                      <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Parent folder</Text>
                     </Button>
                   </If>
                   <Each of={visibleEntries()} key={(entry) => entry.name}>
