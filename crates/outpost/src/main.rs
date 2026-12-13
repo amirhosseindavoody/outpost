@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use outpost::remote::{Preparation, prepare};
+use outpost::update::RemoteUpgrade;
 use outpost::{
     Client, DaemonStatusInfo, Target, remotes, restart_local_daemon, restart_ssh_daemon,
     stop_local_daemon, stop_ssh_daemon,
@@ -15,7 +16,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]"
         );
         return Ok(());
     }
@@ -31,6 +32,9 @@ fn main() -> Result<()> {
             println!("{name}\t{target}");
         }
         return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("update") {
+        return handle_update(&args[1..]);
     }
     if let Some(subcommand) = args.first().map(String::as_str)
         && matches!(subcommand, "status" | "stop" | "restart" | "reload")
@@ -154,27 +158,98 @@ fn prepare_for_listing(host: &str) -> Result<()> {
     let mut preparation =
         prepare(host, None).with_context(|| format!("prepare outpostd on {host}"))?;
     while let Preparation::ConfirmationRequired(daemon) = preparation {
-        ensure!(
-            io::stdin().is_terminal(),
-            "daemon upgrade on {host} needs interactive confirmation"
-        );
-        let name = if daemon.version.is_empty() {
-            "unknown version"
-        } else {
-            &daemon.version
-        };
-        eprint!(
-            "Replace {name} (PID {}) on {host} and close its active sessions? [y/N] ",
-            daemon.pid
-        );
-        io::stderr().flush()?;
-        let mut answer = String::new();
-        io::stdin().read_line(&mut answer)?;
-        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-            bail!("daemon upgrade canceled");
-        }
+        confirm_running_daemon(host, &daemon)?;
         preparation =
             prepare(host, Some(&daemon)).with_context(|| format!("upgrade outpostd on {host}"))?;
+    }
+    Ok(())
+}
+
+fn confirm_running_daemon(host: &str, daemon: &outpost::remote::RunningDaemon) -> Result<()> {
+    ensure!(
+        io::stdin().is_terminal(),
+        "daemon upgrade on {host} needs interactive confirmation"
+    );
+    let name = if daemon.version.is_empty() {
+        "unknown version"
+    } else {
+        daemon.version.as_str()
+    };
+    eprint!(
+        "Replace {name} (PID {}) on {host} and close its active sessions? [y/N] ",
+        daemon.pid
+    );
+    io::stderr().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        bail!("daemon upgrade canceled");
+    }
+    Ok(())
+}
+
+fn manifest_url() -> Result<String> {
+    match env::var("OUTPOST_UPDATE_MANIFEST") {
+        Ok(value)
+            if value.starts_with("https://")
+                || value.starts_with("http://")
+                || value.starts_with("file://") =>
+        {
+            Ok(value)
+        }
+        Ok(value) => {
+            let path = PathBuf::from(&value)
+                .canonicalize()
+                .with_context(|| format!("open update manifest {value}"))?;
+            Ok(format!("file://{}", path.display()))
+        }
+        Err(_) => Ok(outpost::update::RELEASE_MANIFEST.to_owned()),
+    }
+}
+
+fn update_bin_dir() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("OUTPOST_UPDATE_BIN_DIR") {
+        let path = PathBuf::from(path);
+        std::fs::create_dir_all(&path)?;
+        return Ok(path);
+    }
+    env::current_exe()?
+        .parent()
+        .context("find the outpost binary directory")
+        .map(Path::to_path_buf)
+}
+
+fn handle_update(args: &[String]) -> Result<()> {
+    let host = Target::daemon_target_from_arguments_for("update", args)?;
+    let manifest = manifest_url()?;
+    let bin_dir = update_bin_dir()?;
+    let updated =
+        outpost::update::apply_release(&manifest, &bin_dir, outpost::update::host_triple()?)?;
+    println!(
+        "Updated outpost {} in {}",
+        updated.version,
+        bin_dir.display()
+    );
+    if let Some(host) = host.as_deref() {
+        let mut approved = None;
+        loop {
+            match outpost::update::upgrade_remote(
+                &manifest,
+                host,
+                &bin_dir,
+                &updated.version,
+                approved.as_ref(),
+            )? {
+                RemoteUpgrade::Ready => {
+                    println!("Updated outpostd on {host}");
+                    break;
+                }
+                RemoteUpgrade::NeedsConfirmation(running) => {
+                    confirm_running_daemon(host, &running)?;
+                    approved = Some(running);
+                }
+            }
+        }
     }
     Ok(())
 }

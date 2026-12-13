@@ -306,6 +306,63 @@ pub fn prepare(host: &str, approved: Option<&RunningDaemon>) -> Result<Preparati
         return Ok(Preparation::ConfirmationRequired(running.clone()));
     }
     let binary = artifact(probe.architecture)?;
+    upload_and_install(host, &binary, &expected_version(), approved)?;
+    Ok(Preparation::Ready)
+}
+
+/// Install `binary` on `host`. `expected_version` must match `outpostd --version` on that host.
+/// Call again with the running daemon to allow the install to stop it.
+pub fn install_daemon(
+    host: &str,
+    binary: &Path,
+    expected_version: &str,
+    approved: Option<&RunningDaemon>,
+) -> Result<Preparation> {
+    super::Target::ssh(host, ".".into())?;
+    ensure!(binary.is_file(), "daemon binary is missing");
+    ensure!(
+        valid_remote_version(expected_version),
+        "invalid daemon version"
+    );
+    let probe = parse_probe(&run(host, PROBE)?)?;
+    if probe.installed_version == expected_version
+        && probe
+            .running
+            .as_ref()
+            .is_none_or(|running| running.version == expected_version)
+    {
+        return Ok(Preparation::Ready);
+    }
+    if let Some(running) = &probe.running
+        && approved != Some(running)
+    {
+        return Ok(Preparation::ConfirmationRequired(running.clone()));
+    }
+    upload_and_install(host, binary, expected_version, approved)?;
+    Ok(Preparation::Ready)
+}
+
+/// CPU name of the remote Linux host: `x86_64` or `aarch64`.
+pub fn remote_arch(host: &str) -> Result<String> {
+    super::Target::ssh(host, ".".into())?;
+    Ok(parse_probe(&run(host, PROBE)?)?
+        .architecture
+        .name()
+        .to_owned())
+}
+
+fn valid_remote_version(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && value.chars().all(|c| c.is_ascii() && !c.is_control())
+}
+
+fn upload_and_install(
+    host: &str,
+    binary: &Path,
+    expected_version: &str,
+    approved: Option<&RunningDaemon>,
+) -> Result<()> {
     let temp = run(host, CREATE_TEMP)?.trim().to_owned();
     ensure!(temp.starts_with('/'), "invalid remote temporary file path");
     let upload = format!("umask 077; cat > {}", quote(&temp));
@@ -316,7 +373,7 @@ pub fn prepare(host: &str, approved: Option<&RunningDaemon>) -> Result<Preparati
         .context("start daemon upload")?;
     let result = (|| -> Result<()> {
         let mut input = child.stdin.take().context("open SSH upload input")?;
-        std::io::copy(&mut File::open(&binary)?, &mut input)?;
+        std::io::copy(&mut File::open(binary)?, &mut input)?;
         input.flush()?;
         drop(input);
         ensure!(child.wait()?.success(), "daemon upload failed");
@@ -341,13 +398,13 @@ pub fn prepare(host: &str, approved: Option<&RunningDaemon>) -> Result<Preparati
         "sh -c {} sh {} {} {} {} {}",
         quote(INSTALL),
         quote(&temp),
-        quote(&expected_version()),
+        quote(expected_version),
         quote(&pid),
         quote(version),
         quote(&start)
     );
     run(host, &install)?;
-    Ok(Preparation::Ready)
+    Ok(())
 }
 
 #[cfg(test)]

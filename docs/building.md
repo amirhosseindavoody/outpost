@@ -35,6 +35,7 @@ outpost status [ssh <target>]   # Show daemon PID, version, protocol, uptime, an
 outpost stop [ssh <target>]     # Stop the daemon
 outpost restart [ssh <target>]  # Restart the daemon (e.g. after rebuilding outpostd)
 outpost reload [ssh <target>]   # Reload daemon config.json without restarting outpostd
+outpost update [ssh <target>]  # Download the latest release, check SHA256, and replace the binaries
 outpost remotes                 # List saved SSH remotes from remotes.json
 outpost --list [ssh] <target>   # Print the workspace root and entries without opening a window
 ```
@@ -74,16 +75,30 @@ cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path w
 
 ## Release archive
 
-These scripts package the Linux binaries on this computer. They do not build macOS or musl binaries. They do not publish a download. They do not update a running copy. The archive contains `outpost` and `outpostd`. It does not contain the desktop app. The desktop app still needs Native Shell and the source directory.
+`scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When the Rust target `x86_64-unknown-linux-musl` is installed, the script also builds static musl binaries. It does not need `musl-gcc` for that build. The Rust musl target supplies its own C library. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.
 
-1. Run `scripts/package.sh` from the repository.
-2. Read the archive path that the script prints.
+The archive does not contain the desktop app. The desktop app still needs Native Shell and the source directory. This repository does not build a macOS archive.
+
+1. Run `scripts/package.sh`.
+2. Read each archive path that the script prints.
 3. Check the `.sha256` file next to the archive.
 4. Extract the archive.
-5. Run `scripts/install.sh --from` with the extracted directory and `--prefix`.
-6. Run `scripts/uninstall.sh --prefix` with the same prefix to remove the binaries.
+5. Run `./install.sh --prefix` with the prefix you want. Pass `--from` when the script is not in the archive directory.
+6. Run `uninstall.sh --prefix` from the archive, or `scripts/uninstall.sh --prefix`, to remove the binaries.
 
-The install script checks `SHA256SUMS` before it copies files. The uninstall script removes only `bin/outpost` and `bin/outpostd` from `installed.txt`. It does not remove settings or session state. Set `OUTPOST_APP_DIR` to the app directory before you start the desktop app.
+The install script checks `SHA256SUMS` before it copies files. The uninstall script removes only `bin/outpost` and `bin/outpostd`. It does not remove settings or session state. A `.deb` package installs both binaries in `/usr/bin`. Remove that package with `dpkg -r outpost`. Set `OUTPOST_APP_DIR` to the app directory before you start the desktop app.
+
+## Update a published release
+
+`outpost update` downloads the latest GitHub release for this computer. It checks the SHA256 sum. It replaces `outpost` and `outpostd` in the directory of the current binary. The replace uses a temporary file and `rename`, so one name never points at a partial file. `outpost update ssh <host>` also installs that `outpostd` on the host. It uses the same SSH install path as a normal daemon upgrade. It asks before it stops a running daemon.
+
+Publish these files with the release:
+
+- `outpost-<version>-<target>.tar.gz` and `outpost-<version>-<target>.tar.gz.sha256`
+- `outpost_<version>_<arch>.deb` for Debian and Ubuntu
+- `outpost-<version>-x86_64-pc-windows-msvc.zip` and its `.sha256` file for the portable Windows client
+
+`<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`. This repository does not add a GitHub Actions workflow.
 
 ## Verify
 

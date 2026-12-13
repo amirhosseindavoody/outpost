@@ -21,8 +21,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ -z "$from" ]; then
+  from=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+fi
+
 if [ -z "$from" ] || [ -z "$prefix" ]; then
-  echo "Usage: install.sh --from DIR --prefix DIR" >&2
+  echo "Usage: install.sh [--from DIR] [--prefix DIR]" >&2
   exit 2
 fi
 

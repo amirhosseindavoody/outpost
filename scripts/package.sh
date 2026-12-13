@@ -6,10 +6,99 @@ version=$(awk '
   $0 == "[workspace.package]" { found = 1; next }
   found && $1 == "version" { gsub(/"/, "", $3); print $3; exit }
 ' "$root/Cargo.toml")
-if [ -z "$version" ]; then
-  echo "Cannot read the workspace version." >&2
-  exit 1
-fi
+case $version in
+  ""|*[!A-Za-z0-9._+-]*)
+    echo "Cannot read a safe workspace version." >&2
+    exit 1
+    ;;
+esac
+
+dist=${OUTPOST_PACKAGE_DIST:-$root/dist}
+mkdir -p "$dist"
+export OUTPOST_PACKAGE_DIST=$dist
+
+cleanup() {
+  rm -rf "$stage"
+  if [ -n "${debroot:-}" ]; then
+    rm -rf "$debroot"
+  fi
+}
+
+write_deb() {
+  triple=$1
+  payload=$2
+  if ! command -v dpkg-deb >/dev/null 2>&1; then
+    echo "dpkg-deb is not installed. Skip the .deb package." >&2
+    return 0
+  fi
+  case $triple in
+    x86_64-unknown-linux-gnu) debarch=amd64 ;;
+    aarch64-unknown-linux-gnu) debarch=arm64 ;;
+    *)
+      echo "No Debian architecture for $triple. Skip the .deb package." >&2
+      return 0
+      ;;
+  esac
+  debroot=$(mktemp -d)
+  if ! (
+    mkdir -p "$debroot/DEBIAN" "$debroot/usr/bin"
+    cp "$payload/outpost" "$payload/outpostd" "$debroot/usr/bin/"
+    chmod 755 "$debroot/usr/bin/outpost" "$debroot/usr/bin/outpostd"
+    cat > "$debroot/DEBIAN/control" <<EOF
+Package: outpost
+Version: $version
+Section: utils
+Priority: optional
+Architecture: $debarch
+Maintainer: Outpost <outpost@localhost>
+Description: Code editor client and workspace daemon
+ outpost opens a workspace. outpostd serves files, Git, and terminals.
+EOF
+    dpkg-deb --root-owner-group --build "$debroot" "$dist/outpost_${version}_${debarch}.deb" >/dev/null
+  ); then
+    return 1
+  fi
+  rm -rf "$debroot"
+  debroot=
+  (
+    cd "$dist"
+    sha256sum "outpost_${version}_${debarch}.deb" > "outpost_${version}_${debarch}.deb.sha256"
+  )
+}
+
+package_bindir() (
+  set -eu
+  triple=$1
+  bindir=$2
+  for bin in outpost outpostd; do
+    if [ ! -f "$bindir/$bin" ]; then
+      echo "Missing $bindir/$bin." >&2
+      exit 1
+    fi
+  done
+  name="outpost-$version-$triple"
+  stage=$(mktemp -d)
+  debroot=
+  trap cleanup EXIT
+  mkdir -p "$stage/$name"
+  cp "$bindir/outpost" "$bindir/outpostd" "$stage/$name/"
+  chmod 755 "$stage/$name/outpost" "$stage/$name/outpostd"
+  cp "$root/scripts/install.sh" "$root/scripts/uninstall.sh" "$stage/$name/"
+  chmod 755 "$stage/$name/install.sh" "$stage/$name/uninstall.sh"
+  printf '%s\n' "$version" > "$stage/$name/VERSION"
+  (
+    cd "$stage/$name"
+    sha256sum outpost outpostd VERSION install.sh uninstall.sh > SHA256SUMS
+  )
+  archive="$dist/$name.tar.gz"
+  tar -C "$stage" -czf "$archive" "$name"
+  (
+    cd "$dist"
+    sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+  )
+  write_deb "$triple" "$stage/$name"
+  printf '%s\n' "$archive"
+)
 
 if [ -n "${OUTPOST_PACKAGE_TARGET:-}" ]; then
   triple=$OUTPOST_PACKAGE_TARGET
@@ -22,36 +111,15 @@ if [ -z "$triple" ]; then
 fi
 
 if [ -n "${OUTPOST_PACKAGE_BIN_DIR:-}" ]; then
-  bindir=$OUTPOST_PACKAGE_BIN_DIR
+  package_bindir "$triple" "$OUTPOST_PACKAGE_BIN_DIR"
 else
   cargo build --locked --release --bin outpost --bin outpostd --manifest-path "$root/Cargo.toml"
-  bindir=$root/target/release
+  package_bindir "$triple" "$root/target/release"
+  if [ -z "${OUTPOST_PACKAGE_TARGET:-}" ] && rustup target list --installed 2>/dev/null | grep -qx 'x86_64-unknown-linux-musl'; then
+    echo "Building static musl binaries." >&2
+    cargo build --locked --release --target x86_64-unknown-linux-musl --bin outpost --bin outpostd --manifest-path "$root/Cargo.toml"
+    package_bindir x86_64-unknown-linux-musl "$root/target/x86_64-unknown-linux-musl/release"
+  fi
 fi
 
-for name in outpost outpostd; do
-  if [ ! -f "$bindir/$name" ]; then
-    echo "Missing $bindir/$name." >&2
-    exit 1
-  fi
-done
-
-name="outpost-$version-$triple"
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/$name"
-cp "$bindir/outpost" "$bindir/outpostd" "$stage/$name/"
-printf '%s\n' "$version" > "$stage/$name/VERSION"
-(
-  cd "$stage/$name"
-  sha256sum outpost outpostd VERSION > SHA256SUMS
-)
-
-dist=${OUTPOST_PACKAGE_DIST:-$root/dist}
-mkdir -p "$dist"
-archive="$dist/$name.tar.gz"
-tar -C "$stage" -czf "$archive" "$name"
-(
-  cd "$dist"
-  sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
-)
-printf '%s\n' "$archive"
+sh "$root/scripts/package-windows.sh" >&2

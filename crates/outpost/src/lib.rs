@@ -2,6 +2,7 @@
 
 pub mod remote;
 pub mod remotes;
+pub mod update;
 
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{Entry, Request, Response, VERSION, read_frame, write_frame};

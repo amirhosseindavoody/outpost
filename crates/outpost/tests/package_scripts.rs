@@ -8,7 +8,9 @@ fn repo_root() -> PathBuf {
 
 fn run(script: &str, dir: &Path, env: &[(&str, &str)]) -> std::process::Output {
     let mut command = Command::new("sh");
-    command.arg(repo_root().join("scripts").join(script)).current_dir(dir);
+    command
+        .arg(repo_root().join("scripts").join(script))
+        .current_dir(dir);
     for (key, value) in env {
         command.env(key, value);
     }
@@ -42,7 +44,11 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
             ("OUTPOST_PACKAGE_TARGET", "x86_64-unknown-linux-gnu"),
         ],
     );
-    assert!(packaged.status.success(), "{}", String::from_utf8_lossy(&packaged.stderr));
+    assert!(
+        packaged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&packaged.stderr)
+    );
     let archive = String::from_utf8(packaged.stdout).unwrap();
     let archive = archive.trim();
     assert!(archive.ends_with("outpost-0.5.0-x86_64-unknown-linux-gnu.tar.gz"));
@@ -63,6 +69,8 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
         .unwrap();
     assert!(unpacked.success());
     let from = extract.join("outpost-0.5.0-x86_64-unknown-linux-gnu");
+    assert!(from.join("install.sh").is_file());
+    assert!(from.join("uninstall.sh").is_file());
 
     let installed = Command::new("sh")
         .arg(repo_root().join("scripts/install.sh"))
@@ -72,12 +80,76 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
         .arg(&prefix)
         .output()
         .unwrap();
-    assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
-    assert_eq!(fs::read(prefix.join("bin/outpost")).unwrap(), b"client-binary");
-    assert_eq!(fs::read(prefix.join("bin/outpostd")).unwrap(), b"daemon-binary");
+    assert!(
+        installed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    assert_eq!(
+        fs::read(prefix.join("bin/outpost")).unwrap(),
+        b"client-binary"
+    );
+    assert_eq!(
+        fs::read(prefix.join("bin/outpostd")).unwrap(),
+        b"daemon-binary"
+    );
     let record = fs::read_to_string(prefix.join("share/outpost/installed.txt")).unwrap();
     assert!(record.contains("version 0.5.0"));
     assert_eq!(fs::read(prefix.join("keep.txt")).unwrap(), b"keep");
+
+    let from_archive = Command::new("sh")
+        .arg(from.join("install.sh"))
+        .arg("--prefix")
+        .arg(root.join("from-archive"))
+        .output()
+        .unwrap();
+    assert!(
+        from_archive.status.success(),
+        "{}",
+        String::from_utf8_lossy(&from_archive.stderr)
+    );
+    assert_eq!(
+        fs::read(root.join("from-archive/bin/outpost")).unwrap(),
+        b"client-binary"
+    );
+
+    if Command::new("dpkg-deb")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+    {
+        let deb = dist.join("outpost_0.5.0_amd64.deb");
+        assert!(deb.is_file(), "missing {}", deb.display());
+        let info = Command::new("dpkg-deb")
+            .args(["-f"])
+            .arg(&deb)
+            .args(["Package", "Version", "Architecture"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(info.stdout).unwrap();
+        assert!(text.contains("outpost"), "{text}");
+        assert!(text.contains("0.5.0"), "{text}");
+        assert!(text.contains("amd64"), "{text}");
+        let contents = String::from_utf8(
+            Command::new("dpkg-deb")
+                .arg("-c")
+                .arg(&deb)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        assert!(contents.contains("usr/bin/outpost"));
+        assert!(contents.contains("usr/bin/outpostd"));
+        let sum = Command::new("sha256sum")
+            .arg("-c")
+            .arg(dist.join("outpost_0.5.0_amd64.deb.sha256"))
+            .current_dir(&dist)
+            .status()
+            .unwrap();
+        assert!(sum.success());
+    }
 
     fs::write(from.join("outpost"), b"tampered").unwrap();
     let rejected = Command::new("sh")
@@ -112,7 +184,11 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
     assert!(!again.success());
 
     fs::create_dir_all(prefix.join("share/outpost")).unwrap();
-    fs::write(prefix.join("share/outpost/installed.txt"), "bin/../keep.txt\n").unwrap();
+    fs::write(
+        prefix.join("share/outpost/installed.txt"),
+        "bin/../keep.txt\n",
+    )
+    .unwrap();
     let refused = Command::new("sh")
         .arg(repo_root().join("scripts/uninstall.sh"))
         .arg("--prefix")
@@ -134,11 +210,87 @@ fn package_script_reports_a_missing_binary() {
         "package.sh",
         &root,
         &[
-            ("OUTPOST_PACKAGE_BIN_DIR", root.join("bins").to_str().unwrap()),
+            (
+                "OUTPOST_PACKAGE_BIN_DIR",
+                root.join("bins").to_str().unwrap(),
+            ),
             ("OUTPOST_PACKAGE_DIST", root.join("dist").to_str().unwrap()),
             ("OUTPOST_PACKAGE_TARGET", "x86_64-unknown-linux-gnu"),
         ],
     );
     assert!(!output.status.success());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn windows_script_zips_a_portable_client_when_the_exe_exists() {
+    let root = std::env::temp_dir().join(format!("outpost-windows-zip-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let exe = root.join("outpost.exe");
+    fs::write(&exe, b"MZ-fake-client").unwrap();
+    let dist = root.join("dist");
+    let output = Command::new("sh")
+        .arg(repo_root().join("scripts/package-windows.sh"))
+        .env("OUTPOST_WINDOWS_EXE", &exe)
+        .env("OUTPOST_PACKAGE_DIST", &dist)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let zip = String::from_utf8(output.stdout).unwrap();
+    let zip = zip.trim();
+    assert!(
+        zip.ends_with("outpost-0.5.0-x86_64-pc-windows-msvc.zip"),
+        "{zip}"
+    );
+    let names = Command::new("python3")
+        .args([
+            "-c",
+            "import sys, zipfile; print('\\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))",
+            zip,
+        ])
+        .output()
+        .unwrap();
+    let names = String::from_utf8(names.stdout).unwrap();
+    assert!(names.contains("outpost.exe"), "{names}");
+    assert!(names.contains("VERSION"), "{names}");
+    let version = Command::new("python3")
+        .args([
+            "-c",
+            "import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('VERSION'))",
+            zip,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(version.stdout, b"0.5.0\n");
+    let sum = Command::new("sha256sum")
+        .arg("-c")
+        .arg(Path::new(zip).with_extension("zip.sha256"))
+        .current_dir(&dist)
+        .status()
+        .unwrap();
+    assert!(sum.success());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn windows_script_explains_when_the_exe_is_missing() {
+    let root = std::env::temp_dir().join(format!("outpost-windows-missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let output = Command::new("sh")
+        .arg(repo_root().join("scripts/package-windows.sh"))
+        .env("OUTPOST_WINDOWS_EXE", root.join("missing.exe"))
+        .env("OUTPOST_PACKAGE_DIST", root.join("dist"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("link.exe"), "{stderr}");
     let _ = fs::remove_dir_all(&root);
 }
