@@ -23,35 +23,45 @@ export function AgentsPanel(props: {
   onSettings: () => void;
 }) {
   return (
-    <Scroll style={{ flex: 1 }}>
-      <View style={{ padding: space.comfy, gap: space.base }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.snug }}>
-          <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>AGENTS</Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-            <IconButton testID="refresh-agents" icon="refresh-cw" label="Refresh agents" disabled={props.busy} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
-            <IconButton testID="agents-settings" icon="sliders-horizontal" label="Agent settings" size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onSettings} />
-          </View>
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <View style={{
+        height: layout.sidebarHeaderHeight,
+        paddingHorizontal: space.section,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        borderBottomWidth: 1,
+        borderColor: colors.border,
+      }}>
+        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>AGENTS</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+          <IconButton testID="refresh-agents" icon="refresh-cw" label="Refresh agents" disabled={props.busy} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
+          <IconButton testID="agents-settings" icon="sliders-horizontal" label="Agent settings" size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onSettings} />
         </View>
-        <Each of={props.names} key={(name) => name}>
-          {(name) => <Button testID={"start-agent-" + name()} disabled={props.busy} onPress={() => props.onStart(name())}
-            style={{ backgroundColor: colors.accent, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, padding: space.base }}
-            hoverStyle={{ backgroundColor: colors.selected }}>
-            <Text style={{ color: colors.foreground }}>Start {name()}</Text>
-          </Button>}
-        </Each>
-        <Each of={props.sessions} key={(session) => session.id}>
-          {(session) => (
-            <View style={{ flexDirection: "row", borderRadius: radius.base, backgroundColor: props.selected === session().id ? colors.selected : colors.surface }}>
-              <Button testID={"agent-session-" + session().id} onPress={() => props.onSelect(session())} style={{ flex: 1, padding: space.base }}>
-                <Text style={{ color: colors.foreground }}>{session().agent}</Text>
-                <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>{session().command}</Text>
-              </Button>
-              <IconButton testID={"close-agent-" + session().id} icon="x" label="End agent session" disabled={props.busy}
-                size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onClose(session().id)} />
-            </View>
-          )}
-        </Each>
       </View>
-    </Scroll>
+      <Scroll style={{ flex: 1, minHeight: 0 }}>
+        <View style={{ padding: space.base, gap: space.cozy }}>
+          <Each of={props.names} key={(name) => name}>
+            {(name) => <Button testID={"start-agent-" + name()} disabled={props.busy} onPress={() => props.onStart(name())}
+              style={{ backgroundColor: colors.accent, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.base, paddingVertical: space.cozy }}
+              hoverStyle={{ backgroundColor: colors.selected }}>
+              <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Start {name()}</Text>
+            </Button>}
+          </Each>
+          <Each of={props.sessions} key={(session) => session.id}>
+            {(session) => (
+              <View style={{ flexDirection: "row", alignItems: "center", paddingRight: space.tight, borderRadius: radius.base, backgroundColor: props.selected === session().id ? colors.selected : colors.elevated }}>
+                <Button testID={"agent-session-" + session().id} onPress={() => props.onSelect(session())} style={{ flex: 1, minWidth: 0, paddingHorizontal: space.base, paddingVertical: space.cozy }}>
+                  <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{session().agent}</Text>
+                  <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>{session().command}</Text>
+                </Button>
+                <IconButton testID={"close-agent-" + session().id} icon="x" label="End agent session" disabled={props.busy}
+                  size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onClose(session().id)} />
+              </View>
+            )}
+          </Each>
+        </View>
+      </Scroll>
+    </View>
   );
 }

@@ -36,6 +36,15 @@ export const colors = {
   },
 } as const;
 
+/** Maps a Git short status code to its Athas Dark semantic color. */
+export function gitStatusColor(status: string, staged = false): string {
+  if (status === "M") return staged ? colors.git.modifiedStaged : colors.git.modified;
+  if (status === "D" || status === "U") return colors.git.deleted;
+  if (status === "R" || status === "C") return colors.git.renamed;
+  if (status === "?") return colors.git.untracked;
+  return colors.git.added;
+}
+
 export const space = {
   0: 0,
   hair: 1,

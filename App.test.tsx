@@ -9,6 +9,7 @@ import {
 } from "./src/TerminalPane";
 import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
 import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
+import { fileIconAsset } from "./src/fileIcons";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
 
@@ -777,12 +778,14 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   });
   await app.waitFor("id:entry-src");
   expect(app.shows("id:entry-.git")).toBe(false);
-  expect(app.shows("id:entry-src >> text:▸")).toBe(true);
-  expect(app.shows("id:entry-Cargo.toml >> text:::")).toBe(true);
-  expect(app.shows("id:entry-README.md >> text:md")).toBe(true);
-  expect(app.shows("id:entry-app.tsx >> text:ts")).toBe(true);
-  expect(app.shows("id:entry-unknown.xyz >> text:·")).toBe(true);
-  expect(app.spanStyle("id:entry-glyph-Cargo.toml >> text:::").color).not.toBe(app.spanStyle("id:entry-glyph-README.md >> text:md").color);
+  expect(app.shows("id:entry-icon-src")).toBe(true);
+  expect(app.shows("id:entry-icon-Cargo.toml")).toBe(true);
+  expect(app.shows("id:entry-icon-README.md")).toBe(true);
+  expect(app.shows("id:entry-icon-app.tsx")).toBe(true);
+  expect(app.shows("id:entry-icon-unknown.xyz")).toBe(true);
+  expect(fileIconAsset("src", "directory")).not.toBe(fileIconAsset("Cargo.toml", "file"));
+  expect(fileIconAsset("Cargo.toml", "file")).not.toBe(fileIconAsset("README.md", "file"));
+  expect(fileIconAsset("app.tsx", "file")).not.toBe(fileIconAsset("unknown.xyz", "file"));
 
   await app.type("id:explorer-filter", "read");
   expect(app.shows("id:entry-README.md")).toBe(true);
@@ -806,7 +809,8 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   await app.waitFor("id:entry-main.rs");
   expect(app.shows("id:entry-.git")).toBe(false);
   expect(app.value("id:explorer-filter")).toBe("");
-  expect(app.shows("id:entry-main.rs >> text:rs")).toBe(true);
+  expect(app.shows("id:entry-icon-main.rs")).toBe(true);
+  expect(fileIconAsset("main.rs", "file")).not.toBe(fileIconAsset("unknown.xyz", "file"));
   expect(app.shows("id:entry-lib.rs")).toBe(true);
 });
 

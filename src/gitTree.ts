@@ -23,6 +23,50 @@ export type GitDiffSnapshot = {
 
 export type GitSection = "staged" | "changes";
 
+const STATUS_PRIORITY: Record<string, number> = {
+  U: 5,
+  D: 4,
+  M: 3,
+  R: 2,
+  C: 2,
+  "?": 1,
+  A: 1,
+};
+
+/** Resolves the highest-priority Git status code affecting a file or directory path. */
+export function gitEntryStatus(
+  entries: ReadonlyArray<GitEntry>,
+  path: string,
+  isDir: boolean,
+): { code: string; staged: boolean } | null {
+  if (!entries.length) return null;
+  if (!isDir) {
+    const match = entries.find((entry) => entry.path === path);
+    if (!match) return null;
+    if (match.unstaged === "?" || match.unstaged === "U") return { code: match.unstaged, staged: false };
+    if (match.staged === "U") return { code: "U", staged: false };
+    if (match.unstaged && match.unstaged !== " " && match.unstaged !== ".") {
+      return { code: match.unstaged, staged: false };
+    }
+    if (match.staged && match.staged !== " " && match.staged !== ".") {
+      return { code: match.staged, staged: true };
+    }
+    return null;
+  }
+  const prefix = path + "/";
+  let best: { code: string; staged: boolean; weight: number } | null = null;
+  for (const entry of entries) {
+    if (!entry.path.startsWith(prefix)) continue;
+    const status = gitEntryStatus([entry], entry.path, false);
+    if (!status) continue;
+    const weight = STATUS_PRIORITY[status.code] ?? 1;
+    if (!best || weight > best.weight) {
+      best = { code: status.code, staged: status.staged, weight };
+    }
+  }
+  return best ? { code: best.code, staged: best.staged } : null;
+}
+
 export type GitSectionItem = {
   entry: GitEntry;
   status: string;

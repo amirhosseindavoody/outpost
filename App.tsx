@@ -7,12 +7,12 @@ import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import type { Sidebar } from "./src/session";
 import { createFileEditor, FileEditor } from "./src/FileEditor";
 import { CommandPalette, type Command, type PaletteMode } from "./src/CommandPalette";
-import { entryGlyph } from "./src/fileGlyphs";
+import { FileIcon, isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
 import { DiffPane } from "./src/DiffPane";
 import { SettingsView, type SettingsScope } from "./src/SettingsView";
-import type { GitDiffSnapshot, GitEntry, GitStatusSnapshot } from "./src/gitTree";
+import { gitEntryStatus, type GitDiffSnapshot, type GitEntry, type GitStatusSnapshot } from "./src/gitTree";
 import {
   isHiddenEntry,
   isPlainObject,
@@ -46,7 +46,7 @@ import {
   type DaemonStatusPayload,
 } from "./src/session";
 import type { PersistedEditorLayout } from "./src/dockLayout";
-import { colors, font, fontSize, layout, radius, space, styles } from "./src/theme";
+import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
 
 type Entry = { name: string; kind: "directory" | "file" | "other" };
 type Workspace = { root: string; host: string | null; entries: Entry[] };
@@ -1380,18 +1380,27 @@ function App() {
             display: sidebarVisible() ? "flex" : "none",
           }}>
             <View style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
-              <View style={{ padding: space.section, gap: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                  <Text testID="folder-path" class="truncate" style={{ flex: 1, color: colors.muted, fontSize: fontSize.sm }}>
-                    {folder() || "Workspace root"}
-                  </Text>
-                  <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => navigate(folder())} />
-                </View>
+              <View style={{
+                height: layout.sidebarHeaderHeight,
+                paddingHorizontal: space.section,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                borderBottomWidth: 1,
+                borderColor: colors.border,
+              }}>
+                <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>EXPLORER</Text>
+                <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => navigate(folder())} />
+              </View>
+              <View style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
+                <Text testID="folder-path" class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label }}>
+                  {folder() || "Workspace root"}
+                </Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
                   <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
                     value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
                     onChange={({ value }) => explorerFilter.set(value)}
-                    style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
+                    style={[styles.compactInput, { flex: 1, height: 26 }]} />
                   <If when={explorerFilter()}>
                     <IconButton testID="clear-explorer-filter" icon="x" label="Clear filter" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => explorerFilter.set("")} />
                   </If>
@@ -1418,10 +1427,10 @@ function App() {
                 </View>
               </If>
               <Scroll style={{ flex: 1, minHeight: 0 }}>
-                <View style={{ padding: space.cozy, gap: space.tight }}>
+                <View style={{ paddingHorizontal: space.cozy, paddingVertical: space.snug, gap: 1 }}>
                   <If when={folder()}>
                     <Button testID="parent-folder" accessibilityLabel="Parent folder" onPress={() => navigate(folder().split("/").slice(0, -1).join("/"))}
-                      disabled={busy()} style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, paddingVertical: space.cozy, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
+                      disabled={busy()} style={{ height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.snug, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
                       <Icon name="arrow-up" size={layout.iconXs} color={colors.primary} />
                       <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Parent folder</Text>
                     </Button>
@@ -1430,21 +1439,34 @@ function App() {
                     {(entry) => {
                       const path = () => folder() ? folder() + "/" + entry().name : entry().name;
                       const isFolder = () => entry().kind === "directory";
-                      const glyph = () => entryGlyph(entry().name, entry().kind);
+                      const gitMatch = () => gitEntryStatus(gitStatus()?.entries ?? [], path(), isFolder());
+                      const nameColor = () => {
+                        const match = gitMatch();
+                        if (match) return gitStatusColor(match.code, match.staged);
+                        if (isFolder() && isMutedDirectory(entry().name)) return colors.subtle;
+                        return entry().kind === "other" ? colors.muted : colors.foreground;
+                      };
                       return (
-                        <View style={{ flexDirection: "row", alignItems: "center" }}>
-                          <Button testID={"select-entry-" + entry().name} selected={explorerSelection().includes(path())} onPress={() => toggleExplorerSelection(path())} style={{ padding: space.base }}>
-                            <Text style={{ color: explorerSelection().includes(path()) ? colors.primary : colors.muted }}>{explorerSelection().includes(path()) ? "☑" : "☐"}</Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", height: layout.treeRowHeight }}>
+                          <Button
+                            testID={"select-entry-" + entry().name}
+                            accessibilityLabel={"Select " + entry().name}
+                            selected={explorerSelection().includes(path())}
+                            onPress={() => toggleExplorerSelection(path())}
+                            hoverStyle={{ backgroundColor: colors.accent }}
+                            style={{ width: 20, height: layout.treeRowHeight, alignItems: "center", justifyContent: "center", borderRadius: radius.sm }}
+                          >
+                            <Text style={{ color: explorerSelection().includes(path()) ? colors.primary : colors.subtle, fontSize: fontSize.sm }}>
+                              {explorerSelection().includes(path()) ? "☑" : "☐"}
+                            </Text>
                           </Button>
                           <Button testID={"entry-" + entry().name} selected={editor.selected() === path()}
                             disabled={busy() || entry().kind === "other"}
                             onPress={() => isFolder() ? navigate(path()) : openFile(path())}
-                            style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.base, padding: space.base, borderRadius: radius.base }}
+                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.snug, borderRadius: radius.base }}
                             hoverStyle={{ backgroundColor: colors.accent }} selectedStyle={{ backgroundColor: colors.selected }}>
-                            <Text testID={"entry-glyph-" + entry().name} style={{ width: 22, color: glyph().color, fontSize: fontSize.sm, fontWeight: 700, fontFamily: font.mono }}>
-                              {glyph().glyph}
-                            </Text>
-                            <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.base }}>{entry().name}</Text>
+                            <FileIcon testID={"entry-icon-" + entry().name} name={entry().name} kind={entry().kind} size={layout.icon} />
+                            <Text class="truncate" style={{ flex: 1, color: nameColor(), fontSize: fontSize.base }}>{entry().name}</Text>
                           </Button>
                         </View>
                       );

@@ -7,8 +7,9 @@ import type { FileLocation } from "./TerminalPane";
 import { createLanguageTools, LanguagePanels, language } from "./LanguageTools";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
+import { FileIcon } from "./fileIcons";
 import { Icon, IconButton } from "./Icon";
-import { colors, fontSize, layout, radius, space, styles } from "./theme";
+import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
 import {
   applyPinnedOrder,
   bulkCloseTargets,
@@ -924,13 +925,14 @@ export function FileEditor(props: {
           panels={editor.files().map((file) => ({ id: file.path, closable: true, zoomable: false }))}
           onLayoutChange={(event) => editor.applyDockLayout(event.layout)}
           style={{ flex: 1, minHeight: 0 }}
-          tabBarStyle={{ height: 34, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: space.snug }}
+          tabBarStyle={{ height: layout.tabBarHeight, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: 2 }}
           handleStyle={{ backgroundColor: colors.border }}
           dropIndicatorStyle={{ backgroundColor: colors.primary, opacity: 0.25, borderWidth: 1, borderColor: colors.primary }}
           renderTab={(tab) => {
             const tabFile = () => editor.files().find((entry) => entry.path === tab.panel);
             const pinActive = () => editor.isPinned(tab.panel);
             const isGlobalSelected = () => editor.selected() === tab.panel;
+            const isActiveTab = () => isGlobalSelected() || tab.active;
             return (
               <View
                 testID={"editor-tab-" + tab.panel}
@@ -941,17 +943,24 @@ export function FileEditor(props: {
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: space.snug,
-                  backgroundColor: isGlobalSelected() || tab.active ? colors.background : "transparent",
+                  height: 28,
+                  maxWidth: 200,
+                  gap: space.cozy,
+                  backgroundColor: isActiveTab() ? colors.background : "transparent",
                   borderRadius: radius.base,
-                  paddingLeft: space.cozy,
+                  paddingLeft: space.base,
+                  paddingRight: space.tight,
                 }}>
+                <FileIcon name={tabLabel(tab.panel)} kind="file" size={layout.iconXs + 2} />
                 <If when={pinActive()}>
                   <Icon testID={"editor-tab-pin-" + tab.panel} name="pin" size={layout.iconXs} color={colors.primary} />
                 </If>
-                <Text style={{ color: isGlobalSelected() || tab.active ? colors.foreground : colors.muted, fontSize: fontSize.sm, paddingVertical: space.snug, paddingRight: space.tight }}>
-                  {tabLabel(tab.panel)}{tabFile() && dirty(tabFile()!) ? " ●" : ""}
+                <Text class="truncate" style={{ color: isActiveTab() ? colors.foreground : colors.muted, fontSize: fontSize.sm, maxWidth: 132 }}>
+                  {tabLabel(tab.panel)}
                 </Text>
+                <If when={tabFile() && dirty(tabFile()!)}>
+                  <View testID={"editor-tab-dirty-" + tab.panel} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary }} />
+                </If>
                 <IconButton testID={"close-file-" + tab.panel} icon="x" label="Close file" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
               </View>
             );
@@ -981,6 +990,7 @@ export function FileEditor(props: {
                       value={file()!.value}
                       language={isUntitledPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
                       softWrap={editor.wrap(panel.id)}
+                      fontFamily={font.mono}
                       fontSize={editorFontSize()}
                       lineHeight={editorLineHeight()}
                       onFocus={() => {
