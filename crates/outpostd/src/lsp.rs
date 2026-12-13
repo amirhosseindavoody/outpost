@@ -82,7 +82,14 @@ struct ServerConfig {
 
 fn defaults() -> Vec<ServerConfig> {
     use LspFeature::*;
-    let all = vec![Diagnostics, Hover, Completion, Definition, Formatting];
+    let all = vec![
+        Diagnostics,
+        Hover,
+        Completion,
+        SignatureHelp,
+        Definition,
+        Formatting,
+    ];
     vec![
         ServerConfig {
             name: "tombi".into(),
@@ -103,7 +110,7 @@ fn defaults() -> Vec<ServerConfig> {
             command: "ty".into(),
             args: vec!["server".into()],
             languages: vec!["python".into()],
-            features: vec![Diagnostics, Hover, Completion, Definition],
+            features: vec![Diagnostics, Hover, Completion, SignatureHelp, Definition],
         },
     ]
 }
@@ -192,7 +199,10 @@ impl Servers {
         config.validate()?;
         if matches!(
             feature,
-            LspFeature::Hover | LspFeature::Completion | LspFeature::Definition
+            LspFeature::Hover
+                | LspFeature::Completion
+                | LspFeature::SignatureHelp
+                | LspFeature::Definition
         ) {
             ensure!(
                 position.is_some(),
@@ -307,7 +317,28 @@ impl Server {
         let result = server.call("initialize", json!({
             "processId": std::process::id(), "rootUri": uri,
             "workspaceFolders": [{"uri": uri, "name": root.file_name().and_then(|s| s.to_str()).unwrap_or("workspace")}],
-            "capabilities": {"general": {"positionEncodings": ["utf-16"]}, "textDocument": {"publishDiagnostics": {"versionSupport": true}, "diagnostic": {"dynamicRegistration": false}, "synchronization": {"didSave": false}, "completion": {"completionItem": {"snippetSupport": false}}}, "workspace": {"configuration": true, "workspaceFolders": true}}
+            "capabilities": {
+                "general": {"positionEncodings": ["utf-16"]},
+                "textDocument": {
+                    "publishDiagnostics": {"versionSupport": true},
+                    "diagnostic": {"dynamicRegistration": false},
+                    "synchronization": {"didSave": false},
+                    "hover": {"contentFormat": ["markdown", "plaintext"]},
+                    "completion": {
+                        "completionItem": {
+                            "snippetSupport": true,
+                            "insertReplaceSupport": true
+                        }
+                    },
+                    "signatureHelp": {
+                        "signatureInformation": {
+                            "parameterInformation": {"labelOffsetSupport": true},
+                            "activeParameterSupport": true
+                        }
+                    }
+                },
+                "workspace": {"configuration": true, "workspaceFolders": true}
+            }
         }))?;
         let encoding = result
             .pointer("/capabilities/positionEncoding")
@@ -528,6 +559,7 @@ impl Server {
         let method = match feature {
             LspFeature::Hover => "textDocument/hover",
             LspFeature::Completion => "textDocument/completion",
+            LspFeature::SignatureHelp => "textDocument/signatureHelp",
             LspFeature::Definition => "textDocument/definition",
             LspFeature::Formatting => "textDocument/formatting",
             LspFeature::Diagnostics => unreachable!(),

@@ -1,4 +1,4 @@
-# Protocol v12
+# Protocol v13
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":12}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":13}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -75,6 +75,6 @@ Clients that open the same canonical workspace share buffers. Edits replace the 
 
 Both conflict choices require the current revision. The daemon checkpoints dirty drafts and pathless untitled buffers (`untitled:<id>`) separately in its private XDG state directory. To save an untitled buffer, promote it to a workspace path first.
 
-Language requests use the daemon buffer at the requested revision. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive.
+Language requests use the daemon buffer at the requested revision. Supported features are `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, and `formatting`. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive.
 
 Quick Open ranks case-insensitive path matches. Workspace search finds literal, case-sensitive matches and reports one-based lines and UTF-16 columns. Both respect ignore files and bound traversal and results.

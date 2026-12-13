@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +178,7 @@ pub enum LspFeature {
     Diagnostics,
     Hover,
     Completion,
+    SignatureHelp,
     Definition,
     Formatting,
 }
@@ -394,6 +395,16 @@ mod tests {
             Request::Hello { version: VERSION },
             Request::Open {
                 path: "café project".into(),
+            },
+            Request::LspRequest {
+                path: "src/main.py".into(),
+                language: "python".into(),
+                revision: 3,
+                feature: LspFeature::SignatureHelp,
+                position: Some(LspPosition {
+                    line: 2,
+                    character: 8,
+                }),
             },
             Request::LspWorkspaceDiagnostics,
             Request::TerminalWrite {

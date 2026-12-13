@@ -1895,3 +1895,197 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
   await app.press("id:toggle-sidebar");
   await app.waitFor("id:entry-main.rs");
 });
+
+test("supports hover, snippet completions with additional edits, and signature help", async () => {
+  const stubs = modules();
+  const lspCalls: Array<{ feature: string; position: { line: number; column: number } | null; text: string }> = [];
+  const initialPython = "def ok(): pass\n";
+  let pythonText = initialPython;
+  let pythonRev = 0;
+
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 750,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({
+          root: "/home/dev/project",
+          host: "dev@lab",
+          entries: [{ name: "main.py", kind: "file" }],
+        }),
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+          path,
+          text: pythonText,
+          revision: pythonRev,
+          dirty: false,
+          conflict: false,
+          exists: true,
+        }),
+        "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({
+          path,
+          text: pythonText,
+          revision: pythonRev,
+          dirty: false,
+          conflict: false,
+          exists: true,
+        }),
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          pythonText = text;
+          pythonRev = revision + 1;
+          return JSON.stringify({ path, text, revision: pythonRev, dirty: true, conflict: false, exists: true });
+        },
+        "WorkspaceHost.lspRequest": (
+          _path: string,
+          _language: string,
+          revision: number,
+          feature: string,
+          line: number | null,
+          character: number | null,
+        ) => {
+          lspCalls.push({
+            feature,
+            position: line !== null && character !== null ? { line, column: character } : null,
+            text: pythonText,
+          });
+          if (feature === "hover") {
+            return JSON.stringify({
+              revision,
+              servers: [{ name: "ty", error: null, result: { contents: { kind: "markdown", value: "Hover docs for ok()" } } }],
+            });
+          }
+          if (feature === "completion") {
+            const items = [
+              {
+                label: "build_call",
+                kind: 15,
+                detail: "snippet",
+                documentation: { kind: "markdown", value: "Multi-placeholder snippet" },
+                insertText: "build_call(${1:first}, ${2:second})",
+                insertTextFormat: 2,
+              },
+              {
+                label: "greet_imported",
+                kind: 3,
+                detail: "(name, age)",
+                documentation: { kind: "markdown", value: "Auto-imported function" },
+                insertText: "greet_imported",
+                additionalTextEdits: [{
+                  range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+                  newText: "from helpers import greet_imported\n",
+                }],
+              },
+            ];
+            return JSON.stringify({
+              revision,
+              servers: [{ name: "ty", error: null, result: { isIncomplete: false, items } }],
+            });
+          }
+          if (feature === "signature_help") {
+            const targetLine = line !== null ? (pythonText.split("\n")[line] ?? "") : "";
+            const beforeCaret = character !== null ? targetLine.slice(0, character) : targetLine;
+            if (!beforeCaret.includes("(")) {
+              return JSON.stringify({ revision, servers: [{ name: "ty", error: null, result: null }] });
+            }
+            const activeParameter = beforeCaret.includes(",") ? 1 : 0;
+            return JSON.stringify({
+              revision,
+              servers: [{
+                name: "ty",
+                error: null,
+                result: {
+                  activeSignature: 0,
+                  activeParameter,
+                  signatures: [
+                    {
+                      label: "greet(name: str, age: int = 0) -> str",
+                      documentation: "Format a greeting.",
+                      parameters: [
+                        { label: [6, 15], documentation: "User name" },
+                        { label: [17, 29], documentation: "User age" },
+                      ],
+                    },
+                    {
+                      label: "greet(name: str) -> str",
+                      documentation: "Single-argument overload.",
+                      parameters: [{ label: "name: str", documentation: "User name" }],
+                    },
+                  ],
+                },
+              }],
+            });
+          }
+          return JSON.stringify({ revision, servers: [] });
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-main.py");
+  await app.press("id:entry-main.py");
+  await app.waitUntil(() => app.value("id:file-view") === initialPython);
+
+  const typeKeys = async (text: string) => {
+    for (const ch of text) {
+      if (ch === "\n") await app.keyboard.press("enter");
+      else if (ch === " ") await app.keyboard.press("space");
+      else if (ch === "(") await app.keyboard.press("shift+9");
+      else if (ch === ")") await app.keyboard.press("shift+0");
+      else await app.keyboard.press(ch);
+      await app.wait(20);
+    }
+  };
+
+  // 1. Snippet completion expands placeholders and navigates stops with Tab.
+  await app.type("id:file-view", "");
+  await app.keyboard.press("ctrl+end");
+  await typeKeys("bu");
+  await app.waitFor("text:build_call");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("build_call(first, second)"));
+  await typeKeys("one");
+  await app.keyboard.press("tab");
+  await typeKeys("two");
+  await app.waitUntil(() => app.value("id:file-view") === "def ok(): pass\nbuild_call(one, two)");
+
+  // 2. Completion with additionalTextEdits inserts auto-import at line 0 and syncs bufferEdit.
+  await app.keyboard.press("escape");
+  await app.keyboard.press("ctrl+end");
+  await app.keyboard.press("enter");
+  await typeKeys("gr");
+  await app.waitFor("text:greet_imported");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() =>
+    app.value("id:file-view") === "from helpers import greet_imported\ndef ok(): pass\nbuild_call(one, two)\ngreet_imported"
+    && pythonText === "from helpers import greet_imported\ndef ok(): pass\nbuild_call(one, two)\ngreet_imported",
+  );
+
+  // 3. Typing '(' triggers signature help; overload switch and ',' parameter progression work; ')' dismisses.
+  await typeKeys("(");
+  await app.waitFor("id:lsp-signature-help");
+  expect(app.texts()).toContain("greet(name: str, age: int = 0) -> str");
+  expect(app.texts()).toContain("name: str: User name");
+  expect(app.texts()).toContain("1/2");
+  await app.press("id:lsp-signature-next");
+  await app.waitUntil(() => app.texts().includes("2/2"));
+  await app.press("id:lsp-signature-prev");
+  await app.waitUntil(() => app.texts().includes("1/2"));
+  await typeKeys("1, ");
+  await app.waitUntil(() => app.texts().includes("age: int = 0: User age"));
+  await typeKeys("2)");
+  await app.waitUntil(() => !app.shows("id:lsp-signature-help"));
+
+  // 4. Manual signature help shortcut re-opens inside arguments and Escape dismisses it.
+  await app.keyboard.press("left");
+  await app.keyboard.press("mod+shift+space");
+  await app.waitFor("id:lsp-signature-help");
+  expect(app.texts()).toContain("age: int = 0: User age");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:lsp-signature-help"));
+
+  // 5. Hover over word in editor displays lsp-hover card.
+  await app.hover("text:def ok(): pass");
+  await app.waitFor("id:lsp-hover");
+  expect(app.texts()).toContain("Hover docs for ok()");
+});

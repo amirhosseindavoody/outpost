@@ -1111,6 +1111,7 @@ impl WorkspaceHost {
             "diagnostics" => LspFeature::Diagnostics,
             "hover" => LspFeature::Hover,
             "completion" => LspFeature::Completion,
+            "signature_help" => LspFeature::SignatureHelp,
             "definition" => LspFeature::Definition,
             "formatting" => LspFeature::Formatting,
             _ => return Err("Unknown language server feature".into()),

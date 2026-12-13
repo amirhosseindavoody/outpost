@@ -105,7 +105,7 @@ function App() {
   let terminalActions:
     | { spawn: () => Promise<void>; splitRight: () => Promise<void>; splitDown: () => Promise<void> }
     | undefined;
-  let editorToolActions: { toggleProblems: () => void } | undefined;
+  let editorToolActions: { toggleProblems: () => void; showSignatureHelp: () => Promise<void> } | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
   let selectionAnchor = "";
   let selectionCursor = "";
@@ -938,6 +938,9 @@ function App() {
       case "gitRefresh":
         if (workspace()) void runGit(loadGitStatus);
         break;
+      case "signatureHelp":
+        void editorToolActions?.showSignatureHelp();
+        break;
     }
   }
 
@@ -956,6 +959,7 @@ function App() {
     { id: "save-all", label: "Save all files", shortcut: shortcut("saveAll"), run: editor.saveAll },
     { id: "new-untitled", label: "New untitled file", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
     { id: "format", label: "Format document", shortcut: shortcut("format"), run: () => editor.format() },
+    { id: "signature-help", label: "Show signature help", shortcut: shortcut("signatureHelp"), run: () => editorToolActions?.showSignatureHelp() },
     { id: "problems", label: "Toggle Problems", run: () => editorToolActions?.toggleProblems() },
     { id: "wrap", label: "Toggle word wrap", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
     { id: "markdown-preview", label: "Toggle Markdown preview", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },

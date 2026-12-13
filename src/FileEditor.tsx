@@ -694,13 +694,16 @@ export function FileEditor(props: {
   folder: string;
   fontSize?: () => number;
   onFocusChange?: (focused: boolean) => void;
-  onToolsReady?: (actions: { toggleProblems: () => void }) => void;
+  onToolsReady?: (actions: { toggleProblems: () => void; showSignatureHelp: () => Promise<void> }) => void;
   onStatusChange?: (status: EditorStatusInfo) => void;
   onError: (failure: unknown) => void;
 }) {
   const { editor } = props;
   const tools = createLanguageTools(editor, props.onError);
-  props.onToolsReady?.({ toggleProblems: () => tools.problems.set(!tools.problems()) });
+  props.onToolsReady?.({
+    toggleProblems: () => tools.problems.set(!tools.problems()),
+    showSignatureHelp: () => tools.triggerSignatureHelp(),
+  });
   const form = signal<"new" | "save-as" | null>(null);
   const formSource = signal<{ path: string | null; closeAfter: boolean }>({ path: null, closeAfter: false });
   const pathText = signal("");
@@ -1038,8 +1041,8 @@ export function FileEditor(props: {
                       onHover={(event) => { void tools.hover(panel.id, event); }}
                       onHoverEnd={tools.clearHover}
                       onCompletionRequest={(event) => tools.completion(panel.id, event)}
+                      onCompletionAccept={(event) => { void tools.acceptCompletion(panel.id, event); }}
                       onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
-                      onChange={({ value }) => editor.edit(panel.id, value)}
                       onSelectionChange={({ selections }) => {
                         const head = selections[selections.length - 1]?.head;
                         if (head) {
@@ -1049,6 +1052,12 @@ export function FileEditor(props: {
                             cursorsByPath.set({ ...cursorsByPath(), [panel.id]: next });
                           }
                         }
+                        tools.onSelectionChange(panel.id, selections);
+                      }}
+                      onChange={({ value }) => {
+                        const previous = editor.files().find((entry) => entry.path === panel.id)?.value ?? "";
+                        editor.edit(panel.id, value);
+                        tools.onTextChange(panel.id, previous, value);
                       }}
                       style={{ flex: 1, minHeight: 0 }}
                     />

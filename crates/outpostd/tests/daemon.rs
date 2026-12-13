@@ -895,6 +895,10 @@ while True:
     params = msg.get('params', {})
     if method == 'initialize':
         assert params['capabilities']['general']['positionEncodings'] == ['utf-16']
+        td_caps = params['capabilities']['textDocument']
+        assert td_caps['completion']['completionItem']['snippetSupport'] is True
+        assert td_caps['completion']['completionItem']['insertReplaceSupport'] is True
+        assert 'signatureHelp' in td_caps
         send({'jsonrpc':'2.0','id':msg['id'],'result':{'capabilities':{'positionEncoding':'utf-16','textDocumentSync':1}}})
     elif method == 'textDocument/didOpen':
         doc = params['textDocument']
@@ -909,11 +913,31 @@ while True:
         text = params['contentChanges'][0]['text']
         send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'version':version-1,'diagnostics':[{'message':'stale'}]}})
         send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'version':version,'diagnostics':[{'message':text}]}})
-    elif method in ('textDocument/hover','textDocument/completion','textDocument/definition','textDocument/formatting'):
+    elif method in ('textDocument/hover','textDocument/definition','textDocument/formatting'):
         send({'jsonrpc':'2.0','id':msg['id'],'result':{'method':method,'uri':uri,'version':version,'text':text,'position':params.get('position')}})
+    elif method == 'textDocument/completion':
+        send({'jsonrpc':'2.0','id':msg['id'],'result':{
+            'isIncomplete':False,
+            'items':[{
+                'label':'greet',
+                'kind':15,
+                'insertText':'greet(${1:name}, ${2:age})',
+                'insertTextFormat':2,
+                'additionalTextEdits':[{'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':0}},'newText':'import helpers\n'}],
+                'version':version
+            }]
+        }})
+    elif method == 'textDocument/signatureHelp':
+        send({'jsonrpc':'2.0','id':msg['id'],'result':{
+            'signatures':[{'label':'greet(name: str, age: int = 0)','activeParameter':1,'parameters':[{'label':[6,15]},{'label':[17,29]}]}],
+            'activeSignature':0,
+            'activeParameter':1,
+            'position':params.get('position'),
+            'version':version
+        }})
 "#).unwrap();
     let config = serde_json::json!({"lsp":{"servers":[
-        {"name":"fake","command":"python3","args":[script,starts],"languages":["python"],"features":["diagnostics","hover","completion","definition","formatting"]}
+        {"name":"fake","command":"python3","args":[script,starts],"languages":["python"],"features":["diagnostics","hover","completion","signature_help","definition","formatting"]}
     ]}});
     let daemon = Daemon::start_with_config(temp, config);
     let workspace = daemon.workspace();
@@ -1001,7 +1025,28 @@ while True:
     else {
         panic!("LSP result expected")
     };
-    assert_eq!(servers[0].result.as_ref().unwrap()["version"], 2);
+    let completion_item = &servers[0].result.as_ref().unwrap()["items"][0];
+    assert_eq!(completion_item["version"], 2);
+    assert_eq!(completion_item["insertTextFormat"], 2);
+    assert_eq!(completion_item["additionalTextEdits"][0]["newText"], "import helpers\n");
+    let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::SignatureHelp))
+    else {
+        panic!("LSP result expected")
+    };
+    let sig_help = servers[0].result.as_ref().unwrap();
+    assert_eq!(sig_help["version"], 2);
+    assert_eq!(sig_help["position"]["character"], 4);
+    assert_eq!(sig_help["signatures"][0]["label"], "greet(name: str, age: int = 0)");
+    assert!(matches!(
+        client.request(Request::LspRequest {
+            path: "space #.py".into(),
+            language: "python".into(),
+            revision: 2,
+            feature: LspFeature::SignatureHelp,
+            position: None,
+        }),
+        Response::Error { message } if message.contains("position")
+    ));
     let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::Diagnostics))
     else {
         panic!("LSP result expected")
