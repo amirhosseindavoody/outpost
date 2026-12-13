@@ -3345,6 +3345,22 @@ fn daemon_status_reports_metadata_and_stop_shuts_down_cleanly() {
     let status = daemon.process.wait().unwrap();
     assert!(status.success(), "daemon did not exit cleanly: {status}");
     assert!(!daemon.socket().exists(), "socket should be unlinked on stop");
+    let memory = fs::read_to_string(daemon.temp.path().join("run/memory.log")).unwrap();
+    let peak = memory_mib(&memory, "peak_mib");
+    let average = memory_mib(&memory, "average_mib");
+    let samples = memory_mib(&memory, "samples");
+    assert!(peak > 0.0, "{memory}");
+    assert!(average > 0.0 && average <= peak, "{memory}");
+    assert!(samples >= 1.0, "{memory}");
+}
+
+fn memory_mib(line: &str, key: &str) -> f64 {
+    let prefix = format!("{key}=");
+    line.split_whitespace()
+        .find_map(|item| item.strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("missing {key} in {line}"))
+        .parse()
+        .unwrap()
 }
 
 #[test]

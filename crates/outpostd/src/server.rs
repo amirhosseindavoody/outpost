@@ -24,6 +24,7 @@ struct ServerState {
     socket_path: PathBuf,
     ptys: Mutex<crate::pty::Sessions>,
     searches: crate::search::SearchRegistry,
+    memory: Arc<crate::memory::MemoryMonitor>,
 }
 
 impl ServerState {
@@ -74,6 +75,7 @@ pub fn listen() -> Result<()> {
         socket_path: path,
         ptys: Mutex::new(crate::pty::Sessions::new()),
         searches: crate::search::SearchRegistry::default(),
+        memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
     });
     for connection in listener.incoming() {
         let stream = connection?;
@@ -150,6 +152,7 @@ fn serve(
         if stop && matches!(response, Response::Ok) {
             output.flush()?;
             let _ = fs::remove_file(&state.socket_path);
+            state.memory.write_summary();
             std::process::exit(0);
         }
     }

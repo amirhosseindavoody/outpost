@@ -20,7 +20,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the issue arch
 | Reconnect and restore workspaces, tabs, splits, Explorer state | partial (#55) | M1 | done | The client reconnects automatically with exponential backoff and reconciles buffers. It restores the last workspace target, open tabs, active file, pinned tabs, editor dock splits, explorer folder, and terminal splits from `state.json`. It also restores daemon PTY sessions with scrollback replay. |
 | Server status, stop, restart, and config reload | partial (#88, #131, #139) | M1 | done | The CLI (`outpost status\|stop\|restart\|reload`) and the command palette control `outpostd` status, stop, and restart with lock synchronization. You can reload the config and keep `outpostd` active. |
 | Workspace trust and environment activation | open issue #157 | M2 | partial | A new workspace stays restricted until you trust it. Restricted mode does not start language servers. Blocked mode does not start terminals. The daemon remembers the choice for that root. A trusted workspace puts .venv/bin on PATH for new terminals. The daemon detects direnv, mise, pipenv, and poetry. It does not run those tools. |
-| Session memory measurements | shipped (#47) | M2 | planned | The daemon logs peak and average memory use. |
+| Session memory measurements | shipped (#47) | M2 | done | The daemon samples resident memory every 2 seconds. When it stops, it writes peak and average MiB to memory.log in the runtime directory. A forced kill does not write that file. |
 | Devcontainers and remote workspace lifecycle | open issue #167 | M3 | planned | outpost sets a per-workspace authority for files, tools, terminals, and forwarded ports. |
 
 ## Terminal

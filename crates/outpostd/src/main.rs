@@ -7,6 +7,8 @@ mod git;
 #[cfg(unix)]
 mod lsp;
 #[cfg(unix)]
+mod memory;
+#[cfg(unix)]
 mod pty;
 #[cfg(unix)]
 mod search;
