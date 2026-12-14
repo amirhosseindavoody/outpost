@@ -39,7 +39,9 @@ export type KeyAction =
   | "splitTerminal"
   | "splitTerminalDown"
   | "refreshExplorer"
-  | "gitRefresh";
+  | "gitRefresh"
+  | "workspaceNext"
+  | "workspacePrevious";
 
 export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "quickOpen", label: "Quick open" },
@@ -80,6 +82,8 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "splitTerminalDown", label: "Split terminal down" },
   { id: "refreshExplorer", label: "Refresh explorer" },
   { id: "gitRefresh", label: "Refresh Source Control" },
+  { id: "workspaceNext", label: "Workspace: Next" },
+  { id: "workspacePrevious", label: "Workspace: Previous" },
 ];
 
 export const ACTION_LABELS: Record<string, string> = Object.fromEntries(
@@ -114,6 +118,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "f3", action: "findNext", context: "editor" },
   { key: "shift+f3", action: "findPrevious", context: "editor" },
   { key: "ctrl+shift+t", action: "newTerminal", context: "terminal" },
+  { key: "ctrl+alt+pagedown", action: "workspaceNext", context: "global" },
+  { key: "ctrl+alt+pageup", action: "workspacePrevious", context: "global" },
 ];
 
 const MODIFIER_ORDER = ["mod", "cmd", "ctrl", "alt", "shift"];

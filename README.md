@@ -75,6 +75,7 @@ The form edits local, daemon, and workspace JSON settings.
 ![Settings form](docs/screenshots/settings.png)
 
 - You can develop on a remote host over SSH.
+- You can create, switch, and safely remove Git worktree workspaces from the project switcher.
 - The daemon runs the language servers tombi, ruff, and ty.
 - A new workspace stays restricted until you trust it.
 - Release scripts write checksums and install or remove the binaries.

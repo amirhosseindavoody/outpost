@@ -1,5 +1,5 @@
 import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
-import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Tooltip } from "nsh/base";
+import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
@@ -24,8 +24,10 @@ import {
   parseGitConflict,
   parseGitGraph,
   parseGitLog,
+  parseGitWorktrees,
   specFromPersistedTab,
   type GitCommitFile,
+  type GitWorktree,
   type GitGraphRow,
   type GitLogEntry,
   type PersistedDiffTab,
@@ -77,6 +79,14 @@ import {
   type ExplorerEntry,
 } from "./src/explorerOps";
 import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
+import {
+  adjacentWorkspaceIndex,
+  canRemoveWorktree,
+  defaultWorktreePath,
+  worktreeBranchLabel,
+  worktreeFolderName,
+  worktreeRailName,
+} from "./src/worktrees";
 import { emacsBindings, extrasStatus, vimNormalBindings } from "./src/editorExtras";
 import { isMarkdownFile } from "./src/MarkdownPreview";
 import { activeHeadingIndex, markdownHeadings } from "./src/markdownOutline";
@@ -218,6 +228,15 @@ function App() {
   const editingWorkspace = signal<number | null>(null);
   const workspaceGeneration = signal(0);
   const switchingWorkspace = signal(false);
+  const gitWorktrees = signal<GitWorktree[]>([]);
+  const worktreeLoading = signal(false);
+  const worktreeListError = signal("");
+  const worktreeForm = signal(false);
+  const worktreeBranch = signal("");
+  const worktreeCreateBranch = signal(true);
+  const worktreeBase = signal("");
+  const worktreePath = signal("");
+  let worktreePathCustom = false;
   let pendingWorkspace: NamedWorkspace | null = null;
   let terminalActions:
     | {
@@ -466,6 +485,28 @@ function App() {
       graphCollapsed: storedGraphCollapsed,
       editorExtras,
     }, rail);
+  });
+
+  effect(() => {
+    if (!projectMenuOpen() || !workspace()) return;
+    workspaceGeneration();
+    let cancelled = false;
+    worktreeLoading.set(true);
+    void (async () => {
+      try {
+        const raw = await WorkspaceHost.gitWorktreeList();
+        if (cancelled || disposed) return;
+        gitWorktrees.set(parseGitWorktrees(raw));
+        worktreeListError.set("");
+      } catch (failure) {
+        if (cancelled || disposed) return;
+        gitWorktrees.set([]);
+        worktreeListError.set(failure instanceof Error ? failure.message : String(failure));
+      } finally {
+        if (!cancelled) worktreeLoading.set(false);
+      }
+    })();
+    return () => { cancelled = true; };
   });
 
   function clearReconnectTimer() {
@@ -859,6 +900,7 @@ function App() {
     workspaceTargetInput.set(item?.target ?? "");
     editingWorkspace.set(index);
     workspaceForm.set(true);
+    worktreeForm.set(false);
   }
 
   function removeWorkspace(index: number) {
@@ -955,6 +997,128 @@ function App() {
       } finally {
         switchingWorkspace.set(false);
       }
+    });
+  }
+
+  function stepWorkspace(direction: 1 | -1) {
+    const items = workspaces();
+    if (items.length < 2 || switchingWorkspace() || busy()) return;
+    const current = workspace();
+    const index = current ? items.findIndex((item) => isActiveWorkspaceItem(item, current)) : -1;
+    const next = items[adjacentWorkspaceIndex(index, items.length, direction)];
+    if (!next || isActiveWorkspaceItem(next)) return;
+    void switchWorkspace(next);
+  }
+
+  async function rememberWorkspace(item: NamedWorkspace) {
+    const key = normalizeTargetString(item.target);
+    const items = [...workspaces()];
+    if (!items.some((entry) => normalizeTargetString(entry.target) === key)) items.push(item);
+    workspaces.set(items);
+    const write = stateSaveChain.catch(() => {}).then(async () => {
+      if (disposed) return;
+      cachedClientState = updateWorkspaceRailDoc(cachedClientState, workspaces());
+      await WorkspaceHost.clientStateUpdate(cachedClientState);
+    });
+    stateSaveChain = write.catch(() => {});
+    await write;
+  }
+
+  function railEntryForPath(path: string, host: string | null, label: string): NamedWorkspace {
+    const target = workspaceTargetString(path, host);
+    const existing = workspaces().find((entry) => normalizeTargetString(entry.target) === normalizeTargetString(target));
+    return existing ?? { name: worktreeRailName(workspace()?.root ?? path, label), target };
+  }
+
+  function openWorktreeForm() {
+    worktreeBranch.set("");
+    worktreeCreateBranch.set(true);
+    worktreeBase.set("");
+    worktreePath.set("");
+    worktreePathCustom = false;
+    workspaceForm.set(false);
+    worktreeForm.set(true);
+    projectMenuOpen.set(true);
+  }
+
+  function onWorktreeBranch(value: string) {
+    worktreeBranch.set(value);
+    const root = workspace()?.root;
+    if (!worktreePathCustom && root) {
+      const branch = value.trim();
+      worktreePath.set(branch ? defaultWorktreePath(root, branch) : "");
+    }
+  }
+
+  async function submitWorktreeForm() {
+    const current = workspace();
+    if (!current) return;
+    const branch = worktreeBranch().trim();
+    const path = (worktreePath().trim() || defaultWorktreePath(current.root, branch)).trim();
+    if (!branch) {
+      error.set("Enter a branch name");
+      return;
+    }
+    if (!path) {
+      error.set("Enter a worktree path");
+      return;
+    }
+    const createBranch = worktreeCreateBranch();
+    const baseText = worktreeBase().trim();
+    const base = createBranch && baseText ? baseText : null;
+    let dest = path;
+    let label = branch;
+    let ready = false;
+    await run(async () => {
+      const listed = parseGitWorktrees(await WorkspaceHost.gitWorktreeAdd(path, branch, createBranch, base));
+      gitWorktrees.set(listed);
+      const found = listed.find((item) => item.branch === branch)
+        ?? listed.find((item) => normalizeTargetString(item.path) === normalizeTargetString(path));
+      dest = found?.path ?? path;
+      label = found ? worktreeBranchLabel(found.branch, found.head) : branch;
+      ready = true;
+    });
+    if (!ready) return;
+    const item = railEntryForPath(dest, current.host, label);
+    const known = workspaces().some((entry) => normalizeTargetString(entry.target) === normalizeTargetString(item.target));
+    if (!known) await rememberWorkspace(item);
+    worktreeForm.set(false);
+    await switchWorkspace(item);
+  }
+
+  async function visitWorktree(tree: GitWorktree) {
+    const current = workspace();
+    if (!current) return;
+    const label = worktreeBranchLabel(tree.branch, tree.head);
+    const item = railEntryForPath(tree.path, current.host, label);
+    const known = workspaces().some((entry) => normalizeTargetString(entry.target) === normalizeTargetString(item.target));
+    if (!known) await rememberWorkspace(item);
+    await switchWorkspace(item);
+  }
+
+  function worktreeIsActive(tree: GitWorktree): boolean {
+    const root = workspace()?.root;
+    return Boolean(root && normalizeTargetString(root) === normalizeTargetString(tree.path));
+  }
+
+  async function removeWorktree(tree: GitWorktree) {
+    if (!canRemoveWorktree(tree, worktreeIsActive(tree))) return;
+    const name = worktreeFolderName(tree.path);
+    const result = await AlertDialog.show({
+      title: `Remove worktree ${name}?`,
+      description: `Remove ${tree.path} from the repository. The branch stays.`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "confirm", label: "Remove", role: "destructive" },
+      ],
+    });
+    if (result.action !== "confirm") return;
+    const host = workspace()?.host ?? null;
+    await run(async () => {
+      const listed = parseGitWorktrees(await WorkspaceHost.gitWorktreeRemove(tree.path));
+      gitWorktrees.set(listed);
+      const key = normalizeTargetString(workspaceTargetString(tree.path, host));
+      workspaces.set(workspaces().filter((entry) => normalizeTargetString(entry.target) !== key));
     });
   }
 
@@ -1681,6 +1845,12 @@ function App() {
       case "gitRefresh":
         if (workspace()) void runGit(loadGitStatus);
         break;
+      case "workspaceNext":
+        stepWorkspace(1);
+        break;
+      case "workspacePrevious":
+        stepWorkspace(-1);
+        break;
       case "signatureHelp":
         void editorToolActions?.showSignatureHelp();
         break;
@@ -1854,6 +2024,9 @@ function App() {
     { id: "ask-agent", label: "Ask agent", detail: "Agents", icon: "bot", run: () => askOpen.set(true) },
     { id: "insert-answer", label: "Insert answer", detail: "Agents", icon: "bot", run: () => insertAgentAnswer() },
     { id: "git-refresh", label: "Refresh Source Control", detail: "Git", icon: "refresh-cw", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
+    { id: "git-new-worktree", label: "Git: New worktree", detail: "Git", icon: "git-branch", run: openWorktreeForm },
+    { id: "workspace-next", label: "Workspace: Next", detail: "Workspaces", icon: "chevron-down", shortcut: shortcut("workspaceNext"), run: () => stepWorkspace(1) },
+    { id: "workspace-previous", label: "Workspace: Previous", detail: "Workspaces", icon: "chevron-up", shortcut: shortcut("workspacePrevious"), run: () => stepWorkspace(-1) },
     { id: "git-pull", label: "Git: Pull", detail: "Git", icon: "download", run: pullRepo },
     { id: "git-push", label: "Git: Push", detail: "Git", icon: "upload", run: pushRepo },
     { id: "git-history", label: "Git: Show history", detail: "Git", icon: "history", run: () => openHistory(null) },
@@ -1941,7 +2114,7 @@ function App() {
               placement="bottom"
               align="start"
               offset={4}
-              popupStyle={[styles.popover, { width: 292, maxHeight: 420 }]}
+              popupStyle={[styles.popover, { width: 320, maxHeight: 640 }]}
               trigger={
                 <Button
                   testID="project-switcher"
@@ -1972,7 +2145,7 @@ function App() {
                 </Button>
               }
             >
-              <View testID="workspace-rail" style={{ minHeight: 0, maxHeight: 396 }}>
+              <View testID="workspace-rail" style={{ minHeight: 0, maxHeight: 600 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.snug, paddingBottom: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
                   <Text style={{ color: colors.muted, flex: 1, fontSize: fontSize.label, fontWeight: 600 }}>WORKSPACES</Text>
                   <IconButton
@@ -1985,7 +2158,7 @@ function App() {
                     onPress={() => editWorkspace(null)}
                   />
                 </View>
-                <Scroll style={{ maxHeight: 240, minHeight: 0 }}>
+                <Scroll style={{ maxHeight: 168, minHeight: 0 }}>
                   <View style={{ paddingVertical: space.snug, gap: space.tight }}>
                     <Each of={workspaces()} key={(item) => item.target}>
                       {(item) => {
@@ -2032,6 +2205,156 @@ function App() {
                     </Each>
                   </View>
                 </Scroll>
+                <View testID="worktree-section" style={{ paddingTop: space.cozy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.snug }}>
+                    <Text style={{ color: colors.muted, flex: 1, fontSize: fontSize.label, fontWeight: 600 }}>WORKTREES</Text>
+                    <IconButton
+                      testID="worktree-new"
+                      icon="plus"
+                      label="New worktree"
+                      size={layout.controlXs}
+                      iconSize={layout.iconXs}
+                      color={colors.primary}
+                      onPress={openWorktreeForm}
+                    />
+                  </View>
+                  <If when={worktreeListError()}>
+                    <Text testID="worktree-list-error" style={{ color: colors.destructive, fontSize: fontSize.sm, paddingHorizontal: space.cozy }}>{worktreeListError()}</Text>
+                  </If>
+                  <If when={worktreeLoading() && gitWorktrees().length === 0 && !worktreeListError()}>
+                    <Text style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.cozy }}>Loading worktrees…</Text>
+                  </If>
+                  <If when={!worktreeLoading() && gitWorktrees().length === 0 && !worktreeListError()}>
+                    <Text style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.cozy }}>No worktrees</Text>
+                  </If>
+                  <If when={gitWorktrees().length > 0}>
+                    <Scroll style={{ maxHeight: 168, minHeight: 0 }}>
+                      <View style={{ gap: space.tight }}>
+                        <Each of={gitWorktrees()} key={(item) => item.path}>
+                          {(item) => {
+                            const name = () => worktreeFolderName(item().path);
+                            const removable = () => canRemoveWorktree(item(), worktreeIsActive(item()));
+                            return (
+                              <View style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                borderRadius: radius.base,
+                                backgroundColor: item().is_current ? colors.selected : "transparent",
+                              }}>
+                                <Button
+                                  testID={"worktree-select-" + name()}
+                                  disabled={busy() || switchingWorkspace()}
+                                  onPress={() => { void visitWorktree(item()); }}
+                                  hoverStyle={{ backgroundColor: colors.accent }}
+                                  style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, flex: 1, minWidth: 0, gap: space.tight }}
+                                >
+                                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, minWidth: 0 }}>
+                                    <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: item().is_current ? 600 : 400, flex: 1 }}>{name()}</Text>
+                                    <If when={item().is_current}>
+                                      <Icon testID={"worktree-current-" + name()} name="check" size={layout.iconXs} color={colors.primary} />
+                                    </If>
+                                    <If when={item().dirty > 0}>
+                                      <View
+                                        testID={"worktree-dirty-" + name()}
+                                        style={{
+                                          minWidth: 14,
+                                          height: 14,
+                                          paddingHorizontal: 3,
+                                          borderRadius: 7,
+                                          backgroundColor: colors.primary,
+                                          alignItems: "center",
+                                          justifyContent: "center",
+                                        }}
+                                      >
+                                        <Text style={{ color: colors.foreground, fontSize: 9, fontWeight: 700 }}>{item().dirty > 99 ? "99+" : String(item().dirty)}</Text>
+                                      </View>
+                                    </If>
+                                    <If when={item().ahead > 0}>
+                                      <View testID={"worktree-ahead-" + name()} style={{ flexDirection: "row", alignItems: "center", gap: 1 }}>
+                                        <Icon name="arrow-up" size={layout.iconXs} color={colors.success} />
+                                        <Text style={{ color: colors.success, fontSize: fontSize.label }}>{String(item().ahead)}</Text>
+                                      </View>
+                                    </If>
+                                    <If when={item().behind > 0}>
+                                      <View testID={"worktree-behind-" + name()} style={{ flexDirection: "row", alignItems: "center", gap: 1 }}>
+                                        <Icon name="arrow-down" size={layout.iconXs} color={colors.warning} />
+                                        <Text style={{ color: colors.warning, fontSize: fontSize.label }}>{String(item().behind)}</Text>
+                                      </View>
+                                    </If>
+                                  </View>
+                                  <Text testID={"worktree-branch-" + name()} class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label }}>{worktreeBranchLabel(item().branch, item().head)}</Text>
+                                </Button>
+                                <If when={removable()}>
+                                  <IconButton
+                                    testID={"worktree-remove-" + name()}
+                                    icon="trash-2"
+                                    label={"Remove worktree " + name()}
+                                    size={layout.controlXs}
+                                    iconSize={layout.iconXs}
+                                    onPress={() => { void removeWorktree(item()); }}
+                                  />
+                                </If>
+                              </View>
+                            );
+                          }}
+                        </Each>
+                      </View>
+                    </Scroll>
+                  </If>
+                  <If when={worktreeForm()}>
+                    <View style={{ gap: space.cozy, paddingTop: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
+                      <Input testID="worktree-branch" value={worktreeBranch()} placeholder="Branch name"
+                        autoCorrect={false} autoCapitalize="none"
+                        onChange={({ value }) => onWorktreeBranch(value)}
+                        onSubmit={() => { void submitWorktreeForm(); }}
+                        style={styles.compactInput} />
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy }}>
+                        <Switch
+                          testID="worktree-create-branch"
+                          accessibilityLabel="Create new branch"
+                          checked={worktreeCreateBranch()}
+                          onChange={({ checked }) => worktreeCreateBranch.set(checked)}
+                          trackStyle={{
+                            width: 36,
+                            height: 20,
+                            borderRadius: 10,
+                            padding: 2,
+                            justifyContent: "center",
+                            backgroundColor: worktreeCreateBranch() ? colors.primary : colors.selected,
+                            borderWidth: 1,
+                            borderColor: worktreeCreateBranch() ? colors.primary : colors.border,
+                          }}
+                          thumbStyle={{
+                            width: 14,
+                            height: 14,
+                            borderRadius: 7,
+                            backgroundColor: colors.foreground,
+                            transform: [{ translateX: worktreeCreateBranch() ? 16 : 0 }],
+                          }}
+                        />
+                        <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Create new branch</Text>
+                      </View>
+                      <Input testID="worktree-base" value={worktreeBase()} placeholder="Base (HEAD)"
+                        autoCorrect={false} autoCapitalize="none"
+                        onChange={({ value }) => worktreeBase.set(value)}
+                        onSubmit={() => { void submitWorktreeForm(); }}
+                        style={styles.compactInput} />
+                      <Input testID="worktree-path" value={worktreePath()} placeholder="Path"
+                        autoCorrect={false} autoCapitalize="none"
+                        onChange={({ value }) => { worktreePathCustom = true; worktreePath.set(value); }}
+                        onSubmit={() => { void submitWorktreeForm(); }}
+                        style={styles.compactInput} />
+                      <View style={{ flexDirection: "row", gap: space.cozy }}>
+                        <Button testID="worktree-save" onPress={() => { void submitWorktreeForm(); }} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+                          <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Create</Text>
+                        </Button>
+                        <Button testID="worktree-cancel" onPress={() => worktreeForm.set(false)} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}>
+                          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text>
+                        </Button>
+                      </View>
+                    </View>
+                  </If>
+                </View>
                 <If when={workspaceForm()}>
                   <View style={{ paddingTop: space.cozy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
                     <Input testID="workspace-name" value={workspaceName()} placeholder="Name"

@@ -97,6 +97,9 @@ function modules() {
       "WorkspaceHost.gitConflictStages": (path: string) => JSON.stringify({
         path, conflicted: false, base: null, current: null, incoming: null, binary: false, truncated: false,
       }),
+      "WorkspaceHost.gitWorktreeList": () => JSON.stringify({ worktrees: [] }),
+      "WorkspaceHost.gitWorktreeAdd": () => JSON.stringify({ worktrees: [] }),
+      "WorkspaceHost.gitWorktreeRemove": () => JSON.stringify({ worktrees: [] }),
       "WorkspaceHost.ptyList": () => "[]",
       "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
       "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" }),
@@ -2158,6 +2161,8 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.press("id:project-switcher");
   await app.waitFor("id:workspace-rail");
   await app.waitFor("id:workspace-select-project");
+  await app.press("id:project-switcher");
+  await app.waitUntil(() => !app.shows("id:workspace-rail"));
   await app.waitFor("id:entry-README.md");
   await app.press("id:entry-README.md");
   await app.waitUntil(() => app.value("id:file-view") === "project content");
@@ -4553,4 +4558,296 @@ test("shows the commit graph, collapses it, loads more, and opens a commit", asy
   expect(app.shows("id:git-graph-row-bbbbbbb")).toBe(false);
   expect(app.shows("id:git-graph-resize")).toBe(false);
   expect(app.shows("id:git-graph-header")).toBe(true);
+});
+
+function worktreeRow(fields: {
+  path: string;
+  branch: string | null;
+  head?: string;
+  is_main?: boolean;
+  is_current?: boolean;
+  dirty?: number;
+  ahead?: number;
+  behind?: number;
+  locked?: boolean;
+}) {
+  return {
+    path: fields.path,
+    head: fields.head ?? "0123456789abcdef0123456789abcdef01234567",
+    branch: fields.branch,
+    is_main: fields.is_main === true,
+    is_current: fields.is_current === true,
+    locked: fields.locked === true,
+    prunable: false,
+    dirty: fields.dirty ?? 0,
+    ahead: fields.ahead ?? 0,
+    behind: fields.behind ?? 0,
+  };
+}
+
+function rootFromTarget(target: string): string {
+  const match = /^([^/\s]+):(.+)$/.exec(target);
+  if (match && !/^[A-Za-z]$/.test(match[1])) return match[2];
+  return target;
+}
+
+test("lists worktrees with branch, dirty badge, and ahead/behind", async () => {
+  const stubs = modules();
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 720,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.gitWorktreeList": () => JSON.stringify({
+          worktrees: [
+            worktreeRow({
+              path: "/home/dev/project",
+              branch: "main",
+              is_main: true,
+              is_current: true,
+              dirty: 2,
+              ahead: 1,
+            }),
+            worktreeRow({
+              path: "/home/dev/project-topic",
+              branch: "topic",
+              dirty: 4,
+              behind: 3,
+            }),
+            worktreeRow({
+              path: "/home/dev/project-detached",
+              branch: null,
+              head: "deadbeefcafebabe",
+            }),
+          ],
+        }),
+      },
+    },
+  });
+
+  await app.waitFor("id:project-switcher");
+  await app.press("id:project-switcher");
+  await app.waitFor("id:worktree-section");
+  await app.waitFor("id:worktree-select-project");
+  await app.waitFor("id:worktree-branch-project");
+  expect(app.texts()).toContain("main");
+  expect(app.texts()).toContain("topic");
+  await app.waitFor("id:worktree-dirty-project");
+  expect(app.texts()).toContain("2");
+  await app.waitFor("id:worktree-dirty-project-topic");
+  expect(app.texts()).toContain("4");
+  await app.waitFor("id:worktree-ahead-project");
+  expect(app.texts()).toContain("1");
+  await app.waitFor("id:worktree-behind-project-topic");
+  expect(app.texts()).toContain("3");
+  expect(app.shows("id:worktree-current-project")).toBe(true);
+  expect(app.shows("id:worktree-remove-project")).toBe(false);
+  expect(app.shows("id:worktree-remove-project-topic")).toBe(true);
+  await app.waitFor("id:worktree-branch-project-detached");
+  expect(app.texts()).toContain("deadbee");
+});
+
+test("creates a worktree, records its rail entry, and switches to it", async () => {
+  const stubs = modules();
+  let stateJson = "{}";
+  const added: Array<{ path: string; branch: string; createBranch: boolean; base: string | null }> = [];
+  const opened: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 720,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+        "WorkspaceHost.openTarget": (target: string) => {
+          opened.push(target);
+          return JSON.stringify({ root: rootFromTarget(target), host: "dev@lab", entries: root });
+        },
+        "WorkspaceHost.gitWorktreeList": () => JSON.stringify({
+          worktrees: [worktreeRow({ path: "/home/dev/project", branch: "main", is_main: true, is_current: true })],
+        }),
+        "WorkspaceHost.gitWorktreeAdd": (path: string, branch: string, createBranch: boolean, base: string | null) => {
+          added.push({ path, branch, createBranch, base });
+          return JSON.stringify({
+            worktrees: [
+              worktreeRow({ path: "/home/dev/project", branch: "main", is_main: true, is_current: true }),
+              worktreeRow({ path, branch, is_current: false }),
+            ],
+          });
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:project-switcher");
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:command-palette");
+  await app.type("id:palette-query", "Git: New worktree");
+  await app.press("id:palette-git-new-worktree");
+  await app.waitFor("id:worktree-branch");
+  await app.type("id:worktree-branch", "feature/login");
+  await app.waitUntil(() => app.value("id:worktree-path") === "/home/dev/project-feature-login");
+  await app.press("id:worktree-save");
+  await app.waitUntil(() => added.length === 1 && opened.includes("dev@lab:/home/dev/project-feature-login"));
+  expect(added[0]).toEqual({
+    path: "/home/dev/project-feature-login",
+    branch: "feature/login",
+    createBranch: true,
+    base: null,
+  });
+  await app.press("id:project-switcher");
+  await app.waitFor("id:workspace-select-project:feature/login");
+  expect(app.texts()).toContain("project:feature/login");
+});
+
+test("asks before removing a worktree and drops its rail entry", async () => {
+  const stubs = modules();
+  let stateJson = JSON.stringify({
+    workspaceRail: [
+      { name: "project", target: "dev@lab:/home/dev/project" },
+      { name: "project:topic", target: "dev@lab:/home/dev/project-topic" },
+    ],
+  });
+  const removed: string[] = [];
+  let dialogReply = "Cancel";
+  const listed = [
+    worktreeRow({ path: "/home/dev/project", branch: "main", is_main: true, is_current: true }),
+    worktreeRow({ path: "/home/dev/project-topic", branch: "topic", dirty: 0 }),
+  ];
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 720,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+        "WorkspaceHost.gitWorktreeList": () => JSON.stringify({ worktrees: listed }),
+        "WorkspaceHost.gitWorktreeRemove": (path: string) => {
+          removed.push(path);
+          return JSON.stringify({
+            worktrees: listed.filter((item) => item.path !== path),
+          });
+        },
+      },
+    },
+  });
+  app.onDialog(() => dialogReply);
+
+  await app.waitFor("id:project-switcher");
+  await app.press("id:project-switcher");
+  await app.waitFor("id:workspace-select-project:topic");
+  await app.waitFor("id:worktree-remove-project-topic");
+  await app.press("id:worktree-remove-project-topic");
+  expect(removed).toEqual([]);
+  expect(app.shows("id:workspace-select-project:topic")).toBe(true);
+  dialogReply = "Remove";
+  await app.press("id:worktree-remove-project-topic");
+  await app.waitUntil(() => removed.length === 1 && !app.shows("id:workspace-select-project:topic"));
+  expect(removed).toEqual(["/home/dev/project-topic"]);
+  expect(app.shows("id:worktree-select-project-topic")).toBe(false);
+});
+
+test("shows the daemon message when removing a worktree fails", async () => {
+  const stubs = modules();
+  const message = "cannot remove worktree at /home/dev/project-topic while it has 2 changed or untracked paths";
+  let dialogReply = "Remove";
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 720,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.gitWorktreeList": () => JSON.stringify({
+          worktrees: [
+            worktreeRow({ path: "/home/dev/project", branch: "main", is_main: true, is_current: true }),
+            worktreeRow({ path: "/home/dev/project-topic", branch: "topic", dirty: 2 }),
+          ],
+        }),
+        "WorkspaceHost.gitWorktreeRemove": () => {
+          throw new Error(message);
+        },
+      },
+    },
+  });
+  app.onDialog(() => dialogReply);
+
+  await app.waitFor("id:project-switcher");
+  await app.press("id:project-switcher");
+  await app.waitFor("id:worktree-remove-project-topic");
+  await app.press("id:worktree-remove-project-topic");
+  await app.waitFor("id:workspace-error");
+  expect(app.texts()).toContain(message);
+  expect(app.shows("id:worktree-select-project-topic")).toBe(true);
+});
+
+test("switches to the next and previous workspace from the command palette and keys", async () => {
+  const stubs = modules();
+  let stateJson = JSON.stringify({
+    workspaceRail: [
+      { name: "Alpha", target: "dev@lab:/home/dev/project" },
+      { name: "Beta", target: "dev@lab:/home/dev/other" },
+      { name: "Gamma", target: "dev@lab:/home/dev/gamma" },
+    ],
+  });
+  let currentRoot = "/home/dev/project";
+  const opened: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 720,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: currentRoot, host: "dev@lab", entries: root }),
+        "WorkspaceHost.openTarget": (target: string) => {
+          opened.push(target);
+          currentRoot = rootFromTarget(target);
+          return JSON.stringify({ root: currentRoot, host: "dev@lab", entries: root });
+        },
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+        "WorkspaceHost.list": () => JSON.stringify(root),
+      },
+    },
+  });
+
+  await app.waitFor("id:project-switcher");
+  expect(app.texts()).toContain("Alpha");
+
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Workspace: Next");
+  await app.press("id:palette-workspace-next");
+  await app.waitUntil(() => currentRoot === "/home/dev/other" && app.texts().includes("Beta"));
+
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Workspace: Previous");
+  await app.press("id:palette-workspace-previous");
+  await app.waitUntil(() => currentRoot === "/home/dev/project" && app.texts().includes("Alpha"));
+
+  await app.keyboard.press("ctrl+alt+pagedown");
+  await app.waitUntil(() => currentRoot === "/home/dev/other");
+  await app.keyboard.press("ctrl+alt+pageup");
+  await app.waitUntil(() => currentRoot === "/home/dev/project");
+  expect(opened).toEqual([
+    "dev@lab:/home/dev/other",
+    "dev@lab:/home/dev/project",
+    "dev@lab:/home/dev/other",
+    "dev@lab:/home/dev/project",
+  ]);
 });
