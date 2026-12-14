@@ -79,7 +79,7 @@ cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path w
 
 ## Release archive
 
-`scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When the Rust target `x86_64-unknown-linux-musl` is installed, the script also builds static musl binaries. It does not need `musl-gcc` for that build. The Rust musl target supplies its own C library. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.
+`scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When the Rust target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` is installed, the script also builds static musl binaries for that target. It does not need `musl-gcc` for that build. The aarch64 build links with `ld.lld` and the musl C library shipped with Rust. It does not build the desktop app. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.
 
 The archive does not contain the desktop app. The desktop app still needs Native Shell and the source directory. This repository does not build a macOS archive.
 

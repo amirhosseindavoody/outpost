@@ -16,6 +16,7 @@ esac
 dist=${OUTPOST_PACKAGE_DIST:-$root/dist}
 mkdir -p "$dist"
 export OUTPOST_PACKAGE_DIST=$dist
+target_root=${CARGO_TARGET_DIR:-$root/target}
 
 cleanup() {
   rm -rf "$stage"
@@ -114,11 +115,15 @@ if [ -n "${OUTPOST_PACKAGE_BIN_DIR:-}" ]; then
   package_bindir "$triple" "$OUTPOST_PACKAGE_BIN_DIR"
 else
   cargo build --locked --release --bin outpost --bin outpostd --manifest-path "$root/Cargo.toml"
-  package_bindir "$triple" "$root/target/release"
-  if [ -z "${OUTPOST_PACKAGE_TARGET:-}" ] && rustup target list --installed 2>/dev/null | grep -qx 'x86_64-unknown-linux-musl'; then
-    echo "Building static musl binaries." >&2
-    cargo build --locked --release --target x86_64-unknown-linux-musl --bin outpost --bin outpostd --manifest-path "$root/Cargo.toml"
-    package_bindir x86_64-unknown-linux-musl "$root/target/x86_64-unknown-linux-musl/release"
+  package_bindir "$triple" "$target_root/release"
+  if [ -z "${OUTPOST_PACKAGE_TARGET:-}" ]; then
+    for musl in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+      if rustup target list --installed 2>/dev/null | grep -qx "$musl"; then
+        echo "Building static musl binaries for $musl." >&2
+        cargo build --locked --release --target "$musl" --bin outpost --bin outpostd --manifest-path "$root/Cargo.toml"
+        package_bindir "$musl" "$target_root/$musl/release"
+      fi
+    done
   fi
 fi
 

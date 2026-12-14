@@ -242,11 +242,11 @@ fn artifact(architecture: Architecture) -> Result<PathBuf> {
     if let Some(cache) = env::var_os("XDG_CACHE_HOME").or_else(|| {
         env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache").into_os_string())
     }) {
-        candidates.push(PathBuf::from(cache).join("outpost").join(format!(
-            "outpostd-{}-linux-{}",
-            env!("CARGO_PKG_VERSION"),
-            architecture.name()
-        )));
+        candidates.push(
+            PathBuf::from(cache)
+                .join("outpost")
+                .join(daemon_cache_name(architecture)),
+        );
     }
     if let Ok(exe) = env::current_exe() {
         candidates.push(exe.with_file_name("outpostd"));
@@ -258,6 +258,14 @@ fn artifact(architecture: Architecture) -> Result<PathBuf> {
     }
     bail!(
         "no compatible Linux {} daemon found; set OUTPOST_DAEMON_ARTIFACT to a matching outpostd binary or place it in the outpost cache",
+        architecture.name()
+    )
+}
+
+fn daemon_cache_name(architecture: Architecture) -> String {
+    format!(
+        "outpostd-{}-linux-{}",
+        env!("CARGO_PKG_VERSION"),
         architecture.name()
     )
 }
@@ -441,6 +449,17 @@ mod tests {
         assert!(valid_elf(&path, Architecture::X86_64));
         assert!(!valid_elf(&path, Architecture::Aarch64));
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn daemon_cache_name_matches_linux_arch() {
+        assert_eq!(
+            daemon_cache_name(Architecture::Aarch64),
+            format!("outpostd-{}-linux-aarch64", env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(
+            daemon_cache_name(Architecture::X86_64),
+            format!("outpostd-{}-linux-x86_64", env!("CARGO_PKG_VERSION"))
+        );
     }
     #[cfg(target_os = "linux")]
     #[test]

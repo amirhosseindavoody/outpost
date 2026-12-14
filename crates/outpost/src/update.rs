@@ -685,6 +685,22 @@ mod tests {
     }
 
     #[test]
+    fn selects_aarch64_musl_archive() {
+        let name = "outpost-0.5.0-aarch64-unknown-linux-musl.tar.gz";
+        let assets = vec![
+            asset(name),
+            asset("outpost-0.5.0-aarch64-unknown-linux-musl.tar.gz.sha256"),
+        ];
+        let selected = select_release(&assets, "aarch64-unknown-linux-musl").unwrap();
+        assert_eq!(selected.version, "0.5.0");
+        assert_eq!(selected.archive_name, name);
+        assert_eq!(
+            platform_triple("linux", "aarch64", "musl").unwrap(),
+            "aarch64-unknown-linux-musl"
+        );
+    }
+
+    #[test]
     fn checksum_file_must_name_the_archive() {
         let digest = "ab".repeat(32);
         let name = "outpost-1.2.3-x86_64-unknown-linux-gnu.tar.gz";

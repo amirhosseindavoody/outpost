@@ -202,6 +202,52 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
 }
 
 #[test]
+fn package_script_names_the_aarch64_musl_archive_for_update() {
+    let root = std::env::temp_dir().join(format!("outpost-package-arm64-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let bins = root.join("bins");
+    let dist = root.join("dist");
+    write_payload(&bins);
+    let packaged = run(
+        "package.sh",
+        &root,
+        &[
+            ("OUTPOST_PACKAGE_BIN_DIR", bins.to_str().unwrap()),
+            ("OUTPOST_PACKAGE_DIST", dist.to_str().unwrap()),
+            ("OUTPOST_PACKAGE_TARGET", "aarch64-unknown-linux-musl"),
+        ],
+    );
+    assert!(
+        packaged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&packaged.stderr)
+    );
+    let archive = String::from_utf8(packaged.stdout).unwrap();
+    let archive = archive.trim();
+    assert!(
+        archive.ends_with("outpost-0.5.0-aarch64-unknown-linux-musl.tar.gz"),
+        "{archive}"
+    );
+    assert!(Path::new(&format!("{archive}.sha256")).is_file());
+    assert!(!dist.join("outpost_0.5.0_arm64.deb").exists());
+    let extract = root.join("extract");
+    fs::create_dir_all(&extract).unwrap();
+    assert!(
+        Command::new("tar")
+            .args(["-xzf", archive, "-C"])
+            .arg(&extract)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let from = extract.join("outpost-0.5.0-aarch64-unknown-linux-musl");
+    assert!(from.join("install.sh").is_file());
+    assert!(from.join("outpostd").is_file());
+    assert!(from.join("SHA256SUMS").is_file());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn package_script_reports_a_missing_binary() {
     let root = std::env::temp_dir().join(format!("outpost-package-missing-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

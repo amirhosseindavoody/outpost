@@ -1,2 +1,7 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Self-contained musl CRT. rust-lld is a generic driver; ld.lld is the Unix linker.
+[target.aarch64-unknown-linux-musl]
+linker = "ld.lld"
+rustflags = ["-C", "linker-flavor=ld", "-C", "link-self-contained=yes"]
