@@ -94,7 +94,6 @@ fn devcontainer_command(args: &[String]) -> Result<()> {
     if action == "open" {
         let status = outpost::devcontainer::up(&path, &mut log)?;
         let (folder, user) = outpost::devcontainer::container_workspace(&path)?;
-        drop(log);
         print_devcontainer_status(printed, &status);
         return launch_app(
             Some(Target::Container {
