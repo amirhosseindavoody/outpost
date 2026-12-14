@@ -124,7 +124,11 @@ pub(crate) fn read_json_file_at(path: Option<&Path>, label: &str) -> Result<Stri
     String::from_utf8(bytes).map_err(|_| format!("{label} {} is not UTF-8", path.display()))
 }
 
-pub(crate) fn write_json_file_at(path: Option<&Path>, json: &str, label: &str) -> Result<(), String> {
+pub(crate) fn write_json_file_at(
+    path: Option<&Path>,
+    json: &str,
+    label: &str,
+) -> Result<(), String> {
     if json.len() > CONFIG_LIMIT {
         return Err(format!("{label} exceeds 1 MiB"));
     }
@@ -490,7 +494,10 @@ pub(crate) fn read_client_config_at(path: Option<&Path>) -> Result<ConfigPayload
     })
 }
 
-pub(crate) fn write_client_config_at(path: Option<&Path>, json: String) -> Result<ConfigPayload, String> {
+pub(crate) fn write_client_config_at(
+    path: Option<&Path>,
+    json: String,
+) -> Result<ConfigPayload, String> {
     validate_client_config(&json)?;
     let path = path.ok_or("Client configuration path is unavailable")?;
     match fs::symlink_metadata(path) {
@@ -555,7 +562,11 @@ pub(crate) fn write_client_config_at(path: Option<&Path>, json: String) -> Resul
 }
 
 /// First non-empty of `LC_ALL`, `LC_MESSAGES`, `LANG`. Anything else is `en`.
-pub(crate) fn locale_from_vars(lc_all: Option<&str>, lc_messages: Option<&str>, lang: Option<&str>) -> String {
+pub(crate) fn locale_from_vars(
+    lc_all: Option<&str>,
+    lc_messages: Option<&str>,
+    lang: Option<&str>,
+) -> String {
     for value in [lc_all, lc_messages, lang].into_iter().flatten() {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
@@ -617,7 +628,9 @@ pub(crate) fn read_theme_file(path: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-pub(crate) fn read_theme_files_at(config_path: Option<&Path>) -> Result<Vec<ThemeFileText>, String> {
+pub(crate) fn read_theme_files_at(
+    config_path: Option<&Path>,
+) -> Result<Vec<ThemeFileText>, String> {
     let Some(config_path) = config_path else {
         return Ok(Vec::new());
     };
@@ -760,7 +773,10 @@ mod tests {
             locale_from_vars(Some("de_AT.UTF-8"), Some("en_US"), Some("C")),
             "de_AT.UTF-8"
         );
-        assert_eq!(locale_from_vars(Some("  "), Some(""), Some("fa_IR")), "fa_IR");
+        assert_eq!(
+            locale_from_vars(Some("  "), Some(""), Some("fa_IR")),
+            "fa_IR"
+        );
         assert_eq!(locale_from_vars(None, None, None), "en");
 
         let unique = SystemTime::now()

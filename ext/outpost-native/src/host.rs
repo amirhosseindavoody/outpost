@@ -105,7 +105,6 @@ pub(crate) fn workspace_config_request(request: Request) -> Result<String, Strin
     })
 }
 
-
 /// Lists and reads files in the connected workspace.
 #[module]
 pub struct WorkspaceHost;
@@ -1274,7 +1273,11 @@ impl WorkspaceHost {
     /// Wait up to `timeout_ms` for pushed output of a workspace PTY after
     /// `offset`. Returns the same shape as `pty_exchange` without a round trip
     /// per read: the daemon pushes output over the window's event stream.
-    pub async fn pty_stream_next(id: String, offset: u64, timeout_ms: u32) -> Result<String, String> {
+    pub async fn pty_stream_next(
+        id: String,
+        offset: u64,
+        timeout_ms: u32,
+    ) -> Result<String, String> {
         blocking(move || {
             let chunk = crate::stream::pty_next(
                 id,
@@ -1289,7 +1292,12 @@ impl WorkspaceHost {
 
     /// Send input and an optional new size to a workspace PTY over the event
     /// stream, without waiting for a reply.
-    pub async fn pty_stream_send(id: String, input: String, rows: u16, cols: u16) -> Result<(), String> {
+    pub async fn pty_stream_send(
+        id: String,
+        input: String,
+        rows: u16,
+        cols: u16,
+    ) -> Result<(), String> {
         blocking(move || {
             crate::stream::pty_send(
                 id,

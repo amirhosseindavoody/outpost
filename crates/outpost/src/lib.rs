@@ -7,7 +7,8 @@ pub mod update;
 
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
-    ClientCommand, Entry, ExtensionEntry, Request, Response, StreamEvent, VERSION, read_frame, write_frame,
+    ClientCommand, Entry, ExtensionEntry, Request, Response, StreamEvent, VERSION, read_frame,
+    write_frame,
 };
 use std::env;
 use std::fmt;

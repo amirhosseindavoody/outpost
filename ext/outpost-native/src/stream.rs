@@ -69,7 +69,10 @@ pub(crate) struct WorkspaceEvents {
 }
 
 fn inbox() -> MutexGuard<'static, Inbox> {
-    INBOX.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    INBOX
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn sender() -> Result<MutexGuard<'static, Option<Connection>>, String> {
@@ -92,7 +95,9 @@ pub(crate) fn close() {
 }
 
 /// Runs `operation` on the open stream, opening it first if needed.
-fn with_stream<T>(operation: impl FnOnce(&mut Connection) -> Result<T, String>) -> Result<T, String> {
+fn with_stream<T>(
+    operation: impl FnOnce(&mut Connection) -> Result<T, String>,
+) -> Result<T, String> {
     let mut connection = sender()?;
     if connection.is_none() {
         let target = with_session(|session| Ok(session.target.clone()))?;
@@ -160,7 +165,9 @@ fn read(mut receiver: outpost::EventReceiver, epoch: u64) {
                 INBOX.1.notify_all();
                 drop(inbox);
                 if let Ok(mut connection) = SENDER.lock()
-                    && connection.as_ref().is_some_and(|stream| stream.epoch == epoch)
+                    && connection
+                        .as_ref()
+                        .is_some_and(|stream| stream.epoch == epoch)
                 {
                     *connection = None;
                 }
@@ -309,7 +316,11 @@ pub(crate) fn pty_next(id: String, offset: u64, timeout: Duration) -> Result<Pty
 }
 
 /// Sends input and an optional new size to a workspace PTY without waiting.
-pub(crate) fn pty_send(id: String, input: String, size: Option<TerminalSize>) -> Result<(), String> {
+pub(crate) fn pty_send(
+    id: String,
+    input: String,
+    size: Option<TerminalSize>,
+) -> Result<(), String> {
     if input.is_empty() && size.is_none() {
         return Ok(());
     }
@@ -488,7 +499,11 @@ mod tests {
             text.push_str(&chunk.text);
         }
         assert!(text.contains("size:30 90"), "{text:?}");
-        assert_eq!(text.matches('\u{fffd}').count(), 0, "UTF-8 split across pushes");
+        assert_eq!(
+            text.matches('\u{fffd}').count(),
+            0,
+            "UTF-8 split across pushes"
+        );
 
         // A command posted by another client wakes the workspace waiter.
         let mut poster = outpost::Client::connect(Target::Local(workspace.clone())).unwrap();
@@ -508,7 +523,11 @@ mod tests {
             }
         };
         assert_eq!(
-            events.commands.iter().map(|command| command.id).collect::<Vec<_>>(),
+            events
+                .commands
+                .iter()
+                .map(|command| command.id)
+                .collect::<Vec<_>>(),
             vec![posted]
         );
 

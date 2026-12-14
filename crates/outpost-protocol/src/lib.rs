@@ -446,27 +446,16 @@ pub enum StreamEvent {
         cwd: String,
     },
     /// An attach or an input for this PTY failed. The PTY is detached.
-    PtyError {
-        id: String,
-        message: String,
-    },
+    PtyError { id: String, message: String },
     /// The set of workspace PTYs or their running state changed.
-    PtysChanged {
-        generation: u64,
-    },
+    PtysChanged { generation: u64 },
     /// A language server of this workspace sent a message, started, or
     /// stopped. The client refreshes diagnostics and server status.
-    LspActivity {
-        generation: u64,
-    },
+    LspActivity { generation: u64 },
     /// Client commands claimed by this stream.
-    ClientCommands {
-        commands: Vec<QueuedClientCommand>,
-    },
+    ClientCommands { commands: Vec<QueuedClientCommand> },
     /// A stream frame the daemon could not use.
-    Error {
-        message: String,
-    },
+    Error { message: String },
 }
 
 /// A command from the CLI for an open outpost window.

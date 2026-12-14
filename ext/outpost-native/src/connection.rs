@@ -33,7 +33,6 @@ pub fn set_target(target: Target) {
     let _ = TARGET.set(target);
 }
 
-
 #[derive(Serialize)]
 pub(crate) struct Workspace {
     pub(crate) root: String,
@@ -81,7 +80,9 @@ pub(crate) fn connection() -> Result<MutexGuard<'static, Option<Session>>, Strin
         .map_err(|_| "Workspace connection lock failed".into())
 }
 
-pub(crate) fn with_session<T>(operation: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn with_session<T>(
+    operation: impl FnOnce(&mut Session) -> Result<T, String>,
+) -> Result<T, String> {
     let mut connection = connection()?;
     if let Some(session) = connection.as_mut() {
         operation(session)
@@ -234,7 +235,10 @@ pub(crate) async fn background_request(
     .map_err(|error| error.to_string())?
 }
 
-pub(crate) fn open_workspace(approve_upgrade: bool, skip_remote_prepare: bool) -> Result<String, String> {
+pub(crate) fn open_workspace(
+    approve_upgrade: bool,
+    skip_remote_prepare: bool,
+) -> Result<String, String> {
     open_workspace_target(active_target()?, approve_upgrade, skip_remote_prepare)
 }
 
