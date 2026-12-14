@@ -33,6 +33,19 @@ export type GitGraphRow = {
   lanes: GitGraphLane[];
 };
 
+export type GitWorktree = {
+  path: string;
+  head: string;
+  branch: string | null;
+  is_main: boolean;
+  is_current: boolean;
+  locked: boolean;
+  prunable: boolean;
+  dirty: number;
+  ahead: number;
+  behind: number;
+};
+
 export type GitCommitFile = {
   path: string;
   status: string;
@@ -162,6 +175,33 @@ export function parseGitGraph(raw: string): { rows: GitGraphRow[]; hasMore: bool
     lanes: row.lanes.map(graphLane).filter((lane): lane is GitGraphLane => lane !== null),
   }));
   return { rows, hasMore: parsed.has_more === true };
+}
+
+function isWorktree(value: unknown): value is GitWorktree {
+  if (!isRecord(value)) return false;
+  return typeof value.path === "string"
+    && typeof value.head === "string"
+    && (typeof value.branch === "string" || value.branch == null)
+    && typeof value.dirty === "number"
+    && typeof value.ahead === "number"
+    && typeof value.behind === "number";
+}
+
+export function parseGitWorktrees(raw: string): GitWorktree[] {
+  const parsed: unknown = JSON.parse(raw);
+  if (!isRecord(parsed) || !Array.isArray(parsed.worktrees)) throw new Error("Invalid Git worktrees");
+  return parsed.worktrees.filter(isWorktree).map((item) => ({
+    path: item.path,
+    head: item.head,
+    branch: typeof item.branch === "string" ? item.branch : null,
+    is_main: item.is_main === true,
+    is_current: item.is_current === true,
+    locked: item.locked === true,
+    prunable: item.prunable === true,
+    dirty: item.dirty,
+    ahead: item.ahead,
+    behind: item.behind,
+  }));
 }
 
 export function parseGitCommit(raw: string): GitCommitDetails {

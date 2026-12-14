@@ -27,7 +27,7 @@ pub struct Diff {
     pub truncated: bool,
 }
 
-fn git_command<I, S>(cwd: &Path, args: I) -> Command
+pub(crate) fn git_command<I, S>(cwd: &Path, args: I) -> Command
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -51,7 +51,7 @@ where
     command
 }
 
-fn git_output<I, S>(cwd: &Path, args: I) -> Result<Output>
+pub(crate) fn git_output<I, S>(cwd: &Path, args: I) -> Result<Output>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -77,7 +77,7 @@ where
     Ok(output.stdout)
 }
 
-fn repository_prefix(workspace: &Workspace) -> Result<Option<PathBuf>> {
+pub(crate) fn git_toplevel(workspace: &Workspace) -> Result<Option<PathBuf>> {
     let output = git_output(workspace.path(), ["rev-parse", "--show-toplevel"])?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -93,6 +93,13 @@ fn repository_prefix(workspace: &Workspace) -> Result<Option<PathBuf>> {
         .or_else(|| root.strip_suffix("\r\n"))
         .context("invalid Git repository root")?;
     let root = std::fs::canonicalize(root).context("resolve Git repository root")?;
+    Ok(Some(root))
+}
+
+fn repository_prefix(workspace: &Workspace) -> Result<Option<PathBuf>> {
+    let Some(root) = git_toplevel(workspace)? else {
+        return Ok(None);
+    };
     Ok(Some(
         workspace
             .path()
@@ -384,7 +391,7 @@ pub fn remove_untracked(workspace: &Workspace, path: &str) -> Result<()> {
     workspace.remove_file(path)
 }
 
-fn require_repo_root(workspace: &Workspace, action: &str) -> Result<()> {
+pub(crate) fn require_repo_root(workspace: &Workspace, action: &str) -> Result<()> {
     let prefix = repository_prefix(workspace)?.context("workspace is not a Git repository")?;
     if !prefix.as_os_str().is_empty() {
         bail!("open the repository root to {action}");

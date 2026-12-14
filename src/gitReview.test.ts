@@ -7,7 +7,7 @@ import {
   resolveMergeConflict,
 } from "./mergeConflicts";
 import { extractWorkspaceState, updateWorkspaceStateDoc } from "./session";
-import { formatGitDate, gitRefsForMode, normalizeGitDiff, parseGitGraph, parseGitLog, sanitizeDiffTabs } from "./gitReview";
+import { formatGitDate, gitRefsForMode, normalizeGitDiff, parseGitGraph, parseGitLog, parseGitWorktrees, sanitizeDiffTabs } from "./gitReview";
 
 test("builds a one-hunk patch from zero-based diff ranges", () => {
   const oldText = "alpha\nbeta\ngamma\n";
@@ -144,4 +144,46 @@ test("parses git graph rows and drops invalid lanes", () => {
   expect(graph.rows[0]?.parents).toHaveLength(2);
   expect(graph.rows[0]?.lanes.map((lane) => lane.kind)).toEqual(["start", "fork_out"]);
   expect(graph.rows[1]?.lanes).toEqual([]);
+});
+
+test("parses git worktrees and drops invalid rows", () => {
+  const worktrees = parseGitWorktrees(JSON.stringify({
+    type: "git_worktrees",
+    worktrees: [
+      {
+        path: "/repo",
+        head: "abc",
+        branch: "main",
+        is_main: true,
+        is_current: true,
+        locked: false,
+        prunable: false,
+        dirty: 2,
+        ahead: 1,
+        behind: 0,
+      },
+      {
+        path: "/repo-wt",
+        head: "def",
+        branch: null,
+        is_main: false,
+        is_current: false,
+        locked: true,
+        prunable: false,
+        dirty: 0,
+        ahead: 0,
+        behind: 3,
+      },
+      { path: 1 },
+    ],
+  }));
+  expect(worktrees).toHaveLength(2);
+  expect(worktrees[0]?.branch).toBe("main");
+  expect(worktrees[0]?.is_main).toBe(true);
+  expect(worktrees[0]?.dirty).toBe(2);
+  expect(worktrees[0]?.ahead).toBe(1);
+  expect(worktrees[1]?.branch).toBe(null);
+  expect(worktrees[1]?.locked).toBe(true);
+  expect(worktrees[1]?.behind).toBe(3);
+  expect(() => parseGitWorktrees("{}")).toThrow("Invalid Git worktrees");
 });

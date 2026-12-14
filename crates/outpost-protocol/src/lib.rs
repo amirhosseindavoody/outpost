@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 24;
+pub const VERSION: u32 = 25;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
@@ -117,6 +117,17 @@ pub enum Request {
         action: GitHunkAction,
     },
     GitConflictStages {
+        path: String,
+    },
+    GitWorktreeList,
+    GitWorktreeAdd {
+        path: String,
+        branch: String,
+        create_branch: bool,
+        #[serde(default)]
+        base: Option<String>,
+    },
+    GitWorktreeRemove {
         path: String,
     },
     QuickOpen {
@@ -651,6 +662,20 @@ pub struct GitGraphLane {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitWorktree {
+    pub path: String,
+    pub head: String,
+    pub branch: Option<String>,
+    pub is_main: bool,
+    pub is_current: bool,
+    pub locked: bool,
+    pub prunable: bool,
+    pub dirty: u32,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitCommitFile {
     pub path: String,
     pub status: String,
@@ -733,6 +758,9 @@ pub enum Response {
         incoming: Option<String>,
         binary: bool,
         truncated: bool,
+    },
+    GitWorktrees {
+        worktrees: Vec<GitWorktree>,
     },
     QuickOpenResults {
         paths: Vec<String>,
@@ -1054,6 +1082,16 @@ mod tests {
             },
             Request::GitConflictStages {
                 path: "src/main.rs".into(),
+            },
+            Request::GitWorktreeList,
+            Request::GitWorktreeAdd {
+                path: "../feature".into(),
+                branch: "feature".into(),
+                create_branch: true,
+                base: Some("main".into()),
+            },
+            Request::GitWorktreeRemove {
+                path: "../feature".into(),
             },
             Request::DaemonConfig,
             Request::DaemonConfigUpdate {
@@ -1398,6 +1436,20 @@ mod tests {
                 binary: false,
                 truncated: false,
             },
+            Response::GitWorktrees {
+                worktrees: vec![GitWorktree {
+                    path: "/home/dev/project".into(),
+                    head: "0123456789abcdef0123456789abcdef01234567".into(),
+                    branch: Some("main".into()),
+                    is_main: true,
+                    is_current: true,
+                    locked: false,
+                    prunable: false,
+                    dirty: 1,
+                    ahead: 2,
+                    behind: 0,
+                }],
+            },
         ] {
             bytes.clear();
             write_frame(&mut bytes, &response).unwrap();
@@ -1430,6 +1482,65 @@ mod tests {
         assert!(row.refs.is_empty());
         assert!(row.parents.is_empty());
         assert_eq!(row.lanes[0].kind, "pass");
+    }
+
+    #[test]
+    fn git_worktree_round_trips_and_defaults_omitted_base() {
+        let requests = [
+            Request::GitWorktreeList,
+            Request::GitWorktreeAdd {
+                path: "/home/dev/feature".into(),
+                branch: "feature".into(),
+                create_branch: true,
+                base: Some("main".into()),
+            },
+            Request::GitWorktreeAdd {
+                path: "feature".into(),
+                branch: "feature".into(),
+                create_branch: false,
+                base: None,
+            },
+            Request::GitWorktreeRemove {
+                path: "feature".into(),
+            },
+        ];
+        for request in requests {
+            let mut bytes = Vec::new();
+            write_frame(&mut bytes, &request).unwrap();
+            assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(request));
+        }
+
+        let omitted: Request = serde_json::from_str(
+            r#"{"type":"git_worktree_add","path":"feature","branch":"topic","create_branch":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            omitted,
+            Request::GitWorktreeAdd {
+                path: "feature".into(),
+                branch: "topic".into(),
+                create_branch: true,
+                base: None,
+            }
+        );
+
+        let response = Response::GitWorktrees {
+            worktrees: vec![GitWorktree {
+                path: "/repo-wt".into(),
+                head: "abc".into(),
+                branch: None,
+                is_main: false,
+                is_current: false,
+                locked: true,
+                prunable: true,
+                dirty: 0,
+                ahead: 0,
+                behind: 4,
+            }],
+        };
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &response).unwrap();
+        assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(response));
     }
 
     #[test]

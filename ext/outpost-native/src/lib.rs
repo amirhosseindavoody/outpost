@@ -833,6 +833,7 @@ async fn background_request(
             | Response::GitDiff { .. }
             | Response::GitLog { .. }
             | Response::GitGraph { .. }
+            | Response::GitWorktrees { .. }
             | Response::GitCommitDetails { .. }
             | Response::GitConflictContents { .. } => {
                 serde_json::to_string(&response).map_err(|error| error.to_string())
@@ -1760,6 +1761,36 @@ impl WorkspaceHost {
     pub async fn git_graph(limit: Option<u32>, skip: Option<u32>) -> Result<String, String> {
         let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
         background_request(&GIT_CLIENT, Request::GitGraph { limit, skip }).await
+    }
+
+    /// List Git worktrees for the open repository, including dirty and upstream counts.
+    pub async fn git_worktree_list() -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitWorktreeList).await
+    }
+
+    /// Add a Git worktree. `path` is absolute, or relative to the parent of the repository.
+    /// `create_branch` creates `branch` from optional `base`; otherwise `branch` must already exist.
+    pub async fn git_worktree_add(
+        path: String,
+        branch: String,
+        create_branch: bool,
+        base: Option<String>,
+    ) -> Result<String, String> {
+        background_request(
+            &GIT_CLIENT,
+            Request::GitWorktreeAdd {
+                path,
+                branch,
+                create_branch,
+                base,
+            },
+        )
+        .await
+    }
+
+    /// Remove a clean linked worktree and return the updated list. The branch is kept.
+    pub async fn git_worktree_remove(path: String) -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitWorktreeRemove { path }).await
     }
 
     /// Fetch commit metadata and changed files for a single revision.

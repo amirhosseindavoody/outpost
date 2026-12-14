@@ -28,6 +28,8 @@ mod trust;
 mod workspace;
 #[cfg(unix)]
 mod workspace_edit;
+#[cfg(unix)]
+mod worktree;
 
 #[cfg(unix)]
 fn main() -> anyhow::Result<()> {

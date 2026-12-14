@@ -430,6 +430,26 @@ impl Session {
             Request::GitPush => Response::GitOp {
                 summary: crate::git::push(self.workspace()?)?,
             },
+            Request::GitWorktreeList => Response::GitWorktrees {
+                worktrees: crate::worktree::list(self.workspace()?)?,
+            },
+            Request::GitWorktreeAdd {
+                path,
+                branch,
+                create_branch,
+                base,
+            } => Response::GitWorktrees {
+                worktrees: crate::worktree::add(
+                    self.workspace()?,
+                    &path,
+                    &branch,
+                    create_branch,
+                    base.as_deref(),
+                )?,
+            },
+            Request::GitWorktreeRemove { path } => Response::GitWorktrees {
+                worktrees: crate::worktree::remove(self.workspace()?, &path)?,
+            },
             Request::GitLog { path, limit } => {
                 let (entries, has_more) =
                     crate::git::log(self.workspace()?, path.as_deref(), limit)?;
