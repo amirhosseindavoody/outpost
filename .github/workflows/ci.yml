@@ -49,6 +49,11 @@ jobs:
         run: |
           nsh check
           nsh test
+      - name: Install the latest release with install.sh
+        run: |
+          curl -fsSL file://$PWD/install.sh | PREFIX="$RUNNER_TEMP/outpost" sh
+          "$RUNNER_TEMP/outpost/bin/outpost" --version
+          "$RUNNER_TEMP/outpost/bin/outpostd" --version
 
   windows:
     name: Portable Windows client
@@ -73,3 +78,19 @@ jobs:
         run: cargo test --locked --manifest-path ext/outpost-native/Cargo.toml
       - name: Test the client library
         run: cargo test --locked -p outpost --lib
+      - name: Install the latest release with install.ps1 in PowerShell 7
+        shell: pwsh
+        run: |
+          $env:OUTPOST_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'outpost-pwsh'
+          $env:OUTPOST_NO_PATH = '1'
+          Get-Content -Raw ./install.ps1 | Invoke-Expression
+          if (-not (Test-Path (Join-Path $env:OUTPOST_INSTALL_DIR 'outpost.exe'))) { throw 'outpost.exe was not installed' }
+          Get-Content (Join-Path $env:OUTPOST_INSTALL_DIR 'VERSION')
+      - name: Install the latest release with install.ps1 in Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $env:OUTPOST_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'outpost-ps5'
+          $env:OUTPOST_NO_PATH = '1'
+          Get-Content -Raw ./install.ps1 | Invoke-Expression
+          if (-not (Test-Path (Join-Path $env:OUTPOST_INSTALL_DIR 'outpost.exe'))) { throw 'outpost.exe was not installed' }
+          Get-Content (Join-Path $env:OUTPOST_INSTALL_DIR 'VERSION')
