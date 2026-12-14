@@ -59,15 +59,32 @@ function verticalLine(column: number, y: number, height: number, color: string):
   };
 }
 
-export function graphSegments(row: GitGraphRow): GraphSegment[] {
+function continuesDown(kind: GitGraphRow["lanes"][number]["kind"]): boolean {
+  return kind === "pass" || kind === "start" || kind === "fork_out";
+}
+
+/** `start` draws from the dot down. If the row above already carries this lane
+ * to the shared edge, keep the stroke going from that edge into the dot. */
+function lineArrivesFromAbove(previous: GitGraphRow | null | undefined, column: number): GitGraphRow["lanes"][number] | undefined {
+  return previous?.lanes.find((lane) => lane.column === column && continuesDown(lane.kind));
+}
+
+export function graphSegments(row: GitGraphRow, previous?: GitGraphRow | null): GraphSegment[] {
   const midY = GRAPH_ROW_HEIGHT / 2;
   const segments: GraphSegment[] = [];
   const dotX = laneCenter(row.lane);
+  const bridged = new Set<number>();
   for (const lane of row.lanes) {
     const color = graphColor(lane.color);
     if (lane.kind === "pass") {
       segments.push(verticalLine(lane.column, 0, GRAPH_ROW_HEIGHT, color));
     } else if (lane.kind === "start") {
+      const fromAbove = lineArrivesFromAbove(previous, lane.column);
+      const topCovered = row.lanes.some((other) => other.column === lane.column && (other.kind === "pass" || other.kind === "end" || other.kind === "merge_in"));
+      if (fromAbove && !topCovered && !bridged.has(lane.column)) {
+        bridged.add(lane.column);
+        segments.push(verticalLine(lane.column, 0, midY, graphColor(fromAbove.color)));
+      }
       segments.push(verticalLine(lane.column, midY, midY, color));
     } else if (lane.kind === "end") {
       segments.push(verticalLine(lane.column, 0, midY, color));

@@ -65,9 +65,13 @@ export function GitGraph(props: {
             <Text style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>No commits</Text>
           }>
             <Each of={props.rows} key={(row) => row.sha}>
-              {(row) => {
+              {(row, index) => {
                 const active = () => props.selected === row().sha;
                 const refs = () => row().refs.slice(0, 2);
+                const previous = () => {
+                  const at = index();
+                  return at > 0 ? props.rows[at - 1] : null;
+                };
                 return (
                   <Button
                     testID={"git-graph-row-" + row().short_sha}
@@ -87,7 +91,7 @@ export function GitGraph(props: {
                     }}
                   >
                     <View style={{ width: laneWidth(), height: GRAPH_ROW_HEIGHT, position: "relative", flexShrink: 0, overflow: "hidden" }}>
-                      <Each of={graphSegments(row())} key="index">
+                      <Each of={graphSegments(row(), previous())} key="index">
                         {(segment) => (
                           <View style={{
                             position: "absolute",
