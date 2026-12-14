@@ -104,6 +104,26 @@ A highlighter marks text in the editor. Explorer can show a section from the ext
 }
 ```
 
+### Themes and languages
+
+Put a theme file in `themes/` next to `client.json` (`$XDG_CONFIG_HOME/outpost` or `$HOME/.config/outpost`).
+Run Select Theme, then restart Outpost. The app reads the theme when it starts.
+Set `files.associations` in the client settings or the workspace settings. The workspace value replaces the same pattern.
+Run Change Language Mode to set the language of the open file for this session.
+An extension can add `contributes.languages` with an `id`, file `extensions` or `filenames`, and optional `mapsTo`.
+
+```json
+{
+  "outpost": 1,
+  "name": "Ocean",
+  "extends": "dark",
+  "colors": {
+    "background": "#102030",
+    "foreground": "#d6e8f5"
+  }
+}
+```
+
 - You can develop on a remote host over SSH.
 - CLI automation includes `outpost open --wait`, `outpost run`, and `outpost show`, plus workspace commands, code tours, and a start dashboard.
 - You can create, switch, and safely remove Git worktree workspaces from the project switcher.
