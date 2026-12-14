@@ -32,12 +32,25 @@
 
     $tag = $env:OUTPOST_VERSION
     if (-not $tag) {
+        # GitHub redirects /releases/latest to /releases/tag/<tag>. Reading where
+        # it lands avoids the REST API, which allows only 60 calls an hour per
+        # address without a token.
+        $latest = "https://github.com/$repo/releases/latest"
         try {
-            $release = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'outpost-install' }
+            $request = [Net.HttpWebRequest]::Create($latest)
+            $request.Method = 'HEAD'
+            $request.UserAgent = 'outpost-install'
+            $response = $request.GetResponse()
+            $landed = $response.ResponseUri.AbsoluteUri
+            $response.Close()
         } catch {
             Fail "could not reach GitHub to find the latest release: $($_.Exception.Message)"
         }
-        $tag = $release.tag_name
+        $prefix = "https://github.com/$repo/releases/tag/"
+        if (-not $landed.StartsWith($prefix)) {
+            Fail "GitHub did not point $latest at a release (got '$landed')."
+        }
+        $tag = $landed.Substring($prefix.Length)
     }
     if ($tag -notmatch '^v[0-9][A-Za-z0-9._+-]*$') {
         Fail "could not find a release tag (got '$tag')."
