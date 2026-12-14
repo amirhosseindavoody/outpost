@@ -16,7 +16,7 @@ jobs:
     name: Linux daemon, CLI and desktop app
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Check that no two TypeScript modules differ only by case
         # Windows and macOS resolve imports without regard to case, so
         # ./src/foo would find Foo.tsx there.
@@ -54,7 +54,7 @@ jobs:
     name: Portable Windows client
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
