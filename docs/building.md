@@ -5,7 +5,7 @@
 You need these tools to build outpost:
 
 - Rust (2024 edition)
-- [Native Shell 0.9.0](https://nsh.dev/docs/installation.md) with `nsh` on your `PATH`
+- [Native Shell 0.9.0](https://nsh.dev/docs/installation.md) with `nsh` on your `PATH`. `cargo install nsh-cli --version 0.9.0 --locked` also installs it.
 - Linux desktop build dependencies: GTK 4.14+ development headers, Clang, and `pkgconf` (`libgtk-4-dev clang pkgconf` on Debian/Ubuntu)
 
 ## Build and run
@@ -102,7 +102,7 @@ Publish these files with the release:
 - `outpost_<version>_<arch>.deb` for Debian and Ubuntu
 - `outpost-<version>-x86_64-pc-windows-msvc.zip` and its `.sha256` file for the portable Windows client
 
-`<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`. This repository does not add a GitHub Actions workflow.
+`<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`. `.github/workflows/ci.yml` builds and tests every push to `main` and every pull request. It does not publish releases.
 
 ## Verify
 
