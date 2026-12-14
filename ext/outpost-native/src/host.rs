@@ -1,5 +1,5 @@
 //! The `WorkspaceHost` module the UI calls. Methods stay thin and delegate to
-//! the connection, configuration and dev container modules.
+//! the connection, configuration, stream and dev container modules.
 
 use crate::config::*;
 use crate::connection::*;
@@ -1269,6 +1269,65 @@ impl WorkspaceHost {
                 _ => Err("Unexpected PTY exchange response".into()),
             }
         )).await.map_err(|error| error.to_string())?
+    }
+
+    /// Wait up to `timeout_ms` for pushed output of a workspace PTY after
+    /// `offset`. Returns the same shape as `pty_exchange` without a round trip
+    /// per read: the daemon pushes output over the window's event stream.
+    pub async fn pty_stream_next(id: String, offset: u64, timeout_ms: u32) -> Result<String, String> {
+        blocking(move || {
+            let chunk = crate::stream::pty_next(
+                id,
+                offset,
+                std::time::Duration::from_millis(timeout_ms.into()),
+            )?;
+            serde_json::to_string(&chunk).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Send input and an optional new size to a workspace PTY over the event
+    /// stream, without waiting for a reply.
+    pub async fn pty_stream_send(id: String, input: String, rows: u16, cols: u16) -> Result<(), String> {
+        blocking(move || {
+            crate::stream::pty_send(
+                id,
+                input,
+                (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Stop pushing a workspace PTY's output to this window.
+    pub async fn pty_stream_close(id: String) -> Result<(), String> {
+        blocking(move || crate::stream::pty_detach(id))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Wait up to `timeout_ms` for language server activity, a change to the
+    /// workspace PTY list, or client commands after `commands_after`.
+    /// Returns `{lsp, ptys, commands}`; pass `lsp` and `ptys` back as seen.
+    pub async fn workspace_events_next(
+        lsp_seen: u64,
+        ptys_seen: u64,
+        commands_after: u64,
+        timeout_ms: u32,
+    ) -> Result<String, String> {
+        blocking(move || {
+            let events = crate::stream::workspace_next(
+                lsp_seen,
+                ptys_seen,
+                commands_after,
+                std::time::Duration::from_millis(timeout_ms.into()),
+            )?;
+            serde_json::to_string(&events).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     /// Resolve a path relative to a daemon-owned PTY.

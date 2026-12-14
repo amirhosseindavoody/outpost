@@ -3,6 +3,7 @@
 //! The bridge is split by concern:
 //! - `host`: the `WorkspaceHost` methods the UI calls,
 //! - `connection`: the request connections to outpostd and opening a workspace,
+//! - `stream`: the pushed event stream for terminals and workspace events,
 //! - `config`: client-side state, configuration, theme and locale files,
 //! - `terminal`: terminal output decoding,
 //! - `devcontainer`: background dev container jobs.
@@ -11,6 +12,7 @@ mod config;
 mod connection;
 mod devcontainer;
 mod host;
+mod stream;
 mod terminal;
 
 use nsh_core::prelude::*;

@@ -54,6 +54,7 @@ pub(crate) fn clear_background_clients() {
     if let Ok(mut client) = GIT_CLIENT.lock() {
         *client = None;
     }
+    crate::stream::close();
 }
 
 pub(crate) fn drop_all_connections(reason: Option<String>) {
