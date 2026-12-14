@@ -103,6 +103,7 @@ import {
   visibleExplorerEntries,
   type ExplorerEntry,
 } from "./src/explorerOps";
+import { t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import {
@@ -2520,6 +2521,32 @@ function App() {
     serverNotice.set("Restart outpost to apply the theme");
   }
 
+  const displayLanguageChoices = [
+    ["auto", "language.auto"],
+    ["en", "language.en"],
+    ["de", "language.de"],
+    ["fa", "language.fa"],
+  ] as const;
+
+  function displayLanguageCommands(): Command[] {
+    return displayLanguageChoices.map(([id, key]) => ({
+      id: `display-language-${id}`,
+      label: t(key),
+      icon: "map" as const,
+      run: () => selectDisplayLanguage(id),
+    }));
+  }
+
+  async function selectDisplayLanguage(locale: string) {
+    const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
+    const document = tryParseJsonObject(loaded.json);
+    document.locale = locale;
+    const saved: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document)));
+    clientConfig.set(saved);
+    error.set("");
+    serverNotice.set(t("message.restartLanguage"));
+  }
+
   function languageModeCommands(): Command[] {
     const path = editor.selected();
     const trusted = workspaceTrust()?.choice === "trusted";
@@ -2536,7 +2563,7 @@ function App() {
     }));
   }
 
-  const commands = (): Command[] => palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : [
+  const commands = (): Command[] => palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : [
     { id: "quick-open", label: "Quick open", detail: "Navigation", icon: "folder-open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
     { id: "search", label: "Search in files", detail: "Search", icon: "search", run: () => showPalette("search") },
     { id: "workspace-search", label: "Search in workspace", detail: "Search", icon: "search", shortcut: shortcut("search"), run: () => openSearchSidebar(false) },
@@ -2639,6 +2666,7 @@ function App() {
     { id: "zoom-ui-out", label: "Decrease UI zoom", detail: "Appearance", icon: "chevron-down", run: () => { void bumpZoom("uiZoom", -10).catch(reportError); } },
     { id: "zoom-reset", label: "Reset zoom", detail: "Appearance", icon: "rotate-ccw", run: () => { void bumpZoom("contentZoom", 100 - effective().contentZoom).then(() => bumpZoom("uiZoom", 100 - effective().uiZoom)).catch(reportError); } },
     { id: "select-theme", label: "Select Theme", detail: "Appearance", icon: "sparkles", run: () => { palette.set("themes"); } },
+    { id: "select-display-language", label: t("command.selectDisplayLanguage"), detail: "Appearance", icon: "map", run: () => { palette.set("displayLanguages"); } },
     { id: "change-language-mode", label: "Change Language Mode", detail: editor.selected() ? "Editor" : "Open a file first", icon: "code", disabled: !editor.selected(), run: () => { palette.set("languages"); } },
     { id: "pin-tab", label: "Pin or unpin tab", detail: "Tabs", icon: "pin", shortcut: shortcut("pinTab"), run: () => editor.togglePin() },
     { id: "editor-split-right", label: "Split editor right", detail: "Tabs", icon: "columns-2", shortcut: shortcut("splitEditorRight"), run: () => editor.split("right") },

@@ -1,0 +1,122 @@
+import { WorkspaceHost } from "outpost-native";
+import { de } from "./locales/de";
+import { en } from "./locales/en";
+import { fa } from "./locales/fa";
+
+/** A catalog entry is a string, or `{ one, other }` chosen with `params.count`. */
+export type Message = string | { one: string; other: string };
+export type Catalog = Record<string, Message>;
+export type MessageParams = Record<string, string | number>;
+export type PluralSelect = (locale: string, count: number) => string | null;
+
+const bundled = { en, de, fa } satisfies Record<string, Catalog>;
+const RTL = new Set(["fa", "ar", "he"]);
+
+/** `de_AT.UTF-8` becomes `de-AT`. `C` and `POSIX` become empty. */
+export function normalizeLocaleTag(raw: string): string {
+  let tag = raw.trim();
+  if (!tag) return "";
+  const at = tag.indexOf("@");
+  if (at >= 0) tag = tag.slice(0, at);
+  const dot = tag.indexOf(".");
+  if (dot >= 0) tag = tag.slice(0, dot);
+  tag = tag.replace(/_/g, "-").trim();
+  if (!tag || tag.toLowerCase() === "c" || tag.toLowerCase() === "posix") return "";
+  return tag;
+}
+
+function languageBase(tag: string): string {
+  return (tag.split("-")[0] ?? "").toLowerCase();
+}
+
+/** `auto` or a blank saved value uses the process locale. Unknown tags still return a tag. */
+export function resolveDisplayLocale(saved: string, processLocale: string): string {
+  const choice = saved.trim();
+  if (!choice || choice.toLowerCase() === "auto") return normalizeLocaleTag(processLocale) || "en";
+  return normalizeLocaleTag(choice) || "en";
+}
+
+/** Right-to-left for Persian, Arabic, and Hebrew, including regional tags. */
+export function isRtl(locale: string): boolean {
+  return RTL.has(languageBase(normalizeLocaleTag(locale)));
+}
+
+function localeCandidates(locale: string): string[] {
+  const tag = normalizeLocaleTag(locale);
+  const candidates: string[] = [];
+  const push = (value: string) => {
+    if (value && !candidates.includes(value)) candidates.push(value);
+  };
+  push(tag);
+  if (tag) push(languageBase(tag));
+  push("en");
+  return candidates;
+}
+
+function lookup(catalogs: Record<string, Catalog>, locale: string, key: string): Message | undefined {
+  for (const candidate of localeCandidates(locale)) {
+    const message = catalogs[candidate]?.[key];
+    if (message !== undefined) return message;
+  }
+  return undefined;
+}
+
+/** Insert `params` as raw text. Values are not passed through `t`. */
+export function interpolate(template: string, params?: MessageParams): string {
+  if (!params) return template;
+  return template.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, name: string) => {
+    if (!Object.prototype.hasOwnProperty.call(params, name)) return match;
+    return String(params[name]);
+  });
+}
+
+function intlPluralSelect(locale: string, count: number): string | null {
+  try {
+    const pluralRules = Intl.PluralRules;
+    if (!pluralRules) return null;
+    return new pluralRules(locale).select(count);
+  } catch {
+    return null;
+  }
+}
+
+function pluralForm(locale: string, count: number | undefined, select: PluralSelect): "one" | "other" {
+  const value = typeof count === "number" && Number.isFinite(count) ? count : 0;
+  let category: string | null = null;
+  try {
+    category = select(locale, value);
+  } catch {
+    category = null;
+  }
+  if (category === null) return value === 1 ? "one" : "other";
+  return category === "one" ? "one" : "other";
+}
+
+export function createI18n(
+  catalogs: Record<string, Catalog>,
+  locale: string,
+  pluralSelect: PluralSelect = intlPluralSelect,
+) {
+  const resolved = normalizeLocaleTag(locale) || "en";
+  function t(key: string, params?: MessageParams): string {
+    const message = lookup(catalogs, resolved, key);
+    if (message === undefined) return key;
+    const count = params && typeof params.count === "number" ? params.count : undefined;
+    const template = typeof message === "string" ? message : message[pluralForm(resolved, count, pluralSelect)];
+    return interpolate(template, params);
+  }
+  return { t, locale: resolved };
+}
+
+function startupLocale(): string {
+  try {
+    const saved = WorkspaceHost.clientLocale();
+    const process = WorkspaceHost.processLocale();
+    return resolveDisplayLocale(typeof saved === "string" ? saved : "auto", typeof process === "string" ? process : "en");
+  } catch {
+    return "en";
+  }
+}
+
+/** Active translator. The locale is chosen once, before UI strings are built. */
+export const t = createI18n(bundled, startupLocale()).t;

@@ -72,6 +72,9 @@ struct ConfigPayload {
 struct ClientConfig {
     #[serde(default)]
     theme: Option<String>,
+    /// Missing, null, or blank means `auto` (the process locale).
+    #[serde(default)]
+    locale: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -529,6 +532,14 @@ fn validate_client_config(json: &str) -> Result<(), String> {
             return Err("theme must be at most 128 characters".into());
         }
     }
+    if let Some(locale) = obj.get("locale")
+        && !locale.is_null()
+    {
+        let locale = locale.as_str().ok_or("locale must be a string")?;
+        if locale.contains('\0') || locale.len() > 128 {
+            return Err("locale must be at most 128 characters".into());
+        }
+    }
     Ok(())
 }
 
@@ -639,6 +650,43 @@ fn write_client_config_at(path: Option<&Path>, json: String) -> Result<ConfigPay
         path: Some(path.to_string_lossy().into_owned()),
         json,
     })
+}
+
+/// First non-empty of `LC_ALL`, `LC_MESSAGES`, `LANG`. Anything else is `en`.
+fn locale_from_vars(lc_all: Option<&str>, lc_messages: Option<&str>, lang: Option<&str>) -> String {
+    for value in [lc_all, lc_messages, lang].into_iter().flatten() {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    "en".to_owned()
+}
+
+fn read_process_locale() -> String {
+    // Windows has no short equivalent of the Unix locale env vars here.
+    #[cfg(unix)]
+    let vars = {
+        let lc_all = env::var("LC_ALL").ok();
+        let lc_messages = env::var("LC_MESSAGES").ok();
+        let lang = env::var("LANG").ok();
+        (lc_all, lc_messages, lang)
+    };
+    #[cfg(not(unix))]
+    let vars: (Option<String>, Option<String>, Option<String>) = (None, None, None);
+    locale_from_vars(vars.0.as_deref(), vars.1.as_deref(), vars.2.as_deref())
+}
+
+fn read_client_locale_at(path: Option<&Path>) -> String {
+    let Ok(payload) = read_client_config_at(path) else {
+        return "auto".into();
+    };
+    serde_json::from_str::<ClientConfig>(&payload.json)
+        .ok()
+        .and_then(|config| config.locale)
+        .map(|locale| locale.trim().to_owned())
+        .filter(|locale| !locale.is_empty())
+        .unwrap_or_else(|| "auto".into())
 }
 
 fn read_client_theme_at(path: Option<&Path>) -> String {
@@ -1223,6 +1271,16 @@ impl WorkspaceHost {
     /// Saved `theme` name from the client config. Missing values are empty.
     pub fn client_theme() -> String {
         read_client_theme_at(client_config_path().as_deref())
+    }
+
+    /// Saved `locale` from the client config. Missing values are `auto`.
+    pub fn client_locale() -> String {
+        read_client_locale_at(client_config_path().as_deref())
+    }
+
+    /// Process locale: `LC_ALL`, then `LC_MESSAGES`, then `LANG`. Windows returns `en`.
+    pub fn process_locale() -> String {
+        read_process_locale()
     }
 
     /// Read `themes/*.json` from the client config directory as `[{file, text}]`.
@@ -2575,7 +2633,8 @@ fn open_workspace_target(
 mod tests {
     use super::{
         DevcontainerJob, devcontainer_jobs, parse_devcontainer_action, poll_devcontainer_job,
-        read_client_config_at, read_client_state_at, read_client_theme_at, read_last_target_at,
+        locale_from_vars, read_client_config_at, read_client_locale_at, read_client_state_at,
+        read_client_theme_at, read_last_target_at,
         read_theme_files_at, require_local_workspace_root, save_last_target_at, terminal_text,
         validate_client_config, write_client_config_at, write_client_state_at,
     };
@@ -2635,6 +2694,10 @@ mod tests {
         assert!(validate_client_config(r#"{"theme":"Dark"}"#).is_ok());
         assert!(validate_client_config(r#"{"theme":null}"#).is_ok());
         assert!(validate_client_config(r#"{"theme":1}"#).is_err());
+        assert!(validate_client_config(r#"{"locale":"auto"}"#).is_ok());
+        assert!(validate_client_config(r#"{"locale":"de-AT"}"#).is_ok());
+        assert!(validate_client_config(r#"{"locale":null}"#).is_ok());
+        assert!(validate_client_config(r#"{"locale":1}"#).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2677,6 +2740,35 @@ mod tests {
         let names: Vec<&str> = files.iter().map(|file| file.file.as_str()).collect();
         assert_eq!(names, ["bad.json", "ocean.json"]);
         assert_eq!(files[1].text, "{\"outpost\":1}\n");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_saved_locale_and_prefers_lc_all() {
+        assert_eq!(
+            locale_from_vars(Some("de_AT.UTF-8"), Some("en_US"), Some("C")),
+            "de_AT.UTF-8"
+        );
+        assert_eq!(locale_from_vars(Some("  "), Some(""), Some("fa_IR")), "fa_IR");
+        assert_eq!(locale_from_vars(None, None, None), "en");
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "outpost-native-locale-test-{}-{unique}",
+            std::process::id()
+        ));
+        let path = dir.join("client.json");
+        assert_eq!(read_client_locale_at(Some(&path)), "auto");
+        write_client_config_at(Some(&path), r#"{"theme":"Dark"}"#.into()).unwrap();
+        assert_eq!(read_client_locale_at(Some(&path)), "auto");
+        write_client_config_at(Some(&path), r#"{"locale":" fa ","theme":"Dark"}"#.into()).unwrap();
+        assert_eq!(read_client_locale_at(Some(&path)), "fa");
+        write_client_config_at(Some(&path), r#"{"locale":"  "}"#.into()).unwrap();
+        assert_eq!(read_client_locale_at(Some(&path)), "auto");
 
         let _ = fs::remove_dir_all(&dir);
     }

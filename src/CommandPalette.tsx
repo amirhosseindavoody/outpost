@@ -4,9 +4,10 @@ import { WorkspaceHost } from "outpost-native";
 import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton, type IconName } from "./Icon";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
-export type PaletteMode = "commands" | "themes" | "languages" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
+export type PaletteMode = "commands" | "themes" | "languages" | "displayLanguages" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
 export type Command = {
   id: string;
   label: string;
@@ -38,6 +39,7 @@ const title: Record<PaletteMode, string> = {
   commands: "Commands",
   themes: "Themes",
   languages: "Change Language Mode",
+  displayLanguages: t("command.selectDisplayLanguage"),
   files: "Quick Open",
   search: "Search",
   documentSymbols: "Go to symbol in editor",
@@ -47,6 +49,7 @@ const prompt: Record<PaletteMode, string> = {
   commands: "Type a command…",
   themes: "Select a theme…",
   languages: "Select a language…",
+  displayLanguages: t("command.selectDisplayLanguage"),
   files: "Open file by name or path:line:column…",
   search: "Search case-sensitive text in workspace…",
   documentSymbols: "Symbol name…",
@@ -56,6 +59,7 @@ const modeIcon: Record<PaletteMode, IconName> = {
   commands: "search",
   themes: "sparkles",
   languages: "code",
+  displayLanguages: "map",
   files: "search",
   search: "search",
   documentSymbols: "code",
@@ -156,7 +160,7 @@ export function CommandPalette(props: {
       docSymbolsPromise = null;
       lastDocMode = false;
     }
-    if (mode === "commands" || mode === "themes" || mode === "languages") {
+    if (mode === "commands" || mode === "themes" || mode === "languages" || mode === "displayLanguages") {
       results.set(props.commands().filter((command) => fuzzy(command.label, value.trim())).map((command) => ({
         key: command.id,
         label: command.label,
