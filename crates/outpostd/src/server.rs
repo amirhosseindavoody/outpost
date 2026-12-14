@@ -435,6 +435,12 @@ impl Session {
                     crate::git::log(self.workspace()?, path.as_deref(), limit)?;
                 Response::GitLog { entries, has_more }
             }
+            Request::GitGraph { limit, skip } => {
+                let limit = usize::from(limit.unwrap_or(200).clamp(1, 500));
+                let skip = usize::try_from(skip.unwrap_or(0)).unwrap_or(usize::MAX);
+                let (rows, has_more) = crate::git::graph(self.workspace()?.path(), limit, skip)?;
+                Response::GitGraph { rows, has_more }
+            }
             Request::GitCommitShow { rev } => {
                 let (commit, message, files) = crate::git::commit_show(self.workspace()?, &rev)?;
                 Response::GitCommitDetails {

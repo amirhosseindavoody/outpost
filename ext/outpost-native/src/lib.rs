@@ -832,6 +832,7 @@ async fn background_request(
             | Response::GitStatus { .. }
             | Response::GitDiff { .. }
             | Response::GitLog { .. }
+            | Response::GitGraph { .. }
             | Response::GitCommitDetails { .. }
             | Response::GitConflictContents { .. } => {
                 serde_json::to_string(&response).map_err(|error| error.to_string())

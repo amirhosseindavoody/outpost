@@ -5,6 +5,8 @@ mod checkpoint;
 #[cfg(unix)]
 mod git;
 #[cfg(unix)]
+mod graph;
+#[cfg(unix)]
 mod lsp;
 #[cfg(unix)]
 mod memory;

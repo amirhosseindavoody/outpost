@@ -93,6 +93,12 @@ pub enum Request {
         #[serde(default)]
         limit: Option<u16>,
     },
+    GitGraph {
+        #[serde(default)]
+        limit: Option<u16>,
+        #[serde(default)]
+        skip: Option<u32>,
+    },
     GitCommitShow {
         rev: String,
     },
@@ -610,6 +616,40 @@ pub struct GitLogEntry {
     pub refs: Vec<String>,
 }
 
+/// One history row: the commit's column and the strokes drawn on that row.
+///
+/// `lane` is the column of this commit's dot. `lanes` are ordered by column,
+/// then by `kind`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitGraphRow {
+    pub sha: String,
+    pub short_sha: String,
+    pub summary: String,
+    pub author: String,
+    pub date_unix: i64,
+    #[serde(default)]
+    pub refs: Vec<String>,
+    #[serde(default)]
+    pub parents: Vec<String>,
+    pub lane: u16,
+    pub lanes: Vec<GitGraphLane>,
+}
+
+/// One stroke on a history row.
+///
+/// `kind` matches the lane layout:
+/// `pass` (vertical line continues through this row),
+/// `start` (line begins at this row and goes down),
+/// `end` (line coming from above ends at the dot),
+/// `merge_in` (another lane from above converges into the dot),
+/// `fork_out` (connector from the dot to an extra parent's column).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitGraphLane {
+    pub column: u16,
+    pub color: u16,
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitCommitFile {
     pub path: String,
@@ -674,6 +714,10 @@ pub enum Response {
     },
     GitLog {
         entries: Vec<GitLogEntry>,
+        has_more: bool,
+    },
+    GitGraph {
+        rows: Vec<GitGraphRow>,
         has_more: bool,
     },
     GitCommitDetails {
@@ -990,6 +1034,10 @@ mod tests {
                 path: Some("src/main.rs".into()),
                 limit: Some(50),
             },
+            Request::GitGraph {
+                limit: Some(200),
+                skip: Some(0),
+            },
             Request::GitCommitShow {
                 rev: "HEAD".into(),
             },
@@ -1286,6 +1334,39 @@ mod tests {
                 }],
                 has_more: true,
             },
+            Response::GitGraph {
+                rows: vec![GitGraphRow {
+                    sha: "0123456789abcdef0123456789abcdef01234567".into(),
+                    short_sha: "0123456".into(),
+                    summary: "Merge branch".into(),
+                    author: "Dev".into(),
+                    date_unix: 1_700_000_000,
+                    refs: vec!["HEAD -> main".into(), "tag: v1".into()],
+                    parents: vec![
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+                        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                    ],
+                    lane: 0,
+                    lanes: vec![
+                        GitGraphLane {
+                            column: 0,
+                            color: 0,
+                            kind: "start".into(),
+                        },
+                        GitGraphLane {
+                            column: 1,
+                            color: 1,
+                            kind: "start".into(),
+                        },
+                        GitGraphLane {
+                            column: 1,
+                            color: 1,
+                            kind: "fork_out".into(),
+                        },
+                    ],
+                }],
+                has_more: false,
+            },
             Response::GitCommitDetails {
                 commit: GitLogEntry {
                     sha: "0123456789abcdef0123456789abcdef01234567".into(),
@@ -1322,6 +1403,33 @@ mod tests {
             write_frame(&mut bytes, &response).unwrap();
             assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(response));
         }
+    }
+
+    #[test]
+    fn git_graph_round_trips_and_defaults_omitted_fields() {
+        let request = Request::GitGraph {
+            limit: None,
+            skip: None,
+        };
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &request).unwrap();
+        assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(request));
+
+        let omitted: Request = serde_json::from_str(r#"{"type":"git_graph"}"#).unwrap();
+        assert_eq!(
+            omitted,
+            Request::GitGraph {
+                limit: None,
+                skip: None,
+            }
+        );
+        let row: GitGraphRow = serde_json::from_str(
+            r#"{"sha":"abc","short_sha":"abc","summary":"s","author":"a","date_unix":1,"lane":0,"lanes":[{"column":0,"color":0,"kind":"pass"}]}"#,
+        )
+        .unwrap();
+        assert!(row.refs.is_empty());
+        assert!(row.parents.is_empty());
+        assert_eq!(row.lanes[0].kind, "pass");
     }
 
     #[test]

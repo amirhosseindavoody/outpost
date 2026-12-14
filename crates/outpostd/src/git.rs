@@ -1,6 +1,8 @@
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
-use outpost_protocol::{GitCommitFile, GitDiffRef, GitEntry, GitHunkAction, GitLogEntry};
+use outpost_protocol::{
+    GitCommitFile, GitDiffRef, GitEntry, GitGraphLane, GitGraphRow, GitHunkAction, GitLogEntry,
+};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -457,6 +459,20 @@ fn validate_rev(rev: &str) -> Result<()> {
     Ok(())
 }
 
+fn parse_ref_labels(refs_raw: &str) -> Vec<String> {
+    let refs_raw = refs_raw.trim();
+    if refs_raw.is_empty() {
+        Vec::new()
+    } else {
+        refs_raw
+            .split(", ")
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
 fn parse_log_fields(record: &str) -> Option<(GitLogEntry, String)> {
     let mut parts = record.splitn(7, '\x1f');
     let sha = parts.next().map(str::trim).filter(|s| !s.is_empty())?.to_owned();
@@ -467,17 +483,7 @@ fn parse_log_fields(record: &str) -> Option<(GitLogEntry, String)> {
         .next()
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(0);
-    let refs_raw = parts.next().unwrap_or_default().trim();
-    let refs = if refs_raw.is_empty() {
-        Vec::new()
-    } else {
-        refs_raw
-            .split(", ")
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
+    let refs = parse_ref_labels(parts.next().unwrap_or_default());
     let message = parts.next().unwrap_or_default().trim_end_matches('\n').to_owned();
     Some((
         GitLogEntry {
@@ -490,6 +496,141 @@ fn parse_log_fields(record: &str) -> Option<(GitLogEntry, String)> {
         },
         message,
     ))
+}
+
+struct GraphCommit {
+    sha: String,
+    short_sha: String,
+    parents: Vec<String>,
+    author: String,
+    date_unix: i64,
+    refs: Vec<String>,
+    summary: String,
+}
+
+fn parse_graph_record(record: &str) -> Option<GraphCommit> {
+    let record = record.trim_start_matches(['\n', '\r']);
+    if record.is_empty() {
+        return None;
+    }
+    let mut parts = record.splitn(7, '\x1f');
+    let sha = parts.next().map(str::trim).filter(|s| !s.is_empty())?.to_owned();
+    let short_sha = parts.next().unwrap_or_default().trim().to_owned();
+    let parents = parts
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter(|sha| !sha.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let author = parts.next().unwrap_or_default().to_owned();
+    let date_unix = parts
+        .next()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    let refs = parse_ref_labels(parts.next().unwrap_or_default());
+    let summary = parts
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(['\n', '\r'])
+        .to_owned();
+    Some(GraphCommit {
+        sha,
+        short_sha,
+        parents,
+        author,
+        date_unix,
+        refs,
+        summary,
+    })
+}
+
+fn graph_lane_kind(kind: crate::graph::LaneKind) -> &'static str {
+    match kind {
+        crate::graph::LaneKind::Pass => "pass",
+        crate::graph::LaneKind::Start => "start",
+        crate::graph::LaneKind::End => "end",
+        crate::graph::LaneKind::MergeIn => "merge_in",
+        crate::graph::LaneKind::ForkOut => "fork_out",
+    }
+}
+
+fn require_work_tree(root: &Path) -> Result<()> {
+    let output = git_output(root, ["rev-parse", "--is-inside-work-tree"])?;
+    if output.status.success() && output.stdout.starts_with(b"true") {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("not a git repository") || stderr.contains("must be run in a work tree") {
+        bail!("open a Git repository first");
+    }
+    bail!("Git: {}", stderr.trim());
+}
+
+/// History graph for every ref, newest first.
+///
+/// Lanes are computed from the newest commit through `skip + limit`. `skip`
+/// rows are dropped after that layout. One extra commit sets `has_more`.
+pub fn graph(root: &Path, limit: usize, skip: usize) -> Result<(Vec<GitGraphRow>, bool)> {
+    require_work_tree(root)?;
+    let window = skip.saturating_add(limit);
+    let fetch = window.saturating_add(1);
+    let count = format!("-n{fetch}");
+    let output = git_output(
+        root,
+        [
+            "log",
+            "--all",
+            "--topo-order",
+            count.as_str(),
+            "--format=%H%x1f%h%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e",
+        ],
+    )?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("does not have any commits") {
+            return Ok((Vec::new(), false));
+        }
+        bail!("Git: {}", stderr.trim());
+    }
+    ensure!(
+        output.stdout.len() <= STATUS_LIMIT,
+        "Git output exceeds 4 MiB"
+    );
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let commits: Vec<GraphCommit> = raw.split('\x1e').filter_map(parse_graph_record).collect();
+    let specs: Vec<(String, Vec<String>)> = commits
+        .iter()
+        .map(|commit| (commit.sha.clone(), commit.parents.clone()))
+        .collect();
+    let laid_out = crate::graph::layout(&specs);
+    let has_more = commits.len() > window;
+    let rows = commits
+        .into_iter()
+        .zip(laid_out)
+        .skip(skip)
+        .take(limit)
+        .map(|(commit, row)| GitGraphRow {
+            sha: commit.sha,
+            short_sha: commit.short_sha,
+            summary: commit.summary,
+            author: commit.author,
+            date_unix: commit.date_unix,
+            refs: commit.refs,
+            parents: commit.parents,
+            lane: row.lane,
+            lanes: row
+                .lanes
+                .into_iter()
+                .map(|lane| GitGraphLane {
+                    column: lane.column,
+                    color: lane.color,
+                    kind: graph_lane_kind(lane.kind).to_owned(),
+                })
+                .collect(),
+        })
+        .collect();
+    Ok((rows, has_more))
 }
 
 pub fn log(
@@ -915,4 +1056,105 @@ pub fn conflict_stages(workspace: &Workspace, path: &str) -> Result<ConflictCont
         binary,
         truncated,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_graph_record_into_commit_fields() {
+        let record = "\
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\x1f\
+aaaaaaa\x1f\
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccccccccccccc\x1f\
+Ada Lovelace\x1f\
+1700000000\x1f\
+HEAD -> main, tag: v1.0, origin/main\x1f\
+Add graph\n";
+        let parsed = parse_graph_record(record).expect("record");
+        assert_eq!(parsed.sha, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(parsed.short_sha, "aaaaaaa");
+        assert_eq!(
+            parsed.parents,
+            vec![
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+                "cccccccccccccccccccccccccccccccccccccccc".to_owned(),
+            ]
+        );
+        assert_eq!(parsed.author, "Ada Lovelace");
+        assert_eq!(parsed.date_unix, 1_700_000_000);
+        assert_eq!(
+            parsed.refs,
+            vec![
+                "HEAD -> main".to_owned(),
+                "tag: v1.0".to_owned(),
+                "origin/main".to_owned(),
+            ]
+        );
+        assert_eq!(parsed.summary, "Add graph");
+
+        let root = parse_graph_record(
+            "dddddddddddddddddddddddddddddddddddddddd\x1fddddddd\x1f\x1fDev\x1f0\x1f\x1froot",
+        )
+        .expect("root record");
+        assert!(root.parents.is_empty());
+        assert!(root.refs.is_empty());
+        assert_eq!(root.summary, "root");
+        assert!(parse_graph_record("\n").is_none());
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=Dev", "-c", "user.email=dev@example.com"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("launch git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn graph_skips_after_layout_and_reports_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-b", "main"]);
+        assert_eq!(graph(root, 10, 0).unwrap(), (vec![], false));
+
+        std::fs::write(root.join("f"), "a\n").unwrap();
+        git(root, &["add", "f"]);
+        git(root, &["commit", "-m", "first"]);
+        std::fs::write(root.join("f"), "b\n").unwrap();
+        git(root, &["commit", "-am", "second"]);
+        std::fs::write(root.join("f"), "c\n").unwrap();
+        git(root, &["commit", "-am", "third"]);
+
+        let (rows, has_more) = graph(root, 2, 0).unwrap();
+        assert!(has_more);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].summary, "third");
+        assert_eq!(rows[0].lane, 0);
+        assert_eq!(rows[0].lanes.len(), 1);
+        assert_eq!(rows[0].lanes[0].kind, "start");
+        assert_eq!(rows[0].parents.len(), 1);
+        assert!(!rows[0].refs.is_empty());
+
+        let (skipped, skipped_more) = graph(root, 1, 1).unwrap();
+        assert!(skipped_more);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].summary, "second");
+        assert_eq!(skipped[0].sha, rows[1].sha);
+        assert_eq!(skipped[0].lane, rows[1].lane);
+        assert_eq!(skipped[0].lanes, rows[1].lanes);
+
+        let (tail, tail_more) = graph(root, 10, 2).unwrap();
+        assert!(!tail_more);
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].summary, "first");
+        assert_eq!(tail[0].lanes[0].kind, "end");
+    }
 }
