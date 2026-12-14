@@ -6,7 +6,7 @@ import { FileIcon } from "./fileIcons";
 import { Icon, IconButton, type IconName } from "./Icon";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
-export type PaletteMode = "commands" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
+export type PaletteMode = "commands" | "themes" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
 export type Command = {
   id: string;
   label: string;
@@ -36,6 +36,7 @@ type Row = {
 
 const title: Record<PaletteMode, string> = {
   commands: "Commands",
+  themes: "Themes",
   files: "Quick Open",
   search: "Search",
   documentSymbols: "Go to symbol in editor",
@@ -43,6 +44,7 @@ const title: Record<PaletteMode, string> = {
 };
 const prompt: Record<PaletteMode, string> = {
   commands: "Type a command…",
+  themes: "Select a theme…",
   files: "Open file by name or path:line:column…",
   search: "Search case-sensitive text in workspace…",
   documentSymbols: "Symbol name…",
@@ -50,6 +52,7 @@ const prompt: Record<PaletteMode, string> = {
 };
 const modeIcon: Record<PaletteMode, IconName> = {
   commands: "search",
+  themes: "sparkles",
   files: "search",
   search: "search",
   documentSymbols: "code",
@@ -150,7 +153,7 @@ export function CommandPalette(props: {
       docSymbolsPromise = null;
       lastDocMode = false;
     }
-    if (mode === "commands") {
+    if (mode === "commands" || mode === "themes") {
       results.set(props.commands().filter((command) => fuzzy(command.label, value.trim())).map((command) => ({
         key: command.id,
         label: command.label,

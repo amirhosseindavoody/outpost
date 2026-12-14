@@ -101,7 +101,8 @@ import {
   visibleExplorerEntries,
   type ExplorerEntry,
 } from "./src/explorerOps";
-import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
+import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
+import { listThemes, readThemeSources } from "./src/themes";
 import {
   adjacentWorkspaceIndex,
   canRemoveWorktree,
@@ -2482,7 +2483,34 @@ function App() {
   const shortcut = (action: KeyAction) =>
     shortcutForAction(effective().keybindings, action, focusContext());
 
-  const commands = (): Command[] => [
+  function themeCommands(): Command[] {
+    let files: ReturnType<typeof readThemeSources> = [];
+    try {
+      files = readThemeSources(WorkspaceHost.themeFiles());
+    } catch {
+      files = [];
+    }
+    return listThemes(files, lightColors).map((entry) => ({
+      id: `theme-${entry.key.replace(/[^A-Za-z0-9._-]+/g, "-")}`,
+      label: entry.name,
+      detail: entry.error ?? (entry.file ?? "Built-in"),
+      icon: "sparkles" as const,
+      disabled: entry.error !== null,
+      run: () => selectTheme(entry.name),
+    }));
+  }
+
+  async function selectTheme(name: string) {
+    const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
+    const document = tryParseJsonObject(loaded.json);
+    document.theme = name;
+    const saved: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document)));
+    clientConfig.set(saved);
+    error.set("");
+    serverNotice.set("Restart outpost to apply the theme");
+  }
+
+  const commands = (): Command[] => palette() === "themes" ? themeCommands() : [
     { id: "quick-open", label: "Quick open", detail: "Navigation", icon: "folder-open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
     { id: "search", label: "Search in files", detail: "Search", icon: "search", run: () => showPalette("search") },
     { id: "workspace-search", label: "Search in workspace", detail: "Search", icon: "search", shortcut: shortcut("search"), run: () => openSearchSidebar(false) },
@@ -2584,6 +2612,7 @@ function App() {
     { id: "zoom-ui-in", label: "Increase UI zoom", detail: "Appearance", icon: "chevron-up", run: () => { void bumpZoom("uiZoom", 10).catch(reportError); } },
     { id: "zoom-ui-out", label: "Decrease UI zoom", detail: "Appearance", icon: "chevron-down", run: () => { void bumpZoom("uiZoom", -10).catch(reportError); } },
     { id: "zoom-reset", label: "Reset zoom", detail: "Appearance", icon: "rotate-ccw", run: () => { void bumpZoom("contentZoom", 100 - effective().contentZoom).then(() => bumpZoom("uiZoom", 100 - effective().uiZoom)).catch(reportError); } },
+    { id: "select-theme", label: "Select Theme", detail: "Appearance", icon: "sparkles", run: () => { palette.set("themes"); } },
     { id: "pin-tab", label: "Pin or unpin tab", detail: "Tabs", icon: "pin", shortcut: shortcut("pinTab"), run: () => editor.togglePin() },
     { id: "editor-split-right", label: "Split editor right", detail: "Tabs", icon: "columns-2", shortcut: shortcut("splitEditorRight"), run: () => editor.split("right") },
     { id: "editor-split-down", label: "Split editor down", detail: "Tabs", icon: "rows-2", shortcut: shortcut("splitEditorDown"), run: () => editor.split("bottom") },

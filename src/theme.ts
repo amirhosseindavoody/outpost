@@ -1,3 +1,5 @@
+import { WorkspaceHost } from "outpost-native";
+import { readThemeSources, resolveThemeColors } from "./themes";
 import geistFamily from "../assets/fonts/Geist-Regular.ttf";
 import "../assets/fonts/Geist-Medium.ttf";
 import "../assets/fonts/Geist-SemiBold.ttf";
@@ -65,8 +67,18 @@ export const darkColors = {
     renamed: "#b59aff",
   },
 };
-/** The active palette. Light is the default. */
-export const colors: typeof lightColors = lightColors;
+function loadColors(): typeof lightColors {
+  try {
+    const saved = WorkspaceHost.clientTheme();
+    const files = readThemeSources(WorkspaceHost.themeFiles());
+    return resolveThemeColors(typeof saved === "string" ? saved : "", files, lightColors, darkColors);
+  } catch {
+    return lightColors;
+  }
+}
+
+/** The active palette, resolved once at startup. Light is the default. */
+export const colors: typeof lightColors = loadColors();
 
 /** Maps a Git short status code to its Athas Dark semantic color. */
 export function gitStatusColor(status: string, staged = false): string {

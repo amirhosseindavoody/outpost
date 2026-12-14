@@ -67,6 +67,19 @@ struct ConfigPayload {
     json: String,
 }
 
+/// Client configuration fields this host reads. Other keys are ignored.
+#[derive(Debug, Deserialize)]
+struct ClientConfig {
+    #[serde(default)]
+    theme: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ThemeFileText {
+    file: String,
+    text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum PersistedTarget {
@@ -508,6 +521,14 @@ fn validate_client_config(json: &str) -> Result<(), String> {
             }
         }
     }
+    if let Some(theme) = obj.get("theme")
+        && !theme.is_null()
+    {
+        let theme = theme.as_str().ok_or("theme must be a string")?;
+        if theme.contains('\0') || theme.len() > 128 {
+            return Err("theme must be at most 128 characters".into());
+        }
+    }
     Ok(())
 }
 
@@ -618,6 +639,71 @@ fn write_client_config_at(path: Option<&Path>, json: String) -> Result<ConfigPay
         path: Some(path.to_string_lossy().into_owned()),
         json,
     })
+}
+
+fn read_client_theme_at(path: Option<&Path>) -> String {
+    let Ok(payload) = read_client_config_at(path) else {
+        return String::new();
+    };
+    serde_json::from_str::<ClientConfig>(&payload.json)
+        .ok()
+        .and_then(|config| config.theme)
+        .unwrap_or_default()
+}
+
+fn read_theme_file(path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > CONFIG_LIMIT as u64 {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(CONFIG_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > CONFIG_LIMIT {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn read_theme_files_at(config_path: Option<&Path>) -> Result<Vec<ThemeFileText>, String> {
+    let Some(config_path) = config_path else {
+        return Ok(Vec::new());
+    };
+    let Some(parent) = config_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    let dir = parent.join("themes");
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
+        Ok(_) => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("Inspect {}: {error}", dir.display())),
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&dir).map_err(|error| format!("Read {}: {error}", dir.display()))? {
+        let entry = entry.map_err(|error| format!("Read {}: {error}", dir.display()))?;
+        let Some(name) = entry.file_name().into_string().ok() else {
+            continue;
+        };
+        if name.ends_with(".json") {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names.truncate(256);
+    let mut files = Vec::new();
+    for name in names {
+        let Some(text) = read_theme_file(&dir.join(&name)) else {
+            continue;
+        };
+        files.push(ThemeFileText { file: name, text });
+    }
+    Ok(files)
 }
 
 fn clear_background_clients() {
@@ -1132,6 +1218,17 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// Saved `theme` name from the client config. Missing values are empty.
+    pub fn client_theme() -> String {
+        read_client_theme_at(client_config_path().as_deref())
+    }
+
+    /// Read `themes/*.json` from the client config directory as `[{file, text}]`.
+    pub fn theme_files() -> Result<String, String> {
+        let files = read_theme_files_at(client_config_path().as_deref())?;
+        serde_json::to_string(&files).map_err(|error| error.to_string())
     }
 
     /// Validate and write the local desktop client configuration.
@@ -2478,9 +2575,9 @@ fn open_workspace_target(
 mod tests {
     use super::{
         DevcontainerJob, devcontainer_jobs, parse_devcontainer_action, poll_devcontainer_job,
-        read_client_config_at, read_client_state_at, read_last_target_at,
-        require_local_workspace_root, save_last_target_at, terminal_text, validate_client_config,
-        write_client_config_at, write_client_state_at,
+        read_client_config_at, read_client_state_at, read_client_theme_at, read_last_target_at,
+        read_theme_files_at, require_local_workspace_root, save_last_target_at, terminal_text,
+        validate_client_config, write_client_config_at, write_client_state_at,
     };
     use outpost::Target;
     use std::fs;
@@ -2535,6 +2632,51 @@ mod tests {
             )
             .is_err()
         );
+        assert!(validate_client_config(r#"{"theme":"Dark"}"#).is_ok());
+        assert!(validate_client_config(r#"{"theme":null}"#).is_ok());
+        assert!(validate_client_config(r#"{"theme":1}"#).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_saved_theme_name_and_theme_files() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "outpost-native-theme-test-{}-{unique}",
+            std::process::id()
+        ));
+        let path = dir.join("client.json");
+        assert_eq!(read_client_theme_at(Some(&path)), "");
+        assert!(read_theme_files_at(Some(&path)).unwrap().is_empty());
+
+        let written = write_client_config_at(
+            Some(&path),
+            r#"{"theme":"Ocean","editor":{"fontSize":14}}"#.into(),
+        )
+        .unwrap();
+        assert!(written.json.contains("Ocean"));
+        assert_eq!(read_client_theme_at(Some(&path)), "Ocean");
+        write_client_config_at(Some(&path), r#"{"editor":{"fontSize":14}}"#.into()).unwrap();
+        assert_eq!(read_client_theme_at(Some(&path)), "");
+
+        let themes = dir.join("themes");
+        fs::create_dir_all(&themes).unwrap();
+        fs::write(themes.join("ocean.json"), "{\"outpost\":1}\n").unwrap();
+        fs::write(themes.join("notes.txt"), "skip").unwrap();
+        fs::write(themes.join("bad.json"), "{").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink("ocean.json", themes.join("link.json")).unwrap();
+        }
+        let files = read_theme_files_at(Some(&path)).unwrap();
+        let names: Vec<&str> = files.iter().map(|file| file.file.as_str()).collect();
+        assert_eq!(names, ["bad.json", "ocean.json"]);
+        assert_eq!(files[1].text, "{\"outpost\":1}\n");
 
         let _ = fs::remove_dir_all(&dir);
     }
