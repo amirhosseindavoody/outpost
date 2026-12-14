@@ -104,7 +104,9 @@ Publish these files with the release:
 - `outpost_<version>_<arch>.deb` for Debian and Ubuntu
 - `outpost-<version>-x86_64-pc-windows-msvc.zip` and its `.sha256` file for the portable Windows client
 
-`<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`. `.github/workflows/ci.yml` builds and tests every push to `main` and every pull request. It does not publish releases.
+`<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`. `.github/workflows/ci.yml` builds and tests every push to `main` and every pull request.
+
+`.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It builds the glibc and musl tar.gz files and the .deb on Linux, and `outpost.exe` on Windows. Then it zips the Windows client, checks every `.sha256` file, and creates the tag and the GitHub release with all the files. It builds x86_64 only; an ARM64 build would be a new job.
 
 ### Release signing (not set up)
 
@@ -112,7 +114,7 @@ A SHA256 file proves that a download is complete, not who built it: anyone who c
 
 1. Create a signing key outside the repository, for example a [minisign](https://jedisct1.github.io/minisign/) or Sigstore cosign key pair, and store the private key and its password as GitHub Actions secrets.
 2. Publish the public key in this repository and build it into `outpost`, so `outpost update` can check a signature without trusting the download server.
-3. Sign each release file in the release job and publish the signatures next to the `.sha256` files.
+3. Sign each release file in the `publish` job of `release.yml` and publish the signatures next to the `.sha256` files.
 4. Make `outpost update` download the signature and refuse a file whose signature does not match the built-in key.
 5. For Windows, sign `outpost.exe` with an Authenticode code-signing certificate so SmartScreen shows a known publisher. That certificate is bought from a certificate authority.
 

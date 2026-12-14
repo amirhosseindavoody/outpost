@@ -1,0 +1,163 @@
+name: Release
+
+# Builds the release files and publishes them as a GitHub release.
+#
+# Run it from the Actions tab with "Run workflow", or push a tag such as v0.6.0.
+# The tag must match the version in Cargo.toml. When the tag doesn't exist yet,
+# the release creates it on the commit the workflow ran on.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tag to release, such as v0.6.0. It must match the version in Cargo.toml.
+        required: true
+        default: v0.6.0
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check the tag and version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        name: Check that the tag matches Cargo.toml
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            tag=$INPUT_VERSION
+          else
+            tag=$GITHUB_REF_NAME
+          fi
+          case $tag in
+            v[0-9]*) ;;
+            *) echo "The tag must look like v0.6.0, not '$tag'."; exit 1 ;;
+          esac
+          case ${tag#v} in
+            *[!A-Za-z0-9._+-]*) echo "The tag '$tag' has characters a version can't have."; exit 1 ;;
+          esac
+          version=$(awk '
+            $0 == "[workspace.package]" { found = 1; next }
+            found && $1 == "version" { gsub(/"/, "", $3); print $3; exit }
+          ' Cargo.toml)
+          if [ "v$version" != "$tag" ]; then
+            echo "Cargo.toml has version $version, so the tag must be v$version, not $tag."
+            exit 1
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A release named $tag already exists."
+            exit 1
+          fi
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null); then
+            if [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "The tag $tag already points at $existing, not at $GITHUB_SHA."
+              exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux files
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: Install the musl linker
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build the tar.gz and .deb files
+        env:
+          OUTPOST_PACKAGE_DIST: ${{ github.workspace }}/dist
+        run: sh scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Portable Windows client
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Install Native Shell
+        run: cargo install nsh-cli --version 0.9.0 --locked
+      - name: Build the app bundle
+        run: nsh build --release -o .nsh/out/windows-portable-bundle
+      - name: Build the Windows client
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path windows/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: windows/target/x86_64-pc-windows-msvc/release/outpost.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [check, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-exe
+          path: windows-exe
+      - name: Zip the Windows client
+        env:
+          OUTPOST_PACKAGE_DIST: ${{ github.workspace }}/dist
+          OUTPOST_WINDOWS_EXE: ${{ github.workspace }}/windows-exe/outpost.exe
+        run: sh scripts/package-windows.sh
+      - name: Check that every release file is there
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          version=${TAG#v}
+          for file in \
+            "outpost-$version-x86_64-unknown-linux-gnu.tar.gz" \
+            "outpost-$version-x86_64-unknown-linux-musl.tar.gz" \
+            "outpost_${version}_amd64.deb" \
+            "outpost-$version-x86_64-pc-windows-msvc.zip"; do
+            for f in "dist/$file" "dist/$file.sha256"; do
+              if [ ! -s "$f" ]; then echo "Missing $f."; exit 1; fi
+            done
+          done
+          (cd dist && sha256sum -c ./*.sha256)
+          ls -l dist
+      - name: Create the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes

@@ -16,7 +16,6 @@ outpost is an open-source development environment with a desktop app and a headl
 | --- | --- | --- |
 | Linux tar.gz (glibc or musl, x86_64) | `outpost` CLI, `outpostd` daemon, `install.sh`, `uninstall.sh` | Not included |
 | Linux .deb (x86_64) | `outpost` and `outpostd` in `/usr/bin` | Not included |
-| Linux tar.gz (musl, ARM64) | `outpost` and `outpostd` for an SSH host or the CLI | Not included |
 | Windows zip (x86_64) | portable `outpost.exe` with the desktop app built in | Included; connects to a Linux daemon over SSH |
 
 On Linux, the release files are enough to run `outpostd` as an SSH host and to use the CLI. To use the desktop app on Linux, build it from a source checkout with Native Shell as described in [docs/building.md](docs/building.md), and point `OUTPOST_APP_DIR` at that checkout. There is no macOS release.
