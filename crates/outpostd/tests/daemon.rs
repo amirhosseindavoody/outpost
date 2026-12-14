@@ -6,166 +6,17 @@ use outpost_protocol::{
     Response, TerminalSize, TrustChoice, VERSION, WorkspaceEditKind, read_frame, write_frame,
 };
 use std::fs;
-use std::io::{self, BufReader};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
 
-struct Daemon {
-    temp: TempDir,
-    process: Child,
-}
+mod support;
 
-impl Daemon {
-    fn start(shell: Option<&Path>) -> Self {
-        let temp = tempfile::tempdir().unwrap();
-        let config = match shell {
-            Some(shell) => {
-                serde_json::json!({ "terminal": { "shell": shell, "args": ["configured"] } })
-            }
-            None => serde_json::json!({}),
-        };
-        Self::start_with_config(temp, config)
-    }
-
-    fn start_with_config(temp: TempDir, config: serde_json::Value) -> Self {
-        fs::write(temp.path().join("config.json"), config.to_string()).unwrap();
-        let process = Self::command(temp.path()).arg("--socket").spawn().unwrap();
-        let daemon = Self { temp, process };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while UnixStream::connect(daemon.socket()).is_err() {
-            assert!(Instant::now() < deadline, "daemon did not start");
-            thread::sleep(Duration::from_millis(10));
-        }
-        daemon
-    }
-
-    fn command(temp: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_outpostd"));
-        command
-            .env("OUTPOST_RUNTIME_DIR", temp.join("run"))
-            .env("XDG_STATE_HOME", temp.join("state"))
-            .env("OUTPOST_CONFIG", temp.join("config.json"))
-            .env("SHELL", "/bin/sh");
-        command
-    }
-
-    fn socket(&self) -> PathBuf {
-        self.temp.path().join("run/outpostd.sock")
-    }
-
-    fn restart(&mut self) {
-        self.process.kill().unwrap();
-        self.process.wait().unwrap();
-        self.process = Self::command(self.temp.path())
-            .arg("--socket")
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while UnixStream::connect(self.socket()).is_err() {
-            assert!(Instant::now() < deadline, "daemon did not restart");
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn workspace(&self) -> PathBuf {
-        let root = self.temp.path().join("project files");
-        fs::create_dir(&root).unwrap();
-        root
-    }
-
-    fn stdio(&self) -> StdioDaemon {
-        let mut process = Self::command(self.temp.path())
-            .arg("--stdio")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let input = process.stdin.take().unwrap();
-        let mut output = BufReader::new(process.stdout.take().unwrap());
-        let (sender, replies) = mpsc::channel();
-        thread::spawn(move || {
-            loop {
-                match read_frame(&mut output) {
-                    Ok(Some(response)) => {
-                        if sender.send(Ok(response)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(None) => break,
-                    Err(error) => {
-                        let _ = sender.send(Err(error));
-                        break;
-                    }
-                }
-            }
-        });
-        StdioDaemon {
-            process,
-            input,
-            replies,
-        }
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
-
-struct StdioDaemon {
-    process: Child,
-    input: ChildStdin,
-    replies: Receiver<io::Result<Response>>,
-}
-
-impl StdioDaemon {
-    fn request(&mut self, request: Request) -> Response {
-        write_frame(&mut self.input, &request).unwrap();
-        self.replies
-            .recv_timeout(Duration::from_secs(5))
-            .expect("daemon reply")
-            .expect("valid response frame")
-    }
-
-    fn open(&mut self, workspace: &Path) {
-        assert_eq!(
-            self.request(Request::Hello { version: VERSION }),
-            Response::Hello { version: VERSION }
-        );
-        assert_eq!(
-            self.request(Request::Open {
-                path: workspace.to_str().unwrap().into()
-            }),
-            Response::Opened {
-                root: workspace.to_str().unwrap().into()
-            }
-        );
-    }
-
-    fn trust(&mut self) {
-        let Response::WorkspaceTrust { choice, .. } = self.request(Request::WorkspaceTrustSet {
-            choice: TrustChoice::Trusted,
-        }) else {
-            panic!("expected workspace trust");
-        };
-        assert_eq!(choice, TrustChoice::Trusted);
-    }
-}
-
-impl Drop for StdioDaemon {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
+use support::{Daemon, StdioDaemon};
 
 #[test]
 fn configured_agent_sessions_survive_disconnect_and_replay_in_the_same_workspace() {
@@ -1764,6 +1615,14 @@ while True:
         panic!("rollback preview expected");
     };
     fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    // Root ignores directory permissions, so the failure cannot be staged.
+    let probe = ro_dir.join(".write-probe");
+    if fs::write(&probe, "").is_ok() {
+        fs::remove_file(&probe).unwrap();
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        eprintln!("skipping rollback check: read-only directories are writable here");
+        return;
+    }
     let rollback_apply = client.request(Request::LspWorkspaceEditApply {
         proposal_id: rollback_id,
         known_revisions: vec![BufferRevision {

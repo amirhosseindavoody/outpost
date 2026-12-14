@@ -1152,13 +1152,24 @@ impl Server {
                 }
             }
         });
+        let activity_root = root.to_owned();
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             loop {
                 let message = read_message(&mut reader).map_err(|error| format!("{error:#}"));
                 let finished = message.is_err();
+                // Server-initiated messages (diagnostics, progress, logs, requests)
+                // and exits are news for event streams. Replies to our own calls
+                // are not: the caller is already waiting for them.
+                let news = message
+                    .as_ref()
+                    .map_or(true, |value| value.get("method").is_some());
                 if responses.send(message).is_err() || finished {
+                    crate::events::lsp_activity(&activity_root);
                     break;
+                }
+                if news {
+                    crate::events::lsp_activity(&activity_root);
                 }
             }
         });

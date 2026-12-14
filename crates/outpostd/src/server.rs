@@ -126,7 +126,7 @@ pub fn stdio() -> Result<()> {
 
 fn serve(
     mut input: impl Read,
-    mut output: impl Write,
+    mut output: impl Write + Send,
     config: &Mutex<ConfigState>,
     buffers: &Mutex<Buffers>,
     state: &ServerState,
@@ -156,6 +156,27 @@ fn serve(
         ..Session::default()
     };
     while let Some(request) = read_frame(&mut input)? {
+        if matches!(request, Request::StreamSubscribe) {
+            let Some(workspace) = session.workspace.as_ref() else {
+                write_frame(
+                    &mut output,
+                    &Response::Error {
+                        message: "open a workspace before subscribing to events".into(),
+                    },
+                )?;
+                continue;
+            };
+            return crate::stream::run(
+                input,
+                output,
+                crate::stream::Shared {
+                    workspace,
+                    ptys: &state.ptys,
+                    commands: &state.commands,
+                    connection_id: session.connection_id,
+                },
+            );
+        }
         let stop = matches!(request, Request::DaemonStop);
         let response = match session.request(request, config, buffers, state) {
             Ok(response) => response,
@@ -1004,11 +1025,11 @@ impl Session {
                     .clone();
                 let workspace = self.workspace()?;
                 let extra = terminal_environment(workspace)?;
-                Response::PtySpawned {
-                    session: state
-                        .ptys()?
-                        .spawn(workspace, &config, agent, size, &extra)?,
-                }
+                let session = state
+                    .ptys()?
+                    .spawn(workspace, &config, agent, size, &extra)?;
+                crate::events::pulse();
+                Response::PtySpawned { session }
             }
             Request::PtyExchange {
                 id,
@@ -1042,11 +1063,14 @@ impl Session {
             Request::PtyClose { id } => {
                 let shell = state.ptys()?.remove(self.workspace()?, &id)?;
                 drop(shell);
+                crate::events::pulse();
                 Response::Ok
             }
-            Request::ClientCommandPost { root, command } => Response::ClientCommandQueued {
-                id: state.commands()?.post(root, command)?,
-            },
+            Request::ClientCommandPost { root, command } => {
+                let id = state.commands()?.post(root, command)?;
+                crate::events::pulse();
+                Response::ClientCommandQueued { id }
+            }
             Request::ClientCommandPoll { after } => {
                 let root = self
                     .workspace()?
@@ -1100,6 +1124,13 @@ impl Session {
                     stdout: output.stdout,
                     stderr: output.stderr,
                 }
+            }
+            Request::StreamSubscribe
+            | Request::StreamPtyAttach { .. }
+            | Request::StreamPtyDetach { .. }
+            | Request::StreamPtyInput { .. }
+            | Request::StreamWatchCommands { .. } => {
+                bail!("stream requests need a connection subscribed with stream_subscribe")
             }
         })
     }

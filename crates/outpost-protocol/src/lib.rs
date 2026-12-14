@@ -3,10 +3,11 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 
+pub mod base64;
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 27;
+pub const VERSION: u32 = 28;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -400,6 +401,71 @@ pub enum Request {
     RunExtensionSidebar {
         extension: String,
         sidebar: String,
+    },
+    /// Switch this connection to a full-duplex event stream for the open
+    /// workspace. After `stream_subscribed`, the client sends only the
+    /// `stream_*` frames below, which get no reply, and the daemon pushes
+    /// `stream_event` frames.
+    StreamSubscribe,
+    /// Push output of a workspace PTY from byte `offset`.
+    StreamPtyAttach {
+        id: String,
+        offset: u64,
+    },
+    /// Stop pushing output of a workspace PTY.
+    StreamPtyDetach {
+        id: String,
+    },
+    /// Write input to a workspace PTY and apply an optional resize.
+    StreamPtyInput {
+        id: String,
+        #[serde(with = "base64")]
+        data: Vec<u8>,
+        #[serde(default)]
+        size: Option<TerminalSize>,
+    },
+    /// Claim and push client commands with an ID greater than `after`.
+    StreamWatchCommands {
+        after: u64,
+    },
+}
+
+/// One event the daemon pushes on a subscribed stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StreamEvent {
+    /// New output of an attached PTY. `offset` is the byte offset after
+    /// `data`. `dropped` counts bytes that fell out of history before `data`.
+    PtyOutput {
+        id: String,
+        #[serde(with = "base64")]
+        data: Vec<u8>,
+        offset: u64,
+        dropped: u64,
+        eof: bool,
+        cwd: String,
+    },
+    /// An attach or an input for this PTY failed. The PTY is detached.
+    PtyError {
+        id: String,
+        message: String,
+    },
+    /// The set of workspace PTYs or their running state changed.
+    PtysChanged {
+        generation: u64,
+    },
+    /// A language server of this workspace sent a message, started, or
+    /// stopped. The client refreshes diagnostics and server status.
+    LspActivity {
+        generation: u64,
+    },
+    /// Client commands claimed by this stream.
+    ClientCommands {
+        commands: Vec<QueuedClientCommand>,
+    },
+    /// A stream frame the daemon could not use.
+    Error {
+        message: String,
     },
 }
 
@@ -1068,6 +1134,10 @@ pub enum Response {
     Ok,
     Error {
         message: String,
+    },
+    StreamSubscribed,
+    StreamEvent {
+        event: StreamEvent,
     },
 }
 

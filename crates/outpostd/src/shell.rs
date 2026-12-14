@@ -274,6 +274,18 @@ pub struct Shell {
     cwd: PathBuf,
 }
 
+/// A slice of PTY output for an event stream.
+pub struct OutputChunk {
+    pub data: Vec<u8>,
+    /// The byte offset after `data`.
+    pub offset: u64,
+    /// Bytes between the requested offset and `data` that left history.
+    pub dropped: u64,
+    pub eof: bool,
+    /// More output follows `data` already.
+    pub more: bool,
+}
+
 #[derive(Default)]
 struct Output {
     bytes: VecDeque<u8>,
@@ -375,12 +387,15 @@ impl Shell {
                             output.dropped += excess as u64;
                             output.start += excess as u64;
                             output.bytes.extend(&chunk[..count]);
+                            drop(output);
+                            crate::events::pulse();
                         }
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     }
                 }
                 buffer.lock().unwrap().eof = true;
+                crate::events::pulse();
             })?;
         Ok((shell, program))
     }
@@ -431,6 +446,44 @@ impl Shell {
             eof: output.eof && next == end,
             cwd,
         })
+    }
+
+    /// Output from byte `offset` for a stream, without consuming it. `None`
+    /// means nothing new: no bytes past `offset`, and no end of file that
+    /// the caller has not seen (`eof_seen`).
+    pub fn output_since(&self, offset: u64, eof_seen: bool) -> Option<OutputChunk> {
+        let output = self.output.lock().unwrap();
+        let end = output.start + output.bytes.len() as u64;
+        let start = offset.clamp(output.start, end);
+        if start == end && (eof_seen || !output.eof) && start == offset {
+            return None;
+        }
+        let data: Vec<u8> = output
+            .bytes
+            .iter()
+            .skip((start - output.start) as usize)
+            .take(READ_LIMIT)
+            .copied()
+            .collect();
+        let next = start + data.len() as u64;
+        Some(OutputChunk {
+            data,
+            offset: next,
+            dropped: start.saturating_sub(offset),
+            eof: output.eof && next == end,
+            more: next < end,
+        })
+    }
+
+    /// Whether the PTY closed. Output may still be unread.
+    pub fn output_eof(&self) -> bool {
+        self.output.lock().unwrap().eof
+    }
+
+    /// The byte offset after the newest output.
+    pub fn output_end(&self) -> u64 {
+        let output = self.output.lock().unwrap();
+        output.start + output.bytes.len() as u64
     }
 
     pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
