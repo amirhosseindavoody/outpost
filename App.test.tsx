@@ -84,6 +84,7 @@ function modules() {
         path, old_text: "", new_text: "", old_exists: true, new_exists: true, binary: false, truncated: false,
       }),
       "WorkspaceHost.gitLog": () => JSON.stringify({ entries: [], has_more: false }),
+      "WorkspaceHost.gitGraph": () => JSON.stringify({ rows: [], has_more: false }),
       "WorkspaceHost.gitCommitShow": () => JSON.stringify({
         commit: { sha: "abc", short_sha: "abc", summary: "", author: "", date_unix: 0, refs: [] },
         message: "",
@@ -4441,4 +4442,115 @@ test("inserts the agent answer at the caret", async () => {
   expect(app.value("id:file-view")).toContain("ANSWER");
   await app.clock?.fastForward(300);
   await app.waitUntil(() => edited.includes("ANSWER"));
+});
+
+test("shows the commit graph, collapses it, loads more, and opens a commit", async () => {
+  const stubs = modules();
+  const limits: number[] = [];
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const row = {
+    sha,
+    short_sha: "0123456",
+    summary: "Merge branch",
+    author: "Dev",
+    date_unix: 1_700_000_000,
+    refs: ["HEAD -> main"],
+    parents: [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    ],
+    lane: 0,
+    lanes: [
+      { column: 0, color: 0, kind: "start" },
+      { column: 1, color: 1, kind: "fork_out" },
+    ],
+  };
+  const side = {
+    sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    short_sha: "bbbbbbb",
+    summary: "Side topic",
+    author: "Dev",
+    date_unix: 1_699_000_000,
+    refs: [] as string[],
+    parents: ["cccccccccccccccccccccccccccccccccccccccc"],
+    lane: 1,
+    lanes: [
+      { column: 0, color: 0, kind: "pass" },
+      { column: 1, color: 1, kind: "end" },
+    ],
+  };
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.gitStatus": () => JSON.stringify({
+          repo: true,
+          branch: "main",
+          entries: [],
+        }),
+        "WorkspaceHost.gitGraph": (limit: number) => {
+          limits.push(limit);
+          return JSON.stringify({ rows: [row, side], has_more: true });
+        },
+        "WorkspaceHost.gitLog": () => JSON.stringify({
+          entries: [{
+            sha,
+            short_sha: "0123456",
+            summary: "Merge branch",
+            author: "Dev",
+            date_unix: 1_700_000_000,
+            refs: ["HEAD -> main"],
+          }],
+          has_more: false,
+        }),
+        "WorkspaceHost.gitCommitShow": () => JSON.stringify({
+          commit: {
+            sha,
+            short_sha: "0123456",
+            summary: "Merge branch",
+            author: "Dev",
+            date_unix: 1_700_000_000,
+            refs: ["HEAD -> main"],
+          },
+          message: "Merge branch\n\nCombined the topic",
+          files: [{ path: "src/main.rs", status: "M", original_path: null }],
+        }),
+      },
+    },
+  });
+
+  await app.press("id:tab-source-control");
+  await app.waitFor("id:git-graph-header");
+  await app.waitFor("id:git-graph-row-0123456");
+  await app.waitFor("id:git-graph-row-bbbbbbb");
+  expect(app.texts()).toContain("GRAPH");
+  expect(app.texts()).toContain("Merge branch");
+  expect(app.texts()).toContain("HEAD -> main");
+  expect(app.texts()).toContain("Side topic");
+  expect(app.shows("id:git-graph-resize")).toBe(true);
+  expect(limits.some((limit) => limit >= 200)).toBe(false);
+
+  await app.press("id:git-graph-more");
+  await app.waitUntil(() => limits.some((limit) => limit >= 200));
+
+  const graphBefore = app.layout("id:git-graph-list")?.height ?? 0;
+  await app.drag("Resize git graph", { x: 0, y: -40 });
+  await app.waitUntil(() => (app.layout("id:git-graph-list")?.height ?? 0) >= graphBefore + 15);
+
+  await app.press("id:git-graph-row-0123456");
+  await app.waitFor("id:git-history");
+  await app.waitFor("id:git-history-message");
+  expect(app.texts().some((text) => text.includes("Combined the topic"))).toBe(true);
+  await app.waitFor("id:git-history-file-src/main.rs");
+  await app.press("id:git-history-file-src/main.rs");
+  await app.waitFor("id:diff-pane");
+  expect(app.texts().some((text) => text.startsWith("Commit 0123456"))).toBe(true);
+
+  await app.press("id:git-graph-header");
+  await app.waitUntil(() => !app.shows("id:git-graph-row-0123456"));
+  expect(app.shows("id:git-graph-row-bbbbbbb")).toBe(false);
+  expect(app.shows("id:git-graph-resize")).toBe(false);
+  expect(app.shows("id:git-graph-header")).toBe(true);
 });

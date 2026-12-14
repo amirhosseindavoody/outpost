@@ -1,9 +1,15 @@
 import { Scroll, Text, View, signal } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Button, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { FileIcon } from "./fileIcons";
+import { GitGraph } from "./GitGraph";
+import type { GitGraphRow } from "./gitReview";
 import { buildGitTree, sectionItems, type GitEntry, type GitSection, type GitStatusSnapshot, type GitTreeNode } from "./gitTree";
 import { Icon, IconButton } from "./Icon";
+import { GRAPH_MAX, GRAPH_MIN, clampSize, readResizeSize } from "./panelSize";
 import { colors, font, fontSize, gitStatusColor, layout, radius, space } from "./theme";
+
+const GRAPH_HANDLE = 5;
+const GRAPH_LIST_MIN = 80;
 
 export function SourceControl(props: {
   status: GitStatusSnapshot | null;
@@ -19,10 +25,22 @@ export function SourceControl(props: {
   onPull: () => void | Promise<void>;
   onPush: () => void | Promise<void>;
   onShowHistory: () => void;
+  graphRows: GitGraphRow[];
+  graphHasMore: boolean;
+  graphLoading: boolean;
+  graphSelected: string | null;
+  graphCollapsed: boolean;
+  graphHeight: number;
+  onGraphToggle: () => void;
+  onGraphSelect: (sha: string) => void;
+  onGraphLoadMore: () => void;
+  onGraphRefresh: () => void;
+  onGraphResize: (height: number) => void;
 }) {
   const commitMessage = signal("");
   const collapsedDirs = signal(new Set<string>());
   const collapsedSections = signal(new Set<GitSection>());
+  const graphSpace = signal(0);
 
   const stagedCount = () => props.status ? sectionItems(props.status.entries, "staged").length : 0;
   const changesCount = () => props.status ? sectionItems(props.status.entries, "changes").length : 0;
@@ -41,6 +59,37 @@ export function SourceControl(props: {
     if (next.has(section)) next.delete(section);
     else next.add(section);
     collapsedSections.set(next);
+  }
+
+  const graphMax = () => {
+    if (graphSpace() < 1) return GRAPH_MAX;
+    const room = graphSpace() - GRAPH_HANDLE - GRAPH_LIST_MIN - layout.treeRowHeight;
+    return Math.max(GRAPH_MIN, Math.min(GRAPH_MAX, Math.round(room)));
+  };
+  const graphShown = () => clampSize(props.graphHeight, GRAPH_MIN, graphMax());
+
+  function resizeGraph(event: unknown) {
+    const size = readResizeSize(event);
+    if (size === null) return;
+    const next = clampSize(size - layout.treeRowHeight, GRAPH_MIN, graphMax());
+    if (next !== props.graphHeight) props.onGraphResize(next);
+  }
+
+  function graph(collapsed: boolean, height: number) {
+    return (
+      <GitGraph
+        rows={props.graphRows}
+        hasMore={props.graphHasMore}
+        loading={props.graphLoading}
+        selected={props.graphSelected}
+        collapsed={collapsed}
+        height={height}
+        onToggle={props.onGraphToggle}
+        onSelect={props.onGraphSelect}
+        onLoadMore={props.onGraphLoadMore}
+        onRefresh={props.onGraphRefresh}
+      />
+    );
   }
 
   async function submitCommit() {
@@ -120,6 +169,52 @@ export function SourceControl(props: {
     );
   }
 
+  function changeList() {
+    return (
+      <View style={{ padding: space.cozy, gap: space.tight }}>
+        <If when={!props.status}>
+          <Text style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>
+            {props.loading ? "Loading Git status…" : "Open Source Control to inspect changes"}
+          </Text>
+        </If>
+        <If when={props.status && !props.status.repo}>
+          <Text testID="sc-not-repo" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>Not a Git repository</Text>
+        </If>
+        <If when={props.status?.repo && !props.status.entries.length}>
+          <Text testID="sc-clean" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>Working tree clean</Text>
+        </If>
+        <If when={stagedCount() > 0}>
+          <Button testID="sc-section-staged" onPress={() => toggleSection("staged")}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingHorizontal: space.cozy, borderRadius: radius.base }}
+            hoverStyle={{ backgroundColor: colors.accent }}>
+            <Icon name={collapsedSections().has("staged") ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
+            <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>STAGED</Text>
+            <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{stagedCount()}</Text>
+          </Button>
+          <If when={!collapsedSections().has("staged")}>
+            <Each of={stagedNodes()} key={(node) => node.id}>
+              {(node) => renderNode("staged", node)}
+            </Each>
+          </If>
+        </If>
+        <If when={changesCount() > 0}>
+          <Button testID="sc-section-changes" onPress={() => toggleSection("changes")}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingHorizontal: space.cozy, borderRadius: radius.base }}
+            hoverStyle={{ backgroundColor: colors.accent }}>
+            <Icon name={collapsedSections().has("changes") ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
+            <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>CHANGES</Text>
+            <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{changesCount()}</Text>
+          </Button>
+          <If when={!collapsedSections().has("changes")}>
+            <Each of={changeNodes()} key={(node) => node.id}>
+              {(node) => renderNode("changes", node)}
+            </Each>
+          </If>
+        </If>
+      </View>
+    );
+  }
+
   return (
     <View testID="source-control-panel" style={{ flex: 1, minHeight: 0 }}>
       <View style={{
@@ -170,49 +265,53 @@ export function SourceControl(props: {
           </If>
         </View>
       </If>
-      <Scroll style={{ flex: 1, minHeight: 0 }}>
-        <View style={{ padding: space.cozy, gap: space.tight }}>
-          <If when={!props.status}>
-            <Text style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>
-              {props.loading ? "Loading Git status…" : "Open Source Control to inspect changes"}
-            </Text>
-          </If>
-          <If when={props.status && !props.status.repo}>
-            <Text testID="sc-not-repo" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>Not a Git repository</Text>
-          </If>
-          <If when={props.status?.repo && !props.status.entries.length}>
-            <Text testID="sc-clean" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>Working tree clean</Text>
-          </If>
-          <If when={stagedCount() > 0}>
-            <Button testID="sc-section-staged" onPress={() => toggleSection("staged")}
-              style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingHorizontal: space.cozy, borderRadius: radius.base }}
-              hoverStyle={{ backgroundColor: colors.accent }}>
-              <Icon name={collapsedSections().has("staged") ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
-              <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>STAGED</Text>
-              <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{stagedCount()}</Text>
-            </Button>
-            <If when={!collapsedSections().has("staged")}>
-              <Each of={stagedNodes()} key={(node) => node.id}>
-                {(node) => renderNode("staged", node)}
-              </Each>
-            </If>
-          </If>
-          <If when={changesCount() > 0}>
-            <Button testID="sc-section-changes" onPress={() => toggleSection("changes")}
-              style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingHorizontal: space.cozy, borderRadius: radius.base }}
-              hoverStyle={{ backgroundColor: colors.accent }}>
-              <Icon name={collapsedSections().has("changes") ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
-              <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>CHANGES</Text>
-              <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{changesCount()}</Text>
-            </Button>
-            <If when={!collapsedSections().has("changes")}>
-              <Each of={changeNodes()} key={(node) => node.id}>
-                {(node) => renderNode("changes", node)}
-              </Each>
-            </If>
-          </If>
-        </View>
-      </Scroll>
+      <If when={props.status?.repo} else={
+        <Scroll style={{ flex: 1, minHeight: 0 }}>
+          {changeList()}
+        </Scroll>
+      }>
+        <If when={props.graphCollapsed} else={
+          <View
+            style={{ flex: 1, minHeight: 0 }}
+            onLayout={({ bounds }) => {
+              const next = Math.round(bounds.size.height);
+              if (next !== graphSpace()) graphSpace.set(next);
+            }}
+          >
+            <ResizablePanelGroup
+              axis="vertical"
+              handleAccessibilityLabel="Resize git graph"
+              handleStyle={{ height: GRAPH_HANDLE, backgroundColor: colors.border, cursor: "row-resize" }}
+              renderHandle={() => (
+                <View testID="git-graph-resize" style={{ height: GRAPH_HANDLE, alignSelf: "stretch", backgroundColor: colors.border, cursor: "row-resize" }} />
+              )}
+              style={{ flex: 1, minHeight: 0 }}
+            >
+              <ResizablePanel minSize={GRAPH_LIST_MIN}>
+                <Scroll style={{ flex: 1, minHeight: 0 }}>
+                  {changeList()}
+                </Scroll>
+              </ResizablePanel>
+              <ResizablePanel
+                size={graphShown() + layout.treeRowHeight}
+                minSize={GRAPH_MIN + layout.treeRowHeight}
+                maxSize={graphMax() + layout.treeRowHeight}
+                fixed
+                onResize={resizeGraph}
+              >
+                {graph(false, graphShown())}
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          </View>
+        }>
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <Scroll style={{ flex: 1, minHeight: 0 }}>
+              {changeList()}
+            </Scroll>
+            {graph(true, props.graphHeight)}
+          </View>
+        </If>
+      </If>
     </View>
   );
 }

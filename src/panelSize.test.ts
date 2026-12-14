@@ -29,10 +29,14 @@ test("round-trips panel sizes in workspace state", () => {
     folder: "",
     sidebarWidth: 300,
     terminalHeight: 180,
+    graphHeight: 300,
+    graphCollapsed: true,
   });
   const saved = extractWorkspaceState(base, key);
   expect(saved?.sidebarWidth).toBe(300);
   expect(saved?.terminalHeight).toBe(180);
+  expect(saved?.graphHeight).toBe(300);
+  expect(saved?.graphCollapsed).toBe(true);
   const cleared = updateWorkspaceStateDoc(base, key, {
     tabs: [],
     activeFile: null,
@@ -41,4 +45,6 @@ test("round-trips panel sizes in workspace state", () => {
   const next = extractWorkspaceState(cleared, key);
   expect(next?.sidebarWidth).toBeUndefined();
   expect(next?.terminalHeight).toBeUndefined();
+  expect(next?.graphHeight).toBeUndefined();
+  expect(next?.graphCollapsed).toBeUndefined();
 });

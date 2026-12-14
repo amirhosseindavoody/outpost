@@ -3,6 +3,9 @@ import { sanitizeEditorViews, type EditorViewState } from "./editorView";
 import { sanitizeDiffTabs, type PersistedDiffTab } from "./gitReview";
 import { normalizeExplorerView, sanitizeExplorerView, type ExplorerViewOptions } from "./explorerOps";
 import {
+  GRAPH_DEFAULT,
+  GRAPH_MAX,
+  GRAPH_MIN,
   SIDEBAR_DEFAULT,
   SIDEBAR_MAX,
   SIDEBAR_MIN,
@@ -48,6 +51,8 @@ export type PersistedWorkspaceState = {
   explorer?: ExplorerViewOptions;
   sidebarWidth?: number;
   terminalHeight?: number;
+  graphHeight?: number;
+  graphCollapsed?: boolean;
   editorExtras?: PersistedEditorExtras;
 };
 
@@ -183,6 +188,8 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       : normalizeExplorerView(sanitizeExplorerView(raw.explorer));
     const sidebarWidth = readStoredSize(raw.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX, SIDEBAR_DEFAULT);
     const terminalHeight = readStoredSize(raw.terminalHeight, TERMINAL_MIN, TERMINAL_MAX, TERMINAL_DEFAULT);
+    const graphHeight = readStoredSize(raw.graphHeight, GRAPH_MIN, GRAPH_MAX, GRAPH_DEFAULT);
+    const graphCollapsed = raw.graphCollapsed === true ? true : undefined;
     const editorExtras = sanitizeEditorExtras(raw.editorExtras);
     const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
       ? raw.activeDiffId
@@ -203,6 +210,8 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ...(explorer ? { explorer } : {}),
       ...(sidebarWidth !== undefined ? { sidebarWidth } : {}),
       ...(terminalHeight !== undefined ? { terminalHeight } : {}),
+      ...(graphHeight !== undefined ? { graphHeight } : {}),
+      ...(graphCollapsed ? { graphCollapsed } : {}),
       ...(editorExtras ? { editorExtras } : {}),
     };
   } catch {
@@ -252,6 +261,10 @@ export function updateWorkspaceStateDoc(
   else delete next.sidebarWidth;
   if (state.terminalHeight !== undefined) next.terminalHeight = state.terminalHeight;
   else delete next.terminalHeight;
+  if (state.graphHeight !== undefined) next.graphHeight = state.graphHeight;
+  else delete next.graphHeight;
+  if (state.graphCollapsed) next.graphCollapsed = true;
+  else delete next.graphCollapsed;
   if (state.editorExtras) next.editorExtras = state.editorExtras;
   else delete next.editorExtras;
   workspaces[key] = next;

@@ -1,0 +1,101 @@
+import type { GitGraphRow } from "./gitReview";
+import { colors } from "./theme";
+
+export const GRAPH_ROW_HEIGHT = 24;
+export const GRAPH_LANE_WIDTH = 12;
+export const GRAPH_DOT_SIZE = 8;
+
+const LINE = 2;
+const MAX_LANES = 8;
+
+const GRAPH_COLORS = [
+  colors.primary,
+  colors.success,
+  colors.warning,
+  colors.info,
+  colors.git.renamed,
+  colors.destructive,
+  colors.git.modifiedStaged,
+  colors.subtle,
+];
+
+export type GraphSegment = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+  kind: "line" | "dot";
+};
+
+export function graphColor(index: number): string {
+  const count = GRAPH_COLORS.length;
+  const wrapped = ((Math.trunc(index) % count) + count) % count;
+  return GRAPH_COLORS[wrapped] ?? GRAPH_COLORS[0]!;
+}
+
+export function graphWidth(rows: readonly GitGraphRow[]): number {
+  let maxColumn = -1;
+  for (const row of rows) {
+    maxColumn = Math.max(maxColumn, row.lane);
+    for (const lane of row.lanes) maxColumn = Math.max(maxColumn, lane.column);
+  }
+  if (maxColumn < 0) return 0;
+  return Math.min(MAX_LANES, maxColumn + 1) * GRAPH_LANE_WIDTH;
+}
+
+function laneCenter(column: number): number {
+  return column * GRAPH_LANE_WIDTH + GRAPH_LANE_WIDTH / 2;
+}
+
+function verticalLine(column: number, y: number, height: number, color: string): GraphSegment {
+  return {
+    x: laneCenter(column) - LINE / 2,
+    y,
+    width: LINE,
+    height,
+    color,
+    kind: "line",
+  };
+}
+
+export function graphSegments(row: GitGraphRow): GraphSegment[] {
+  const midY = GRAPH_ROW_HEIGHT / 2;
+  const segments: GraphSegment[] = [];
+  const dotX = laneCenter(row.lane);
+  for (const lane of row.lanes) {
+    const color = graphColor(lane.color);
+    if (lane.kind === "pass") {
+      segments.push(verticalLine(lane.column, 0, GRAPH_ROW_HEIGHT, color));
+    } else if (lane.kind === "start") {
+      segments.push(verticalLine(lane.column, midY, midY, color));
+    } else if (lane.kind === "end") {
+      segments.push(verticalLine(lane.column, 0, midY, color));
+    } else if (lane.kind === "merge_in" || lane.kind === "fork_out") {
+      if (lane.kind === "merge_in") segments.push(verticalLine(lane.column, 0, midY, color));
+      else segments.push(verticalLine(lane.column, midY, midY, color));
+      const from = laneCenter(lane.column);
+      const width = Math.abs(dotX - from);
+      if (width > 0) {
+        segments.push({
+          x: Math.min(from, dotX),
+          y: midY - LINE / 2,
+          width,
+          height: LINE,
+          color,
+          kind: "line",
+        });
+      }
+    }
+  }
+  const dotLane = row.lanes.find((lane) => lane.column === row.lane);
+  segments.push({
+    x: dotX - GRAPH_DOT_SIZE / 2,
+    y: midY - GRAPH_DOT_SIZE / 2,
+    width: GRAPH_DOT_SIZE,
+    height: GRAPH_DOT_SIZE,
+    color: graphColor(dotLane ? dotLane.color : 0),
+    kind: "dot",
+  });
+  return segments;
+}

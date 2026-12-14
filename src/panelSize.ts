@@ -5,6 +5,9 @@ export const TERMINAL_MIN = 130;
 export const TERMINAL_MAX = 520;
 export const TERMINAL_DEFAULT = 220;
 export const TERMINAL_COLLAPSED = 36;
+export const GRAPH_MIN = 120;
+export const GRAPH_MAX = 600;
+export const GRAPH_DEFAULT = 240;
 
 export function clampSize(value: number, min: number, max: number): number {
   return Math.round(Math.min(max, Math.max(min, value)));

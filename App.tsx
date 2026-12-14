@@ -22,9 +22,11 @@ import {
   normalizeGitDiff,
   parseGitCommit,
   parseGitConflict,
+  parseGitGraph,
   parseGitLog,
   specFromPersistedTab,
   type GitCommitFile,
+  type GitGraphRow,
   type GitLogEntry,
   type PersistedDiffTab,
 } from "./src/gitReview";
@@ -79,6 +81,9 @@ import { emacsBindings, extrasStatus, vimNormalBindings } from "./src/editorExtr
 import { isMarkdownFile } from "./src/MarkdownPreview";
 import { activeHeadingIndex, markdownHeadings } from "./src/markdownOutline";
 import {
+  GRAPH_DEFAULT,
+  GRAPH_MAX,
+  GRAPH_MIN,
   SIDEBAR_DEFAULT,
   SIDEBAR_MAX,
   SIDEBAR_MIN,
@@ -169,6 +174,14 @@ function App() {
   const historySelected = signal<string | null>(null);
   const historyMessage = signal("");
   const historyFiles = signal<GitCommitFile[]>([]);
+  const graphRows = signal<GitGraphRow[]>([]);
+  const graphHasMore = signal(false);
+  const graphLoading = signal(false);
+  const graphLimit = signal(100);
+  const graphCollapsed = signal(false);
+  const graphHeight = signal(GRAPH_DEFAULT);
+  const graphSelected = signal<string | null>(null);
+  let graphRequest = 0;
   const liveBases = signal<Record<string, string>>({});
   const conflictStages = signal<Record<string, { base: string | null; current: string | null; incoming: string | null }>>({});
   let liveBaseMap: Record<string, string> = {};
@@ -351,6 +364,8 @@ function App() {
       foldersFirst.set(explorerView.foldersFirst);
       sidebarWidth.set(saved?.sidebarWidth ?? SIDEBAR_DEFAULT);
       terminalHeight.set(saved?.terminalHeight ?? TERMINAL_DEFAULT);
+      graphHeight.set(saved?.graphHeight ?? GRAPH_DEFAULT);
+      graphCollapsed.set(saved?.graphCollapsed ?? false);
       cutPaths.set([]);
       if (!saved) return;
       if (saved.folder) {
@@ -427,6 +442,8 @@ function App() {
     const editorExtras = editor.persistedExtras();
     const storedSidebarWidth = sidebarWidth() === SIDEBAR_DEFAULT ? undefined : clampSize(sidebarWidth(), SIDEBAR_MIN, SIDEBAR_MAX);
     const storedTerminalHeight = terminalHeight() === TERMINAL_DEFAULT ? undefined : clampSize(terminalHeight(), TERMINAL_MIN, TERMINAL_MAX);
+    const storedGraphHeight = graphHeight() === GRAPH_DEFAULT ? undefined : clampSize(graphHeight(), GRAPH_MIN, GRAPH_MAX);
+    const storedGraphCollapsed = graphCollapsed() ? true : undefined;
     const rail = workspaces();
     if (!ws || restoring || !restored()) return;
     persistWorkspaceState(ws, {
@@ -445,6 +462,8 @@ function App() {
       explorer,
       sidebarWidth: storedSidebarWidth,
       terminalHeight: storedTerminalHeight,
+      graphHeight: storedGraphHeight,
+      graphCollapsed: storedGraphCollapsed,
       editorExtras,
     }, rail);
   });
@@ -486,6 +505,12 @@ function App() {
         folder.set("");
         explorerFilter.set("");
         gitStatus.set(null);
+        graphRequest += 1;
+        graphRows.set([]);
+        graphHasMore.set(false);
+        graphLoading.set(false);
+        graphSelected.set(null);
+        graphLimit.set(100);
         diffTabs.set([]);
         activeDiffId.set(null);
         historyOpen.set(false);
@@ -736,6 +761,14 @@ function App() {
   async function loadGitStatus() {
     const next: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus());
     gitStatus.set(next);
+    if (next.repo) {
+      void loadGraph(graphLimit()).catch(reportError);
+    } else {
+      graphRequest += 1;
+      graphRows.set([]);
+      graphHasMore.set(false);
+      graphLoading.set(false);
+    }
     const tabs = diffTabs();
     if (!tabs.length) return;
     const refreshed: DiffTabItem[] = [];
@@ -1415,6 +1448,20 @@ function App() {
     return Boolean(file && (file.dirty || file.value !== file.text));
   }
 
+  async function loadGraph(limit: number) {
+    const request = ++graphRequest;
+    graphLoading.set(true);
+    try {
+      const result = parseGitGraph(await WorkspaceHost.gitGraph(limit, 0));
+      if (disposed || request !== graphRequest) return;
+      graphRows.set(result.rows);
+      graphHasMore.set(result.hasMore);
+      graphLimit.set(limit);
+    } finally {
+      if (request === graphRequest) graphLoading.set(false);
+    }
+  }
+
   async function loadHistory(path: string | null, limit: number) {
     historyLoading.set(true);
     try {
@@ -1438,6 +1485,12 @@ function App() {
       settingsOpen.set(null);
       await loadHistory(path, 50);
     });
+  }
+
+  async function selectGraphCommit(sha: string) {
+    graphSelected.set(sha);
+    await openHistory(null);
+    await selectHistoryCommit(sha);
   }
 
   async function selectHistoryCommit(sha: string) {
@@ -2480,7 +2533,14 @@ function App() {
                 onStage={stageEntry} onUnstage={unstageEntry}
                 onRevert={revertEntry} onRemoveUntracked={removeUntrackedEntry}
                 onCommit={commitChanges} onPull={pullRepo} onPush={pushRepo}
-                onShowHistory={() => openHistory(null)} />
+                onShowHistory={() => openHistory(null)}
+                graphRows={graphRows()} graphHasMore={graphHasMore()} graphLoading={graphLoading()}
+                graphSelected={graphSelected()} graphCollapsed={graphCollapsed()} graphHeight={graphHeight()}
+                onGraphToggle={() => graphCollapsed.set(!graphCollapsed())}
+                onGraphSelect={(sha) => { void selectGraphCommit(sha).catch(reportError); }}
+                onGraphLoadMore={() => { void loadGraph(Math.min(500, graphLimit() + 100)).catch(reportError); }}
+                onGraphRefresh={() => { void loadGraph(graphLimit()).catch(reportError); }}
+                onGraphResize={(height) => graphHeight.set(clampSize(height, GRAPH_MIN, GRAPH_MAX))} />
             </View>
             <If when={sidebar() === "agents"}>
               <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agentSessions()}
