@@ -142,6 +142,18 @@ function modules() {
       "WorkspaceHost.runExtensionSidebar": () => JSON.stringify({ type: "extension_run", exit_code: 0, stdout: "", stderr: "" }),
       "WorkspaceHost.clientCommandPoll": () => JSON.stringify({ type: "client_commands", commands: [] }),
       "WorkspaceHost.clientCommandDone": () => {},
+      // Without a daemon the app falls back to polling, as it does when the
+      // native module cannot stream.
+      "WorkspaceHost.ptyStreamNext": (): string => {
+        throw new Error("no event stream in this test");
+      },
+      "WorkspaceHost.ptyStreamSend": () => {
+        throw new Error("no event stream in this test");
+      },
+      "WorkspaceHost.ptyStreamClose": () => {},
+      "WorkspaceHost.workspaceEventsNext": (): string => {
+        throw new Error("no event stream in this test");
+      },
     },
   };
 }
@@ -5133,4 +5145,86 @@ test("shows the start dashboard when no file is open", async () => {
   await app.press("id:dashboard-close");
   await app.waitUntil(() => !app.shows("id:dashboard"));
   expect(app.value("id:file-view")).toBe("# Outpost");
+});
+
+test("streams terminal output, client commands and agent changes over the event stream", async () => {
+  const stubs = modules();
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+  let output = "streamed prompt\r\n";
+  const inputs: string[] = [];
+  const closedStreams: string[] = [];
+  const polled: string[] = [];
+  const done: Array<{ id: number; result: string | null }> = [];
+  let ptysGeneration = 0;
+  let pushed: Array<{ id: number; command: { type: string; title: string; text: string } }> = [];
+  const sessions: Array<{ id: string; agent: string | null; command: string; status: string }> = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.daemonConfig": () => JSON.stringify({
+          path: "/home/dev/.config/outpost/config.json",
+          json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
+        }),
+        "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": () => {
+          polled.push("ptyExchange");
+          return JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" });
+        },
+        "WorkspaceHost.clientCommandPoll": () => {
+          polled.push("clientCommandPoll");
+          return JSON.stringify({ type: "client_commands", commands: [] });
+        },
+        "WorkspaceHost.clientCommandDone": (id: number, result?: string | null) => {
+          done.push({ id, result: result ?? null });
+        },
+        "WorkspaceHost.ptyStreamNext": async (_id: string, offset: number, _timeoutMs: number) => {
+          await pause();
+          return JSON.stringify({
+            text: output.slice(Math.min(offset, output.length)),
+            offset: output.length,
+            dropped: 0,
+            eof: false,
+            cwd: "/home/dev/project",
+          });
+        },
+        "WorkspaceHost.ptyStreamSend": (_id: string, input: string, _rows: number, _cols: number) => {
+          inputs.push(input);
+        },
+        "WorkspaceHost.ptyStreamClose": (id: string) => {
+          closedStreams.push(id);
+        },
+        "WorkspaceHost.workspaceEventsNext": async (_lsp: number, _ptys: number, after: number, _timeoutMs: number) => {
+          await pause();
+          return JSON.stringify({ lsp: 0, ptys: ptysGeneration, commands: pushed.filter((item) => item.id > after) });
+        },
+      },
+    },
+  });
+
+  await app.press("id:new-terminal");
+  await app.waitFor("text:streamed prompt");
+  output += "more output\r\n";
+  await app.waitFor("text:more output");
+  await app.press("id:terminal-send-1");
+  await app.waitUntil(() => inputs.some((input) => input.includes("more output\r")));
+
+  pushed = [{ id: 1, command: { type: "show_buffer", title: "Pushed", text: "hello from the stream" } }];
+  await app.waitUntil(() => done.some((item) => item.id === 1 && item.result === "shown"));
+  await app.waitUntil(() => app.value("id:file-view") === "hello from the stream");
+  await app.wait(100);
+  expect(done.filter((item) => item.id === 1).length).toBe(1);
+
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agents-empty");
+  sessions.push({ id: "external", agent: "Test Agent", command: "test-agent", status: "running" });
+  ptysGeneration += 1;
+  await app.waitFor("id:agent-session-external");
+
+  await app.press("id:close-terminal-1");
+  await app.waitUntil(() => closedStreams.includes("1"));
+  expect(polled).toEqual([]);
 });

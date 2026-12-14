@@ -1,0 +1,97 @@
+import { signal } from "nsh";
+import { WorkspaceHost } from "outpost-native";
+import { isDisconnectError } from "./session";
+
+/**
+ * Workspace events pushed by the daemon over the window's event stream:
+ * language server activity, changes to the workspace PTY list, and client
+ * commands. One loop per window waits for them and fans them out, so panels
+ * react to changes instead of polling the daemon on a timer.
+ */
+export type WorkspaceEventListener = {
+  /** A language server published something, such as diagnostics. */
+  lsp?: () => void;
+  /** A workspace PTY was started, closed, or exited. */
+  ptys?: () => void;
+  /** Client commands as `{"commands": [...]}`, the shape of `clientCommandPoll`. */
+  commands?: (raw: string) => void;
+  /** The last client command this listener has handled. */
+  commandsAfter?: () => number;
+  /** The wait failed, for example because the connection dropped. */
+  error?: (failure: unknown) => void;
+};
+
+type Pushed = { lsp: number; ptys: number; commands: unknown[] };
+
+/** How long one wait lasts before the loop asks again. */
+const waitMs = 15000;
+/** Pause after a failed wait, so a dropped connection is not hammered. */
+const retryMs = 1000;
+/** How long listeners poll after the stream failed for another reason. */
+const unsupportedMs = 30000;
+
+const listeners = new Set<WorkspaceEventListener>();
+let running = false;
+let lspSeen = 0;
+let ptysSeen = 0;
+/** Turns false when the native module cannot stream, so listeners poll instead. */
+const supported = signal(true);
+
+/**
+ * Whether the window gets pushed events. Effects that read this rerun and
+ * switch to polling when a wait fails for a reason other than a lost
+ * connection, such as a host without a daemon event stream.
+ */
+export function workspaceEventsAvailable(): boolean {
+  return supported() && typeof WorkspaceHost.workspaceEventsNext === "function";
+}
+
+/** Starts delivering events to `listener` until the returned function runs. */
+export function watchWorkspaceEvents(listener: WorkspaceEventListener): () => void {
+  listeners.add(listener);
+  if (workspaceEventsAvailable()) void run();
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function commandsAfter(): number {
+  let after = 0;
+  for (const listener of listeners) after = Math.max(after, listener.commandsAfter?.() ?? 0);
+  return after;
+}
+
+async function run() {
+  if (running) return;
+  running = true;
+  try {
+    while (listeners.size) {
+      let pushed: Pushed;
+      try {
+        pushed = JSON.parse(await WorkspaceHost.workspaceEventsNext(lspSeen, ptysSeen, commandsAfter(), waitMs));
+      } catch (failure) {
+        if (!isDisconnectError(failure)) {
+          // Poll for a while, then try the stream again.
+          supported.set(false);
+          setTimeout(() => supported.set(true), unsupportedMs);
+          return;
+        }
+        for (const listener of [...listeners]) listener.error?.(failure);
+        await new Promise((resolve) => setTimeout(resolve, retryMs));
+        continue;
+      }
+      const lspChanged = pushed.lsp !== lspSeen;
+      const ptysChanged = pushed.ptys !== ptysSeen;
+      lspSeen = pushed.lsp;
+      ptysSeen = pushed.ptys;
+      const commands = pushed.commands.length ? JSON.stringify({ commands: pushed.commands }) : null;
+      for (const listener of [...listeners]) {
+        if (lspChanged) listener.lsp?.();
+        if (ptysChanged) listener.ptys?.();
+        if (commands) listener.commands?.(commands);
+      }
+    }
+  } finally {
+    running = false;
+  }
+}
