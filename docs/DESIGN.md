@@ -14,7 +14,7 @@ Inside the daemon, PTY readers, language-server readers and the client-command q
 
 - `crates/outpost-protocol` defines frames, requests, responses and stream events. `crates/outpostd` is the daemon. `events.rs` holds the shared pulse and `stream.rs` serves subscribed connections. `crates/outpost` is the CLI and the client library, including `Client::subscribe`, which splits a connection into an event sender and receiver.
 - `ext/outpost-native` is the Native Shell module that the TSX app calls. `host.rs` holds the methods that the app calls, `connection.rs` owns the daemon connections and reconnect state, `stream.rs` owns the event connection and its inbox, and `config.rs`, `terminal.rs` and `devcontainer.rs` hold client config and state files, terminal text decoding, and dev container jobs.
-- `App.tsx` composes the window. Self-contained behavior lives in `src/`: for example `clientCommandRunner.ts` runs `outpost open`, `run` and `show` commands, `agentSessions.ts` tracks agent processes, `gitHistory.ts` holds the commit graph and history view, `workspaceEvents.ts` shares the event loop, and `TerminalPane.tsx`, `LanguageTools.tsx`, `FileEditor.tsx` and the panel components own their panes.
+- `App.tsx` composes the window. Self-contained behavior lives in `src/`: for example `clientCommandRunner.ts` runs `outpost open`, `run` and `show` commands, `agentSessions.ts` tracks agent processes, `gitHistoryState.ts` holds the commit graph and history view, `workspaceEvents.ts` shares the event loop, and `TerminalPane.tsx`, `LanguageTools.tsx`, `FileEditor.tsx` and the panel components own their panes.
 
 ## Terminal reports
 
