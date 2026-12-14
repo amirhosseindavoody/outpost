@@ -41,8 +41,7 @@ outpost reload [ssh <target>]   # Reload daemon config.json without restarting o
 outpost update [ssh <target>]  # Download the latest release, check SHA256, and replace the binaries
 outpost remotes                 # List saved SSH remotes from remotes.json
 outpost --list [ssh] <target>   # Print the workspace root and entries without opening a window
-outpost devcontainer up|rebuild|down|status [path]  # Start, rebuild, stop, or show the dev container for a path
-outpost devcontainer open [path]  # Start the dev container and open the workspace in the app
+outpost devcontainer up|rebuild|down|status|open [path]  # Start, rebuild, stop, show, or open the dev container for a local path
 ```
 
 Save named SSH targets in `remotes.json`, such as `{"lab": "dev@host:~/project"}`. Connect to a saved target with `outpost ssh lab`.

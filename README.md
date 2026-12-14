@@ -39,6 +39,14 @@ Terminal sessions stay active after the client disconnects.
 
 ![Terminal tabs](docs/screenshots/terminal.png)
 
+### Dev Containers
+
+Reopen a local workspace in its Dev Container from the command palette.
+The app reads `.devcontainer/devcontainer.json` or `.devcontainer.json`.
+It copies `outpostd` into the container and runs the daemon there.
+You can rebuild the container, stop it, reopen the local folder, or show the log.
+Use `outpost devcontainer` to start, rebuild, stop, show, or open the container.
+
 ### Source Control
 
 Source Control shows diffs and commit history.
