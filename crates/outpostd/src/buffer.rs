@@ -443,6 +443,59 @@ impl Buffers {
         self.store(workspace, buffer)
     }
 
+    /// Applies an edit delta. The answer leaves out the text the client
+    /// already holds.
+    pub fn patch(
+        &mut self,
+        workspace: &Workspace,
+        path: &str,
+        revision: u64,
+        span: (u64, u64),
+        text: &str,
+        digest: u64,
+    ) -> Result<Response> {
+        let buffer = self.get(workspace, path)?;
+        ensure!(
+            buffer.revision == revision,
+            "buffer revision changed; refresh before editing"
+        );
+        ensure!(
+            outpost_protocol::patch::digest(&buffer.text) == digest,
+            "buffer text differs from the patched text"
+        );
+        let start = usize::try_from(span.0).context("patch start out of range")?;
+        let end = usize::try_from(span.1).context("patch end out of range")?;
+        let text = outpost_protocol::patch::apply(&buffer.text, start, end, text)
+            .context("patch span is outside the buffer text")?;
+        match self.edit(workspace, path, revision, text)? {
+            Response::Buffer {
+                path,
+                revision,
+                dirty,
+                conflict,
+                exists,
+                encoding,
+                bom,
+                eol,
+                read_only,
+                lossy,
+                ..
+            } => Ok(Response::BufferPatched {
+                path,
+                revision,
+                dirty,
+                conflict,
+                exists,
+                encoding,
+                bom,
+                eol,
+                read_only,
+                lossy,
+            }),
+            other => Ok(other),
+        }
+    }
+
     pub fn save(&mut self, workspace: &Workspace, path: &str, revision: u64) -> Result<Response> {
         let mut buffer = self.get(workspace, path)?;
         ensure!(

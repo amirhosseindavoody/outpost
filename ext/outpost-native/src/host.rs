@@ -600,12 +600,7 @@ impl WorkspaceHost {
 
     /// Replace the acknowledged revision with the editor's text.
     pub async fn buffer_edit(path: String, revision: u64, text: String) -> Result<String, String> {
-        buffer_request(Request::BufferEdit {
-            path,
-            revision,
-            text,
-        })
-        .await
+        buffer_edit_request(path, revision, text).await
     }
 
     /// Write the accepted revision to disk.

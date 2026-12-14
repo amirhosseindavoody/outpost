@@ -26,6 +26,9 @@ pub(crate) struct Session {
     pub(crate) client: Client,
     pub(crate) target: Target,
     pub(crate) terminal_utf8: HashMap<u32, Vec<u8>>,
+    /// The last text and revision the daemon confirmed for each buffer, so an
+    /// edit can send only the changed span.
+    pub(crate) buffer_texts: HashMap<String, (u64, String)>,
 }
 
 /// Used by the portable host, which receives launch arguments directly.
@@ -150,12 +153,107 @@ pub(crate) fn active_target() -> Result<Target, String> {
 }
 
 pub(crate) async fn buffer_request(request: Request) -> Result<String, String> {
-    blocking(move || {
-        with_client_request(request, |response| match response {
-            Response::Buffer { .. } | Response::BufferDrafts { .. } => {
-                serde_json::to_string(&response).map_err(|error| error.to_string())
+    blocking(move || buffer_exchange(request))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+const BUFFER_TEXTS: usize = 64;
+
+fn buffer_exchange(request: Request) -> Result<String, String> {
+    let response = with_client_request(request, |response| match response {
+        Response::Buffer { .. } | Response::BufferDrafts { .. } => Ok(response),
+        _ => Err("Unexpected editor buffer response".into()),
+    })?;
+    remember_buffer(&response);
+    serde_json::to_string(&response).map_err(|error| error.to_string())
+}
+
+fn remember_buffer(response: &Response) {
+    if let Response::Buffer {
+        path,
+        text,
+        revision,
+        ..
+    } = response
+    {
+        let _ = with_session(|session| {
+            if session.buffer_texts.len() >= BUFFER_TEXTS
+                && !session.buffer_texts.contains_key(path)
+            {
+                session.buffer_texts.clear();
             }
-            _ => Err("Unexpected editor buffer response".into()),
+            session
+                .buffer_texts
+                .insert(path.clone(), (*revision, text.clone()));
+            Ok(())
+        });
+    }
+}
+
+/// Sends an edit as a delta when the daemon's text for this revision is
+/// known, and as the whole text otherwise or when the daemon refuses the
+/// delta.
+pub(crate) async fn buffer_edit_request(
+    path: String,
+    revision: u64,
+    text: String,
+) -> Result<String, String> {
+    blocking(move || {
+        let base = with_session(|session| {
+            Ok(session
+                .buffer_texts
+                .get(&path)
+                .filter(|(known, _)| *known == revision)
+                .map(|(_, base)| base.clone()))
+        })?;
+        if let Some(base) = base {
+            let patch = outpost_protocol::patch::diff(&base, &text);
+            let request = Request::BufferPatch {
+                path: path.clone(),
+                revision,
+                start: patch.start as u64,
+                end: patch.end as u64,
+                text: patch.text,
+                digest: outpost_protocol::patch::digest(&base),
+            };
+            match with_client_request(request, Ok) {
+                Ok(Response::BufferPatched {
+                    path,
+                    revision,
+                    dirty,
+                    conflict,
+                    exists,
+                    encoding,
+                    bom,
+                    eol,
+                    read_only,
+                    lossy,
+                }) => {
+                    let response = Response::Buffer {
+                        path,
+                        text,
+                        revision,
+                        dirty,
+                        conflict,
+                        exists,
+                        encoding,
+                        bom,
+                        eol,
+                        read_only,
+                        lossy,
+                    };
+                    remember_buffer(&response);
+                    return serde_json::to_string(&response).map_err(|error| error.to_string());
+                }
+                Err(error) if error.starts_with(DISCONNECT_PREFIX) => return Err(error),
+                _ => {}
+            }
+        }
+        buffer_exchange(Request::BufferEdit {
+            path,
+            revision,
+            text,
         })
     })
     .await
@@ -282,6 +380,7 @@ pub(crate) fn open_workspace_target(
         client,
         target: target.clone(),
         terminal_utf8: HashMap::new(),
+        buffer_texts: HashMap::new(),
     });
     drop(connection);
     if let Ok(mut last) = LAST_TARGET.lock() {

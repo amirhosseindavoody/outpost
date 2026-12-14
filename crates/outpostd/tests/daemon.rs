@@ -4829,3 +4829,54 @@ while True:
         "the server outlives one of the connections"
     );
 }
+
+#[test]
+fn buffer_patches_send_only_the_changed_span() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::write(root.join("file.txt"), "hello world").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let open = || Request::BufferOpen {
+        path: "file.txt".into(),
+    };
+    let Response::Buffer { text, revision, .. } = client.request(open()) else {
+        panic!("expected a buffer");
+    };
+    let patch = outpost_protocol::patch::diff(&text, "hello brave world");
+    let response = client.request(Request::BufferPatch {
+        path: "file.txt".into(),
+        revision,
+        start: patch.start as u64,
+        end: patch.end as u64,
+        text: patch.text,
+        digest: outpost_protocol::patch::digest(&text),
+    });
+    assert!(
+        matches!(
+            response,
+            Response::BufferPatched {
+                revision: 1,
+                dirty: true,
+                ..
+            }
+        ),
+        "{response:?}"
+    );
+    assert!(
+        matches!(client.request(open()), Response::Buffer { ref text, revision: 1, .. } if text == "hello brave world")
+    );
+    // A patch made against other text is refused; the client then sends the
+    // whole text.
+    assert!(matches!(
+        client.request(Request::BufferPatch {
+            path: "file.txt".into(),
+            revision: 1,
+            start: 0,
+            end: 0,
+            text: "x".into(),
+            digest: outpost_protocol::patch::digest("something else"),
+        }),
+        Response::Error { .. }
+    ));
+}

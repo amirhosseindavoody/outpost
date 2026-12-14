@@ -933,6 +933,24 @@ impl Session {
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?
                 .edit(self.workspace()?, &path, revision, text)?,
+            Request::BufferPatch {
+                path,
+                revision,
+                start,
+                end,
+                text,
+                digest,
+            } => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .patch(
+                    self.workspace()?,
+                    &path,
+                    revision,
+                    (start, end),
+                    &text,
+                    digest,
+                )?,
             Request::BufferSave { path, revision } => buffers
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?
