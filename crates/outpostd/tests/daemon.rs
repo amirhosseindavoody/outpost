@@ -3922,14 +3922,39 @@ fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
         assert!(!eof, "shell exited unexpectedly before disconnect");
         cursor = offset;
         live.extend(data);
-        if live
-            .windows(b"END_SCROLLBACK".len())
-            .any(|w| w == b"END_SCROLLBACK")
-            && String::from_utf8_lossy(&live).contains("line-4500: \u{754c}")
-        {
+        // The terminal echoes the command line, which also holds END_SCROLLBACK,
+        // so wait for the marker on its own line after the last awk line.
+        if String::from_utf8_lossy(&live).contains("line-4500: \u{754c}\r\nEND_SCROLLBACK\r\n") {
             break;
         }
         thread::sleep(Duration::from_millis(10));
+    }
+    // The shell prints its prompt after the marker. Wait until the PTY goes quiet,
+    // so the transcript the replay must match is complete.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "shell kept writing after scrollback"
+        );
+        thread::sleep(Duration::from_millis(100));
+        let Response::PtyUpdate {
+            data, offset, eof, ..
+        } = client.request(Request::PtyExchange {
+            id: id.clone(),
+            offset: cursor,
+            data: vec![],
+            size: None,
+        })
+        else {
+            panic!("expected PTY update");
+        };
+        assert!(!eof, "shell exited unexpectedly before disconnect");
+        cursor = offset;
+        if data.is_empty() {
+            break;
+        }
+        live.extend(data);
     }
     let live_text = String::from_utf8(live.clone()).unwrap();
     assert!(
