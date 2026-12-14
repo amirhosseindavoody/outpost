@@ -34,7 +34,7 @@ function entry(patch: Partial<ExtensionEntry> & Pick<ExtensionEntry, "id" | "nam
     description: "",
     source: "user",
     trustedRequired: false,
-    contributes: { commands: [], highlighters: [], sidebar: [] },
+    contributes: { commands: [], highlighters: [], sidebar: [], languages: [] },
     ...patch,
   };
 }
@@ -52,6 +52,7 @@ test("maps enabled extension commands to palette labels", () => {
         ],
         highlighters: [],
         sidebar: [],
+        languages: [],
       },
     }),
     entry({
@@ -62,6 +63,7 @@ test("maps enabled extension commands to palette labels", () => {
         commands: [{ id: "nope", title: "Nope", run: ["/bin/true"], output: "none" }],
         highlighters: [],
         sidebar: [],
+        languages: [],
       },
     }),
     entry({
@@ -75,6 +77,7 @@ test("maps enabled extension commands to palette labels", () => {
         commands: [{ id: "echo", title: "Echo", run: ["/bin/echo"], output: "terminal" }],
         highlighters: [],
         sidebar: [],
+        languages: [],
       },
     }),
   ], true);
@@ -97,6 +100,7 @@ test("maps enabled extension commands to palette labels", () => {
         commands: [{ id: "echo", title: "Echo", run: ["/bin/echo", "hi"], output: "terminal" }],
         highlighters: [],
         sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"] }],
+        languages: [],
       },
     }),
   ], false)[0]).toMatchObject({
@@ -121,6 +125,7 @@ test("parses extension list and run payloads", () => {
         commands: [{ id: "echo", title: "Echo", run: ["/bin/echo", "hi"], cwd: "workspace", output: "buffer" }],
         highlighters: [{ id: "todo", pattern: "TODO", scope: "*.rs", color: "keyword" }],
         sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"], refresh: true }],
+        languages: [{ id: "wgsl", extensions: [".wgsl"], filenames: ["shader.wgsl"], mapsTo: "rust" }],
       },
     }, { id: "", name: "Nope", version: "1", source: "user", enabled: true }],
   }));
@@ -136,6 +141,7 @@ test("parses extension list and run payloads", () => {
       commands: [{ id: "echo", title: "Echo", run: ["/bin/echo", "hi"], cwd: "workspace", output: "buffer" }],
       highlighters: [{ id: "todo", pattern: "TODO", scope: "*.rs", color: "keyword" }],
       sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"], refresh: true }],
+      languages: [{ id: "wgsl", extensions: [".wgsl"], filenames: ["shader.wgsl"], mapsTo: "rust" }],
     },
   }]);
   expect(parseExtensionList("")).toEqual([]);
@@ -204,6 +210,7 @@ test("compiles highlighter patterns without throwing and resolves colors", () =>
           { id: "hue", pattern: "OK", color: "nope" },
         ],
         sidebar: [],
+        languages: [],
       },
     }),
     entry({
@@ -214,6 +221,7 @@ test("compiles highlighter patterns without throwing and resolves colors", () =>
         commands: [],
         highlighters: [{ id: "skip", pattern: "(", color: "#ff0000" }],
         sidebar: [],
+        languages: [],
       },
     }),
   ], tokens);

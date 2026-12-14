@@ -26,6 +26,7 @@ import {
   extensionSidebarSections,
   flattenColorTokens,
   highlighterDecorations,
+  enabledExtensionLanguages,
   parseExtensionList,
   parseExtensionRun,
   parseSidebarLines,
@@ -57,6 +58,7 @@ import { isConflictedGitEntry } from "./src/mergeConflicts";
 import { SearchPanel, WorkspaceReplacePreviewView, type WorkspaceReplacePreviewState } from "./src/SearchPanel";
 import { SettingsView, type SettingsScope } from "./src/SettingsView";
 import { gitEntryStatus, type GitDiffSnapshot, type GitEntry, type GitStatusSnapshot } from "./src/gitTree";
+import { languageChoices } from "./src/languages";
 import {
   clampZoom,
   isHiddenEntry,
@@ -183,6 +185,7 @@ function App() {
   const sidebar = signal<Sidebar>("explorer");
   const workspaceCommands = signal<WorkspaceCommand[]>([]);
   const extensions = signal<ExtensionEntry[]>([]);
+  const languageModes = signal<Record<string, string>>({});
   const extensionsBusy = signal(false);
   const extensionSidebarOpen = signal<Record<string, boolean>>({});
   const extensionSidebarState = signal<Record<string, {
@@ -377,6 +380,13 @@ function App() {
   }, (path) => finishClientWait(path));
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
+  effect(() => {
+    editor.setLanguageContext({
+      associations: effective().fileAssociations,
+      extensionLanguages: enabledExtensionLanguages(extensions(), workspaceTrust()?.choice === "trusted"),
+      overrides: languageModes(),
+    });
+  });
   effect(() => {
     const settings = effective();
     editor.setFormatOnSave(settings.formatOnSave);
@@ -2510,7 +2520,23 @@ function App() {
     serverNotice.set("Restart outpost to apply the theme");
   }
 
-  const commands = (): Command[] => palette() === "themes" ? themeCommands() : [
+  function languageModeCommands(): Command[] {
+    const path = editor.selected();
+    const trusted = workspaceTrust()?.choice === "trusted";
+    return languageChoices(enabledExtensionLanguages(extensions(), trusted)).map((choice) => ({
+      id: `language-mode-${choice.id}`,
+      label: choice.label,
+      detail: choice.detail,
+      icon: "code" as const,
+      disabled: !path,
+      run: () => {
+        if (!path) return;
+        languageModes.set({ ...languageModes(), [path]: choice.id });
+      },
+    }));
+  }
+
+  const commands = (): Command[] => palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : [
     { id: "quick-open", label: "Quick open", detail: "Navigation", icon: "folder-open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
     { id: "search", label: "Search in files", detail: "Search", icon: "search", run: () => showPalette("search") },
     { id: "workspace-search", label: "Search in workspace", detail: "Search", icon: "search", shortcut: shortcut("search"), run: () => openSearchSidebar(false) },
@@ -2613,6 +2639,7 @@ function App() {
     { id: "zoom-ui-out", label: "Decrease UI zoom", detail: "Appearance", icon: "chevron-down", run: () => { void bumpZoom("uiZoom", -10).catch(reportError); } },
     { id: "zoom-reset", label: "Reset zoom", detail: "Appearance", icon: "rotate-ccw", run: () => { void bumpZoom("contentZoom", 100 - effective().contentZoom).then(() => bumpZoom("uiZoom", 100 - effective().uiZoom)).catch(reportError); } },
     { id: "select-theme", label: "Select Theme", detail: "Appearance", icon: "sparkles", run: () => { palette.set("themes"); } },
+    { id: "change-language-mode", label: "Change Language Mode", detail: editor.selected() ? "Editor" : "Open a file first", icon: "code", disabled: !editor.selected(), run: () => { palette.set("languages"); } },
     { id: "pin-tab", label: "Pin or unpin tab", detail: "Tabs", icon: "pin", shortcut: shortcut("pinTab"), run: () => editor.togglePin() },
     { id: "editor-split-right", label: "Split editor right", detail: "Tabs", icon: "columns-2", shortcut: shortcut("splitEditorRight"), run: () => editor.split("right") },
     { id: "editor-split-down", label: "Split editor down", detail: "Tabs", icon: "rows-2", shortcut: shortcut("splitEditorDown"), run: () => editor.split("bottom") },

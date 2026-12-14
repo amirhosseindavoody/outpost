@@ -11,8 +11,10 @@ import {
 } from "./keybindings";
 import {
   applyLspUi,
+  associationsInDocument,
   ensureNestedObject,
   formatArgs,
+  formatAssociations,
   formatJsonObject,
   formatPatterns,
   isPlainObject,
@@ -25,6 +27,7 @@ import {
   pruneEmptySection,
   setOrDelete,
   tryParseJsonObject,
+  writeAssociations,
   type ConfigPayload,
   type KeybindingContext,
   type KeybindingRule,
@@ -191,6 +194,7 @@ export function SettingsView(props: {
   const localIndentGuides = signal(true);
   const localRulers = signal("");
   const localHiddenPatterns = signal("");
+  const localAssociations = signal("");
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
   const kbAction = signal<string>("commands");
@@ -215,6 +219,7 @@ export function SettingsView(props: {
   const workspaceEditorFontSize = signal("");
   const workspaceTerminalFontSize = signal("");
   const workspaceHiddenPatterns = signal("");
+  const workspaceAssociations = signal("");
 
   function loadLocalFromDoc(doc: Record<string, unknown>) {
     const ed = isPlainObject(doc.editor) ? doc.editor : {};
@@ -233,6 +238,7 @@ export function SettingsView(props: {
     localHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
       ? formatPatterns(exp.hiddenPatterns.filter((x): x is string => typeof x === "string"))
       : "");
+    localAssociations.set(formatAssociations(associationsInDocument(doc)));
     userBindings.set(parseKeybindings(doc.keybindings));
   }
 
@@ -267,6 +273,7 @@ export function SettingsView(props: {
     workspaceHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
       ? formatPatterns(exp.hiddenPatterns.filter((x): x is string => typeof x === "string"))
       : "");
+    workspaceAssociations.set(formatAssociations(associationsInDocument(doc)));
   }
 
   function currentPayload(target = scope()): ConfigPayload {
@@ -341,6 +348,7 @@ export function SettingsView(props: {
       const patterns = parsePatterns(localHiddenPatterns());
       setOrDelete(explorer, "hiddenPatterns", localHiddenPatterns().trim() ? patterns : undefined);
       pruneEmptySection(doc, "explorer");
+      writeAssociations(doc, localAssociations());
 
       const bindings = userBindings();
       if (bindings.length > 0) doc.keybindings = bindings;
@@ -394,6 +402,7 @@ export function SettingsView(props: {
     const patterns = parsePatterns(workspaceHiddenPatterns());
     setOrDelete(explorer, "hiddenPatterns", workspaceHiddenPatterns().trim() ? patterns : undefined);
     pruneEmptySection(doc, "explorer");
+    writeAssociations(doc, workspaceAssociations());
 
     return formatJsonObject(doc);
   }
@@ -690,6 +699,11 @@ export function SettingsView(props: {
                       <Input testID="settings-local-rulers" value={localRulers()} placeholder="80, 120"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => localRulers.set(value)} style={{ ...inputStyle, width: 160 }} />
+                    </SettingRow>
+                    <SettingRow label="File associations" description="Comma-separated pattern=language, such as *.foo=rust. Saved as files.associations.">
+                      <Input testID="settings-local-associations" value={localAssociations()} placeholder="*.foo=rust"
+                        autoCorrect={false} autoCapitalize="none"
+                        onChange={({ value }) => localAssociations.set(value)} style={{ ...inputStyle, width: 280 }} />
                     </SettingRow>
                     <SettingRow label="Insert final newline" description="Add a newline at the end of the file on save when it is missing.">
                       <SettingSwitch
@@ -1037,6 +1051,11 @@ export function SettingsView(props: {
                       <Input testID="settings-workspace-rulers" value={workspaceRulers()} placeholder="Inherit from Local"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => workspaceRulers.set(value)} style={{ ...inputStyle, width: 180 }} />
+                    </SettingRow>
+                    <SettingRow label="File associations" description="Blank inherits Local. Otherwise pattern=language, such as *.foo=python.">
+                      <Input testID="settings-workspace-associations" value={workspaceAssociations()} placeholder="Inherit from Local"
+                        autoCorrect={false} autoCapitalize="none"
+                        onChange={({ value }) => workspaceAssociations.set(value)} style={{ ...inputStyle, width: 280 }} />
                     </SettingRow>
                     <SettingRow label="Editor font size" description="Override size in points (8–72, blank inherits Local).">
                       <Input testID="settings-workspace-editor-font-size" value={workspaceEditorFontSize()} placeholder="Inherit from Local"

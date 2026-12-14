@@ -787,6 +787,17 @@ pub struct ExtensionSidebar {
     pub refresh: Option<bool>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionLanguage {
+    pub id: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub filenames: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "mapsTo")]
+    pub maps_to: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtensionContributes {
     #[serde(default)]
@@ -795,6 +806,8 @@ pub struct ExtensionContributes {
     pub highlighters: Vec<ExtensionHighlighter>,
     #[serde(default)]
     pub sidebar: Vec<ExtensionSidebar>,
+    #[serde(default)]
+    pub languages: Vec<ExtensionLanguage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1659,6 +1672,7 @@ mod tests {
                             run: vec!["/bin/echo".into()],
                             refresh: Some(true),
                         }],
+                        languages: vec![],
                     },
                 }],
             },

@@ -25,6 +25,13 @@ export type ExtensionSidebarSpec = {
   refresh?: boolean;
 };
 
+export type ExtensionLanguageSpec = {
+  id: string;
+  extensions: string[];
+  filenames: string[];
+  mapsTo?: string;
+};
+
 export type ExtensionEntry = {
   id: string;
   name: string;
@@ -38,6 +45,7 @@ export type ExtensionEntry = {
     commands: ExtensionCommandSpec[];
     highlighters: ExtensionHighlighterSpec[];
     sidebar: ExtensionSidebarSpec[];
+    languages: ExtensionLanguageSpec[];
   };
 };
 
@@ -186,6 +194,19 @@ function parseHighlighter(value: unknown): ExtensionHighlighterSpec | null {
   return highlighter;
 }
 
+function parseLanguage(value: unknown): ExtensionLanguageSpec | null {
+  if (!isRecord(value) || typeof value.id !== "string" || !value.id) return null;
+  const extensions = Array.isArray(value.extensions)
+    ? value.extensions.filter((item): item is string => typeof item === "string")
+    : [];
+  const filenames = Array.isArray(value.filenames)
+    ? value.filenames.filter((item): item is string => typeof item === "string")
+    : [];
+  const language: ExtensionLanguageSpec = { id: value.id, extensions, filenames };
+  if (typeof value.mapsTo === "string" && value.mapsTo) language.mapsTo = value.mapsTo;
+  return language;
+}
+
 function parseSidebar(value: unknown): ExtensionSidebarSpec | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== "string" || typeof value.title !== "string") return null;
@@ -225,6 +246,7 @@ function parseEntry(value: unknown): ExtensionEntry | null {
       commands: parseList(contributes.commands, parseCommand),
       highlighters: parseList(contributes.highlighters, parseHighlighter),
       sidebar: parseList(contributes.sidebar, parseSidebar),
+      languages: parseList(contributes.languages, parseLanguage),
     },
   };
   if (typeof value.error === "string" && value.error) entry.error = value.error;
@@ -258,6 +280,20 @@ export function parseExtensionRun(raw: string): ExtensionRunResult {
     stdout: typeof parsed.stdout === "string" ? parsed.stdout : "",
     stderr: typeof parsed.stderr === "string" ? parsed.stderr : "",
   };
+}
+
+/** Languages from enabled extensions. Untrusted workspace extensions are skipped. */
+export function enabledExtensionLanguages(entries: readonly ExtensionEntry[], trusted: boolean): ExtensionLanguageSpec[] {
+  const languages: ExtensionLanguageSpec[] = [];
+  for (const entry of entries) {
+    if (!entry.enabled || entry.error) continue;
+    if (entry.trustedRequired && !trusted) continue;
+    for (const language of entry.contributes.languages) {
+      if (!language.id) continue;
+      languages.push(language);
+    }
+  }
+  return languages;
 }
 
 /** Enabled extensions' commands, labeled `<name>: <title>`. */

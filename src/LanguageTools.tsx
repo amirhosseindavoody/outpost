@@ -25,6 +25,7 @@ import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
 
 import type { SymbolPaletteItem } from "./CommandPalette";
+import { editorLanguageHint, languageIdForHint, languageLabelFor, type LanguageContext } from "./languages";
 
 type Feature =
   | "diagnostics"
@@ -168,34 +169,6 @@ export type WorkspaceEditFilePreview = {
 };
 type FollowUpCommand = { server: string; command: string; arguments: unknown[] };
 
-const aliases: Record<string, string> = { py: "python", pyi: "python", rs: "rust", js: "javascript", jsx: "javascriptreact", ts: "typescript", tsx: "typescriptreact", md: "markdown", yml: "yaml", sh: "shellscript", cs: "csharp", cpp: "cpp", hpp: "cpp" };
-const languageNames: Record<string, string> = {
-  rust: "Rust",
-  typescript: "TypeScript",
-  typescriptreact: "TypeScript React",
-  javascript: "JavaScript",
-  javascriptreact: "JavaScript React",
-  python: "Python",
-  markdown: "Markdown",
-  json: "JSON",
-  jsonc: "JSON",
-  yaml: "YAML",
-  toml: "TOML",
-  shellscript: "Shell",
-  csharp: "C#",
-  cpp: "C++",
-  c: "C",
-  go: "Go",
-  html: "HTML",
-  css: "CSS",
-  scss: "SCSS",
-  svg: "SVG",
-  sql: "SQL",
-  zig: "Zig",
-  ruby: "Ruby",
-  swift: "Swift",
-  plaintext: "Plain Text",
-};
 const severities = ["error", "warning", "info", "hint"] as const;
 const linkStyle = { color: colors.primary, fontSize: fontSize.sm };
 const completionKinds: ReadonlyArray<EditorCompletionKind | undefined> = [
@@ -377,17 +350,14 @@ function buildSignatureView(help: SignatureHelpPayload, activeIndex: number): Si
 }
 
 
-export function language(path: string) {
-  const ext = path.split("/").pop()?.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase();
-  return ext ? aliases[ext] ?? ext : null;
+export function language(path: string, ctx?: LanguageContext) {
+  return languageIdForHint(editorLanguageHint(path, ctx));
 }
 
 /** Returns a human-readable language label for the status bar. */
-export function languageLabel(path: string | null | undefined): string {
+export function languageLabel(path: string | null | undefined, ctx?: LanguageContext): string {
   if (!path) return "Plain Text";
-  const id = language(path);
-  if (!id) return "Plain Text";
-  return languageNames[id] ?? id.toUpperCase();
+  return languageLabelFor(editorLanguageHint(path, ctx));
 }
 
 function range(value: Range | undefined): EditorRange | undefined {
@@ -510,6 +480,7 @@ export function createLanguageTools(
   let signatureTimer: number | undefined;
   let pollTimer: number | undefined;
   let disposed = false;
+  const fileLanguage = (path: string) => language(path, editor.languageContext());
 
   cleanup(() => {
     disposed = true;
@@ -539,7 +510,7 @@ export function createLanguageTools(
   async function call(path: string, feature: Feature, position?: EditorPosition) {
     if (!toolsAllowed()) return;
     if (isVirtualBufferPath(path)) return;
-    const id = language(path);
+    const id = fileLanguage(path);
     if (!id || editor.selected() !== path) return;
     const file = await editor.synchronize(path);
     if (!file || disposed || editor.selected() !== path) return;
@@ -584,7 +555,7 @@ export function createLanguageTools(
   async function collect() {
     if (!editor.connected() || !toolsAllowed()) return;
     const file = editor.active();
-    if (file && language(file.path) && file.value === file.text && !file.stale) {
+    if (file && fileLanguage(file.path) && file.value === file.text && !file.stale) {
       const result = await call(file.path, "diagnostics");
       if (result) {
         const list: WorkspaceProblem[] = [];
@@ -699,7 +670,7 @@ export function createLanguageTools(
     serversOpen.set(true);
     await refreshServers(true).catch(onError);
     const active = editor.active();
-    const lang = active ? language(active.path) : null;
+    const lang = active ? fileLanguage(active.path) : null;
     const list = serverStatuses();
     const matching = lang
       ? list.filter((entry) => entry.languages.includes(lang))
@@ -1076,7 +1047,7 @@ export function createLanguageTools(
   async function documentSymbols(pathOverride?: string): Promise<SymbolPaletteItem[]> {
     const path = pathOverride ?? editor.selected();
     if (!path) throw new Error("Open a file to inspect its symbols");
-    if (!language(path)) return [];
+    if (!fileLanguage(path)) return [];
     const reply = await call(path, "document_symbols");
     if (!reply) return [];
     const output: SymbolPaletteItem[] = [];
@@ -1227,7 +1198,7 @@ export function createLanguageTools(
     try {
       const target = await resolveActiveCursor(pathOverride, positionOverride);
       if (!target) return;
-      const lang = language(target.path);
+      const lang = fileLanguage(target.path);
       if (!lang) {
         onError(new Error("Rename is unavailable for this file type"));
         return;
@@ -1349,7 +1320,7 @@ export function createLanguageTools(
     try {
       const target = await resolveActiveCursor(pathOverride, positionOverride);
       if (!target) return;
-      const lang = language(target.path);
+      const lang = fileLanguage(target.path);
       if (!lang) {
         onError(new Error("Code actions are unavailable for this file type"));
         return;
@@ -1586,6 +1557,7 @@ export function createLanguageTools(
     controlServer,
     restartLanguageServers,
     onError,
+    languageHint: (path: string) => editor.languageHint(path),
   };
 }
 
@@ -1614,7 +1586,7 @@ export function WorkspaceEditPreviewPane(props: { tools: ReturnType<typeof creat
   const diffLanguage = () => {
     const target = selectedFile();
     const raw = target?.new_path ?? target?.path ?? "";
-    return raw.split("/").pop() || "plaintext";
+    return raw ? tools.languageHint(raw) : "plaintext";
   };
 
   return (

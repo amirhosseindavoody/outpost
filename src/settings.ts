@@ -48,6 +48,7 @@ export type EffectiveSettings = {
   keybindings: KeybindingRule[];
   uiZoom: number;
   contentZoom: number;
+  fileAssociations: Record<string, string>;
 };
 
 export const DEFAULT_FONT_SIZE = 13;
@@ -260,7 +261,66 @@ export function resolveEffectiveSettings(
     keybindings: parseKeybindings(client.keybindings),
     uiZoom,
     contentZoom,
+    fileAssociations: { ...associationsFrom(client), ...associationsFrom(workspace) },
   };
+}
+
+function associationMap(value: unknown): Record<string, string> {
+  if (!isPlainObject(value)) return {};
+  const associations: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== "string") continue;
+    const pattern = key.trim();
+    const id = item.trim().toLowerCase();
+    if (!pattern || !id) continue;
+    associations[pattern] = id;
+  }
+  return associations;
+}
+
+function associationsFrom(root: Record<string, unknown>): Record<string, string> {
+  const dotted = associationMap(root["files.associations"]);
+  const files = isPlainObject(root.files) ? root.files : {};
+  return { ...dotted, ...associationMap(files.associations) };
+}
+
+export function formatAssociations(associations: Record<string, string>): string {
+  return Object.entries(associations).map(([pattern, id]) => `${pattern}=${id}`).join(", ");
+}
+
+export function parseAssociationText(text: string): Record<string, string> {
+  const associations: Record<string, string> = {};
+  for (const part of text.split(/[,\n]/)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) throw new Error("File association must be pattern=language");
+    const pattern = trimmed.slice(0, eq).trim();
+    const id = trimmed.slice(eq + 1).trim().toLowerCase();
+    if (!pattern || !id) throw new Error("File association must be pattern=language");
+    associations[pattern] = id;
+  }
+  return associations;
+}
+
+export function associationsInDocument(root: Record<string, unknown>): Record<string, string> {
+  return associationsFrom(root);
+}
+
+export function writeAssociations(root: Record<string, unknown>, text: string): void {
+  const associations = parseAssociationText(text);
+  delete root["files.associations"];
+  if (Object.keys(associations).length === 0) {
+    if (isPlainObject(root.files)) {
+      const files = { ...root.files };
+      delete files.associations;
+      root.files = files;
+      pruneEmptySection(root, "files");
+    }
+    return;
+  }
+  const files = ensureNestedObject(root, "files");
+  files.associations = associations;
 }
 
 export function matchesGlob(name: string, pattern: string): boolean {

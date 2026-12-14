@@ -2,8 +2,8 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
-    ExtensionCommand, ExtensionContributes, ExtensionEntry, ExtensionHighlighter, ExtensionSidebar,
-    ExtensionSource,
+    ExtensionCommand, ExtensionContributes, ExtensionEntry, ExtensionHighlighter,
+    ExtensionLanguage, ExtensionSidebar, ExtensionSource,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -402,10 +402,20 @@ fn validate_contributes(
             problems.push(format!("duplicate sidebar id {}", item.id));
         }
     }
+    let mut languages = Vec::new();
+    let mut language_ids = BTreeSet::new();
+    for language in contributes.languages {
+        if validate_language(&language, problems) && language_ids.insert(language.id.clone()) {
+            languages.push(language);
+        } else if !language.id.is_empty() && !language_ids.insert(language.id.clone()) {
+            problems.push(format!("duplicate language id {}", language.id));
+        }
+    }
     ExtensionContributes {
         commands,
         highlighters,
         sidebar,
+        languages,
     }
 }
 
@@ -449,6 +459,56 @@ fn validate_highlighter(highlighter: &ExtensionHighlighter, problems: &mut Vec<S
         ));
     }
     problems.len() == before
+}
+
+fn validate_language(language: &ExtensionLanguage, problems: &mut Vec<String>) -> bool {
+    let before = problems.len();
+    check_id("language", &language.id, problems);
+    if language.extensions.is_empty() && language.filenames.is_empty() {
+        problems.push(format!(
+            "language {} needs an extension or a file name",
+            language.id
+        ));
+    }
+    for ext in &language.extensions {
+        if !valid_extension(ext) {
+            problems.push(format!(
+                "language {} extension must look like .ext",
+                language.id
+            ));
+        }
+    }
+    for name in &language.filenames {
+        if !valid_filename(name) {
+            problems.push(format!("language {} file name is invalid", language.id));
+        }
+    }
+    if let Some(maps_to) = &language.maps_to
+        && !valid_id(maps_to)
+    {
+        problems.push(format!(
+            "language {} mapsTo must match [a-z0-9.-]",
+            language.id
+        ));
+    }
+    problems.len() == before
+}
+
+fn valid_extension(ext: &str) -> bool {
+    let Some(rest) = ext.strip_prefix('.') else {
+        return false;
+    };
+    (1..=32).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn valid_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
 }
 
 fn validate_sidebar(item: &ExtensionSidebar, problems: &mut Vec<String>) -> bool {
@@ -849,6 +909,68 @@ mod tests {
             entry.contributes.highlighters[0].scope.as_deref(),
             Some("*.rs")
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn languages_are_kept_and_invalid_ones_fail_the_manifest() {
+        let dir = temp_tree();
+        let roots = roots(&dir);
+        fs::create_dir_all(&roots.workspace).unwrap();
+        write_manifest(
+            &roots.user_dir,
+            "user.tools",
+            r##"{
+                "outpost": 1,
+                "id": "user.tools",
+                "name": "User Tools",
+                "version": "1",
+                "description": "langs",
+                "contributes": {
+                    "languages": [{
+                        "id": "wgsl",
+                        "extensions": [".wgsl"],
+                        "filenames": ["shader.wgsl"],
+                        "mapsTo": "rust"
+                    }]
+                }
+            }"##,
+        );
+        let entries = list_locked(&roots, true).unwrap();
+        let language = &entries[0].contributes.languages[0];
+        assert!(entries[0].error.is_none(), "{:?}", entries[0].error);
+        assert_eq!(language.id, "wgsl");
+        assert_eq!(language.extensions, vec![".wgsl".to_string()]);
+        assert_eq!(language.filenames, vec!["shader.wgsl".to_string()]);
+        assert_eq!(language.maps_to.as_deref(), Some("rust"));
+
+        write_manifest(
+            &roots.user_dir,
+            "bad.lang",
+            r##"{
+                "outpost": 1,
+                "id": "bad.lang",
+                "name": "Bad",
+                "version": "1",
+                "description": "",
+                "contributes": {
+                    "languages": [{
+                        "id": "Nope",
+                        "extensions": ["wgsl"],
+                        "filenames": ["../secret"],
+                        "mapsTo": "Rust"
+                    }]
+                }
+            }"##,
+        );
+        let entries = list_locked(&roots, true).unwrap();
+        let bad = entries.iter().find(|entry| entry.id == "bad.lang").unwrap();
+        let error = bad.error.as_deref().unwrap();
+        assert!(error.contains("language id"), "{error}");
+        assert!(error.contains("extension"), "{error}");
+        assert!(error.contains("file name"), "{error}");
+        assert!(error.contains("mapsTo"), "{error}");
+        assert!(bad.contributes.languages.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

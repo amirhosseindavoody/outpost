@@ -8,6 +8,7 @@ import type { FileLocation } from "./TerminalPane";
 import type { SymbolPaletteItem } from "./CommandPalette";
 import { createNavigationHistory, type NavLocation } from "./navigation";
 import { createLanguageTools, LanguagePanels, WorkspaceEditPreviewPane, language, languageLabel } from "./LanguageTools";
+import { editorLanguageHint, type LanguageContext } from "./languages";
 import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
 import { computeLiveGutterDecorations } from "./gitDiff";
@@ -223,6 +224,7 @@ export function createFileEditor(
   const dockLayout = signal<DockAreaLayout | null>(null);
   const closing = signal<string | null>(null);
   const connected = signal(true);
+  const languageContext = signal<LanguageContext>({ associations: {}, extensionLanguages: [], overrides: {} });
   const refs = new Map<string, EditorRef>();
   const timers = new Map<string, number>();
   const nav = createNavigationHistory();
@@ -707,7 +709,7 @@ export function createFileEditor(
 
   async function formatNow(path: string, optional: boolean) {
     const file = find(path);
-    const id = language(path);
+    const id = language(path, languageContext());
     if (!file || !id) return;
     if (file.stale || file.value !== file.text) {
       if (optional) return;
@@ -1483,6 +1485,14 @@ export function createFileEditor(
     persistedViews, applyPersistedViews,
     reloadAs, saveWithFormat,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
+    languageContext,
+    setLanguageContext: (ctx: LanguageContext) => languageContext.set(ctx),
+    languageHint: (path: string) => {
+      const hint = editorLanguageHint(path, languageContext());
+      const name = path.split("/").pop() ?? path;
+      if (hint === name && (isUntitledPath(path) || isVirtualBufferPath(path))) return "plaintext";
+      return hint;
+    },
     setSavePolicy: (policy: { autoSave: boolean; trimTrailingWhitespace: boolean; insertFinalNewline: boolean }) => {
       autoSave = policy.autoSave;
       trimTrailingWhitespace = policy.trimTrailingWhitespace;
@@ -1640,7 +1650,7 @@ export function FileEditor(props: {
     const cursor = editor.cursors()[active.path] ?? { line: 1, column: 1 };
     props.onStatusChange?.({
       cursor,
-      language: isUntitledPath(active.path) || isVirtualBufferPath(active.path) ? "Plain Text" : languageLabel(active.path),
+      language: languageLabel(active.path, editor.languageContext()),
       problemsCount: all.length,
       errorCount,
       warningCount,
@@ -2056,7 +2066,7 @@ export function FileEditor(props: {
               <Button testID="file-page-discard" accessibilityLabel="Discard recovered page" onPress={() => perform(editor.discardFilePageJournal())} style={button}><Text style={accent}>Discard</Text></Button>
             </View>
           </If>
-          <Editor testID="file-page-view" value={editor.filePage()!.text} language={editor.filePage()!.path.split("/").pop()} fontFamily={font.mono} fontSize={editorFontSize()} lineHeight={editorLineHeight()} onChange={({ value }) => editor.editFilePage(value)} style={{ flex: 1, minHeight: 0 }} />
+          <Editor testID="file-page-view" value={editor.filePage()!.text} language={editor.languageHint(editor.filePage()!.path)} fontFamily={font.mono} fontSize={editorFontSize()} lineHeight={editorLineHeight()} onChange={({ value }) => editor.editFilePage(value)} style={{ flex: 1, minHeight: 0 }} />
         </View>
       </If>
       <If when={!editor.filePage() && !props.dashboardOpen?.() && editor.files().length > 0 && editor.dockLayout()} else={
@@ -2128,7 +2138,7 @@ export function FileEditor(props: {
               testID="conflict-diff-view"
               oldValue={activeCompare()!.oldText}
               newValue={activeCompare()!.newText}
-              language={isUntitledPath(activeCompare()!.path) ? "plaintext" : activeCompare()!.path.split("/").pop()}
+              language={editor.languageHint(activeCompare()!.path)}
               layout={activeCompare()!.layout}
               softWrap={editor.wrap(activeCompare()!.path)}
               style={{ flex: 1, minHeight: 0 }}
@@ -2281,7 +2291,7 @@ export function FileEditor(props: {
                         }}
                         value={file()!.value}
                         readOnly={Boolean(file()?.readOnly) || editor.viewReadOnly(panel.id)}
-                        language={isUntitledPath(panel.id) || isVirtualBufferPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
+                        language={editor.languageHint(panel.id)}
                         softWrap={editor.wrap(panel.id)}
                         folding
                         showWhitespaces={editor.showWhitespaces(panel.id)}
