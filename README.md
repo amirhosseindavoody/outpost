@@ -10,11 +10,16 @@ outpost is an open-source development environment with a desktop app and a headl
 2. Check the SHA256 file.
 3. On Linux, run the included `install.sh`, or install the .deb package. On Windows, unzip the archive and run `outpost.exe`. The Windows client connects to a Linux daemon over SSH.
 
-### Platforms
+### What each release file contains
 
-Linux x86_64 releases are a glibc tar.gz, a musl tar.gz, and a .deb package.
-Linux ARM64 releases are a musl tar.gz with `outpost` and `outpostd` for an SSH host or the CLI. This build has no desktop app.
-Windows x86_64 releases are a portable zip.
+| File | Contains | Desktop app |
+| --- | --- | --- |
+| Linux tar.gz (glibc or musl, x86_64) | `outpost` CLI, `outpostd` daemon, `install.sh`, `uninstall.sh` | Not included |
+| Linux .deb (x86_64) | `outpost` and `outpostd` in `/usr/bin` | Not included |
+| Linux tar.gz (musl, ARM64) | `outpost` and `outpostd` for an SSH host or the CLI | Not included |
+| Windows zip (x86_64) | portable `outpost.exe` with the desktop app built in | Included; connects to a Linux daemon over SSH |
+
+On Linux, the release files are enough to run `outpostd` as an SSH host and to use the CLI. To use the desktop app on Linux, build it from a source checkout with Native Shell as described in [docs/building.md](docs/building.md), and point `OUTPOST_APP_DIR` at that checkout. There is no macOS release.
 
 ## Run
 
