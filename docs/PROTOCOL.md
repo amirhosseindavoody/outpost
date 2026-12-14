@@ -1,4 +1,4 @@
-# Protocol v25
+# Protocol v26
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":25}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":26}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -89,6 +89,10 @@ The client sends one request at a time and receives one reply before it sends th
 | `pty_exchange` | `id`, byte `offset`, `data`, optional `size` | `pty_update` with `data`, next `offset`, `dropped`, `eof`, and absolute `cwd` |
 | `pty_resolve` | `id`, `path` | `terminal_resolved` with a workspace-relative file `path` |
 | `pty_close` | `id` | `ok` |
+| `client_command_post` | optional `root`, `command` | `client_command_queued` with `id` |
+| `client_command_poll` | `after` | `client_commands` with `commands`. Each item has `id` and `command`. |
+| `client_command_done` | `id`, optional `result` | `ok` |
+| `client_command_status` | `id` | `client_command_state` with `done`, `claimed`, and optional `result` |
 
 An open connection has one workspace at a time. Daemon configuration requests (`daemon_config`, `daemon_config_update`, `daemon_reload`) act on the daemon configuration file without an open workspace. That file is `OUTPOST_CONFIG`, `$XDG_CONFIG_HOME/outpost/config.json`, or `$HOME/.config/outpost/config.json`. Reloads take effect at once for new shells and changed or removed language servers. Workspace configuration requests (`workspace_config`, `workspace_config_update`) require an open workspace, read and write `<root>/.outpost/settings.json`, and reject executable overrides (`terminal.shell`, `terminal.args`, `lsp`).
 
@@ -111,5 +115,9 @@ Clients that share a workspace share buffers. An edit replaces the stored text a
 Both conflict choices require the current revision. The daemon checkpoints dirty drafts and pathless untitled buffers (`untitled:<id>`) separately in its private XDG state directory. To save an untitled buffer, promote it to a workspace path first.
 
 Language requests use the daemon buffer at the requested revision. Supported features are `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, `workspace_symbols`, `rename`, `code_actions`, and `formatting`. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error. The daemon retains bounded stderr, `logMessage`, and lifecycle logs per server and keeps stopped servers off until started.
+
+`client_command_post` adds one command to a shared queue. The queue keeps the last 256 commands. `root` null matches every open workspace. A `root` value matches only that workspace root. `client_command_poll` returns commands with an `id` greater than `after` for the open workspace and marks those commands claimed by that connection. A command that no connection claims within 30 seconds stays unclaimed. `client_command_done` stores the optional result. `client_command_status` reports `done`, `claimed`, and `result`.
+
+A `command` is `open`, `run_action`, or `show_buffer`. `open` has `path`, optional `line`, optional `column`, and `wait`. `run_action` has `action`. `show_buffer` has `title` and `text`. `text` is at most 1 MiB.
 
 Quick Open ranks case-insensitive path matches. Legacy `workspace_search` runs literal case-sensitive search. `workspace_search_query` adds case, whole-word, regex, include and exclude globs, open-buffer search, and `search_id` cancellation. `workspace_replace_preview` stages literal or regex edits. `workspace_replace_apply` checks revisions and disk bytes before commit. Both respect ignore files unless `respect_ignore` is false.

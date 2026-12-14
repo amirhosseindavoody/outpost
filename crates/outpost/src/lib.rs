@@ -5,7 +5,7 @@ pub mod remotes;
 pub mod update;
 
 use anyhow::{Context, Result, bail, ensure};
-use outpost_protocol::{Entry, Request, Response, VERSION, read_frame, write_frame};
+use outpost_protocol::{ClientCommand, Entry, Request, Response, VERSION, read_frame, write_frame};
 use std::env;
 use std::fmt;
 use std::io::{BufReader, Read, Write};
@@ -57,6 +57,13 @@ pub struct DaemonStatusInfo {
     pub uptime_secs: u64,
     pub active_sessions: u32,
     pub config_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientCommandState {
+    pub done: bool,
+    pub claimed: bool,
+    pub result: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -434,6 +441,32 @@ impl Client {
         }
     }
 
+    pub fn post_client_command(
+        &mut self,
+        root: Option<String>,
+        command: ClientCommand,
+    ) -> Result<u64> {
+        match self.request(Request::ClientCommandPost { root, command })? {
+            Response::ClientCommandQueued { id } => Ok(id),
+            _ => bail!("unexpected client command response"),
+        }
+    }
+
+    pub fn client_command_status(&mut self, id: u64) -> Result<ClientCommandState> {
+        match self.request(Request::ClientCommandStatus { id })? {
+            Response::ClientCommandState {
+                done,
+                claimed,
+                result,
+            } => Ok(ClientCommandState {
+                done,
+                claimed,
+                result,
+            }),
+            _ => bail!("unexpected client command response"),
+        }
+    }
+
     pub fn request(&mut self, request: Request) -> Result<Response> {
         write_frame(&mut self.output, &request)
             .map_err(|error| RequestError::Transport(error.into()))?;
@@ -587,7 +620,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("outpost-cli-test-{}-{unique}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("outpost-cli-test-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("outpostd.sock");
         assert!(
@@ -606,7 +640,10 @@ mod tests {
                 Some(Request::Hello { version: VERSION })
             );
             write_frame(&mut stream, &Response::Hello { version: VERSION }).unwrap();
-            assert_eq!(read_frame(&mut stream).unwrap(), Some(Request::DaemonReload));
+            assert_eq!(
+                read_frame(&mut stream).unwrap(),
+                Some(Request::DaemonReload)
+            );
             write_frame(
                 &mut stream,
                 &Response::DaemonConfig {
@@ -633,7 +670,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("outpost-err-test-{}-{unique}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("outpost-err-test-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("outpostd.sock");
 
@@ -645,7 +683,10 @@ mod tests {
                 Some(Request::Hello { version: VERSION })
             );
             write_frame(&mut stream, &Response::Hello { version: VERSION }).unwrap();
-            assert_eq!(read_frame(&mut stream).unwrap(), Some(Request::DaemonStatus));
+            assert_eq!(
+                read_frame(&mut stream).unwrap(),
+                Some(Request::DaemonStatus)
+            );
             write_frame(
                 &mut stream,
                 &Response::Error {
@@ -653,7 +694,10 @@ mod tests {
                 },
             )
             .unwrap();
-            assert_eq!(read_frame(&mut stream).unwrap(), Some(Request::DaemonStatus));
+            assert_eq!(
+                read_frame(&mut stream).unwrap(),
+                Some(Request::DaemonStatus)
+            );
             // Drop socket without replying to simulate transport drop / EOF.
             drop(stream);
         });

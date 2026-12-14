@@ -3,6 +3,8 @@ mod buffer;
 #[cfg(unix)]
 mod checkpoint;
 #[cfg(unix)]
+mod commands;
+#[cfg(unix)]
 mod git;
 #[cfg(unix)]
 mod graph;

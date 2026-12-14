@@ -1,9 +1,9 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, EntryKind, GitDiffRef, GitHunkAction, LspFeature,
-    LspPosition, LspServerAction, LspServerState, PtyStatus, Request, Response, TerminalSize, TrustChoice, VERSION,
-    WorkspaceEditKind, read_frame, write_frame,
+    BufferRefreshAction, BufferRevision, ClientCommand, EntryKind, GitDiffRef, GitHunkAction,
+    LspFeature, LspPosition, LspServerAction, LspServerState, PtyStatus, Request, Response,
+    TerminalSize, TrustChoice, VERSION, WorkspaceEditKind, read_frame, write_frame,
 };
 use std::fs;
 use std::io::{self, BufReader};
@@ -170,51 +170,93 @@ impl Drop for StdioDaemon {
 #[test]
 fn configured_agent_sessions_survive_disconnect_and_replay_in_the_same_workspace() {
     let project = tempfile::tempdir().unwrap();
-    let daemon = Daemon::start_with_config(project, serde_json::json!({
-        "agents": [{
-            "name": "Test Agent", "command": "/bin/sh",
-            "args": ["-c", "printf 'agent:%s:%s\\n' \"$PWD\" \"$1\"; read line; printf 'reply:%s\\n' \"$line\"", "agent", "argument with spaces"]
-        }]
-    }));
+    let daemon = Daemon::start_with_config(
+        project,
+        serde_json::json!({
+            "agents": [{
+                "name": "Test Agent", "command": "/bin/sh",
+                "args": ["-c", "printf 'agent:%s:%s\\n' \"$PWD\" \"$1\"; read line; printf 'reply:%s\\n' \"$line\"", "agent", "argument with spaces"]
+            }]
+        }),
+    );
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
     let size = || TerminalSize { rows: 24, cols: 80 };
-    assert!(matches!(client.request(Request::PtySpawn {
-        agent: Some("missing".into()), size: size()
-    }), Response::Error { .. }));
+    assert!(matches!(
+        client.request(Request::PtySpawn {
+            agent: Some("missing".into()),
+            size: size()
+        }),
+        Response::Error { .. }
+    ));
     let Response::PtySpawned { session } = client.request(Request::PtySpawn {
-        agent: Some("Test Agent".into()), size: size()
-    }) else { panic!("expected agent PTY"); };
+        agent: Some("Test Agent".into()),
+        size: size(),
+    }) else {
+        panic!("expected agent PTY");
+    };
     let id = session.id.clone();
     let exchange = |client: &mut StdioDaemon, offset, data: &[u8]| {
-        client.request(Request::PtyExchange { id: id.clone(), offset, data: data.to_vec(), size: None })
+        client.request(Request::PtyExchange {
+            id: id.clone(),
+            offset,
+            data: data.to_vec(),
+            size: None,
+        })
     };
     let mut initial = Vec::new();
     let mut cursor = 0;
     let deadline = Instant::now() + Duration::from_secs(3);
     while !initial.ends_with(b"\n") {
-        assert!(Instant::now() < deadline, "agent did not print its startup output");
-        let Response::PtyUpdate { data, offset, dropped: 0, eof: false, .. } = exchange(&mut client, cursor, b"")
-        else { panic!("expected live output"); };
+        assert!(
+            Instant::now() < deadline,
+            "agent did not print its startup output"
+        );
+        let Response::PtyUpdate {
+            data,
+            offset,
+            dropped: 0,
+            eof: false,
+            ..
+        } = exchange(&mut client, cursor, b"")
+        else {
+            panic!("expected live output");
+        };
         initial.extend(data);
         cursor = offset;
         thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(String::from_utf8(initial.clone()).unwrap(), format!("agent:{}:argument with spaces\r\n", workspace.display()));
+    assert_eq!(
+        String::from_utf8(initial.clone()).unwrap(),
+        format!("agent:{}:argument with spaces\r\n", workspace.display())
+    );
     drop(client);
 
     let other_root = daemon.temp.path().join("other");
     fs::create_dir(&other_root).unwrap();
     let mut other = daemon.stdio();
     other.open(&other_root);
-    assert_eq!(other.request(Request::PtyList), Response::PtyList { sessions: vec![] });
-    assert!(matches!(exchange(&mut other, 0, b""), Response::Error { .. }));
+    assert_eq!(
+        other.request(Request::PtyList),
+        Response::PtyList { sessions: vec![] }
+    );
+    assert!(matches!(
+        exchange(&mut other, 0, b""),
+        Response::Error { .. }
+    ));
 
     let mut resumed = daemon.stdio();
     resumed.open(&workspace);
-    assert_eq!(resumed.request(Request::PtyList), Response::PtyList { sessions: vec![session] });
-    let Response::PtyUpdate { data, offset, .. } = exchange(&mut resumed, 0, b"") else { panic!("expected replay"); };
+    assert_eq!(
+        resumed.request(Request::PtyList),
+        Response::PtyList {
+            sessions: vec![session]
+        }
+    );
+    let Response::PtyUpdate { data, offset, .. } = exchange(&mut resumed, 0, b"") else {
+        panic!("expected replay");
+    };
     assert_eq!(data, initial);
     assert_eq!(offset, cursor);
     let mut output = Vec::new();
@@ -222,29 +264,45 @@ fn configured_agent_sessions_survive_disconnect_and_replay_in_the_same_workspace
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         assert!(Instant::now() < deadline, "agent did not exit");
-        let Response::PtyUpdate { data, offset, eof, .. } = exchange(&mut resumed, cursor, input)
-        else { panic!("expected agent output"); };
+        let Response::PtyUpdate {
+            data, offset, eof, ..
+        } = exchange(&mut resumed, cursor, input)
+        else {
+            panic!("expected agent output");
+        };
         input = b"";
         cursor = offset;
         output.extend(data);
-        if eof { break; }
+        if eof {
+            break;
+        }
         thread::sleep(Duration::from_millis(10));
     }
-    assert!(String::from_utf8(output).unwrap().contains("reply:hello again"));
+    assert!(
+        String::from_utf8(output)
+            .unwrap()
+            .contains("reply:hello again")
+    );
     assert_eq!(resumed.request(Request::PtyClose { id }), Response::Ok);
-    assert_eq!(resumed.request(Request::PtyList), Response::PtyList { sessions: vec![] });
+    assert_eq!(
+        resumed.request(Request::PtyList),
+        Response::PtyList { sessions: vec![] }
+    );
 }
 
 #[test]
 fn agent_exit_status_stays_visible_until_the_session_closes() {
     let project = tempfile::tempdir().unwrap();
-    let daemon = Daemon::start_with_config(project, serde_json::json!({
-        "agents": [{
-            "name": "Quick",
-            "command": "/bin/sh",
-            "args": ["-c", "printf 'done\\n'; exit 7"]
-        }]
-    }));
+    let daemon = Daemon::start_with_config(
+        project,
+        serde_json::json!({
+            "agents": [{
+                "name": "Quick",
+                "command": "/bin/sh",
+                "args": ["-c", "printf 'done\\n'; exit 7"]
+            }]
+        }),
+    );
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -263,7 +321,10 @@ fn agent_exit_status_stays_visible_until_the_session_closes() {
             panic!("expected PTY list");
         };
         let current = sessions.into_iter().find(|item| item.id == session.id);
-        if current.as_ref().is_some_and(|item| item.status == PtyStatus::Exited) {
+        if current
+            .as_ref()
+            .is_some_and(|item| item.status == PtyStatus::Exited)
+        {
             listed = current;
             break;
         }
@@ -277,12 +338,15 @@ fn agent_exit_status_stays_visible_until_the_session_closes() {
     let mut saw_eof = false;
     let output_deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < output_deadline {
-        let Response::PtyUpdate { data, offset, eof, .. } = client.request(Request::PtyExchange {
+        let Response::PtyUpdate {
+            data, offset, eof, ..
+        } = client.request(Request::PtyExchange {
             id: session.id.clone(),
             offset: cursor,
             data: vec![],
             size: None,
-        }) else {
+        })
+        else {
             panic!("expected retained output");
         };
         output.extend(data);
@@ -295,7 +359,10 @@ fn agent_exit_status_stays_visible_until_the_session_closes() {
     }
     assert!(saw_eof, "exited agent output did not reach eof");
     assert!(String::from_utf8_lossy(&output).contains("done"));
-    assert_eq!(client.request(Request::PtyClose { id: session.id }), Response::Ok);
+    assert_eq!(
+        client.request(Request::PtyClose { id: session.id }),
+        Response::Ok
+    );
 }
 
 #[test]
@@ -1068,8 +1135,16 @@ while True:
             && report.items.as_array().map(|a| a.len()) == Some(1)
             && report.items[0]["message"] == "other finding"
     }));
-    assert!(!reports.iter().any(|report| report.items[0]["message"] == "outside"));
-    assert!(!reports.iter().any(|report| report.items[0]["message"] == "stale other"));
+    assert!(
+        !reports
+            .iter()
+            .any(|report| report.items[0]["message"] == "outside")
+    );
+    assert!(
+        !reports
+            .iter()
+            .any(|report| report.items[0]["message"] == "stale other")
+    );
     assert_eq!(servers.len(), 1);
     let result = servers[0].result.as_ref().unwrap();
     assert_eq!(result["method"], "textDocument/hover");
@@ -1111,7 +1186,10 @@ while True:
     let completion_item = &servers[0].result.as_ref().unwrap()["items"][0];
     assert_eq!(completion_item["version"], 2);
     assert_eq!(completion_item["insertTextFormat"], 2);
-    assert_eq!(completion_item["additionalTextEdits"][0]["newText"], "import helpers\n");
+    assert_eq!(
+        completion_item["additionalTextEdits"][0]["newText"],
+        "import helpers\n"
+    );
     let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::SignatureHelp))
     else {
         panic!("LSP result expected")
@@ -1119,7 +1197,10 @@ while True:
     let sig_help = servers[0].result.as_ref().unwrap();
     assert_eq!(sig_help["version"], 2);
     assert_eq!(sig_help["position"]["character"], 4);
-    assert_eq!(sig_help["signatures"][0]["label"], "greet(name: str, age: int = 0)");
+    assert_eq!(
+        sig_help["signatures"][0]["label"],
+        "greet(name: str, age: int = 0)"
+    );
     assert!(matches!(
         client.request(Request::LspRequest {
             path: "space #.py".into(),
@@ -1151,11 +1232,15 @@ while True:
         panic!("resolved batch expected")
     };
     assert_eq!(paths, vec![Some("space #.py".into()), None, None]);
-    let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::Implementation))
+    let Response::LspResult { servers, .. } =
+        client.request(request(2, LspFeature::Implementation))
     else {
         panic!("implementation result expected")
     };
-    assert_eq!(servers[0].result.as_ref().unwrap()[0]["targetSelectionRange"]["start"]["character"], 2);
+    assert_eq!(
+        servers[0].result.as_ref().unwrap()[0]["targetSelectionRange"]["start"]["character"],
+        2
+    );
     let Response::LspResult { servers, .. } = client.request(Request::LspRequest {
         path: "space #.py".into(),
         language: "python".into(),
@@ -1165,7 +1250,10 @@ while True:
     }) else {
         panic!("document symbols expected")
     };
-    assert_eq!(servers[0].result.as_ref().unwrap()[0]["children"][0]["name"], "inner");
+    assert_eq!(
+        servers[0].result.as_ref().unwrap()[0]["children"][0]["name"],
+        "inner"
+    );
     let Response::LspWorkspaceSymbolResults { servers } =
         client.request(Request::LspWorkspaceSymbols {
             query: "helper".into(),
@@ -1174,7 +1262,10 @@ while True:
     else {
         panic!("workspace symbols expected")
     };
-    assert_eq!(servers[0].result.as_ref().unwrap()[0]["name"], "greet_helper");
+    assert_eq!(
+        servers[0].result.as_ref().unwrap()[0]["name"],
+        "greet_helper"
+    );
     assert_eq!(
         client.request(Request::LspResolve {
             uri: servers[0].result.as_ref().unwrap()[0]["location"]["uri"]
@@ -1371,7 +1462,11 @@ while True:
     let workspace = daemon.workspace();
     fs::write(workspace.join("main.py"), "def greet():\n    pass\n").unwrap();
     fs::write(workspace.join("other.py"), "greet()\n").unwrap();
-    fs::set_permissions(workspace.join("other.py"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(
+        workspace.join("other.py"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
     fs::write(workspace.join("legacy.py"), "old_helper = 1\n").unwrap();
 
     let mut client = daemon.stdio();
@@ -1380,25 +1475,37 @@ while True:
 
     // Open main.py and make a dirty uncommitted buffer edit so main.py is dirty in Buffers.
     assert!(matches!(
-        client.request(Request::BufferOpen { path: "main.py".into() }),
+        client.request(Request::BufferOpen {
+            path: "main.py".into()
+        }),
         Response::Buffer { revision: 0, .. }
     ));
     let dirty_main = "def greet():\n    return 42\n";
-    let Response::Buffer { revision: 1, dirty: true, .. } = client.request(Request::BufferEdit {
+    let Response::Buffer {
+        revision: 1,
+        dirty: true,
+        ..
+    } = client.request(Request::BufferEdit {
         path: "main.py".into(),
         revision: 0,
         text: dirty_main.into(),
-    }) else {
+    })
+    else {
         panic!("expected dirty revision 1");
     };
 
     // prepareRename rejects keyword position (line 0 col 0) and succeeds on identifier (line 0 col 4).
-    let Response::LspPrepareRenameResult { can_rename, .. } = client.request(Request::LspPrepareRename {
-        path: "main.py".into(),
-        language: "python".into(),
-        revision: 1,
-        position: LspPosition { line: 0, character: 0 },
-    }) else {
+    let Response::LspPrepareRenameResult { can_rename, .. } =
+        client.request(Request::LspPrepareRename {
+            path: "main.py".into(),
+            language: "python".into(),
+            revision: 1,
+            position: LspPosition {
+                line: 0,
+                character: 0,
+            },
+        })
+    else {
         panic!("prepareRename result expected");
     };
     assert!(!can_rename);
@@ -1411,7 +1518,10 @@ while True:
         path: "main.py".into(),
         language: "python".into(),
         revision: 1,
-        position: LspPosition { line: 0, character: 4 },
+        position: LspPosition {
+            line: 0,
+            character: 4,
+        },
     })
     else {
         panic!("valid prepareRename expected");
@@ -1423,7 +1533,10 @@ while True:
         path: "main.py".into(),
         language: "python".into(),
         revision: 1,
-        position: LspPosition { line: 0, character: 4 },
+        position: LspPosition {
+            line: 0,
+            character: 4,
+        },
         new_name: "hello".into(),
     }) else {
         panic!("rename result expected");
@@ -1434,9 +1547,7 @@ while True:
         revision: 1,
     }];
     let Response::LspWorkspaceEditPreviewed {
-        proposal_id,
-        files,
-        ..
+        proposal_id, files, ..
     } = client.request(Request::LspWorkspaceEditPreview {
         title: Some("Rename greet to hello".into()),
         edit: rename_edit.clone(),
@@ -1470,7 +1581,10 @@ while True:
         panic!("stale revision apply must fail");
     };
     assert!(message.contains("revision"));
-    assert_eq!(fs::read_to_string(workspace.join("other.py")).unwrap(), "greet()\n");
+    assert_eq!(
+        fs::read_to_string(workspace.join("other.py")).unwrap(),
+        "greet()\n"
+    );
     assert!(!workspace.join("sub/added.py").exists());
 
     // Re-preview and Apply succeeds: updates open buffer in memory, updates closed disk files, preserves 0o755 mode.
@@ -1532,8 +1646,14 @@ while True:
         path: "main.py".into(),
         language: "python".into(),
         revision: 2,
-        start: LspPosition { line: 0, character: 4 },
-        end: LspPosition { line: 0, character: 9 },
+        start: LspPosition {
+            line: 0,
+            character: 4,
+        },
+        end: LspPosition {
+            line: 0,
+            character: 9,
+        },
         diagnostics: vec![serde_json::json!({
             "range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 9}},
             "message": "use hello"
@@ -1543,34 +1663,39 @@ while True:
     };
     let actions = servers[0].result.as_ref().unwrap().as_array().unwrap();
     assert_eq!(actions.len(), 2);
-    let Response::LspCodeActionResolved { action: resolved, .. } =
-        client.request(Request::LspCodeActionResolve {
-            server: "fake".into(),
-            action: actions[0].clone(),
-        })
+    let Response::LspCodeActionResolved {
+        action: resolved, ..
+    } = client.request(Request::LspCodeActionResolve {
+        server: "fake".into(),
+        action: actions[0].clone(),
+    })
     else {
         panic!("codeAction/resolve expected");
     };
     assert!(resolved["edit"]["documentChanges"][0]["edits"][0]["newText"] == "# fixed\n");
 
     let cmd = &actions[1]["command"];
-    let Response::LspCommandExecuted { buffers: cmd_bufs, .. } =
-        client.request(Request::LspExecuteCommand {
-            server: "fake".into(),
-            command: cmd["command"].as_str().unwrap().into(),
-            arguments: cmd["arguments"].as_array().unwrap().clone(),
-            known_revisions: vec![BufferRevision {
-                path: "main.py".into(),
-                revision: 2,
-            }],
-        })
+    let Response::LspCommandExecuted {
+        buffers: cmd_bufs, ..
+    } = client.request(Request::LspExecuteCommand {
+        server: "fake".into(),
+        command: cmd["command"].as_str().unwrap().into(),
+        arguments: cmd["arguments"].as_array().unwrap().clone(),
+        known_revisions: vec![BufferRevision {
+            path: "main.py".into(),
+            revision: 2,
+        }],
+    })
     else {
         panic!("executeCommand expected");
     };
     assert_eq!(cmd_bufs.len(), 1);
     assert_eq!(cmd_bufs[0].revision, 3);
     assert!(cmd_bufs[0].text.starts_with("# organized\ndef hello():"));
-    assert_eq!(fs::read_to_string(&apply_log).unwrap().trim(), r#"{"applied": true}"#);
+    assert_eq!(
+        fs::read_to_string(&apply_log).unwrap().trim(),
+        r#"{"applied": true}"#
+    );
 
     // Reject external URI escape and reject external disk modification between preview and apply.
     let escape_uri = "file:///etc/passwd";
@@ -1608,12 +1733,18 @@ while True:
     fs::write(workspace.join("other.py"), "external change\n").unwrap();
     let Response::Error { message } = client.request(Request::LspWorkspaceEditApply {
         proposal_id: stale_disk_id,
-        known_revisions: vec![BufferRevision { path: "main.py".into(), revision: 3 }],
+        known_revisions: vec![BufferRevision {
+            path: "main.py".into(),
+            revision: 3,
+        }],
     }) else {
         panic!("stale disk change must fail");
     };
     assert!(message.contains("disk"));
-    assert_eq!(fs::read_to_string(workspace.join("other.py")).unwrap(), "external change\n");
+    assert_eq!(
+        fs::read_to_string(workspace.join("other.py")).unwrap(),
+        "external change\n"
+    );
 
     // Mid-apply permission failure rolls back ALL prior disk changes AND leaves open buffers intact.
     let main_uri = format!("file://{}/main.py", workspace.display());
@@ -1635,13 +1766,24 @@ while True:
     fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
     let rollback_apply = client.request(Request::LspWorkspaceEditApply {
         proposal_id: rollback_id,
-        known_revisions: vec![BufferRevision { path: "main.py".into(), revision: 3 }],
+        known_revisions: vec![BufferRevision {
+            path: "main.py".into(),
+            revision: 3,
+        }],
     });
     fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(matches!(rollback_apply, Response::Error { .. }));
-    assert_eq!(fs::read_to_string(workspace.join("other.py")).unwrap(), "external change\n");
-    let Response::Buffer { revision: final_rev, text: final_text, .. } =
-        client.request(Request::BufferOpen { path: "main.py".into() })
+    assert_eq!(
+        fs::read_to_string(workspace.join("other.py")).unwrap(),
+        "external change\n"
+    );
+    let Response::Buffer {
+        revision: final_rev,
+        text: final_text,
+        ..
+    } = client.request(Request::BufferOpen {
+        path: "main.py".into(),
+    })
     else {
         panic!("buffer open expected");
     };
@@ -1740,7 +1882,9 @@ while True:
     let pid1 = servers[0].pid.expect("pid expected");
 
     assert!(matches!(
-        client.request(Request::BufferOpen { path: "main.py".into() }),
+        client.request(Request::BufferOpen {
+            path: "main.py".into()
+        }),
         Response::Buffer { revision: 0, .. }
     ));
     let _ = client.request(Request::LspRequest {
@@ -1748,7 +1892,10 @@ while True:
         language: "python".into(),
         revision: 0,
         feature: LspFeature::Hover,
-        position: Some(LspPosition { line: 0, character: 0 }),
+        position: Some(LspPosition {
+            line: 0,
+            character: 0,
+        }),
     });
     let Response::LspServerStatuses { servers } = client.request(Request::LspServerStatus) else {
         panic!("statuses expected");
@@ -1768,9 +1915,21 @@ while True:
         .iter()
         .map(|e| format!("{}:{}:{}", e.source, e.level, e.message))
         .collect();
-    assert!(joined.iter().any(|l| l.contains("stderr:stderr:fake-lsp stderr boot line")));
-    assert!(joined.iter().any(|l| l.contains("logMessage:info:alpha initialized log")));
-    assert!(joined.iter().any(|l| l.contains("showMessage:warning:alpha advisory notice")));
+    assert!(
+        joined
+            .iter()
+            .any(|l| l.contains("stderr:stderr:fake-lsp stderr boot line"))
+    );
+    assert!(
+        joined
+            .iter()
+            .any(|l| l.contains("logMessage:info:alpha initialized log"))
+    );
+    assert!(
+        joined
+            .iter()
+            .any(|l| l.contains("showMessage:warning:alpha advisory notice"))
+    );
 
     // Stopping alpha gracefully sends shutdown/exit, clears diagnostics, and prevents poller respawn.
     let Response::LspServerStatuses { servers } = client.request(Request::LspServerControl {
@@ -1782,13 +1941,17 @@ while True:
     assert_eq!(servers[0].state, LspServerState::Stopped);
     assert_eq!(servers[0].pid, None);
 
-    let Response::LspResult { servers: diag_servers, .. } = client.request(Request::LspRequest {
+    let Response::LspResult {
+        servers: diag_servers,
+        ..
+    } = client.request(Request::LspRequest {
         path: "main.py".into(),
         language: "python".into(),
         revision: 0,
         feature: LspFeature::Diagnostics,
         position: None,
-    }) else {
+    })
+    else {
         panic!("diagnostics poll expected");
     };
     assert!(diag_servers.is_empty());
@@ -1798,23 +1961,38 @@ while True:
         panic!("workspace diagnostics expected");
     };
     assert!(reports.is_empty());
-    let Response::LspResult { servers: hover_stopped, .. } = client.request(Request::LspRequest {
+    let Response::LspResult {
+        servers: hover_stopped,
+        ..
+    } = client.request(Request::LspRequest {
         path: "main.py".into(),
         language: "python".into(),
         revision: 0,
         feature: LspFeature::Hover,
-        position: Some(LspPosition { line: 0, character: 0 }),
-    }) else {
+        position: Some(LspPosition {
+            line: 0,
+            character: 0,
+        }),
+    })
+    else {
         panic!("hover result expected");
     };
-    assert!(hover_stopped[0].error.as_deref().unwrap().contains("stopped"));
+    assert!(
+        hover_stopped[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("stopped")
+    );
 
     // Logs remain available after Stop, and Restart launches a fresh PID.
-    let Response::LspServerLogEntries { entries: stopped_logs, .. } =
-        client.request(Request::LspServerLogs {
-            server: "alpha".into(),
-            tail: None,
-        })
+    let Response::LspServerLogEntries {
+        entries: stopped_logs,
+        ..
+    } = client.request(Request::LspServerLogs {
+        server: "alpha".into(),
+        tail: None,
+    })
     else {
         panic!("logs after stop expected");
     };
@@ -1976,7 +2154,8 @@ fn workspace_search_query_filters_cancellation_and_replace() {
         path: "src/alpha.rs".into(),
         revision,
         text: "λ foo_1 Foo foo_12 foo_buffer\n".into(),
-    }) else {
+    })
+    else {
         panic!("expected buffer edit");
     };
 
@@ -2004,7 +2183,10 @@ fn workspace_search_query_filters_cancellation_and_replace() {
     assert!(!canceled);
     assert_eq!(matches.len(), 1);
     assert_eq!(matches[0].path, "src/alpha.rs");
-    assert_eq!((matches[0].line, matches[0].column, matches[0].match_len), (1, 9, 3));
+    assert_eq!(
+        (matches[0].line, matches[0].column, matches[0].match_len),
+        (1, 9, 3)
+    );
     assert!(matches[0].open_buffer);
     assert!(matches[0].dirty);
 
@@ -2365,7 +2547,10 @@ fn git_reports_non_repositories_and_unborn_branches() {
     assert!(repo);
     assert_eq!(branch, "main");
     assert_eq!(entries.len(), 1);
-    assert_eq!((&*entries[0].path, entries[0].staged, entries[0].unstaged), ("staged.txt", 'A', ' '));
+    assert_eq!(
+        (&*entries[0].path, entries[0].staged, entries[0].unstaged),
+        ("staged.txt", 'A', ' ')
+    );
 
     assert_eq!(
         client.request(Request::GitDiff {
@@ -2445,8 +2630,14 @@ fn git_status_diff_revert_and_remove_untracked() {
     assert!(repo);
     assert_eq!(branch, "main");
     let find = |path: &str| entries.iter().find(|entry| entry.path == path).unwrap();
-    assert_eq!((find("tracked.txt").staged, find("tracked.txt").unstaged), ('M', 'M'));
-    assert_eq!((find("deleted.txt").staged, find("deleted.txt").unstaged), (' ', 'D'));
+    assert_eq!(
+        (find("tracked.txt").staged, find("tracked.txt").unstaged),
+        ('M', 'M')
+    );
+    assert_eq!(
+        (find("deleted.txt").staged, find("deleted.txt").unstaged),
+        (' ', 'D')
+    );
     assert_eq!(
         (
             find("moved.txt").staged,
@@ -2455,8 +2646,14 @@ fn git_status_diff_revert_and_remove_untracked() {
         ),
         ('R', 'M', Some("renamed.txt"))
     );
-    assert_eq!((find("added.txt").staged, find("added.txt").unstaged), ('A', ' '));
-    assert_eq!((find("untracked.txt").staged, find("untracked.txt").unstaged), ('?', '?'));
+    assert_eq!(
+        (find("added.txt").staged, find("added.txt").unstaged),
+        ('A', ' ')
+    );
+    assert_eq!(
+        (find("untracked.txt").staged, find("untracked.txt").unstaged),
+        ('?', '?')
+    );
 
     assert_eq!(
         client.request(Request::GitDiff {
@@ -2547,19 +2744,37 @@ fn git_status_diff_revert_and_remove_untracked() {
             Response::Error { .. }
         ));
     }
-    for path in ["tracked.txt", "deleted.txt", "moved.txt", "added.txt", ":(glob)lit.txt"] {
+    for path in [
+        "tracked.txt",
+        "deleted.txt",
+        "moved.txt",
+        "added.txt",
+        ":(glob)lit.txt",
+    ] {
         assert_eq!(
             client.request(Request::GitRevert { path: path.into() }),
             Response::Ok,
             "failed to revert {path}"
         );
     }
-    assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "base\n");
-    assert_eq!(fs::read_to_string(root.join("deleted.txt")).unwrap(), "gone\n");
-    assert_eq!(fs::read_to_string(root.join("renamed.txt")).unwrap(), "before\n");
+    assert_eq!(
+        fs::read_to_string(root.join("tracked.txt")).unwrap(),
+        "base\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("deleted.txt")).unwrap(),
+        "gone\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("renamed.txt")).unwrap(),
+        "before\n"
+    );
     assert!(!root.join("moved.txt").exists());
     assert!(!root.join("added.txt").exists());
-    assert_eq!(fs::read_to_string(root.join(":(glob)lit.txt")).unwrap(), "literal\n");
+    assert_eq!(
+        fs::read_to_string(root.join(":(glob)lit.txt")).unwrap(),
+        "literal\n"
+    );
 
     for bad in ["nested/sub.txt", "nested", "../outside", "."] {
         assert!(matches!(
@@ -2610,8 +2825,16 @@ fn git_stage_unstage_commit_and_subdirectory_scoping() {
     let Response::GitStatus { entries, .. } = root_client.request(Request::GitStatus) else {
         panic!("expected status");
     };
-    assert!(entries.iter().any(|entry| entry.path == "outside.txt" && entry.unstaged == 'D'));
-    assert!(entries.iter().any(|entry| entry.path == "outside-moved.txt" && entry.staged == '?'));
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.path == "outside.txt" && entry.unstaged == 'D')
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.path == "outside-moved.txt" && entry.staged == '?')
+    );
 
     assert_eq!(
         root_client.request(Request::GitStage {
@@ -2690,10 +2913,19 @@ fn git_pull_and_push_sync_with_remote_repository() {
     // Non-repo fails cleanly for both pull and push.
     let mut non_repo = daemon.stdio();
     non_repo.open(&root);
-    assert!(matches!(non_repo.request(Request::GitPull), Response::Error { .. }));
-    assert!(matches!(non_repo.request(Request::GitPush), Response::Error { .. }));
+    assert!(matches!(
+        non_repo.request(Request::GitPull),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        non_repo.request(Request::GitPush),
+        Response::Error { .. }
+    ));
 
-    run_git(daemon.temp.path(), &["init", "--bare", "-b", "main", bare.to_str().unwrap()]);
+    run_git(
+        daemon.temp.path(),
+        &["init", "--bare", "-b", "main", bare.to_str().unwrap()],
+    );
     run_git(&root, &["init", "-b", "main"]);
     run_git(&root, &["config", "user.name", "Outpost"]);
     run_git(&root, &["config", "user.email", "outpost@example.com"]);
@@ -2705,7 +2937,16 @@ fn git_pull_and_push_sync_with_remote_repository() {
     run_git(&root, &["push", "-u", "origin", "main"]);
 
     // Peer pushes a new commit upstream, and daemon GitPull fetches and merges it non-interactively.
-    run_git(daemon.temp.path(), &["clone", "-b", "main", bare.to_str().unwrap(), peer.to_str().unwrap()]);
+    run_git(
+        daemon.temp.path(),
+        &[
+            "clone",
+            "-b",
+            "main",
+            bare.to_str().unwrap(),
+            peer.to_str().unwrap(),
+        ],
+    );
     run_git(&peer, &["config", "user.name", "Peer"]);
     run_git(&peer, &["config", "user.email", "peer@example.com"]);
     fs::write(peer.join("from_remote.txt"), "hello remote\n").unwrap();
@@ -2719,21 +2960,46 @@ fn git_pull_and_push_sync_with_remote_repository() {
         panic!("expected git pull summary");
     };
     assert!(!summary.is_empty());
-    assert_eq!(fs::read_to_string(root.join("from_remote.txt")).unwrap(), "hello remote\n");
+    assert_eq!(
+        fs::read_to_string(root.join("from_remote.txt")).unwrap(),
+        "hello remote\n"
+    );
 
     // Stage, commit, and push a new local commit back to origin via daemon GitPush.
     fs::write(root.join("local.txt"), "hello local\n").unwrap();
-    assert_eq!(client.request(Request::GitStage { path: "local.txt".into() }), Response::Ok);
-    assert_eq!(client.request(Request::GitCommit { message: "local commit".into() }), Response::Ok);
-    assert!(matches!(client.request(Request::GitPush), Response::GitOp { .. }));
+    assert_eq!(
+        client.request(Request::GitStage {
+            path: "local.txt".into()
+        }),
+        Response::Ok
+    );
+    assert_eq!(
+        client.request(Request::GitCommit {
+            message: "local commit".into()
+        }),
+        Response::Ok
+    );
+    assert!(matches!(
+        client.request(Request::GitPush),
+        Response::GitOp { .. }
+    ));
     let bare_log = run_git(&bare, &["log", "-n", "1", "--format=%s", "main"]);
-    assert_eq!(String::from_utf8_lossy(&bare_log.stdout).trim(), "local commit");
+    assert_eq!(
+        String::from_utf8_lossy(&bare_log.stdout).trim(),
+        "local commit"
+    );
 
     // Subdirectory workspaces reject repository-wide pull/push cleanly.
     let mut sub = daemon.stdio();
     sub.open(&root.join("sub"));
-    assert!(matches!(sub.request(Request::GitPull), Response::Error { .. }));
-    assert!(matches!(sub.request(Request::GitPush), Response::Error { .. }));
+    assert!(matches!(
+        sub.request(Request::GitPull),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        sub.request(Request::GitPush),
+        Response::Error { .. }
+    ));
 }
 
 #[test]
@@ -2788,10 +3054,14 @@ fn git_history_diff_between_and_hunk_actions() {
     assert_eq!(entries[0].summary, "rename to beta");
     let head_sha = entries[0].sha.clone();
 
-    let Response::GitLog { entries: file_log, has_more: file_more } = client.request(Request::GitLog {
+    let Response::GitLog {
+        entries: file_log,
+        has_more: file_more,
+    } = client.request(Request::GitLog {
         path: Some("beta.txt".into()),
         limit: None,
-    }) else {
+    })
+    else {
         panic!("expected file log");
     };
     assert!(!file_more);
@@ -2801,9 +3071,9 @@ fn git_history_diff_between_and_hunk_actions() {
     let root_sha = file_log[1].sha.clone();
 
     // Commit show and root-parent diff work cleanly.
-    let Response::GitCommitDetails { commit, files, .. } =
-        client.request(Request::GitCommitShow { rev: head_sha.clone() })
-    else {
+    let Response::GitCommitDetails { commit, files, .. } = client.request(Request::GitCommitShow {
+        rev: head_sha.clone(),
+    }) else {
         panic!("expected commit details");
     };
     assert_eq!(commit.sha, head_sha);
@@ -2820,8 +3090,12 @@ fn git_history_diff_between_and_hunk_actions() {
         ..
     } = client.request(Request::GitDiffBetween {
         path: "beta.txt".into(),
-        base: Some(GitDiffRef::Commit { rev: format!("{head_sha}^") }),
-        target: Some(GitDiffRef::Commit { rev: head_sha.clone() }),
+        base: Some(GitDiffRef::Commit {
+            rev: format!("{head_sha}^"),
+        }),
+        target: Some(GitDiffRef::Commit {
+            rev: head_sha.clone(),
+        }),
         context_path: files[0].original_path.clone(),
     })
     else {
@@ -2832,13 +3106,18 @@ fn git_history_diff_between_and_hunk_actions() {
     assert_eq!(new_text, c2_text);
 
     // Root commit parent resolves as absent cleanly.
-    let Response::GitDiff { old_exists, new_exists, .. } =
-        client.request(Request::GitDiffBetween {
-            path: "alpha.txt".into(),
-            base: Some(GitDiffRef::Commit { rev: format!("{root_sha}^") }),
-            target: Some(GitDiffRef::Commit { rev: root_sha }),
-            context_path: None,
-        })
+    let Response::GitDiff {
+        old_exists,
+        new_exists,
+        ..
+    } = client.request(Request::GitDiffBetween {
+        path: "alpha.txt".into(),
+        base: Some(GitDiffRef::Commit {
+            rev: format!("{root_sha}^"),
+        }),
+        target: Some(GitDiffRef::Commit { rev: root_sha }),
+        context_path: None,
+    })
     else {
         panic!("expected root commit diff");
     };
@@ -2853,7 +3132,8 @@ fn git_history_diff_between_and_hunk_actions() {
 
     // Stage ONLY hunk 1 (zero-context patch supported too).
     let hunk1_patch = "--- a/beta.txt\n+++ b/beta.txt\n@@ -2,1 +2,1 @@\n-line 2\n+line 2 edited\n";
-    let hunk2_patch = "--- a/beta.txt\n+++ b/beta.txt\n@@ -19,1 +19,1 @@\n-line 19\n+line 19 edited\n";
+    let hunk2_patch =
+        "--- a/beta.txt\n+++ b/beta.txt\n@@ -19,1 +19,1 @@\n-line 19\n+line 19 edited\n";
     assert_eq!(
         client.request(Request::GitApplyHunk {
             path: "beta.txt".into(),
@@ -2864,13 +3144,16 @@ fn git_history_diff_between_and_hunk_actions() {
     );
 
     // HEAD -> Index contains ONLY hunk 1; Index -> Worktree contains ONLY hunk 2.
-    let Response::GitDiff { old_text: head_side, new_text: idx_side, .. } =
-        client.request(Request::GitDiffBetween {
-            path: "beta.txt".into(),
-            base: Some(GitDiffRef::Commit { rev: "HEAD".into() }),
-            target: Some(GitDiffRef::Index),
-            context_path: None,
-        })
+    let Response::GitDiff {
+        old_text: head_side,
+        new_text: idx_side,
+        ..
+    } = client.request(Request::GitDiffBetween {
+        path: "beta.txt".into(),
+        base: Some(GitDiffRef::Commit { rev: "HEAD".into() }),
+        target: Some(GitDiffRef::Index),
+        context_path: None,
+    })
     else {
         panic!("expected staged diff");
     };
@@ -2878,13 +3161,16 @@ fn git_history_diff_between_and_hunk_actions() {
     assert!(idx_side.contains("\nline 2 edited\n"));
     assert!(idx_side.contains("\nline 19\n"));
 
-    let Response::GitDiff { old_text: idx_side2, new_text: wt_side, .. } =
-        client.request(Request::GitDiffBetween {
-            path: "beta.txt".into(),
-            base: Some(GitDiffRef::Index),
-            target: Some(GitDiffRef::Worktree),
-            context_path: None,
-        })
+    let Response::GitDiff {
+        old_text: idx_side2,
+        new_text: wt_side,
+        ..
+    } = client.request(Request::GitDiffBetween {
+        path: "beta.txt".into(),
+        base: Some(GitDiffRef::Index),
+        target: Some(GitDiffRef::Worktree),
+        context_path: None,
+    })
     else {
         panic!("expected unstaged diff");
     };
@@ -2924,13 +3210,20 @@ fn git_history_diff_between_and_hunk_actions() {
     assert!(!after_revert.contains("line 19 edited"));
 
     // Subdirectory workspace handles history, commit show, and hunk apply with ws-relative path.
-    fs::write(root.join("sub/nested.txt"), "one changed\ntwo\nthree\nfour\nfive\n").unwrap();
+    fs::write(
+        root.join("sub/nested.txt"),
+        "one changed\ntwo\nthree\nfour\nfive\n",
+    )
+    .unwrap();
     let mut sub = daemon.stdio();
     sub.open(&root.join("sub"));
-    let Response::GitLog { entries: sub_log, .. } = sub.request(Request::GitLog {
+    let Response::GitLog {
+        entries: sub_log, ..
+    } = sub.request(Request::GitLog {
         path: Some("nested.txt".into()),
         limit: Some(10),
-    }) else {
+    })
+    else {
         panic!("expected sub log");
     };
     assert_eq!(sub_log.len(), 1);
@@ -2943,10 +3236,21 @@ fn git_history_diff_between_and_hunk_actions() {
         }),
         Response::Ok
     );
-    let Response::GitStatus { entries: sub_status, .. } = sub.request(Request::GitStatus) else {
+    let Response::GitStatus {
+        entries: sub_status,
+        ..
+    } = sub.request(Request::GitStatus)
+    else {
         panic!("expected sub status");
     };
-    assert_eq!(sub_status.iter().find(|e| e.path == "nested.txt").unwrap().staged, 'M');
+    assert_eq!(
+        sub_status
+            .iter()
+            .find(|e| e.path == "nested.txt")
+            .unwrap()
+            .staged,
+        'M'
+    );
 }
 
 #[test]
@@ -3041,9 +3345,7 @@ fn daemon_configuration_update_and_reload_without_restart() {
 
     // Invalid config is rejected without altering the live configuration.
     assert!(matches!(
-        client.request(Request::DaemonConfigUpdate {
-            json: "[]".into()
-        }),
+        client.request(Request::DaemonConfigUpdate { json: "[]".into() }),
         Response::Error { .. }
     ));
 
@@ -3272,9 +3574,9 @@ fn workspace_configuration_roundtrip_and_safety() {
     }
 
     let valid = r#"{"editor":{"fontSize":15,"wordWrap":true},"explorer":{"hiddenPatterns":[".git","target"]}}"#;
-    let Response::WorkspaceConfig { json, .. } = client.request(Request::WorkspaceConfigUpdate {
-        json: valid.into(),
-    }) else {
+    let Response::WorkspaceConfig { json, .. } =
+        client.request(Request::WorkspaceConfigUpdate { json: valid.into() })
+    else {
         panic!("expected saved workspace config");
     };
     assert_eq!(json, valid);
@@ -3331,8 +3633,7 @@ fn daemon_status_reports_metadata_and_stop_shuts_down_cleanly() {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         if let Response::DaemonStatus {
-            active_sessions: 1,
-            ..
+            active_sessions: 1, ..
         } = client1.request(Request::DaemonStatus)
         {
             break;
@@ -3344,7 +3645,10 @@ fn daemon_status_reports_metadata_and_stop_shuts_down_cleanly() {
     assert_eq!(client1.request(Request::DaemonStop), Response::Ok);
     let status = daemon.process.wait().unwrap();
     assert!(status.success(), "daemon did not exit cleanly: {status}");
-    assert!(!daemon.socket().exists(), "socket should be unlinked on stop");
+    assert!(
+        !daemon.socket().exists(),
+        "socket should be unlinked on stop"
+    );
     let memory = fs::read_to_string(daemon.temp.path().join("run/memory.log")).unwrap();
     let peak = memory_mib(&memory, "peak_mib");
     let average = memory_mib(&memory, "average_mib");
@@ -3504,7 +3808,9 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
     match client.request(Request::BufferOpen {
         path: "moved/file.txt".into(),
     }) {
-        Response::Buffer { path, text, dirty, .. } => {
+        Response::Buffer {
+            path, text, dirty, ..
+        } => {
             assert_eq!(path, "moved/file.txt");
             assert_eq!(text, "draft");
             assert!(dirty);
@@ -3533,7 +3839,9 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
     );
     assert!(!root.join("box").exists());
     assert_eq!(
-        client.request(Request::ExplorerDelete { path: "link".into() }),
+        client.request(Request::ExplorerDelete {
+            path: "link".into()
+        }),
         Response::Ok
     );
     assert!(!root.join("link").exists());
@@ -3557,21 +3865,31 @@ fn list_marks_gitignored_entries() {
     let Response::Listed { entries } = client.request(Request::List { path: ".".into() }) else {
         panic!("expected a directory listing");
     };
-    assert!(entries.iter().any(|entry| entry.name == "build" && entry.ignored));
-    assert!(entries
-        .iter()
-        .any(|entry| entry.name == "secret.txt" && entry.ignored));
-    assert!(entries
-        .iter()
-        .any(|entry| entry.name == "keep.txt" && !entry.ignored));
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.name == "build" && entry.ignored)
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.name == "secret.txt" && entry.ignored)
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.name == "keep.txt" && !entry.ignored)
+    );
     let Response::Listed { entries } = client.request(Request::List {
         path: "build".into(),
     }) else {
         panic!("expected the ignored directory");
     };
-    assert!(entries
-        .iter()
-        .any(|entry| entry.name == "out.txt" && entry.ignored));
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.name == "out.txt" && entry.ignored)
+    );
 }
 
 #[test]
@@ -3602,7 +3920,13 @@ fn untitled_drafts_persist_across_restart_and_never_collide_with_files() {
             revision: 0,
             text: "scratch note".into(),
         }),
-        Response::Buffer { revision: 1, dirty: true, conflict: false, exists: false, .. }
+        Response::Buffer {
+            revision: 1,
+            dirty: true,
+            conflict: false,
+            exists: false,
+            ..
+        }
     ));
     assert!(matches!(
         client.request(Request::BufferSave {
@@ -3636,14 +3960,21 @@ fn untitled_drafts_persist_across_restart_and_never_collide_with_files() {
         Response::Buffer { ref text, revision: 1, dirty: true, conflict: false, exists: false, .. }
             if text == "scratch note"
     ));
-    assert_eq!(fs::read_to_string(root.join("untitled:1")).unwrap(), "disk file content");
+    assert_eq!(
+        fs::read_to_string(root.join("untitled:1")).unwrap(),
+        "disk file content"
+    );
 
     // Promote content to a real workspace path, then discard the untitled draft checkpoint.
     assert!(matches!(
         resumed.request(Request::BufferOpen {
             path: "notes.txt".into()
         }),
-        Response::Buffer { revision: 0, exists: false, .. }
+        Response::Buffer {
+            revision: 0,
+            exists: false,
+            ..
+        }
     ));
     assert!(matches!(
         resumed.request(Request::BufferEdit {
@@ -3658,7 +3989,11 @@ fn untitled_drafts_persist_across_restart_and_never_collide_with_files() {
             path: "notes.txt".into(),
             revision: 1,
         }),
-        Response::Buffer { dirty: false, exists: true, .. }
+        Response::Buffer {
+            dirty: false,
+            exists: true,
+            ..
+        }
     ));
     assert!(matches!(
         resumed.request(Request::BufferRefresh {
@@ -3668,15 +4003,24 @@ fn untitled_drafts_persist_across_restart_and_never_collide_with_files() {
         }),
         Response::Buffer { text, dirty: false, .. } if text.is_empty()
     ));
-    assert_eq!(resumed.request(Request::BufferDrafts), Response::BufferDrafts { paths: vec![] });
-    assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "scratch note");
+    assert_eq!(
+        resumed.request(Request::BufferDrafts),
+        Response::BufferDrafts { paths: vec![] }
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "scratch note"
+    );
 }
 
 #[test]
 fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), serde_json::json!({
-        "terminal": { "shell": "/bin/sh", "args": [] }
-    }));
+    let daemon = Daemon::start_with_config(
+        tempfile::tempdir().unwrap(),
+        serde_json::json!({
+            "terminal": { "shell": "/bin/sh", "args": [] }
+        }),
+    );
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -3695,13 +4039,23 @@ fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
     let mut pending = command.as_slice();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        assert!(Instant::now() < deadline, "shell did not finish scrollback output");
-        let Response::PtyUpdate { data, offset, dropped, eof, .. } = client.request(Request::PtyExchange {
+        assert!(
+            Instant::now() < deadline,
+            "shell did not finish scrollback output"
+        );
+        let Response::PtyUpdate {
+            data,
+            offset,
+            dropped,
+            eof,
+            ..
+        } = client.request(Request::PtyExchange {
             id: id.clone(),
             offset: cursor,
             data: pending.to_vec(),
             size: None,
-        }) else {
+        })
+        else {
             panic!("expected PTY update");
         };
         pending = b"";
@@ -3709,7 +4063,9 @@ fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
         assert!(!eof, "shell exited unexpectedly before disconnect");
         cursor = offset;
         live.extend(data);
-        if live.windows(b"END_SCROLLBACK".len()).any(|w| w == b"END_SCROLLBACK")
+        if live
+            .windows(b"END_SCROLLBACK".len())
+            .any(|w| w == b"END_SCROLLBACK")
             && String::from_utf8_lossy(&live).contains("line-4500: \u{754c}")
         {
             break;
@@ -3717,7 +4073,11 @@ fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
         thread::sleep(Duration::from_millis(10));
     }
     let live_text = String::from_utf8(live.clone()).unwrap();
-    assert!(live.len() > 65_536, "expected multi-chunk transcript, got {} bytes", live.len());
+    assert!(
+        live.len() > 65_536,
+        "expected multi-chunk transcript, got {} bytes",
+        live.len()
+    );
     assert!(live_text.contains("line-0001: 界"));
     assert!(live_text.contains("line-4500: 界"));
     drop(client);
@@ -3725,21 +4085,36 @@ fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
     // Reconnect from a fresh client and verify bounded replay recovers the full transcript.
     let mut resumed = daemon.stdio();
     resumed.open(&workspace);
-    assert_eq!(resumed.request(Request::PtyList), Response::PtyList { sessions: vec![session] });
+    assert_eq!(
+        resumed.request(Request::PtyList),
+        Response::PtyList {
+            sessions: vec![session]
+        }
+    );
     let mut replayed = Vec::new();
     let mut replay_cursor = 0;
     while replay_cursor < cursor {
-        let Response::PtyUpdate { data, offset, dropped, eof, .. } = resumed.request(Request::PtyExchange {
+        let Response::PtyUpdate {
+            data,
+            offset,
+            dropped,
+            eof,
+            ..
+        } = resumed.request(Request::PtyExchange {
             id: id.clone(),
             offset: replay_cursor,
             data: vec![],
             size: None,
-        }) else {
+        })
+        else {
             panic!("expected PTY replay");
         };
         assert_eq!(dropped, 0);
         assert!(!eof);
-        assert!(offset > replay_cursor, "replay did not advance toward cursor");
+        assert!(
+            offset > replay_cursor,
+            "replay did not advance toward cursor"
+        );
         replay_cursor = offset;
         replayed.extend(data);
     }
@@ -3752,12 +4127,15 @@ fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         assert!(Instant::now() < deadline, "resumed shell did not exit");
-        let Response::PtyUpdate { data, offset, eof, .. } = resumed.request(Request::PtyExchange {
+        let Response::PtyUpdate {
+            data, offset, eof, ..
+        } = resumed.request(Request::PtyExchange {
             id: id.clone(),
             offset: replay_cursor,
             data: tail_input.to_vec(),
             size: None,
-        }) else {
+        })
+        else {
             panic!("expected resumed output");
         };
         tail_input = b"";
@@ -3918,7 +4296,9 @@ fn file_page_reads_a_window_past_the_buffer_limit() {
     fs::write(root.join("small.txt"), "hello\n").unwrap();
     let mut client = daemon.stdio();
     client.open(&root);
-    match client.request(Request::BufferOpen { path: "big.txt".into() }) {
+    match client.request(Request::BufferOpen {
+        path: "big.txt".into(),
+    }) {
         Response::Error { message } => assert!(message.contains("1 MiB"), "{message}"),
         other => panic!("expected an error, got {other:?}"),
     }
@@ -3948,7 +4328,13 @@ fn file_page_reads_a_window_past_the_buffer_limit() {
         offset: 0,
         limit: 65_536,
     }) {
-        Response::FilePage { eof, offset, next_offset, text, .. } => {
+        Response::FilePage {
+            eof,
+            offset,
+            next_offset,
+            text,
+            ..
+        } => {
             assert!(!eof);
             assert_eq!(offset, 0);
             assert!(next_offset > 0 && next_offset <= 65_536);
@@ -4023,7 +4409,11 @@ fn file_page_save_splices_a_range_detects_conflict_and_recovers_a_journal() {
     assert!(on_disk.ends_with(b"NEW"));
     let journal_path = daemon.temp.path().join("state/outpost/page-journal.jsonl");
     if journal_path.exists() {
-        assert!(!fs::read_to_string(&journal_path).unwrap().contains("big.txt"));
+        assert!(
+            !fs::read_to_string(&journal_path)
+                .unwrap()
+                .contains("big.txt")
+        );
     }
 
     let mut changed = on_disk.clone();
@@ -4072,26 +4462,34 @@ fn file_page_save_splices_a_range_detects_conflict_and_recovers_a_journal() {
     });
     fs::create_dir_all(journal_path.parent().unwrap()).unwrap();
     fs::write(&journal_path, format!("{record}\n")).unwrap();
-    let Response::FilePage { journal: pending, .. } = client.request(Request::FilePage {
+    let Response::FilePage {
+        journal: pending, ..
+    } = client.request(Request::FilePage {
         path: "big.txt".into(),
         offset,
         limit: 64,
-    }) else {
+    })
+    else {
         panic!("expected a page with a journal");
     };
     let pending = pending.expect("journal");
     assert_eq!(pending.text, "FIXED");
-    let Response::FilePage { text: recovered, journal: left, .. } =
-        client.request(Request::FilePageRecover {
-            path: "big.txt".into(),
-        })
+    let Response::FilePage {
+        text: recovered,
+        journal: left,
+        ..
+    } = client.request(Request::FilePageRecover {
+        path: "big.txt".into(),
+    })
     else {
         panic!("expected a recovered page");
     };
     assert_eq!(recovered, "FIXED");
     assert!(left.is_none());
     assert!(fs::read(root.join("big.txt")).unwrap().ends_with(b"FIXED"));
-    assert!(!journal_path.exists() || !fs::read_to_string(&journal_path).unwrap().contains("FIXED"));
+    assert!(
+        !journal_path.exists() || !fs::read_to_string(&journal_path).unwrap().contains("FIXED")
+    );
 }
 
 #[test]
@@ -4106,7 +4504,12 @@ fn workspace_trust_gates_language_servers_and_activates_a_venv() {
     let mut client = daemon.stdio();
     client.open(&root);
     match client.request(Request::WorkspaceTrust) {
-        Response::WorkspaceTrust { choice, environment, applied, .. } => {
+        Response::WorkspaceTrust {
+            choice,
+            environment,
+            applied,
+            ..
+        } => {
             assert_eq!(choice, TrustChoice::Restricted);
             assert_eq!(environment, "pipenv");
             assert!(!applied);
@@ -4123,7 +4526,12 @@ fn workspace_trust_gates_language_servers_and_activates_a_venv() {
 
     fs::create_dir_all(root.join(".venv/bin")).unwrap();
     match client.request(Request::WorkspaceTrust) {
-        Response::WorkspaceTrust { environment, applied, environment_path, .. } => {
+        Response::WorkspaceTrust {
+            environment,
+            applied,
+            environment_path,
+            ..
+        } => {
             assert_eq!(environment, "venv");
             assert!(!applied);
             assert!(environment_path.unwrap_or_default().ends_with(".venv/bin"));
@@ -4132,7 +4540,9 @@ fn workspace_trust_gates_language_servers_and_activates_a_venv() {
     }
     client.trust();
     match client.request(Request::WorkspaceTrust) {
-        Response::WorkspaceTrust { choice, applied, .. } => {
+        Response::WorkspaceTrust {
+            choice, applied, ..
+        } => {
             assert_eq!(choice, TrustChoice::Trusted);
             assert!(applied);
         }
@@ -4151,12 +4561,22 @@ fn workspace_trust_gates_language_servers_and_activates_a_venv() {
     let command = "printf '%s\\n' \"$VIRTUAL_ENV\"\n";
     let mut sent = false;
     while Instant::now() < deadline {
-        let Response::PtyUpdate { data, offset: next, eof, .. } = client.request(Request::PtyExchange {
+        let Response::PtyUpdate {
+            data,
+            offset: next,
+            eof,
+            ..
+        } = client.request(Request::PtyExchange {
             id: session.id.clone(),
             offset,
-            data: if sent { Vec::new() } else { command.as_bytes().to_vec() },
+            data: if sent {
+                Vec::new()
+            } else {
+                command.as_bytes().to_vec()
+            },
             size: None,
-        }) else {
+        })
+        else {
             panic!("expected terminal output");
         };
         sent = true;
@@ -4171,8 +4591,14 @@ fn workspace_trust_gates_language_servers_and_activates_a_venv() {
     assert!(text.contains(".venv"), "{text:?}");
 
     assert!(matches!(
-        client.request(Request::WorkspaceTrustSet { choice: TrustChoice::Blocked }),
-        Response::WorkspaceTrust { choice: TrustChoice::Blocked, applied: false, .. }
+        client.request(Request::WorkspaceTrustSet {
+            choice: TrustChoice::Blocked
+        }),
+        Response::WorkspaceTrust {
+            choice: TrustChoice::Blocked,
+            applied: false,
+            ..
+        }
     ));
     assert!(matches!(
         client.request(Request::PtySpawn {
@@ -4186,7 +4612,10 @@ fn workspace_trust_gates_language_servers_and_activates_a_venv() {
     other.open(&root);
     assert!(matches!(
         other.request(Request::WorkspaceTrust),
-        Response::WorkspaceTrust { choice: TrustChoice::Blocked, .. }
+        Response::WorkspaceTrust {
+            choice: TrustChoice::Blocked,
+            ..
+        }
     ));
     let other_root = daemon.temp.path().join("other-root");
     fs::create_dir(&other_root).unwrap();
@@ -4195,5 +4624,124 @@ fn workspace_trust_gates_language_servers_and_activates_a_venv() {
     assert!(matches!(
         separate.request(Request::WorkspaceTrust),
         Response::WorkspaceTrust { choice: TrustChoice::Restricted, environment, .. } if environment == "none"
+    ));
+}
+
+#[test]
+fn client_commands_reach_only_the_matching_workspace() {
+    let daemon = Daemon::start(None);
+    let root_a = daemon.workspace();
+    let root_b = daemon.temp.path().join("other project");
+    fs::create_dir(&root_b).unwrap();
+    let mut window_a = daemon.stdio();
+    window_a.open(&root_a);
+    let mut window_b = daemon.stdio();
+    window_b.open(&root_b);
+    let mut poster = daemon.stdio();
+    assert_eq!(
+        poster.request(Request::Hello { version: VERSION }),
+        Response::Hello { version: VERSION }
+    );
+    assert!(matches!(
+        poster.request(Request::ClientCommandPoll { after: 0 }),
+        Response::Error { .. }
+    ));
+
+    let Response::ClientCommandQueued { id: open_id } =
+        poster.request(Request::ClientCommandPost {
+            root: None,
+            command: ClientCommand::Open {
+                path: root_a.join("src/main.rs").to_str().unwrap().into(),
+                line: Some(10),
+                column: Some(2),
+                wait: true,
+            },
+        })
+    else {
+        panic!("expected queued open");
+    };
+    let Response::ClientCommandQueued { id: action_id } =
+        poster.request(Request::ClientCommandPost {
+            root: Some(root_a.to_str().unwrap().into()),
+            command: ClientCommand::RunAction {
+                action: "workbench.action.files.save".into(),
+            },
+        })
+    else {
+        panic!("expected queued action");
+    };
+    let Response::ClientCommandQueued { id: show_id } =
+        poster.request(Request::ClientCommandPost {
+            root: Some(root_b.to_str().unwrap().into()),
+            command: ClientCommand::ShowBuffer {
+                title: "Note".into(),
+                text: "hello".into(),
+            },
+        })
+    else {
+        panic!("expected queued buffer");
+    };
+    assert!(matches!(
+        poster.request(Request::ClientCommandStatus { id: open_id }),
+        Response::ClientCommandState {
+            done: false,
+            claimed: false,
+            result: None
+        }
+    ));
+
+    let Response::ClientCommands { commands } =
+        window_a.request(Request::ClientCommandPoll { after: 0 })
+    else {
+        panic!("expected commands for workspace A");
+    };
+    assert_eq!(
+        commands
+            .iter()
+            .map(|command| command.id)
+            .collect::<Vec<_>>(),
+        vec![open_id, action_id]
+    );
+
+    let Response::ClientCommands { commands } =
+        window_b.request(Request::ClientCommandPoll { after: 0 })
+    else {
+        panic!("expected commands for workspace B");
+    };
+    assert_eq!(
+        commands
+            .iter()
+            .map(|command| command.id)
+            .collect::<Vec<_>>(),
+        vec![show_id]
+    );
+
+    let Response::ClientCommands { commands } =
+        window_a.request(Request::ClientCommandPoll { after: action_id })
+    else {
+        panic!("expected an empty poll");
+    };
+    assert!(commands.is_empty());
+
+    assert_eq!(
+        window_a.request(Request::ClientCommandDone {
+            id: open_id,
+            result: Some("closed".into())
+        }),
+        Response::Ok
+    );
+    assert!(matches!(
+        poster.request(Request::ClientCommandStatus { id: open_id }),
+        Response::ClientCommandState { done: true, claimed: true, result: Some(text) } if text == "closed"
+    ));
+    assert!(matches!(
+        poster.request(Request::ClientCommandPost {
+            root: None,
+            command: ClientCommand::ShowBuffer {
+                title: "Big".into(),
+                text: "x".repeat(1024 * 1024 + 1),
+            },
+        }),
+        Response::Error { message } if message.contains("1 MiB")
     ));
 }

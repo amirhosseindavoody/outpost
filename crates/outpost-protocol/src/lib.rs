@@ -6,7 +6,9 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
+/// Maximum `show_buffer` text, in bytes.
+pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
@@ -369,6 +371,51 @@ pub enum Request {
     PtyClose {
         id: String,
     },
+    ClientCommandPost {
+        #[serde(default)]
+        root: Option<String>,
+        command: ClientCommand,
+    },
+    ClientCommandPoll {
+        after: u64,
+    },
+    ClientCommandDone {
+        id: u64,
+        #[serde(default)]
+        result: Option<String>,
+    },
+    ClientCommandStatus {
+        id: u64,
+    },
+}
+
+/// A command from the CLI for an open outpost window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientCommand {
+    Open {
+        path: String,
+        #[serde(default)]
+        line: Option<u32>,
+        #[serde(default)]
+        column: Option<u32>,
+        #[serde(default)]
+        wait: bool,
+    },
+    RunAction {
+        action: String,
+    },
+    ShowBuffer {
+        title: String,
+        text: String,
+    },
+}
+
+/// One queued command returned by `client_command_poll`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedClientCommand {
+    pub id: u64,
+    pub command: ClientCommand,
 }
 
 fn default_pty_status() -> PtyStatus {
@@ -903,6 +950,18 @@ pub enum Response {
         eof: bool,
         cwd: String,
     },
+    ClientCommandQueued {
+        id: u64,
+    },
+    ClientCommands {
+        commands: Vec<QueuedClientCommand>,
+    },
+    ClientCommandState {
+        done: bool,
+        claimed: bool,
+        #[serde(default)]
+        result: Option<String>,
+    },
     Ok,
     Error {
         message: String,
@@ -1066,12 +1125,12 @@ mod tests {
                 limit: Some(200),
                 skip: Some(0),
             },
-            Request::GitCommitShow {
-                rev: "HEAD".into(),
-            },
+            Request::GitCommitShow { rev: "HEAD".into() },
             Request::GitDiffBetween {
                 path: "src/main.rs".into(),
-                base: Some(GitDiffRef::Commit { rev: "HEAD~1".into() }),
+                base: Some(GitDiffRef::Commit {
+                    rev: "HEAD~1".into(),
+                }),
                 target: Some(GitDiffRef::Worktree),
                 context_path: Some("src/old.rs".into()),
             },
@@ -1148,6 +1207,34 @@ mod tests {
             Request::WorkspaceTrustSet {
                 choice: TrustChoice::Trusted,
             },
+            Request::ClientCommandPost {
+                root: None,
+                command: ClientCommand::Open {
+                    path: "/home/dev/project/src/main.rs".into(),
+                    line: Some(12),
+                    column: Some(4),
+                    wait: true,
+                },
+            },
+            Request::ClientCommandPost {
+                root: Some("/home/dev/project".into()),
+                command: ClientCommand::RunAction {
+                    action: "workbench.action.files.save".into(),
+                },
+            },
+            Request::ClientCommandPost {
+                root: None,
+                command: ClientCommand::ShowBuffer {
+                    title: "Note".into(),
+                    text: "hello".into(),
+                },
+            },
+            Request::ClientCommandPoll { after: 3 },
+            Request::ClientCommandDone {
+                id: 7,
+                result: Some("closed".into()),
+            },
+            Request::ClientCommandStatus { id: 7 },
         ];
         let mut bytes = Vec::new();
         for request in &requests {
@@ -1420,6 +1507,23 @@ mod tests {
                     status: "A".into(),
                     original_path: None,
                 }],
+            },
+            Response::ClientCommandQueued { id: 7 },
+            Response::ClientCommands {
+                commands: vec![QueuedClientCommand {
+                    id: 7,
+                    command: ClientCommand::Open {
+                        path: "/home/dev/project/src/main.rs".into(),
+                        line: Some(12),
+                        column: None,
+                        wait: false,
+                    },
+                }],
+            },
+            Response::ClientCommandState {
+                done: true,
+                claimed: true,
+                result: Some("closed".into()),
             },
             Response::WorkspaceTrust {
                 choice: TrustChoice::Restricted,

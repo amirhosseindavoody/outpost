@@ -2060,6 +2060,35 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Poll client commands queued for this workspace after `after`.
+    pub async fn client_command_poll(after: u64) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::ClientCommandPoll { after }, |response| match response {
+                Response::ClientCommands { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected client command response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Mark a client command done and store its optional result.
+    pub async fn client_command_done(id: u64, result: Option<String>) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(
+                Request::ClientCommandDone { id, result },
+                |response| match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected client command response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Resolve a terminal path on the daemon, relative to the shell when applicable.
     pub async fn terminal_resolve(id: u32, path: String) -> Result<String, String> {
         blocking(move || {

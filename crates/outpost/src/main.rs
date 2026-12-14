@@ -5,10 +5,13 @@ use outpost::{
     Client, DaemonStatusInfo, Target, remotes, restart_local_daemon, restart_ssh_daemon,
     stop_local_daemon, stop_ssh_daemon,
 };
-use std::io::{self, IsTerminal, Write};
+use outpost_protocol::ClientCommand;
+use std::io::{self, IsTerminal, Read, Write};
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 use std::{
-    env,
+    env, fs,
     path::{Path, PathBuf},
 };
 
@@ -16,7 +19,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <path[:line[:col]]>\n       outpost run <action-id>\n       outpost show [--title T]"
         );
         return Ok(());
     }
@@ -36,10 +39,16 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("update") {
         return handle_update(&args[1..]);
     }
-    if let Some(subcommand) = args.first().map(String::as_str)
-        && matches!(subcommand, "status" | "stop" | "restart" | "reload")
-    {
-        return handle_daemon_command(subcommand, &args[1..]);
+    if let Some(subcommand) = args.first().map(String::as_str) {
+        match subcommand {
+            "open" => return open_in_window(&args[1..]),
+            "run" => return run_in_window(&args[1..]),
+            "show" => return show_in_window(&args[1..]),
+            "status" | "stop" | "restart" | "reload" => {
+                return handle_daemon_command(subcommand, &args[1..]);
+            }
+            _ => {}
+        }
     }
     let list = args.first().is_some_and(|arg| arg == "--list");
     if list {
@@ -138,6 +147,131 @@ fn handle_daemon_command(subcommand: &str, args: &[String]) -> Result<()> {
         _ => unreachable!(),
     }
     Ok(())
+}
+
+fn open_in_window(args: &[String]) -> Result<()> {
+    let mut wait = false;
+    let mut location = None;
+    for arg in args {
+        if arg == "--wait" {
+            wait = true;
+        } else if location.is_none() {
+            location = Some(arg.as_str());
+        } else {
+            bail!("Usage: outpost open [--wait] <path[:line[:col]]>");
+        }
+    }
+    let Some(location) = location else {
+        bail!("Usage: outpost open [--wait] <path[:line[:col]]>");
+    };
+    let (path, line, column) = split_file_location(location);
+    let absolute = absolute_path(Path::new(&path))?;
+    let path = absolute.to_str().context("path must be UTF-8")?.to_owned();
+    let mut client = Client::connect_existing_local()?;
+    let id = client.post_client_command(
+        None,
+        ClientCommand::Open {
+            path,
+            line,
+            column,
+            wait,
+        },
+    )?;
+    if wait {
+        wait_until_claimed(&mut client, id)?;
+    }
+    Ok(())
+}
+
+fn run_in_window(args: &[String]) -> Result<()> {
+    let [action] = args else {
+        bail!("Usage: outpost run <action-id>");
+    };
+    let mut client = Client::connect_existing_local()?;
+    client.post_client_command(
+        None,
+        ClientCommand::RunAction {
+            action: action.clone(),
+        },
+    )?;
+    Ok(())
+}
+
+fn show_in_window(args: &[String]) -> Result<()> {
+    let title = show_title(args)?;
+    let mut text = String::new();
+    io::stdin().read_to_string(&mut text)?;
+    ensure!(
+        text.len() <= outpost_protocol::MAX_CLIENT_SHOW_TEXT,
+        "buffer text must be at most 1 MiB"
+    );
+    let mut client = Client::connect_existing_local()?;
+    client.post_client_command(None, ClientCommand::ShowBuffer { title, text })?;
+    Ok(())
+}
+
+fn show_title(args: &[String]) -> Result<String> {
+    let mut title = "outpost".to_owned();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--title" {
+            let value = args
+                .get(index + 1)
+                .context("Usage: outpost show [--title T]")?;
+            title = value.clone();
+            index += 2;
+        } else if let Some(value) = arg.strip_prefix("--title=") {
+            ensure!(!value.is_empty(), "Usage: outpost show [--title T]");
+            title = value.to_owned();
+            index += 1;
+        } else {
+            bail!("Usage: outpost show [--title T]");
+        }
+    }
+    Ok(title)
+}
+
+fn wait_until_claimed(client: &mut Client, id: u64) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        let state = client.client_command_status(id)?;
+        if state.done {
+            return Ok(());
+        }
+        if started.elapsed() >= Duration::from_secs(10) && !state.claimed {
+            eprintln!("No outpost window claimed the file");
+            std::process::exit(1);
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn split_file_location(arg: &str) -> (String, Option<u32>, Option<u32>) {
+    let Some((head, tail)) = arg.rsplit_once(':') else {
+        return (arg.to_owned(), None, None);
+    };
+    let Ok(tail_value) = tail.parse::<u32>() else {
+        return (arg.to_owned(), None, None);
+    };
+    if head.is_empty() || tail.is_empty() {
+        return (arg.to_owned(), None, None);
+    }
+    if let Some((path, line)) = head.rsplit_once(':')
+        && let Ok(line_value) = line.parse::<u32>()
+        && !path.is_empty()
+        && !line.is_empty()
+    {
+        return (path.to_owned(), Some(line_value), Some(tail_value));
+    }
+    (head.to_owned(), Some(tail_value), None)
+}
+
+fn absolute_path(path: &Path) -> Result<PathBuf> {
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return Ok(canonical);
+    }
+    std::path::absolute(path).with_context(|| format!("resolve {}", path.display()))
 }
 
 fn print_status(host: Option<&str>, status: &DaemonStatusInfo) {
@@ -289,4 +423,29 @@ fn launch(target: Option<Target>) -> Result<()> {
         .context("run Native Shell (add nsh 0.9 to PATH)")?;
     ensure!(status.success(), "Native Shell exited with {status}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_file_location;
+
+    #[test]
+    fn splits_a_path_line_and_column() {
+        assert_eq!(
+            split_file_location("src/main.rs"),
+            ("src/main.rs".into(), None, None)
+        );
+        assert_eq!(
+            split_file_location("src/main.rs:12"),
+            ("src/main.rs".into(), Some(12), None)
+        );
+        assert_eq!(
+            split_file_location("src/main.rs:12:4"),
+            ("src/main.rs".into(), Some(12), Some(4))
+        );
+        assert_eq!(
+            split_file_location("src/main.rs:abc"),
+            ("src/main.rs:abc".into(), None, None)
+        );
+    }
 }

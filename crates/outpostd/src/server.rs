@@ -13,7 +13,7 @@ use std::net::Shutdown;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use std::{env, thread};
@@ -21,7 +21,9 @@ use std::{env, thread};
 struct ServerState {
     started_at: Instant,
     active_sessions: AtomicUsize,
+    next_connection: AtomicU64,
     socket_path: PathBuf,
+    commands: Mutex<crate::commands::CommandQueue>,
     ptys: Mutex<crate::pty::Sessions>,
     searches: crate::search::SearchRegistry,
     memory: Arc<crate::memory::MemoryMonitor>,
@@ -33,6 +35,12 @@ impl ServerState {
         self.ptys
             .lock()
             .map_err(|_| anyhow!("workspace PTY state unavailable"))
+    }
+
+    fn commands(&self) -> Result<std::sync::MutexGuard<'_, crate::commands::CommandQueue>> {
+        self.commands
+            .lock()
+            .map_err(|_| anyhow!("client command queue unavailable"))
     }
 }
 
@@ -73,7 +81,9 @@ pub fn listen() -> Result<()> {
     let state = Arc::new(ServerState {
         started_at: Instant::now(),
         active_sessions: AtomicUsize::new(0),
+        next_connection: AtomicU64::new(1),
         socket_path: path,
+        commands: Mutex::new(crate::commands::CommandQueue::new()),
         ptys: Mutex::new(crate::pty::Sessions::new()),
         searches: crate::search::SearchRegistry::default(),
         memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
@@ -141,7 +151,10 @@ fn serve(
 
     state.active_sessions.fetch_add(1, Ordering::Relaxed);
     let _guard = SessionGuard(&state.active_sessions);
-    let mut session = Session::default();
+    let mut session = Session {
+        connection_id: state.next_connection.fetch_add(1, Ordering::Relaxed),
+        ..Session::default()
+    };
     while let Some(request) = read_frame(&mut input)? {
         let stop = matches!(request, Request::DaemonStop);
         let response = match session.request(request, config, buffers, state) {
@@ -163,6 +176,7 @@ fn serve(
 
 #[derive(Default)]
 struct Session {
+    connection_id: u64,
     workspace: Option<Workspace>,
     shells: HashMap<u32, Shell>,
     next_id: u32,
@@ -213,10 +227,7 @@ fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<R
     Ok(Response::WorkspaceTrust {
         choice,
         environment: report.kind.to_owned(),
-        environment_path: report
-            .path
-            .as_ref()
-            .map(|path| path.display().to_string()),
+        environment_path: report.path.as_ref().map(|path| path.display().to_string()),
         applied: choice == outpost_protocol::TrustChoice::Trusted && report.applicable,
     })
 }
@@ -295,7 +306,11 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
-            Request::ExplorerRename { from, to, overwrite } => {
+            Request::ExplorerRename {
+                from,
+                to,
+                overwrite,
+            } => {
                 let workspace = self.workspace()?;
                 let mut buffers = buffers
                     .lock()
@@ -622,7 +637,9 @@ impl Session {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 if !crate::trust::is_trusted(workspace.path()) {
                     self.lsp = crate::lsp::Servers::default();
-                    Response::LspWorkspaceDiagnostics { reports: Vec::new() }
+                    Response::LspWorkspaceDiagnostics {
+                        reports: Vec::new(),
+                    }
                 } else {
                     self.lsp.workspace_diagnostics(workspace)?
                 }
@@ -636,12 +653,8 @@ impl Session {
             Request::LspWorkspaceSymbols { query, language } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
-                self.lsp.workspace_symbols(
-                    workspace,
-                    &lsp_config,
-                    &query,
-                    language.as_deref(),
-                )?
+                self.lsp
+                    .workspace_symbols(workspace, &lsp_config, &query, language.as_deref())?
             }
             Request::LspRequest {
                 path,
@@ -818,7 +831,11 @@ impl Session {
                     servers: self.lsp.control(workspace, &lsp_config, &server, action)?,
                 }
             }
-            Request::FilePage { path, offset, limit } => {
+            Request::FilePage {
+                path,
+                offset,
+                limit,
+            } => {
                 let workspace = self.workspace()?;
                 let page = workspace.read_page(&path, offset, limit)?;
                 let journal = state.pages.latest(workspace.path(), &path)?;
@@ -988,7 +1005,9 @@ impl Session {
                 let workspace = self.workspace()?;
                 let extra = terminal_environment(workspace)?;
                 Response::PtySpawned {
-                    session: state.ptys()?.spawn(workspace, &config, agent, size, &extra)?,
+                    session: state
+                        .ptys()?
+                        .spawn(workspace, &config, agent, size, &extra)?,
                 }
             }
             Request::PtyExchange {
@@ -1024,6 +1043,31 @@ impl Session {
                 let shell = state.ptys()?.remove(self.workspace()?, &id)?;
                 drop(shell);
                 Response::Ok
+            }
+            Request::ClientCommandPost { root, command } => Response::ClientCommandQueued {
+                id: state.commands()?.post(root, command)?,
+            },
+            Request::ClientCommandPoll { after } => {
+                let root = self
+                    .workspace()?
+                    .path()
+                    .to_str()
+                    .context("workspace path must be UTF-8")?;
+                Response::ClientCommands {
+                    commands: state.commands()?.poll(after, self.connection_id, root),
+                }
+            }
+            Request::ClientCommandDone { id, result } => {
+                state.commands()?.done(id, result)?;
+                Response::Ok
+            }
+            Request::ClientCommandStatus { id } => {
+                let status = state.commands()?.status(id)?;
+                Response::ClientCommandState {
+                    done: status.done,
+                    claimed: status.claimed,
+                    result: status.result,
+                }
             }
         })
     }
