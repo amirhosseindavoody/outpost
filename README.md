@@ -43,6 +43,7 @@ Terminal sessions stay active after the client disconnects.
 
 Source Control shows diffs and commit history.
 You can stage or revert one hunk, and you can resolve merge conflicts.
+A graph of commits, branches, and tags shows at the bottom of the panel. Click a commit to see its files.
 
 ![Source Control diffs](docs/screenshots/source-control.png)
 
