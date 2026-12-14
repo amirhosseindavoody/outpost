@@ -82,6 +82,28 @@ The form edits local, daemon, and workspace JSON settings.
 
 ![Settings form](docs/screenshots/settings.png)
 
+### Extensions
+
+Put `extension.json` in `.outpost/extensions/<id>/` or in `extensions/<id>/` under the daemon config directory.
+Trust the workspace before a workspace extension loads.
+Open Settings, then Extensions, to enable an extension or to reload the list.
+A palette command can open a text buffer, run in the terminal, or show a status line.
+A highlighter marks text in the editor. Explorer can show a section from the extension.
+
+```json
+{
+  "outpost": 1,
+  "id": "tools.echo",
+  "name": "Echo",
+  "version": "1.0.0",
+  "description": "Show a short note.",
+  "contributes": {
+    "commands": [{ "id": "note", "title": "Show note", "run": ["echo", "hello"], "output": "buffer" }],
+    "highlighters": [{ "id": "todo", "pattern": "TODO", "scope": "*.rs", "color": "keyword" }]
+  }
+}
+```
+
 - You can develop on a remote host over SSH.
 - CLI automation includes `outpost open --wait`, `outpost run`, and `outpost show`, plus workspace commands, code tours, and a start dashboard.
 - You can create, switch, and safely remove Git worktree workspaces from the project switcher.
