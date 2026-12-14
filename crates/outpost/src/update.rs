@@ -9,8 +9,11 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const RELEASE_MANIFEST: &str =
-    "https://api.github.com/repos/amirhosseindavoody/outpost/releases/latest";
+/// The latest release page. GitHub redirects it to `/releases/tag/<tag>`, which
+/// names the latest tag without the rate-limited REST API. Any other manifest
+/// URL, such as a `file://` path in `OUTPOST_UPDATE_MANIFEST`, is read as a
+/// GitHub release JSON document.
+pub const RELEASE_MANIFEST: &str = "https://github.com/amirhosseindavoody/outpost/releases/latest";
 
 const MAX_ASSET: usize = 256 * 1024 * 1024;
 
@@ -114,9 +117,7 @@ fn map_preparation(preparation: crate::remote::Preparation) -> RemoteUpgrade {
 }
 
 fn download_release(manifest_url: &str, triple: &str) -> Result<Downloaded> {
-    let manifest =
-        String::from_utf8(read_url(manifest_url)?).context("release manifest is not UTF-8")?;
-    let selected = select_release(&parse_assets(&manifest)?, triple)?;
+    let selected = select_release(&release_assets(manifest_url, triple)?, triple)?;
     let archive_bytes = read_url(&selected.archive_url)?;
     ensure!(
         archive_bytes.len() <= MAX_ASSET,
@@ -184,6 +185,94 @@ fn read_url(url: &str) -> Result<Vec<u8>> {
         "release asset is too large"
     );
     Ok(output.stdout)
+}
+
+/// Lists the assets of the release that `manifest_url` names. A GitHub
+/// `/releases/latest` page is resolved by its redirect, and the asset URLs
+/// are built from the tag, so no API call is made.
+fn release_assets(manifest_url: &str, triple: &str) -> Result<Vec<ReleaseAsset>> {
+    if let Some(repo_url) = github_latest_page(manifest_url) {
+        let tag_url = effective_url(manifest_url)?;
+        let tag = tag_from_release_url(repo_url, &tag_url)?;
+        return Ok(github_release_assets(repo_url, &tag, triple));
+    }
+    let manifest =
+        String::from_utf8(read_url(manifest_url)?).context("release manifest is not UTF-8")?;
+    parse_assets(&manifest)
+}
+
+/// `https://github.com/<owner>/<repo>` when `url` is that repo's latest release page.
+fn github_latest_page(url: &str) -> Option<&str> {
+    let repo = url.strip_suffix("/releases/latest")?;
+    let path = repo.strip_prefix("https://github.com/")?;
+    let mut parts = path.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    (safe_asset_name(owner) && safe_asset_name(name)).then_some(repo)
+}
+
+/// Reads the tag out of `<repo_url>/releases/tag/<tag>`.
+fn tag_from_release_url(repo_url: &str, url: &str) -> Result<String> {
+    let tag = url
+        .strip_prefix(repo_url)
+        .and_then(|rest| rest.strip_prefix("/releases/tag/"))
+        .with_context(|| format!("GitHub did not redirect to a release tag (got {url}); the repository may have no release yet"))?;
+    let version = tag
+        .strip_prefix('v')
+        .context("the latest release tag does not start with v")?;
+    ensure!(
+        safe_package_version(version),
+        "the latest release tag is not a safe version"
+    );
+    Ok(tag.to_owned())
+}
+
+fn github_release_assets(repo_url: &str, tag: &str, triple: &str) -> Vec<ReleaseAsset> {
+    let version = tag.trim_start_matches('v');
+    let archive = format!("outpost-{version}-{triple}{}", archive_suffix(triple));
+    let checksum = format!("{archive}.sha256");
+    [archive, checksum]
+        .into_iter()
+        .map(|name| ReleaseAsset {
+            url: format!("{repo_url}/releases/download/{tag}/{name}"),
+            name,
+        })
+        .collect()
+}
+
+/// Follows redirects from `url` with a HEAD request and returns where they end.
+fn effective_url(url: &str) -> Result<String> {
+    let output = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--head",
+            "--proto",
+            "=https",
+            "--max-time",
+            "30",
+            "--user-agent",
+            "outpost-update",
+            "--output",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+            "--write-out",
+            "%{url_effective}",
+            "--",
+            url,
+        ])
+        .output()
+        .context("run curl to find the latest release")?;
+    ensure!(
+        output.status.success(),
+        "could not find the latest release: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    String::from_utf8(output.stdout)
+        .map(|text| text.trim().to_owned())
+        .context("curl printed a URL that is not UTF-8")
 }
 
 fn file_url_path(url: &str) -> Result<Option<PathBuf>> {
@@ -685,6 +774,35 @@ mod tests {
         assert_eq!(
             platform_triple("linux", "aarch64", "musl").unwrap(),
             "aarch64-unknown-linux-musl"
+        );
+    }
+
+    #[test]
+    fn resolves_the_latest_release_from_the_tag_page() {
+        let repo = github_latest_page(RELEASE_MANIFEST).unwrap();
+        assert_eq!(repo, "https://github.com/amirhosseindavoody/outpost");
+        assert!(github_latest_page("https://api.github.com/repos/a/b/releases/latest").is_none());
+        assert!(github_latest_page("https://github.com/a/b/c/releases/latest").is_none());
+        assert!(github_latest_page("file:///tmp/latest.json").is_none());
+
+        let tag = tag_from_release_url(repo, &format!("{repo}/releases/tag/v0.6.0")).unwrap();
+        assert_eq!(tag, "v0.6.0");
+        assert!(tag_from_release_url(repo, &format!("{repo}/releases")).is_err());
+        assert!(tag_from_release_url(repo, &format!("{repo}/releases/tag/0.6.0")).is_err());
+        assert!(tag_from_release_url(repo, &format!("{repo}/releases/tag/v0.6.0%2F..")).is_err());
+
+        let assets = github_release_assets(repo, &tag, "x86_64-pc-windows-msvc");
+        let selected = select_release(&assets, "x86_64-pc-windows-msvc").unwrap();
+        assert_eq!(selected.version, "0.6.0");
+        assert_eq!(
+            selected.archive_url,
+            format!("{repo}/releases/download/v0.6.0/outpost-0.6.0-x86_64-pc-windows-msvc.zip")
+        );
+        assert_eq!(
+            selected.checksum_url,
+            format!(
+                "{repo}/releases/download/v0.6.0/outpost-0.6.0-x86_64-pc-windows-msvc.zip.sha256"
+            )
         );
     }
 
