@@ -4,6 +4,7 @@ import { Window } from "nsh/desktop";
 import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
 import { createClientCommandRunner } from "./src/clientCommandRunner";
 import { createAgentSessions } from "./src/agentSessions";
+import { createGitHistory } from "./src/gitHistory";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
@@ -44,16 +45,11 @@ import {
   diffSpecFromEntry,
   gitRefsForMode,
   normalizeGitDiff,
-  parseGitCommit,
   parseGitConflict,
-  parseGitGraph,
-  parseGitLog,
   parseGitWorktrees,
   specFromPersistedTab,
   type GitCommitFile,
   type GitWorktree,
-  type GitGraphRow,
-  type GitLogEntry,
   type PersistedDiffTab,
 } from "./src/gitReview";
 import { isConflictedGitEntry } from "./src/mergeConflicts";
@@ -235,23 +231,8 @@ function App() {
   const gitLoading = signal(false);
   const diffTabs = signal<DiffTabItem[]>([]);
   const activeDiffId = signal<string | null>(null);
-  const historyOpen = signal(false);
-  const historyPath = signal<string | null>(null);
-  const historyEntries = signal<GitLogEntry[]>([]);
-  const historyHasMore = signal(false);
-  const historyLimit = signal(50);
-  const historyLoading = signal(false);
-  const historySelected = signal<string | null>(null);
-  const historyMessage = signal("");
-  const historyFiles = signal<GitCommitFile[]>([]);
-  const graphRows = signal<GitGraphRow[]>([]);
-  const graphHasMore = signal(false);
-  const graphLoading = signal(false);
-  const graphLimit = signal(100);
   const graphCollapsed = signal(false);
   const graphHeight = signal(GRAPH_DEFAULT);
-  const graphSelected = signal<string | null>(null);
-  let graphRequest = 0;
   const liveBases = signal<Record<string, string>>({});
   const conflictStages = signal<Record<string, { base: string | null; current: string | null; incoming: string | null }>>({});
   let liveBaseMap: Record<string, string> = {};
@@ -344,6 +325,20 @@ function App() {
   let selectionCursor = "";
   let navigation = 0;
   let disposed = false;
+  const gitHistory = createGitHistory({
+    runGit,
+    beforeOpen: () => {
+      searchReplacePreview.set(null);
+      settingsOpen.set(null);
+    },
+    disposed: () => disposed,
+  });
+  const {
+    historyOpen, historyPath, historyEntries, historyHasMore, historyLimit, historyLoading,
+    historySelected, historyMessage, historyFiles,
+    graphRows, graphHasMore, graphLoading, graphLimit, graphSelected,
+    loadGraph, clearGraph, loadHistory, openHistory, selectHistoryCommit, selectGraphCommit,
+  } = gitHistory;
   let intentionalStop = false;
   let reconnectTimer: number | undefined;
   let reconnectInFlight = false;
@@ -658,15 +653,9 @@ function App() {
         folder.set("");
         explorerFilter.set("");
         gitStatus.set(null);
-        graphRequest += 1;
-        graphRows.set([]);
-        graphHasMore.set(false);
-        graphLoading.set(false);
-        graphSelected.set(null);
-        graphLimit.set(100);
+        gitHistory.resetForWorkspace();
         diffTabs.set([]);
         activeDiffId.set(null);
-        historyOpen.set(false);
         liveBaseMap = {};
         liveBases.set({});
         conflictStageMap = {};
@@ -947,10 +936,7 @@ function App() {
     if (next.repo) {
       void loadGraph(graphLimit()).catch(reportError);
     } else {
-      graphRequest += 1;
-      graphRows.set([]);
-      graphHasMore.set(false);
-      graphLoading.set(false);
+      clearGraph();
     }
     const tabs = diffTabs();
     if (!tabs.length) return;
@@ -1924,64 +1910,6 @@ function App() {
     if (item.draft !== null && item.draft !== item.diff.new_text) return true;
     const file = editor.files().find((entry) => entry.path === item.spec.path);
     return Boolean(file && (file.dirty || file.value !== file.text));
-  }
-
-  async function loadGraph(limit: number) {
-    const request = ++graphRequest;
-    graphLoading.set(true);
-    try {
-      const result = parseGitGraph(await WorkspaceHost.gitGraph(limit, 0));
-      if (disposed || request !== graphRequest) return;
-      graphRows.set(result.rows);
-      graphHasMore.set(result.hasMore);
-      graphLimit.set(limit);
-    } finally {
-      if (request === graphRequest) graphLoading.set(false);
-    }
-  }
-
-  async function loadHistory(path: string | null, limit: number) {
-    historyLoading.set(true);
-    try {
-      const result = parseGitLog(await WorkspaceHost.gitLog(path, limit));
-      historyEntries.set(result.entries);
-      historyHasMore.set(result.hasMore);
-      historyLimit.set(limit);
-    } finally {
-      historyLoading.set(false);
-    }
-  }
-
-  function openHistory(path: string | null) {
-    return runGit(async () => {
-      historyPath.set(path);
-      historyOpen.set(true);
-      historySelected.set(null);
-      historyMessage.set("");
-      historyFiles.set([]);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
-      await loadHistory(path, 50);
-    });
-  }
-
-  async function selectGraphCommit(sha: string) {
-    graphSelected.set(sha);
-    await openHistory(null);
-    await selectHistoryCommit(sha);
-  }
-
-  async function selectHistoryCommit(sha: string) {
-    historySelected.set(sha);
-    historyLoading.set(true);
-    try {
-      const details = parseGitCommit(await WorkspaceHost.gitCommitShow(sha));
-      if (historySelected() !== sha) return;
-      historyMessage.set(details.message);
-      historyFiles.set(details.files);
-    } finally {
-      historyLoading.set(false);
-    }
   }
 
   function openHistoryFile(file: GitCommitFile) {
