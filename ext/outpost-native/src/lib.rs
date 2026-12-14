@@ -3,8 +3,9 @@
 use nsh_core::prelude::*;
 use outpost::remote::{self, Preparation, RunningDaemon};
 use outpost::{
-    Client, DaemonStatusInfo, Target, describe_request_error, restart_local_daemon,
-    restart_ssh_daemon, stop_local_daemon, stop_ssh_daemon,
+    Client, DaemonStatusInfo, Target, container_remote_user, describe_request_error,
+    restart_container_daemon, restart_local_daemon, restart_ssh_daemon, stop_container_daemon,
+    stop_local_daemon, stop_ssh_daemon,
 };
 use outpost_protocol::{
     BufferRefreshAction, BufferRevision, Entry, GitDiffRef, GitHunkAction, LspFeature, LspPosition,
@@ -66,6 +67,7 @@ struct ConfigPayload {
 enum PersistedTarget {
     Local { path: String },
     Ssh { host: String, path: String },
+    Container { container: String, path: String },
 }
 
 impl PersistedTarget {
@@ -78,6 +80,10 @@ impl PersistedTarget {
                 host: host.clone(),
                 path: path.clone(),
             },
+            Target::Container { container, .. } => Self::Container {
+                container: container.clone(),
+                path: canonical_root.to_owned(),
+            },
         }
     }
 
@@ -86,6 +92,10 @@ impl PersistedTarget {
             Self::Local { path } => Ok(Target::Local(PathBuf::from(path))),
             Self::Ssh { host, path } => {
                 Target::parse(&format!("{host}:{path}")).map_err(|error| format!("{error:#}"))
+            }
+            Self::Container { container, path } => {
+                Target::parse(&format!("container:{container}:{path}"))
+                    .map_err(|error| format!("{error:#}"))
             }
         }
     }
@@ -389,9 +399,7 @@ fn validate_client_config(json: &str) -> Result<(), String> {
         if let Some(rulers) = editor.get("rulers")
             && !rulers.is_null()
         {
-            let rulers = rulers
-                .as_array()
-                .ok_or("editor.rulers must be an array")?;
+            let rulers = rulers.as_array().ok_or("editor.rulers must be an array")?;
             if rulers.len() > 16 {
                 return Err("editor.rulers may contain at most 16 columns".into());
             }
@@ -449,7 +457,9 @@ fn validate_client_config(json: &str) -> Result<(), String> {
             if let Some(zoom) = appearance.get(key)
                 && !zoom.is_null()
             {
-                let zoom = zoom.as_f64().ok_or(format!("appearance.{key} must be a number"))?;
+                let zoom = zoom
+                    .as_f64()
+                    .ok_or(format!("appearance.{key} must be a number"))?;
                 if !zoom.is_finite() || !(80.0..=200.0).contains(&zoom) {
                     return Err(format!("appearance.{key} must be between 80 and 200"));
                 }
@@ -879,10 +889,10 @@ impl WorkspaceHost {
     pub async fn connection_status() -> Result<String, String> {
         blocking(move || {
             let connected = connection()?.is_some();
-            let host = LAST_TARGET.lock().ok().and_then(|t| match t.as_ref()? {
-                Target::Ssh { host, .. } => Some(host.clone()),
-                Target::Local(_) => None,
-            });
+            let host = LAST_TARGET
+                .lock()
+                .ok()
+                .and_then(|slot| slot.as_ref().and_then(Target::host_label));
             let reason = DISCONNECT_REASON.lock().ok().and_then(|r| r.clone());
             serde_json::to_string(&ConnectionSnapshot {
                 connected,
@@ -912,10 +922,8 @@ impl WorkspaceHost {
     /// Query daemon status (PID, version, protocol, uptime, active sessions, config path).
     pub async fn daemon_status() -> Result<String, String> {
         blocking(move || {
-            let host = match active_target().ok() {
-                Some(Target::Ssh { host, .. }) => Some(host),
-                _ => None,
-            };
+            let target = active_target().ok();
+            let host = target.as_ref().and_then(Target::host_label);
             {
                 let mut conn = connection()?;
                 if let Some(session) = conn.as_mut() {
@@ -942,23 +950,32 @@ impl WorkspaceHost {
                     }
                 }
             }
-            let payload = match host {
-                Some(ref h) => {
-                    if remote::running(h)
-                        .map_err(|error| format!("Inspect outpostd on {h}: {error:#}"))?
+            let payload = match target {
+                Some(Target::Ssh { host: ssh_host, .. }) => {
+                    if remote::running(&ssh_host)
+                        .map_err(|error| format!("Inspect outpostd on {ssh_host}: {error:#}"))?
                         .is_none()
                     {
-                        DaemonStatusPayload::stopped(Some(h.clone()))
+                        DaemonStatusPayload::stopped(Some(ssh_host.clone()))
                     } else {
-                        let mut client =
-                            Client::connect_daemon_ssh(h).map_err(|error| format!("{error:#}"))?;
+                        let mut client = Client::connect_daemon_ssh(&ssh_host)
+                            .map_err(|error| format!("{error:#}"))?;
                         let info = client
                             .daemon_status()
                             .map_err(|error| format!("{error:#}"))?;
-                        DaemonStatusPayload::from_info(Some(h.clone()), info)
+                        DaemonStatusPayload::from_info(Some(ssh_host), info)
                     }
                 }
-                None => match Client::try_connect_existing_local()
+                Some(Target::Container { container, .. }) => {
+                    let user = container_remote_user();
+                    let mut client = Client::connect_daemon_container(&container, user.as_deref())
+                        .map_err(|error| format!("{error:#}"))?;
+                    let info = client
+                        .daemon_status()
+                        .map_err(|error| format!("{error:#}"))?;
+                    DaemonStatusPayload::from_info(Some(format!("container {container}")), info)
+                }
+                _ => match Client::try_connect_existing_local()
                     .map_err(|error| format!("{error:#}"))?
                 {
                     Some(mut client) => {
@@ -985,6 +1002,11 @@ impl WorkspaceHost {
                 Some(Target::Ssh { host, .. }) => {
                     let _ = stop_ssh_daemon(&host).map_err(|error| format!("{error:#}"))?;
                 }
+                Some(Target::Container { container, .. }) => {
+                    let user = container_remote_user();
+                    let _ = stop_container_daemon(&container, user.as_deref())
+                        .map_err(|error| format!("{error:#}"))?;
+                }
                 _ => {
                     let _ = stop_local_daemon().map_err(|error| format!("{error:#}"))?;
                 }
@@ -1006,6 +1028,11 @@ impl WorkspaceHost {
                 }
                 Target::Local(_) => {
                     let _ = restart_local_daemon().map_err(|error| format!("{error:#}"))?;
+                }
+                Target::Container { container, .. } => {
+                    let user = container_remote_user();
+                    let _ = restart_container_daemon(container, user.as_deref())
+                        .map_err(|error| format!("{error:#}"))?;
                 }
             }
             open_workspace(false, true)
@@ -1050,10 +1077,13 @@ impl WorkspaceHost {
     /// Delete a workspace entry.
     pub async fn explorer_delete(path: String) -> Result<(), String> {
         blocking(move || {
-            with_client_request(Request::ExplorerDelete { path }, |response| match response {
-                Response::Ok => Ok(()),
-                _ => Err("Unexpected delete response".into()),
-            })
+            with_client_request(
+                Request::ExplorerDelete { path },
+                |response| match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected delete response".into()),
+                },
+            )
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1149,12 +1179,15 @@ impl WorkspaceHost {
             _ => return Err("trust choice must be trusted, restricted, or blocked".into()),
         };
         blocking(move || {
-            with_client_request(Request::WorkspaceTrustSet { choice }, |response| match response {
-                Response::WorkspaceTrust { .. } => {
-                    serde_json::to_string(&response).map_err(|error| error.to_string())
-                }
-                _ => Err("Unexpected workspace trust response".into()),
-            })
+            with_client_request(
+                Request::WorkspaceTrustSet { choice },
+                |response| match response {
+                    Response::WorkspaceTrust { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected workspace trust response".into()),
+                },
+            )
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1164,7 +1197,11 @@ impl WorkspaceHost {
     pub async fn file_page(path: String, offset: u64, limit: u32) -> Result<String, String> {
         blocking(move || {
             with_client_request(
-                Request::FilePage { path, offset, limit },
+                Request::FilePage {
+                    path,
+                    offset,
+                    limit,
+                },
                 |response| match response {
                     Response::FilePage { .. } => {
                         serde_json::to_string(&response).map_err(|error| error.to_string())
@@ -1213,12 +1250,15 @@ impl WorkspaceHost {
     /// Apply a journaled page edit.
     pub async fn file_page_recover(path: String) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::FilePageRecover { path }, |response| match response {
-                Response::FilePage { .. } => {
-                    serde_json::to_string(&response).map_err(|error| error.to_string())
-                }
-                _ => Err("Unexpected file page response".into()),
-            })
+            with_client_request(
+                Request::FilePageRecover { path },
+                |response| match response {
+                    Response::FilePage { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected file page response".into()),
+                },
+            )
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1227,10 +1267,13 @@ impl WorkspaceHost {
     /// Drop a journaled page edit.
     pub async fn file_page_discard(path: String) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::FilePageDiscard { path }, |response| match response {
-                Response::Ok => Ok("{}".to_owned()),
-                _ => Err("Unexpected file page response".into()),
-            })
+            with_client_request(
+                Request::FilePageDiscard { path },
+                |response| match response {
+                    Response::Ok => Ok("{}".to_owned()),
+                    _ => Err("Unexpected file page response".into()),
+                },
+            )
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1262,7 +1305,11 @@ impl WorkspaceHost {
     }
 
     /// Read the file again with `encoding` and replace the buffer text.
-    pub async fn buffer_reload_as(path: String, revision: u64, encoding: String) -> Result<String, String> {
+    pub async fn buffer_reload_as(
+        path: String,
+        revision: u64,
+        encoding: String,
+    ) -> Result<String, String> {
         buffer_request(Request::BufferReloadAs {
             path,
             revision,
@@ -2063,12 +2110,15 @@ impl WorkspaceHost {
     /// Poll client commands queued for this workspace after `after`.
     pub async fn client_command_poll(after: u64) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::ClientCommandPoll { after }, |response| match response {
-                Response::ClientCommands { .. } => {
-                    serde_json::to_string(&response).map_err(|error| error.to_string())
-                }
-                _ => Err("Unexpected client command response".into()),
-            })
+            with_client_request(
+                Request::ClientCommandPoll { after },
+                |response| match response {
+                    Response::ClientCommands { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected client command response".into()),
+                },
+            )
         })
         .await
         .map_err(|error| error.to_string())?
@@ -2109,27 +2159,28 @@ fn open_workspace(approve_upgrade: bool, skip_remote_prepare: bool) -> Result<St
     open_workspace_target(active_target()?, approve_upgrade, skip_remote_prepare)
 }
 
-fn open_workspace_target(target: Target, approve_upgrade: bool, skip_remote_prepare: bool) -> Result<String, String> {
-    let host = match &target {
-        Target::Local(_) => None,
-        Target::Ssh { host, .. } => Some(host.clone()),
-    };
-    if !skip_remote_prepare && let Some(host) = &host {
+fn open_workspace_target(
+    target: Target,
+    approve_upgrade: bool,
+    skip_remote_prepare: bool,
+) -> Result<String, String> {
+    let host = target.host_label();
+    if !skip_remote_prepare && let Some(ssh_host) = target.ssh_host() {
         let mut pending = REMOTE_UPGRADE
             .lock()
             .map_err(|_| "Remote upgrade lock failed")?;
         let approved = pending
             .take()
-            .filter(|(previous_host, _)| approve_upgrade && previous_host == host);
-        match remote::prepare(host, approved.as_ref().map(|(_, daemon)| daemon))
-            .map_err(|error| format!("Prepare outpostd on {host}: {error:#}"))?
+            .filter(|(previous_host, _)| approve_upgrade && previous_host == ssh_host);
+        match remote::prepare(ssh_host, approved.as_ref().map(|(_, daemon)| daemon))
+            .map_err(|error| format!("Prepare outpostd on {ssh_host}: {error:#}"))?
         {
             Preparation::Ready => {}
             Preparation::ConfirmationRequired(daemon) => {
                 let prompt = serde_json::json!({"upgrade": {
-                    "host": host, "pid": daemon.pid, "version": daemon.version,
+                    "host": ssh_host, "pid": daemon.pid, "version": daemon.version,
                 }});
-                *pending = Some((host.clone(), daemon));
+                *pending = Some((ssh_host.to_owned(), daemon));
                 return Ok(prompt.to_string());
             }
         }
@@ -2210,7 +2261,9 @@ mod tests {
 
         assert!(validate_client_config("[]").is_err());
         assert!(validate_client_config(r#"{"editor":{"fontSize":4}}"#).is_err());
-        assert!(validate_client_config(r#"{"appearance":{"contentZoom":150,"uiZoom":80}}"#).is_ok());
+        assert!(
+            validate_client_config(r#"{"appearance":{"contentZoom":150,"uiZoom":80}}"#).is_ok()
+        );
         assert!(validate_client_config(r#"{"appearance":{"contentZoom":70}}"#).is_err());
         assert!(
             validate_client_config(

@@ -35,6 +35,9 @@ pub(crate) fn lookup(remotes: &BTreeMap<String, String>, name: &str) -> Result<T
     let destination = remotes
         .get(name)
         .with_context(|| format!("unknown saved remote {name:?}"))?;
+    if destination.starts_with("container:") {
+        return Target::parse(destination);
+    }
     let (host, path) =
         remote_parts(destination).context("saved remote must use [user@]host:path")?;
     ensure!(!path.contains('\0'), "remote path contains a NUL byte");
@@ -51,12 +54,20 @@ mod tests {
             ("lab".into(), "dev@[::1]:~/my project".into()),
             ("local".into(), "./foo".into()),
             ("invalid".into(), "-bad:project".into()),
+            ("box".into(), "container:devbox:/workspaces/app".into()),
         ]);
         assert_eq!(
             lookup(&remotes, "lab").unwrap(),
             Target::Ssh {
                 host: "dev@[::1]".into(),
                 path: "~/my project".into()
+            }
+        );
+        assert_eq!(
+            lookup(&remotes, "box").unwrap(),
+            Target::Container {
+                container: "devbox".into(),
+                path: "/workspaces/app".into()
             }
         );
         assert!(lookup(&remotes, "other").is_err());

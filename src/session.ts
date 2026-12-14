@@ -126,6 +126,9 @@ export function workspaceStateKey(root: string, host: string | null): string {
 }
 
 export function workspaceTargetString(root: string, host: string | null): string {
+  if (host?.startsWith("container ")) {
+    return `container:${host.slice("container ".length)}:${root}`;
+  }
   return host ? `${host}:${root}` : root;
 }
 
@@ -136,6 +139,11 @@ export function normalizeTargetString(target: string): string {
 }
 
 export function formatWorkspaceTarget(target: string): string {
+  if (target.startsWith("container:")) {
+    const rest = target.slice("container:".length);
+    const split = rest.indexOf(":");
+    if (split > 0) return `container ${rest.slice(0, split)} · ${rest.slice(split + 1)}`;
+  }
   const match = /^([^/\s]+):(.+)$/.exec(target);
   if (match && !/^[A-Za-z]$/.test(match[1])) {
     return `${match[1]} · ${match[2]}`;

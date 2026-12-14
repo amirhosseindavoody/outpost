@@ -145,6 +145,12 @@ pub fn down(root: &Path, mut log: impl FnMut(&str)) -> Result<Status> {
     inspect_one(&id, &mut log).map(|container| container.to_status())
 }
 
+/// Workspace folder and remote user from the dev container config.
+pub fn container_workspace(root: &Path) -> Result<(String, Option<String>)> {
+    let loaded = load(&canonical_root(root)?)?;
+    Ok((loaded.config.workspace_folder, loaded.config.remote_user))
+}
+
 /// Report the dev container id, state, image, and ports.
 pub fn status(root: &Path, mut log: impl FnMut(&str)) -> Result<Status> {
     let root = canonical_root(root)?;
@@ -367,11 +373,41 @@ fn image_tag(hash: &str) -> String {
     format!("outpost-dc-{prefix}")
 }
 
-fn docker_program() -> PathBuf {
+pub(crate) fn docker_program() -> PathBuf {
     env::var_os("OUTPOST_DOCKER")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("docker"))
+}
+
+#[cfg(test)]
+pub(crate) fn lock_process_env() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+#[cfg(all(unix, test))]
+pub(crate) fn with_docker_program<T>(script: &Path, body: impl FnOnce() -> T) -> T {
+    use std::panic::{AssertUnwindSafe, resume_unwind};
+
+    let _guard = lock_process_env();
+    let previous = env::var_os("OUTPOST_DOCKER");
+    // SAFETY: tests hold LOCK until OUTPOST_DOCKER is restored.
+    unsafe {
+        env::set_var("OUTPOST_DOCKER", script);
+    }
+    let result = std::panic::catch_unwind(AssertUnwindSafe(body));
+    // SAFETY: restores the previous value before the lock is released.
+    unsafe {
+        match &previous {
+            Some(value) => env::set_var("OUTPOST_DOCKER", value),
+            None => env::remove_var("OUTPOST_DOCKER"),
+        }
+    }
+    match result {
+        Ok(value) => value,
+        Err(payload) => resume_unwind(payload),
+    }
 }
 
 fn docker(args: &[String], log: &mut dyn FnMut(&str)) -> Result<(ExitStatus, String)> {
@@ -1242,8 +1278,6 @@ mod tests {
     mod lifecycle {
         use super::*;
         use std::os::unix::fs::PermissionsExt;
-        use std::panic::{AssertUnwindSafe, resume_unwind};
-        use std::sync::Mutex;
 
         const LIFECYCLE_JSON: &str = r#"{
   "name": "demo",
@@ -1262,8 +1296,6 @@ mod tests {
 
         const IMAGE_JSON: &str =
             "{\n  \"image\": \"ubuntu:24.04\",\n  \"postCreateCommand\": \"echo hello\"\n}\n";
-
-        static DOCKER_LOCK: Mutex<()> = Mutex::new(());
 
         #[test]
         fn up_reuses_running_container_when_config_hash_matches() {
@@ -1492,26 +1524,7 @@ mod tests {
         }
 
         fn with_docker(script: &Path, body: impl FnOnce() -> Status) -> Status {
-            let _guard = DOCKER_LOCK
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            let previous = env::var_os("OUTPOST_DOCKER");
-            // SAFETY: tests hold `DOCKER_LOCK` until `OUTPOST_DOCKER` is restored.
-            unsafe {
-                env::set_var("OUTPOST_DOCKER", script);
-            }
-            let result = std::panic::catch_unwind(AssertUnwindSafe(body));
-            // SAFETY: restores the previous value before the lock is released.
-            unsafe {
-                match &previous {
-                    Some(value) => env::set_var("OUTPOST_DOCKER", value),
-                    None => env::remove_var("OUTPOST_DOCKER"),
-                }
-            }
-            match result {
-                Ok(status) => status,
-                Err(payload) => resume_unwind(payload),
-            }
+            super::super::with_docker_program(script, body)
         }
 
         fn names(commands: &[Vec<String>]) -> Vec<&str> {

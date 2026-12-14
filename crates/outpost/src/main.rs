@@ -19,7 +19,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <path[:line[:col]]>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <path[:line[:col]]>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]\n       outpost devcontainer open [path]"
         );
         return Ok(());
     }
@@ -76,7 +76,7 @@ fn main() -> Result<()> {
 }
 
 fn devcontainer_command(args: &[String]) -> Result<()> {
-    let usage = "Usage: outpost devcontainer up|rebuild|down|status [path]";
+    let usage = "Usage: outpost devcontainer up|rebuild|down|status|open [path]";
     let (action, path) = match args {
         [action] if !action.starts_with('-') => (action.as_str(), PathBuf::from(".")),
         [action, path] if !action.starts_with('-') && !path.starts_with('-') => {
@@ -91,6 +91,19 @@ fn devcontainer_command(args: &[String]) -> Result<()> {
         let _ = stdout.flush();
         printed = true;
     };
+    if action == "open" {
+        let status = outpost::devcontainer::up(&path, &mut log)?;
+        let (folder, user) = outpost::devcontainer::container_workspace(&path)?;
+        drop(log);
+        print_devcontainer_status(printed, &status);
+        return launch_app(
+            Some(Target::Container {
+                container: status.id,
+                path: folder,
+            }),
+            user,
+        );
+    }
     let status = match action {
         "up" => outpost::devcontainer::up(&path, &mut log)?,
         "rebuild" => outpost::devcontainer::rebuild(&path, &mut log)?,
@@ -98,6 +111,11 @@ fn devcontainer_command(args: &[String]) -> Result<()> {
         "status" => outpost::devcontainer::status(&path, &mut log)?,
         _ => bail!("{usage}"),
     };
+    print_devcontainer_status(printed, &status);
+    Ok(())
+}
+
+fn print_devcontainer_status(printed: bool, status: &outpost::devcontainer::Status) {
     if printed {
         println!();
     }
@@ -105,7 +123,6 @@ fn devcontainer_command(args: &[String]) -> Result<()> {
     println!("state\t{}", status.state);
     println!("image\t{}", status.image);
     println!("ports\t{}", status.ports);
-    Ok(())
 }
 
 fn handle_daemon_command(subcommand: &str, args: &[String]) -> Result<()> {
@@ -423,6 +440,10 @@ fn handle_update(args: &[String]) -> Result<()> {
 }
 
 fn launch(target: Option<Target>) -> Result<()> {
+    launch_app(target, None)
+}
+
+fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<()> {
     let dir = env::var_os("OUTPOST_APP_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
@@ -435,7 +456,9 @@ fn launch(target: Option<Target>) -> Result<()> {
         .arg("run")
         .arg(&dir)
         .env_remove("OUTPOST_HOST")
-        .env_remove("OUTPOST_ROOT");
+        .env_remove("OUTPOST_ROOT")
+        .env_remove("OUTPOST_CONTAINER")
+        .env_remove("OUTPOST_CONTAINER_USER");
 
     if env::var_os("OUTPOST_DAEMON").is_none() {
         let daemon = env::current_exe()?.with_file_name("outpostd");
@@ -449,6 +472,14 @@ fn launch(target: Option<Target>) -> Result<()> {
         }
         Some(Target::Ssh { host, path }) => {
             command.env("OUTPOST_HOST", host).env("OUTPOST_ROOT", path);
+        }
+        Some(Target::Container { container, path }) => {
+            command
+                .env("OUTPOST_CONTAINER", container)
+                .env("OUTPOST_ROOT", path);
+            if let Some(user) = container_user.filter(|user| !user.is_empty()) {
+                command.env("OUTPOST_CONTAINER_USER", user);
+            }
         }
         None => {}
     }

@@ -10,8 +10,9 @@ use outpost_protocol::{ClientCommand, Entry, Request, Response, VERSION, read_fr
 use std::env;
 use std::fmt;
 use std::io::{BufReader, Read, Write};
+use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -70,11 +71,25 @@ pub struct ClientCommandState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Local(PathBuf),
-    Ssh { host: String, path: String },
+    Ssh {
+        host: String,
+        path: String,
+    },
+    /// `path` is the workspace folder inside the container.
+    Container {
+        container: String,
+        path: String,
+    },
 }
 
 impl Target {
     pub fn parse(value: &str) -> Result<Self> {
+        if let Some(rest) = value.strip_prefix("container:") {
+            let Some((name, path)) = rest.split_once(':') else {
+                bail!("container target must use container:<name>:<path>");
+            };
+            return Self::container(name, path);
+        }
         // Explicit relative paths also let Unix users open names containing colons.
         let drive_path = value.as_bytes().get(1) == Some(&b':')
             && value
@@ -106,13 +121,32 @@ impl Target {
         })
     }
 
+    fn container(name: &str, path: &str) -> Result<Self> {
+        validate_container_name(name)?;
+        ensure!(!path.contains('\0'), "container path contains a NUL byte");
+        Ok(Self::Container {
+            container: name.to_owned(),
+            path: if path.is_empty() {
+                ".".into()
+            } else {
+                path.to_owned()
+            },
+        })
+    }
+
     pub fn from_env_explicit() -> Result<Option<Self>> {
         let root = env::var("OUTPOST_ROOT").ok().filter(|v| !v.is_empty());
         let host = env::var("OUTPOST_HOST").ok().filter(|v| !v.is_empty());
-        if root.is_none() && host.is_none() {
+        let container = env::var("OUTPOST_CONTAINER")
+            .ok()
+            .filter(|value| !value.is_empty());
+        if root.is_none() && host.is_none() && container.is_none() {
             return Ok(None);
         }
         let path = root.unwrap_or_else(|| ".".into());
+        if let Some(container) = container {
+            return Self::container(&container, &path).map(Some);
+        }
         match host {
             Some(host) => Self::ssh(&host, path).map(Some),
             None => Ok(Some(Self::Local(PathBuf::from(path)))),
@@ -121,6 +155,11 @@ impl Target {
 
     pub fn from_env() -> Result<Self> {
         let path = env::var("OUTPOST_ROOT").unwrap_or_else(|_| ".".into());
+        if let Ok(container) = env::var("OUTPOST_CONTAINER")
+            && !container.is_empty()
+        {
+            return Self::container(&container, &path);
+        }
         match env::var("OUTPOST_HOST") {
             Ok(host) if !host.is_empty() => Self::ssh(&host, path),
             _ => Ok(Self::Local(PathBuf::from(path))),
@@ -180,13 +219,31 @@ impl Target {
     fn into_host(self) -> Result<String> {
         match self {
             Self::Ssh { host, .. } => Ok(host),
-            Self::Local(_) => bail!("expected an SSH host"),
+            Self::Local(_) | Self::Container { .. } => bail!("expected an SSH host"),
+        }
+    }
+
+    /// Status-bar label. Container workspaces use `container <name>`.
+    pub fn host_label(&self) -> Option<String> {
+        match self {
+            Self::Local(_) => None,
+            Self::Ssh { host, .. } => Some(host.clone()),
+            Self::Container { container, .. } => Some(format!("container {container}")),
+        }
+    }
+
+    /// SSH destination for daemon install and upgrade. Container targets have none.
+    pub fn ssh_host(&self) -> Option<&str> {
+        match self {
+            Self::Ssh { host, .. } => Some(host.as_str()),
+            Self::Local(_) | Self::Container { .. } => None,
         }
     }
 
     pub fn absolute(self) -> Result<Self> {
-        let Self::Local(path) = self else {
-            return Ok(self);
+        let path = match self {
+            Self::Ssh { .. } | Self::Container { .. } => return Ok(self),
+            Self::Local(path) => path,
         };
         let path = if let Ok(suffix) = path.strip_prefix("~") {
             let home = env::var_os("HOME").context("HOME is required to expand ~")?;
@@ -221,10 +278,20 @@ fn ssh_destination(host: &str) -> String {
     format!("{prefix}{address}")
 }
 
+const CONTAINER_DAEMON_DIR: &str = "/tmp/.outpost/bin";
+const CONTAINER_DAEMON_PATH: &str = "/tmp/.outpost/bin/outpostd";
+const CONTAINER_DAEMON_VERSION_PATH: &str = "/tmp/.outpost/bin/version";
+
+pub fn container_remote_user() -> Option<String> {
+    env::var("OUTPOST_CONTAINER_USER")
+        .ok()
+        .filter(|value| !value.is_empty())
+}
+
 pub struct Client {
     input: BufReader<Box<dyn Read + Send>>,
     output: Box<dyn Write + Send>,
-    ssh: Option<Child>,
+    child: Option<Child>,
     root: String,
 }
 
@@ -237,6 +304,10 @@ impl Client {
                 path.to_str().context("workspace path must be UTF-8")?,
             ),
             Target::Ssh { host, path } => (Self::ssh(host)?, path.as_str()),
+            Target::Container { container, path } => {
+                let user = container_remote_user();
+                (Self::container(container, user.as_deref())?, path.as_str())
+            }
         };
         client.handshake(&target)?;
         let Response::Opened { root } = client.request(Request::Open { path: path.into() })? else {
@@ -308,6 +379,15 @@ impl Client {
         Ok(client)
     }
 
+    pub fn connect_daemon_container(container: &str, user: Option<&str>) -> Result<Self> {
+        let mut client = Self::container(container, user)?;
+        client.handshake(&Target::Container {
+            container: container.to_owned(),
+            path: ".".into(),
+        })?;
+        Ok(client)
+    }
+
     fn handshake(&mut self, target: &Target) -> Result<()> {
         let hello = self
             .request(Request::Hello { version: VERSION })
@@ -315,6 +395,9 @@ impl Client {
                 Target::Local(_) => "handshake with local outpostd".to_owned(),
                 Target::Ssh { host, .. } => {
                     format!("handshake with outpostd over SSH to {host}")
+                }
+                Target::Container { container, .. } => {
+                    format!("handshake with outpostd in container {container}")
                 }
             })?;
         let Response::Hello { version } = hello else {
@@ -330,12 +413,12 @@ impl Client {
     fn new(
         input: impl Read + Send + 'static,
         output: impl Write + Send + 'static,
-        ssh: Option<Child>,
+        child: Option<Child>,
     ) -> Self {
         Self {
             input: BufReader::new(Box::new(input)),
             output: Box::new(output),
-            ssh,
+            child,
             root: String::new(),
         }
     }
@@ -386,6 +469,32 @@ impl Client {
             .context("launch OpenSSH client")?;
         let input = child.stdout.take().unwrap();
         let output = child.stdin.take().unwrap();
+        Ok(Self::new(input, output, Some(child)))
+    }
+
+    pub fn container(container: &str, user: Option<&str>) -> Result<Self> {
+        validate_container_name(container)?;
+        let user = user.filter(|value| !value.is_empty());
+        if let Some(user) = user {
+            validate_container_user(user)?;
+        }
+        let binary = container_daemon_binary()?;
+        install_container_daemon(container, &binary)?;
+        let args = container_stdio_args(container, user);
+        let mut command = Command::new(devcontainer::docker_program());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut child = command
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("launch outpostd in container {container}"))?;
+        let input = child.stdout.take().context("open container stdout")?;
+        let output = child.stdin.take().context("open container stdin")?;
         Ok(Self::new(input, output, Some(child)))
     }
 
@@ -543,11 +652,204 @@ pub fn restart_ssh_daemon(host: &str) -> Result<DaemonStatusInfo> {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.ssh {
+        if let Some(child) = &mut self.child {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
+}
+
+pub fn stop_container_daemon(container: &str, user: Option<&str>) -> Result<bool> {
+    let mut client = Client::connect_daemon_container(container, user)?;
+    client.stop_daemon()?;
+    Ok(true)
+}
+
+pub fn restart_container_daemon(container: &str, user: Option<&str>) -> Result<DaemonStatusInfo> {
+    let _ = stop_container_daemon(container, user)?;
+    let mut client = Client::connect_daemon_container(container, user)?;
+    client.daemon_status()
+}
+
+fn validate_container_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
+        "invalid container name"
+    );
+    Ok(())
+}
+
+fn validate_container_user(user: &str) -> Result<()> {
+    ensure!(
+        !user.is_empty()
+            && !user.starts_with('-')
+            && user
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-:".contains(&byte)),
+        "invalid container user"
+    );
+    Ok(())
+}
+
+fn container_stdio_args(container: &str, user: Option<&str>) -> Vec<String> {
+    let mut args = vec!["exec".to_owned(), "-i".to_owned()];
+    if let Some(user) = user {
+        args.push("-u".to_owned());
+        args.push(user.to_owned());
+    }
+    args.push(container.to_owned());
+    args.push(CONTAINER_DAEMON_PATH.to_owned());
+    args.push("--stdio".to_owned());
+    args
+}
+
+fn container_mkdir_args(container: &str) -> Vec<String> {
+    vec![
+        "exec".to_owned(),
+        container.to_owned(),
+        "mkdir".to_owned(),
+        "-p".to_owned(),
+        CONTAINER_DAEMON_DIR.to_owned(),
+    ]
+}
+
+fn container_cp_args(binary: &str, container: &str) -> Vec<String> {
+    vec![
+        "cp".to_owned(),
+        binary.to_owned(),
+        format!("{container}:{CONTAINER_DAEMON_PATH}"),
+    ]
+}
+
+fn container_probe_args(container: &str) -> Vec<String> {
+    vec![
+        "exec".to_owned(),
+        container.to_owned(),
+        "test".to_owned(),
+        "-x".to_owned(),
+        CONTAINER_DAEMON_PATH.to_owned(),
+    ]
+}
+
+fn container_version_probe_args(container: &str) -> Vec<String> {
+    vec![
+        "exec".to_owned(),
+        container.to_owned(),
+        "cat".to_owned(),
+        CONTAINER_DAEMON_VERSION_PATH.to_owned(),
+    ]
+}
+
+fn container_version_write_args(container: &str, version: &str) -> Vec<String> {
+    vec![
+        "exec".to_owned(),
+        container.to_owned(),
+        "sh".to_owned(),
+        "-c".to_owned(),
+        format!("printf '%s\\n' '{version}' > {CONTAINER_DAEMON_VERSION_PATH}"),
+    ]
+}
+
+fn container_daemon_binary() -> Result<PathBuf> {
+    if let Some(value) = env::var_os("OUTPOST_DAEMON").filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(value);
+        ensure!(
+            path.is_file(),
+            "OUTPOST_DAEMON must point at the outpostd binary"
+        );
+        return Ok(path);
+    }
+    let sibling = env::current_exe()
+        .context("find the current executable")?
+        .with_file_name("outpostd");
+    ensure!(
+        sibling.is_file(),
+        "outpostd was not found next to outpost (set OUTPOST_DAEMON)"
+    );
+    Ok(sibling)
+}
+
+struct DockerOutput {
+    status: ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_docker(args: &[String]) -> Result<DockerOutput> {
+    let output = Command::new(devcontainer::docker_program())
+        .args(args)
+        .output()
+        .with_context(|| {
+            format!(
+                "run docker {}",
+                args.first().map(String::as_str).unwrap_or("command")
+            )
+        })?;
+    Ok(DockerOutput {
+        status: output.status,
+        stdout: String::from_utf8(output.stdout).context("docker stdout is not UTF-8")?,
+        stderr: String::from_utf8(output.stderr).context("docker stderr is not UTF-8")?,
+    })
+}
+
+fn docker_ok(args: &[String]) -> Result<()> {
+    let output = run_docker(args)?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let name = args.first().map(String::as_str).unwrap_or("docker");
+    let detail = output.stderr.trim();
+    if detail.is_empty() {
+        bail!("docker {name} failed with {}", output.status);
+    }
+    bail!("docker {name} failed with {}: {detail}", output.status)
+}
+
+fn probe_ok(container: &str, what: &str, output: &DockerOutput) -> Result<bool> {
+    if output.status.success() {
+        return Ok(true);
+    }
+    if output.status.code() == Some(1) {
+        return Ok(false);
+    }
+    let detail = output.stderr.trim();
+    if detail.is_empty() {
+        bail!("failed to {what} in {container} ({})", output.status);
+    }
+    bail!(
+        "failed to {what} in {container} ({}): {detail}",
+        output.status
+    )
+}
+
+fn install_container_daemon(container: &str, binary: &Path) -> Result<()> {
+    let binary = binary.to_str().context("outpostd path must be UTF-8")?;
+    let present = probe_ok(
+        container,
+        "check outpostd",
+        &run_docker(&container_probe_args(container))?,
+    )?;
+    let version = env!("CARGO_PKG_VERSION");
+    let current = if present {
+        let marker = run_docker(&container_version_probe_args(container))?;
+        let readable = probe_ok(container, "read the outpostd version", &marker)?;
+        readable && marker.stdout.trim() == version
+    } else {
+        false
+    };
+    if current {
+        return Ok(());
+    }
+    docker_ok(&container_mkdir_args(container))?;
+    docker_ok(&container_cp_args(binary, container))?;
+    docker_ok(&container_version_write_args(container, version))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -612,6 +914,149 @@ mod tests {
             Some("dev@lab".into())
         );
         assert!(Target::daemon_target_from_arguments(&["ssh".into(), "-bad".into()]).is_err());
+    }
+
+    #[test]
+    fn parses_container_targets_without_changing_ssh_or_local_forms() {
+        assert_eq!(
+            Target::parse("container:devbox:/workspaces/app").unwrap(),
+            Target::Container {
+                container: "devbox".into(),
+                path: "/workspaces/app".into()
+            }
+        );
+        assert_eq!(
+            Target::parse("container:abc123:").unwrap(),
+            Target::Container {
+                container: "abc123".into(),
+                path: ".".into()
+            }
+        );
+        assert_eq!(
+            Target::parse("container:name:src/a:b").unwrap(),
+            Target::Container {
+                container: "name".into(),
+                path: "src/a:b".into()
+            }
+        );
+        let container = Target::parse("container:devbox:workspaces/app").unwrap();
+        assert_eq!(container.host_label().as_deref(), Some("container devbox"));
+        assert_eq!(container.ssh_host(), None);
+        assert_eq!(container.clone().absolute().unwrap(), container);
+        assert_eq!(
+            Target::parse("dev@lab:/src")
+                .unwrap()
+                .host_label()
+                .as_deref(),
+            Some("dev@lab")
+        );
+        assert_eq!(Target::Local(PathBuf::from(".")).host_label(), None);
+        assert_eq!(
+            Target::parse("lab:src/[dir]:file").unwrap(),
+            Target::Ssh {
+                host: "lab".into(),
+                path: "src/[dir]:file".into()
+            }
+        );
+        assert_eq!(
+            Target::parse("./container:name:path").unwrap(),
+            Target::Local("./container:name:path".into())
+        );
+        assert!(Target::parse("container:").is_err());
+        assert!(Target::parse("container:name").is_err());
+        assert!(Target::parse("container:-bad:/tmp").is_err());
+        assert!(Target::parse("container:/tmp").is_err());
+    }
+
+    #[test]
+    fn builds_container_exec_and_copy_args() {
+        assert_eq!(
+            container_stdio_args("app", Some("dev")),
+            vec![
+                "exec".to_owned(),
+                "-i".to_owned(),
+                "-u".to_owned(),
+                "dev".to_owned(),
+                "app".to_owned(),
+                "/tmp/.outpost/bin/outpostd".to_owned(),
+                "--stdio".to_owned(),
+            ]
+        );
+        assert_eq!(
+            container_stdio_args("app", None),
+            vec![
+                "exec".to_owned(),
+                "-i".to_owned(),
+                "app".to_owned(),
+                "/tmp/.outpost/bin/outpostd".to_owned(),
+                "--stdio".to_owned(),
+            ]
+        );
+        assert_eq!(
+            container_mkdir_args("app"),
+            vec![
+                "exec".to_owned(),
+                "app".to_owned(),
+                "mkdir".to_owned(),
+                "-p".to_owned(),
+                "/tmp/.outpost/bin".to_owned(),
+            ]
+        );
+        assert_eq!(
+            container_cp_args("/usr/local/bin/outpostd", "app"),
+            vec![
+                "cp".to_owned(),
+                "/usr/local/bin/outpostd".to_owned(),
+                "app:/tmp/.outpost/bin/outpostd".to_owned(),
+            ]
+        );
+        assert_eq!(
+            container_probe_args("app"),
+            vec![
+                "exec".to_owned(),
+                "app".to_owned(),
+                "test".to_owned(),
+                "-x".to_owned(),
+                "/tmp/.outpost/bin/outpostd".to_owned(),
+            ]
+        );
+        assert_eq!(
+            container_version_write_args("app", "0.5.0"),
+            vec![
+                "exec".to_owned(),
+                "app".to_owned(),
+                "sh".to_owned(),
+                "-c".to_owned(),
+                "printf '%s\\n' '0.5.0' > /tmp/.outpost/bin/version".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_container_target_from_the_environment() {
+        let _guard = devcontainer::lock_process_env();
+        let previous = EnvRestore::capture(&["OUTPOST_CONTAINER", "OUTPOST_ROOT", "OUTPOST_HOST"]);
+        unsafe {
+            env::set_var("OUTPOST_CONTAINER", "devbox");
+            env::set_var("OUTPOST_ROOT", "/workspaces/app");
+            env::remove_var("OUTPOST_HOST");
+        }
+        let target = Target::from_env().unwrap();
+        assert_eq!(
+            target,
+            Target::Container {
+                container: "devbox".into(),
+                path: "/workspaces/app".into()
+            }
+        );
+        assert_eq!(Target::from_env_explicit().unwrap(), Some(target));
+        unsafe {
+            env::remove_var("OUTPOST_CONTAINER");
+            env::remove_var("OUTPOST_ROOT");
+            env::remove_var("OUTPOST_HOST");
+        }
+        assert_eq!(Target::from_env_explicit().unwrap(), None);
+        drop(previous);
     }
 
     #[cfg(unix)]
@@ -714,4 +1159,154 @@ mod tests {
         handle.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl EnvRestore {
+        fn capture(keys: &[&'static str]) -> Self {
+            Self(keys.iter().map(|key| (*key, env::var_os(key))).collect())
+        }
+    }
+
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                unsafe {
+                    match value {
+                        Some(value) => env::set_var(key, value),
+                        None => env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installs_container_daemon_only_when_missing_or_stale() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("outpost-dc-install-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("argv.log");
+        let mode_path = dir.join("mode");
+        let binary = dir.join("outpostd");
+        std::fs::write(&binary, b"bin").unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        let script = dir.join("fake-docker");
+        let body = FAKE_DOCKER
+            .replace("__LOG__", log_path.to_str().unwrap())
+            .replace("__MODE__", mode_path.to_str().unwrap())
+            .replace("__VERSION__", version);
+        std::fs::write(&script, body).unwrap();
+        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&script, permissions).unwrap();
+
+        devcontainer::with_docker_program(&script, || {
+            let run = |mode: &str| {
+                std::fs::write(&mode_path, mode).unwrap();
+                let _ = std::fs::write(&log_path, "");
+                install_container_daemon("cid", &binary)
+            };
+            run("missing").unwrap();
+            let missing = recorded_commands(&std::fs::read_to_string(&log_path).unwrap());
+            assert_eq!(names(&missing), vec!["exec", "exec", "cp", "exec"]);
+            assert_eq!(missing[0], container_probe_args("cid"));
+            assert_eq!(missing[1], container_mkdir_args("cid"));
+            assert_eq!(
+                missing[2],
+                container_cp_args(binary.to_str().unwrap(), "cid")
+            );
+            assert_eq!(missing[3], container_version_write_args("cid", version));
+
+            run("current").unwrap();
+            let current = recorded_commands(&std::fs::read_to_string(&log_path).unwrap());
+            assert_eq!(names(&current), vec!["exec", "exec"]);
+            assert_eq!(current[0], container_probe_args("cid"));
+            assert_eq!(current[1], container_version_probe_args("cid"));
+
+            run("stale").unwrap();
+            let stale = recorded_commands(&std::fs::read_to_string(&log_path).unwrap());
+            assert_eq!(names(&stale), vec!["exec", "exec", "exec", "cp", "exec"]);
+            assert_eq!(stale[1], container_version_probe_args("cid"));
+            assert_eq!(stale[3], container_cp_args(binary.to_str().unwrap(), "cid"));
+            assert!(stale.iter().any(|command| command[0] == "cp"));
+
+            let error = run("boom").unwrap_err();
+            assert!(error.to_string().contains("failed to check outpostd"));
+            let boom = recorded_commands(&std::fs::read_to_string(&log_path).unwrap());
+            assert_eq!(names(&boom), vec!["exec"]);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    fn names(commands: &[Vec<String>]) -> Vec<&str> {
+        commands.iter().map(|command| command[0].as_str()).collect()
+    }
+
+    #[cfg(unix)]
+    fn recorded_commands(log: &str) -> Vec<Vec<String>> {
+        let mut commands = Vec::new();
+        let mut current = Vec::new();
+        for line in log.lines() {
+            if line == "---" {
+                if !current.is_empty() {
+                    commands.push(std::mem::take(&mut current));
+                }
+            } else {
+                current.push(line.to_owned());
+            }
+        }
+        if !current.is_empty() {
+            commands.push(current);
+        }
+        commands
+    }
+
+    #[cfg(unix)]
+    const FAKE_DOCKER: &str = r#"#!/bin/sh
+LOG='__LOG__'
+MODE_FILE='__MODE__'
+VERSION='__VERSION__'
+MODE=$(cat "$MODE_FILE")
+{
+  printf '%s\n' '---'
+  for arg in "$@"
+  do
+    printf '%s\n' "$arg"
+  done
+} >> "$LOG"
+cmd=${1:-}
+if [ "$cmd" = "exec" ]; then
+  action=${3:-}
+  if [ "$action" = "test" ]; then
+    if [ "$MODE" = "boom" ]; then
+      exit 2
+    fi
+    if [ "$MODE" = "missing" ]; then
+      exit 1
+    fi
+    exit 0
+  fi
+  if [ "$action" = "cat" ]; then
+    if [ "$MODE" = "stale" ]; then
+      printf '%s\n' '0.0.0'
+      exit 0
+    fi
+    if [ "$MODE" = "current" ]; then
+      printf '%s\n' "$VERSION"
+      exit 0
+    fi
+    exit 1
+  fi
+fi
+exit 0
+"#;
 }
