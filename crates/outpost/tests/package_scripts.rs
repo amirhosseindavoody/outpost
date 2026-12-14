@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -51,7 +53,9 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
     );
     let archive = String::from_utf8(packaged.stdout).unwrap();
     let archive = archive.trim();
-    assert!(archive.ends_with("outpost-0.5.0-x86_64-unknown-linux-gnu.tar.gz"));
+    assert!(archive.ends_with(&format!(
+        "outpost-{VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+    )));
     let check = Command::new("sha256sum")
         .arg("-c")
         .arg(format!("{archive}.sha256"))
@@ -68,7 +72,7 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
         .status()
         .unwrap();
     assert!(unpacked.success());
-    let from = extract.join("outpost-0.5.0-x86_64-unknown-linux-gnu");
+    let from = extract.join(format!("outpost-{VERSION}-x86_64-unknown-linux-gnu"));
     assert!(from.join("install.sh").is_file());
     assert!(from.join("uninstall.sh").is_file());
 
@@ -94,7 +98,7 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
         b"daemon-binary"
     );
     let record = fs::read_to_string(prefix.join("share/outpost/installed.txt")).unwrap();
-    assert!(record.contains("version 0.5.0"));
+    assert!(record.contains(&format!("version {VERSION}")));
     assert_eq!(fs::read(prefix.join("keep.txt")).unwrap(), b"keep");
 
     let from_archive = Command::new("sh")
@@ -119,7 +123,7 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
         .map(|output| output.status.success())
         .unwrap_or(false)
     {
-        let deb = dist.join("outpost_0.5.0_amd64.deb");
+        let deb = dist.join(format!("outpost_{VERSION}_amd64.deb"));
         assert!(deb.is_file(), "missing {}", deb.display());
         let info = Command::new("dpkg-deb")
             .args(["-f"])
@@ -129,7 +133,7 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
             .unwrap();
         let text = String::from_utf8(info.stdout).unwrap();
         assert!(text.contains("outpost"), "{text}");
-        assert!(text.contains("0.5.0"), "{text}");
+        assert!(text.contains(VERSION), "{text}");
         assert!(text.contains("amd64"), "{text}");
         let contents = String::from_utf8(
             Command::new("dpkg-deb")
@@ -144,7 +148,7 @@ fn package_scripts_check_sums_install_and_remove_only_those_files() {
         assert!(contents.contains("usr/bin/outpostd"));
         let sum = Command::new("sha256sum")
             .arg("-c")
-            .arg(dist.join("outpost_0.5.0_amd64.deb.sha256"))
+            .arg(dist.join(format!("outpost_{VERSION}_amd64.deb.sha256")))
             .current_dir(&dist)
             .status()
             .unwrap();
@@ -225,11 +229,13 @@ fn package_script_names_the_aarch64_musl_archive_for_update() {
     let archive = String::from_utf8(packaged.stdout).unwrap();
     let archive = archive.trim();
     assert!(
-        archive.ends_with("outpost-0.5.0-aarch64-unknown-linux-musl.tar.gz"),
+        archive.ends_with(&format!(
+            "outpost-{VERSION}-aarch64-unknown-linux-musl.tar.gz"
+        )),
         "{archive}"
     );
     assert!(Path::new(&format!("{archive}.sha256")).is_file());
-    assert!(!dist.join("outpost_0.5.0_arm64.deb").exists());
+    assert!(!dist.join(format!("outpost_{VERSION}_arm64.deb")).exists());
     let extract = root.join("extract");
     fs::create_dir_all(&extract).unwrap();
     assert!(
@@ -240,7 +246,7 @@ fn package_script_names_the_aarch64_musl_archive_for_update() {
             .unwrap()
             .success()
     );
-    let from = extract.join("outpost-0.5.0-aarch64-unknown-linux-musl");
+    let from = extract.join(format!("outpost-{VERSION}-aarch64-unknown-linux-musl"));
     assert!(from.join("install.sh").is_file());
     assert!(from.join("outpostd").is_file());
     assert!(from.join("SHA256SUMS").is_file());
@@ -290,7 +296,7 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
     let zip = String::from_utf8(output.stdout).unwrap();
     let zip = zip.trim();
     assert!(
-        zip.ends_with("outpost-0.5.0-x86_64-pc-windows-msvc.zip"),
+        zip.ends_with(&format!("outpost-{VERSION}-x86_64-pc-windows-msvc.zip")),
         "{zip}"
     );
     let names = Command::new("python3")
@@ -312,7 +318,7 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
         ])
         .output()
         .unwrap();
-    assert_eq!(version.stdout, b"0.5.0\n");
+    assert_eq!(version.stdout, format!("{VERSION}\n").into_bytes());
     let sum = Command::new("sha256sum")
         .arg("-c")
         .arg(Path::new(zip).with_extension("zip.sha256"))
