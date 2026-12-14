@@ -1451,8 +1451,11 @@ export function createFileEditor(
     await save(path);
   }
 
-  function showVirtual(title: string, text: string) {
-    const path = virtualBufferPath(title, files().map((file) => file.path));
+  function showVirtual(title: string, text: string, focus = true) {
+    const preferred = virtualBufferPath(title, []);
+    const path = files().some((file) => file.path === preferred)
+      ? preferred
+      : virtualBufferPath(title, files().map((file) => file.path));
     store({
       path,
       text,
@@ -1467,7 +1470,7 @@ export function createFileEditor(
       readOnly: true,
       lossy: false,
     });
-    select(path);
+    if (focus) select(path);
     return path;
   }
 

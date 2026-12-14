@@ -1,7 +1,7 @@
 import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { isVirtualBufferPath, lookupCommand, parseClientCommands, pathInsideWorkspace, type QueuedClientCommand } from "./src/clientCommands";
+import { isVirtualBufferPath, lookupCommand, parseClientCommands, pathInsideWorkspace, VIRTUAL_BUFFER_PREFIX, type QueuedClientCommand } from "./src/clientCommands";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
@@ -12,7 +12,7 @@ import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatu
 import { editorActions } from "./src/editorCommands";
 import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem } from "./src/CommandPalette";
 import { FileIcon, isMutedDirectory } from "./src/fileIcons";
-import { Icon, IconButton } from "./src/Icon";
+import { Icon, IconButton, type IconName } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
 import { Dashboard, type DashboardShortcut } from "./src/Dashboard";
 import { ToursPanel } from "./src/ToursPanel";
@@ -97,6 +97,30 @@ import {
 import { emacsBindings, extrasStatus, vimNormalBindings } from "./src/editorExtras";
 import { isMarkdownFile } from "./src/MarkdownPreview";
 import { activeHeadingIndex, markdownHeadings } from "./src/markdownOutline";
+import {
+  DEVCONTAINER_LOG_TITLE,
+  containerIdFromHost,
+  containerWorkspaceTarget,
+  devcontainerCommandSpecs,
+  devcontainerLifecycle,
+  devcontainerLogDocument,
+  devcontainerLogOffset,
+  devcontainerOpensContainer,
+  devcontainerOperationRoot,
+  devcontainerStatusLabel,
+  devcontainerWorkspaceKind,
+  emptyDevcontainerLog,
+  localWorkspaceTarget,
+  mergeDevcontainerLog,
+  parseDevcontainerDetection,
+  parseDevcontainerJob,
+  parseDevcontainerPoll,
+  readDevcontainerLink,
+  writeDevcontainerLink,
+  type DevcontainerCommandAction,
+  type DevcontainerLifecycle,
+  type DevcontainerLog,
+} from "./src/devcontainer";
 import {
   GRAPH_DEFAULT,
   GRAPH_MAX,
@@ -222,6 +246,19 @@ function App() {
   const searchWithReplace = signal(false);
   const error = signal("");
   const busy = signal(false);
+  const devcontainerDetection = signal<{ found: boolean; name: string; configPath: string } | null>(null);
+  const devcontainerLink = signal<{ hostRoot: string; name: string } | null>(null);
+  const devcontainerFailure = signal<{ action: DevcontainerLifecycle; root: string; reopen: boolean; message: string } | null>(null);
+  let devcontainerLog: DevcontainerLog = emptyDevcontainerLog();
+  let devcontainerJobEpoch = 0;
+  let devcontainerJobRunning = false;
+  const devcontainerIcon: Record<DevcontainerCommandAction, IconName> = {
+    reopen: "server",
+    rebuild: "refresh-cw",
+    stop: "x",
+    local: "laptop",
+    log: "file-text",
+  };
   const upgrade = signal<RemoteUpgrade | null>(null);
   const palette = signal<PaletteMode | null>(null);
   const settingsOpen = signal<SettingsScope | null>(null);
@@ -398,6 +435,7 @@ function App() {
     }
     try {
       workspaces.set(extractWorkspaceRail(cachedClientState, opened));
+      refreshDevcontainerLink(opened.host);
       const saved = extractWorkspaceState(cachedClientState, workspaceStateKey(opened.root, opened.host));
       initialTerminalScrollback = saved?.terminalScrollback ?? [];
       terminalScrollback.set(initialTerminalScrollback);
@@ -2116,6 +2154,175 @@ function App() {
     }
   }
 
+  function refreshDevcontainerLink(host: string | null) {
+    const id = containerIdFromHost(host);
+    devcontainerLink.set(id ? readDevcontainerLink(cachedClientState, id) : null);
+  }
+
+  function wait(ms: number) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function revealDevcontainerLog(focus: boolean) {
+    const path = `${VIRTUAL_BUFFER_PREFIX}${DEVCONTAINER_LOG_TITLE}`;
+    const open = editor.files().some((file) => file.path === path);
+    if (!focus && !open) return;
+    if (focus) {
+      activeDiffId.set(null);
+      historyOpen.set(false);
+      searchReplacePreview.set(null);
+      settingsOpen.set(null);
+      dashboardPinned.set(false);
+    }
+    editor.showVirtual(DEVCONTAINER_LOG_TITLE, devcontainerLogDocument(devcontainerLog), focus);
+  }
+
+  function failDevcontainer(action: DevcontainerLifecycle, root: string, reopen: boolean, message: string) {
+    devcontainerLog = { ...devcontainerLog, error: message, done: true };
+    devcontainerFailure.set({ action, root, reopen, message });
+    error.set(message);
+    revealDevcontainerLog(false);
+  }
+
+  function showDevcontainerLog() {
+    revealDevcontainerLog(true);
+  }
+
+  async function rememberDevcontainerHost(containerId: string, hostRoot: string, name: string) {
+    await stateSaveChain.catch(() => {});
+    cachedClientState = writeDevcontainerLink(cachedClientState, containerId, hostRoot, name);
+    try {
+      cachedClientState = await WorkspaceHost.clientStateUpdate(cachedClientState);
+    } catch {
+      // Keep the in-memory link when the state file cannot be written.
+    }
+    devcontainerLink.set({ hostRoot, name });
+  }
+
+  async function runDevcontainerJob(action: DevcontainerLifecycle, root: string, reopen: boolean) {
+    if (devcontainerJobRunning) {
+      error.set("A dev container task is already running");
+      return;
+    }
+    if (typeof WorkspaceHost.devcontainerStart !== "function" || typeof WorkspaceHost.devcontainerPoll !== "function") {
+      failDevcontainer(action, root, reopen, "Dev container support is unavailable");
+      return;
+    }
+    devcontainerJobRunning = true;
+    const epoch = ++devcontainerJobEpoch;
+    devcontainerFailure.set(null);
+    error.set("");
+    devcontainerLog = emptyDevcontainerLog();
+    revealDevcontainerLog(true);
+    try {
+      const started = parseDevcontainerJob(await WorkspaceHost.devcontainerStart(root, action));
+      while (!disposed && epoch === devcontainerJobEpoch) {
+        const poll = parseDevcontainerPoll(await WorkspaceHost.devcontainerPoll(started.jobId, devcontainerLogOffset(devcontainerLog)));
+        devcontainerLog = mergeDevcontainerLog(devcontainerLog, poll);
+        if (poll.lines.length || poll.done) revealDevcontainerLog(false);
+        if (!devcontainerLog.done) {
+          await wait(200);
+          continue;
+        }
+        if (devcontainerLog.error) {
+          failDevcontainer(action, root, reopen, devcontainerLog.error);
+          return;
+        }
+        if (!reopen) return;
+        const target = containerWorkspaceTarget(devcontainerLog.containerId, devcontainerLog.workspaceFolder);
+        const name = devcontainerDetection()?.name || devcontainerLink()?.name || root.split("/").filter(Boolean).pop() || "Dev Container";
+        await rememberDevcontainerHost(devcontainerLog.containerId, root, name);
+        const before = workspace() ? workspaceTargetString(workspace()!.root, workspace()!.host) : "";
+        await switchWorkspace({ name, target });
+        if (disposed || epoch !== devcontainerJobEpoch) return;
+        const after = workspace() ? workspaceTargetString(workspace()!.root, workspace()!.host) : "";
+        if (error() || normalizeTargetString(after) === normalizeTargetString(before)) {
+          failDevcontainer(action, root, true, error() || "Could not open the dev container workspace");
+        }
+        return;
+      }
+    } catch (failure) {
+      if (disposed || epoch !== devcontainerJobEpoch) return;
+      const message = failure instanceof Error ? failure.message : String(failure);
+      failDevcontainer(action, root, reopen, message);
+    } finally {
+      if (epoch === devcontainerJobEpoch) devcontainerJobRunning = false;
+    }
+  }
+
+  function retryDevcontainer() {
+    const failure = devcontainerFailure();
+    if (!failure || devcontainerJobRunning) return;
+    void runDevcontainerJob(failure.action, failure.root, failure.reopen);
+  }
+
+  async function runDevcontainerCommand(action: DevcontainerCommandAction) {
+    if (action === "log") {
+      showDevcontainerLog();
+      return;
+    }
+    if (action === "local") {
+      const id = containerIdFromHost(workspace()?.host);
+      const link = devcontainerLink() ?? readDevcontainerLink(cachedClientState, id);
+      try {
+        const target = localWorkspaceTarget(link?.hostRoot ?? "");
+        const name = target.split("/").filter(Boolean).pop() || "local";
+        await switchWorkspace({ name, target });
+      } catch (failure) {
+        reportError(failure);
+      }
+      return;
+    }
+    const lifecycle = devcontainerLifecycle(action);
+    if (!lifecycle) return;
+    const current = workspace();
+    const kind = devcontainerWorkspaceKind(current?.host, current !== null);
+    const saved = devcontainerLink()?.hostRoot ?? readDevcontainerLink(cachedClientState, containerIdFromHost(current?.host))?.hostRoot ?? null;
+    let root: string;
+    try {
+      root = devcontainerOperationRoot(kind, current?.root ?? "", saved);
+    } catch (failure) {
+      reportError(failure);
+      return;
+    }
+    await runDevcontainerJob(lifecycle, root, devcontainerOpensContainer(lifecycle, kind));
+  }
+
+  effect(() => {
+    const current = workspace();
+    const connected = connectionState() === "connected";
+    workspaceGeneration();
+    if (!current || !connected) {
+      devcontainerDetection.set(null);
+      return;
+    }
+    const kind = devcontainerWorkspaceKind(current.host, true);
+    if (kind === "container") {
+      devcontainerDetection.set(null);
+      refreshDevcontainerLink(current.host);
+      return;
+    }
+    devcontainerLink.set(null);
+    if (kind !== "local" || typeof WorkspaceHost.devcontainerDetect !== "function") {
+      devcontainerDetection.set(null);
+      return;
+    }
+    const root = current.root;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const detected = parseDevcontainerDetection(await WorkspaceHost.devcontainerDetect(root));
+        if (cancelled || disposed || workspace()?.root !== root) return;
+        devcontainerDetection.set(detected.found ? detected : null);
+      } catch (failure) {
+        if (cancelled || disposed || workspace()?.root !== root) return;
+        devcontainerDetection.set(null);
+        reportError(failure);
+      }
+    })();
+    return () => { cancelled = true; };
+  });
+
   const shortcut = (action: KeyAction) =>
     shortcutForAction(effective().keybindings, action, focusContext());
 
@@ -2128,6 +2335,16 @@ function App() {
     { id: "editor-replace", label: "Replace in file", detail: "Search", icon: "search", shortcut: shortcut("replace"), run: () => editor.openFind("replace") },
     { id: "editor-query-replace", label: "Query replace in file", detail: "Search", icon: "search", shortcut: shortcut("queryReplace"), run: () => editor.openFind("queryReplace") },
     { id: "settings", label: "Open Settings", detail: "Preferences", icon: "settings", shortcut: shortcut("settings"), run: () => openSettings("local") },
+    ...devcontainerCommandSpecs(
+      devcontainerWorkspaceKind(workspace()?.host, workspace() !== null),
+      devcontainerDetection()?.found === true,
+    ).map((spec) => ({
+      id: spec.id,
+      label: spec.label,
+      detail: "Dev Container",
+      icon: devcontainerIcon[spec.action],
+      run: () => runDevcontainerCommand(spec.action),
+    })),
     { id: "server-status", label: "Server status", detail: "Daemon", icon: "server", run: checkServerStatus },
     { id: "server-stop", label: "Stop server", detail: "Daemon", icon: "server", run: stopServer },
     { id: "server-restart", label: "Restart server", detail: "Daemon", icon: "refresh-cw", run: restartServer },
@@ -2824,8 +3041,16 @@ function App() {
         </View>
       </If>
       <If when={error()}>
-        <View style={{ paddingHorizontal: space.group, paddingVertical: space.base, backgroundColor: colors.destructiveBg, borderBottomWidth: 1, borderColor: colors.border }}>
-          <Text testID="workspace-error" style={{ color: colors.destructive, fontSize: fontSize.base }}>{error()}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.comfy, paddingHorizontal: space.group, paddingVertical: space.base, backgroundColor: colors.destructiveBg, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Text testID="workspace-error" style={{ color: colors.destructive, fontSize: fontSize.base, flex: 1 }}>{error()}</Text>
+          <If when={devcontainerFailure()}>
+            <Button testID="devcontainer-retry" accessibilityLabel="Retry" onPress={() => retryDevcontainer()} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, backgroundColor: colors.selected, borderRadius: radius.base }}>
+              <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Retry</Text>
+            </Button>
+            <Button testID="devcontainer-show-log" accessibilityLabel="Show Log" onPress={() => showDevcontainerLog()} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, backgroundColor: colors.accent, borderRadius: radius.base }}>
+              <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Show Log</Text>
+            </Button>
+          </If>
         </View>
       </If>
       <If when={workspace()} else={
@@ -3512,6 +3737,34 @@ function App() {
               </If>
               <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm }}>{connectionLabel()}</Text>
             </View>
+            <If when={devcontainerStatusLabel({
+              kind: devcontainerWorkspaceKind(workspace()?.host, workspace() !== null),
+              configFound: devcontainerDetection()?.found === true,
+              containerName: devcontainerLink()?.name || containerIdFromHost(workspace()?.host),
+            })?.action === "reopen"}>
+              <Button
+                testID="status-devcontainer"
+                accessibilityLabel="Dev Container"
+                onPress={() => { void runDevcontainerCommand("reopen"); }}
+                hoverStyle={{ backgroundColor: colors.accent }}
+                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
+              >
+                <Icon name="server" size={layout.iconXs} color={colors.muted} />
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Dev Container</Text>
+              </Button>
+            </If>
+            <If when={devcontainerWorkspaceKind(workspace()?.host, workspace() !== null) === "container"}>
+              <View testID="status-devcontainer" style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18 }}>
+                <Icon name="server" size={layout.iconXs} color={colors.muted} />
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                  {devcontainerStatusLabel({
+                    kind: "container",
+                    configFound: false,
+                    containerName: devcontainerLink()?.name || containerIdFromHost(workspace()?.host),
+                  })?.label}
+                </Text>
+              </View>
+            </If>
             <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
               <Button
                 testID="reconnect-now"

@@ -14,14 +14,19 @@ use outpost_protocol::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
+use std::thread;
 use std::{env, fs};
 
 const CONFIG_LIMIT: usize = 1024 * 1024;
 const DISCONNECT_PREFIX: &str = "Disconnected from outpostd: ";
 static NEXT_CLIENT_TEMP: AtomicU64 = AtomicU64::new(0);
+static NEXT_DEVCONTAINER_JOB: AtomicU64 = AtomicU64::new(1);
+static DEVCONTAINER_JOBS: LazyLock<Mutex<HashMap<String, DevcontainerJob>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 static TARGET: OnceLock<Target> = OnceLock::new();
 static LAST_TARGET: Mutex<Option<Target>> = Mutex::new(None);
@@ -2139,6 +2144,66 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Find a devcontainer.json for a local workspace root.
+    pub async fn devcontainer_detect(root: String) -> Result<String, String> {
+        blocking(move || {
+            let path = require_local_workspace_root(&root)?;
+            let detection =
+                outpost::devcontainer::detect(&path).map_err(|error| format!("{error:#}"))?;
+            let config_path = detection
+                .config_path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{} must be UTF-8", detection.config_path.display()))?;
+            serde_json::to_string(&serde_json::json!({
+                "found": detection.found,
+                "name": detection.name,
+                "configPath": config_path,
+            }))
+            .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Report the dev container state, id, image, and ports for a local workspace root.
+    pub async fn devcontainer_status(root: String) -> Result<String, String> {
+        blocking(move || {
+            let path = require_local_workspace_root(&root)?;
+            let status = outpost::devcontainer::status(&path, |_| {})
+                .map_err(|error| format!("{error:#}"))?;
+            serde_json::to_string(&serde_json::json!({
+                "state": status.state,
+                "id": status.id,
+                "image": status.image,
+                "ports": status.ports,
+            }))
+            .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Start an up, rebuild, or down job. Logs are read with `devcontainer_poll`.
+    pub async fn devcontainer_start(root: String, action: String) -> Result<String, String> {
+        blocking(move || {
+            let path = require_local_workspace_root(&root)?;
+            let action = parse_devcontainer_action(&action)?;
+            let job_id = spawn_devcontainer_job(path, action);
+            serde_json::to_string(&serde_json::json!({ "jobId": job_id }))
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read dev container log lines appended since `offset`.
+    pub async fn devcontainer_poll(job_id: String, offset: u64) -> Result<String, String> {
+        blocking(move || poll_devcontainer_job(&job_id, offset))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
     /// Resolve a terminal path on the daemon, relative to the shell when applicable.
     pub async fn terminal_resolve(id: u32, path: String) -> Result<String, String> {
         blocking(move || {
@@ -2152,6 +2217,144 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+}
+
+#[derive(Default)]
+struct DevcontainerJob {
+    lines: Vec<String>,
+    done: bool,
+    error: Option<String>,
+    container_id: String,
+    workspace_folder: String,
+}
+
+enum DevcontainerAction {
+    Up,
+    Rebuild,
+    Down,
+}
+
+fn require_local_workspace_root(root: &str) -> Result<PathBuf, String> {
+    let trimmed = root.trim();
+    if trimmed.is_empty() {
+        return Err("Dev container path cannot be empty".into());
+    }
+    match Target::parse(trimmed).map_err(|error| format!("{error:#}"))? {
+        Target::Local(path) => Ok(path),
+        Target::Ssh { .. } => Err(
+            "Dev containers can only be managed for a local workspace, not an SSH workspace".into(),
+        ),
+        Target::Container { .. } => Err(
+            "Dev containers can only be managed for a local workspace, not a container workspace"
+                .into(),
+        ),
+    }
+}
+
+fn parse_devcontainer_action(action: &str) -> Result<DevcontainerAction, String> {
+    match action {
+        "up" => Ok(DevcontainerAction::Up),
+        "rebuild" => Ok(DevcontainerAction::Rebuild),
+        "down" => Ok(DevcontainerAction::Down),
+        _ => Err("Dev container action must be up, rebuild, or down".into()),
+    }
+}
+
+fn devcontainer_jobs() -> MutexGuard<'static, HashMap<String, DevcontainerJob>> {
+    DEVCONTAINER_JOBS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+fn push_devcontainer_line(job_id: &str, line: &str) {
+    let mut jobs = devcontainer_jobs();
+    let Some(job) = jobs.get_mut(job_id) else {
+        return;
+    };
+    if job.done {
+        return;
+    }
+    job.lines.push(line.to_owned());
+}
+
+fn complete_devcontainer_job(
+    job_id: &str,
+    error: Option<String>,
+    container_id: String,
+    workspace_folder: String,
+) {
+    let mut jobs = devcontainer_jobs();
+    let Some(job) = jobs.get_mut(job_id) else {
+        return;
+    };
+    if job.done {
+        return;
+    }
+    job.done = true;
+    job.error = error;
+    if !container_id.is_empty() {
+        job.container_id = container_id;
+    }
+    if !workspace_folder.is_empty() {
+        job.workspace_folder = workspace_folder;
+    }
+}
+
+fn poll_devcontainer_job(job_id: &str, offset: u64) -> Result<String, String> {
+    let jobs = devcontainer_jobs();
+    let job = jobs.get(job_id).ok_or("Unknown dev container job")?;
+    let start = usize::try_from(offset)
+        .unwrap_or(usize::MAX)
+        .min(job.lines.len());
+    serde_json::to_string(&serde_json::json!({
+        "lines": &job.lines[start..],
+        "done": job.done,
+        "error": job.error,
+        "containerId": job.container_id,
+        "workspaceFolder": job.workspace_folder,
+    }))
+    .map_err(|error| error.to_string())
+}
+
+fn spawn_devcontainer_job(root: PathBuf, action: DevcontainerAction) -> String {
+    let id = NEXT_DEVCONTAINER_JOB
+        .fetch_add(1, Ordering::Relaxed)
+        .to_string();
+    devcontainer_jobs().insert(id.clone(), DevcontainerJob::default());
+    let job_id = id.clone();
+    thread::spawn(move || {
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            run_devcontainer_job(&job_id, &root, action);
+        }));
+        if panicked.is_err() {
+            complete_devcontainer_job(
+                &job_id,
+                Some("Dev container task stopped unexpectedly".into()),
+                String::new(),
+                String::new(),
+            );
+        }
+    });
+    id
+}
+
+fn run_devcontainer_job(job_id: &str, root: &Path, action: DevcontainerAction) {
+    let mut log = |line: &str| push_devcontainer_line(job_id, line);
+    let outcome = match action {
+        DevcontainerAction::Up => outpost::devcontainer::up(root, &mut log),
+        DevcontainerAction::Rebuild => outpost::devcontainer::rebuild(root, &mut log),
+        DevcontainerAction::Down => outpost::devcontainer::down(root, &mut log),
+    };
+    let folder = outpost::devcontainer::container_workspace(root)
+        .ok()
+        .map(|(folder, _)| folder)
+        .unwrap_or_default();
+    match outcome {
+        Ok(status) => complete_devcontainer_job(job_id, None, status.id, folder),
+        Err(error) => {
+            complete_devcontainer_job(job_id, Some(format!("{error:#}")), String::new(), folder)
+        }
     }
 }
 
@@ -2215,8 +2418,10 @@ fn open_workspace_target(
 #[cfg(test)]
 mod tests {
     use super::{
-        read_client_config_at, read_client_state_at, read_last_target_at, save_last_target_at,
-        terminal_text, validate_client_config, write_client_config_at, write_client_state_at,
+        DevcontainerJob, devcontainer_jobs, parse_devcontainer_action, poll_devcontainer_job,
+        read_client_config_at, read_client_state_at, read_last_target_at,
+        require_local_workspace_root, save_last_target_at, terminal_text, validate_client_config,
+        write_client_config_at, write_client_state_at,
     };
     use outpost::Target;
     use std::fs;
@@ -2329,5 +2534,65 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_ssh_and_container_devcontainer_roots() {
+        assert!(require_local_workspace_root("").is_err());
+        assert!(require_local_workspace_root("   ").is_err());
+        let ssh = require_local_workspace_root("dev@lab:/src").unwrap_err();
+        assert!(ssh.contains("SSH"));
+        let container =
+            require_local_workspace_root("container:devbox:/workspaces/app").unwrap_err();
+        assert!(container.contains("container workspace"));
+        assert_eq!(
+            require_local_workspace_root("  /work/app  ").unwrap(),
+            PathBuf::from("/work/app")
+        );
+        assert!(parse_devcontainer_action("up").is_ok());
+        assert!(parse_devcontainer_action("rebuild").is_ok());
+        assert!(parse_devcontainer_action("down").is_ok());
+        assert!(parse_devcontainer_action("open").is_err());
+    }
+
+    #[test]
+    fn polls_devcontainer_log_lines_since_offset() {
+        let id = format!(
+            "test-job-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        devcontainer_jobs().insert(
+            id.clone(),
+            DevcontainerJob {
+                lines: vec!["one".into(), "two".into()],
+                done: true,
+                error: None,
+                container_id: "abc".into(),
+                workspace_folder: "/workspaces/app".into(),
+            },
+        );
+        let raw = poll_devcontainer_job(&id, 1).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(value["lines"], serde_json::json!(["two"]));
+        assert_eq!(value["done"], true);
+        assert!(value["error"].is_null());
+        assert_eq!(value["containerId"], "abc");
+        assert_eq!(value["workspaceFolder"], "/workspaces/app");
+        assert_eq!(
+            poll_devcontainer_job(&id, 9).unwrap(),
+            serde_json::to_string(&serde_json::json!({
+                "lines": [],
+                "done": true,
+                "error": null,
+                "containerId": "abc",
+                "workspaceFolder": "/workspaces/app",
+            }))
+            .unwrap()
+        );
+        assert!(poll_devcontainer_job("missing-devcontainer-job", 0).is_err());
+        devcontainer_jobs().remove(&id);
     }
 }

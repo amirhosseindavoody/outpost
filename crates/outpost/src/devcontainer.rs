@@ -158,6 +158,34 @@ pub fn status(root: &Path, mut log: impl FnMut(&str)) -> Result<Status> {
     choose(&root, &existing).map(|container| container.to_status())
 }
 
+/// Dev container config discovered for a workspace root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detection {
+    pub found: bool,
+    pub name: String,
+    pub config_path: PathBuf,
+}
+
+/// Locate `devcontainer.json` and its display name.
+///
+/// A missing file is `found: false`. An unreadable or invalid file is an error.
+pub fn detect(root: &Path) -> Result<Detection> {
+    let root = canonical_root(root)?;
+    let Some(path) = find_config_path(&root) else {
+        return Ok(Detection {
+            found: false,
+            name: String::new(),
+            config_path: PathBuf::new(),
+        });
+    };
+    let name = config_display_name(&root, &path)?;
+    Ok(Detection {
+        found: true,
+        name,
+        config_path: path,
+    })
+}
+
 fn canonical_root(root: &Path) -> Result<PathBuf> {
     fs::canonicalize(root).with_context(|| format!("resolve {}", root.display()))
 }
@@ -174,19 +202,55 @@ fn choose<'a>(root: &Path, existing: &'a [Container]) -> Result<&'a Container> {
         .with_context(|| format!("no dev container for {}", root.display()))
 }
 
-fn config_path(root: &Path) -> Result<PathBuf> {
+fn find_config_path(root: &Path) -> Option<PathBuf> {
     let nested = root.join(".devcontainer").join("devcontainer.json");
     if nested.is_file() {
-        return Ok(nested);
+        return Some(nested);
     }
     let flat = root.join(".devcontainer.json");
     if flat.is_file() {
-        return Ok(flat);
+        return Some(flat);
     }
-    bail!(
-        "no devcontainer.json in {} (.devcontainer/devcontainer.json or .devcontainer.json)",
-        root.display()
-    )
+    None
+}
+
+fn config_path(root: &Path) -> Result<PathBuf> {
+    find_config_path(root).with_context(|| {
+        format!(
+            "no devcontainer.json in {} (.devcontainer/devcontainer.json or .devcontainer.json)",
+            root.display()
+        )
+    })
+}
+
+fn config_display_name(root: &Path, path: &Path) -> Result<String> {
+    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    ensure!(
+        bytes.len() <= MAX_CONFIG_BYTES,
+        "devcontainer.json is larger than 1 MiB"
+    );
+    let text =
+        String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8", path.display()))?;
+    let source = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let json = strip_jsonc(source)?;
+    let value: Value =
+        serde_json::from_str(&json).context("devcontainer.json is not valid JSON")?;
+    let object = value
+        .as_object()
+        .context("devcontainer.json must be an object")?;
+    let fallback = workspace_name(root);
+    match field(object, "name") {
+        Some(value) => {
+            let name = value.as_str().context("name must be a string")?;
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                Ok(fallback)
+            } else {
+                Ok(trimmed.to_owned())
+            }
+        }
+        None => Ok(fallback),
+    }
 }
 
 fn workspace_name(root: &Path) -> String {
@@ -1228,6 +1292,47 @@ mod tests {
         assert_eq!(format_ports(raw).unwrap(), "127.0.0.1:3000->3000/tcp");
         assert_eq!(format_ports("{}").unwrap(), "");
         assert_eq!(format_ports("null").unwrap(), "");
+    }
+
+    #[test]
+    fn detects_named_config_and_reports_a_missing_file() {
+        let scratch = Scratch::new("detect");
+        let root = scratch.path();
+        let missing = detect(root).unwrap();
+        assert!(!missing.found);
+        assert!(missing.name.is_empty());
+        assert!(missing.config_path.as_os_str().is_empty());
+
+        fs::create_dir_all(root.join(".devcontainer")).unwrap();
+        fs::write(
+            root.join(".devcontainer/devcontainer.json"),
+            b"{ /* label */ \"name\": \" Demo \", }\n",
+        )
+        .unwrap();
+        let found = detect(root).unwrap();
+        assert!(found.found);
+        assert_eq!(found.name, "Demo");
+        assert_eq!(
+            found.config_path,
+            root.join(".devcontainer/devcontainer.json")
+        );
+
+        fs::write(root.join(".devcontainer/devcontainer.json"), b"{}\n").unwrap();
+        let fallback = detect(root).unwrap();
+        assert_eq!(fallback.name, root.file_name().unwrap().to_str().unwrap());
+
+        fs::write(root.join(".devcontainer.json"), b"{\"name\":\"Flat\"}\n").unwrap();
+        fs::remove_file(root.join(".devcontainer/devcontainer.json")).unwrap();
+        assert_eq!(detect(root).unwrap().name, "Flat");
+        assert_eq!(
+            detect(root).unwrap().config_path,
+            root.join(".devcontainer.json")
+        );
+
+        fs::write(root.join(".devcontainer.json"), b"[]").unwrap();
+        assert!(detect(root).is_err());
+        fs::write(root.join(".devcontainer.json"), b"{\"name\":1}").unwrap();
+        assert!(detect(root).is_err());
     }
 
     #[test]
