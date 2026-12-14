@@ -1,4 +1,4 @@
-# Protocol v26
+# Protocol v27
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":26}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":27}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -93,6 +93,11 @@ The client sends one request at a time and receives one reply before it sends th
 | `client_command_poll` | `after` | `client_commands` with `commands`. Each item has `id` and `command`. |
 | `client_command_done` | `id`, optional `result` | `ok` |
 | `client_command_status` | `id` | `client_command_state` with `done`, `claimed`, and optional `result` |
+| `list_extensions` | | `extensions` with `entries` |
+| `set_extension_enabled` | `id`, `enabled` | `extensions` with `entries` |
+| `reload_extensions` | | `extensions` with `entries` |
+| `run_extension_command` | `extension`, `command` | `extension_run` with `exit_code`, `stdout`, and `stderr` |
+| `run_extension_sidebar` | `extension`, `sidebar` | `extension_run` with `exit_code`, `stdout`, and `stderr` |
 
 An open connection has one workspace at a time. Daemon configuration requests (`daemon_config`, `daemon_config_update`, `daemon_reload`) act on the daemon configuration file without an open workspace. That file is `OUTPOST_CONFIG`, `$XDG_CONFIG_HOME/outpost/config.json`, or `$HOME/.config/outpost/config.json`. Reloads take effect at once for new shells and changed or removed language servers. Workspace configuration requests (`workspace_config`, `workspace_config_update`) require an open workspace, read and write `<root>/.outpost/settings.json`, and reject executable overrides (`terminal.shell`, `terminal.args`, `lsp`).
 
@@ -119,5 +124,7 @@ Language requests use the daemon buffer at the requested revision. Supported fea
 `client_command_post` adds one command to a shared queue. The queue keeps the last 256 commands. `root` null matches every open workspace. A `root` value matches only that workspace root. `client_command_poll` returns commands with an `id` greater than `after` for the open workspace and marks those commands claimed by that connection. A command that no connection claims within 30 seconds stays unclaimed. `client_command_done` stores the optional result. `client_command_status` reports `done`, `claimed`, and `result`.
 
 A `command` is `open`, `run_action`, or `show_buffer`. `open` has `path`, optional `line`, optional `column`, and `wait`. `run_action` has `action`. `show_buffer` has `title` and `text`. `text` is at most 1 MiB.
+
+Extension manifests live in `<workspace>/.outpost/extensions/<id>/extension.json` and in `<config dir>/outpost/extensions/<id>/extension.json`. The config directory is `OUTPOST_CONFIG`'s parent, `$XDG_CONFIG_HOME/outpost`, or `$HOME/.config/outpost`. Each entry has `id`, `name`, `version`, `description`, `source` (`workspace` or `user`), `enabled`, `trusted_required`, optional `error`, and `contributes`. `contributes` has `commands`, `highlighters`, and `sidebar`. A command has `id`, `title`, `run`, optional `cwd` (`workspace`), and `output` (`buffer`, `terminal`, or `none`). A highlighter has `id`, `pattern`, optional `scope`, and `color`. A sidebar item has `id`, `title`, `run`, and optional `refresh`. Workspace extensions load only when the workspace is trusted. `run_extension_command` and `run_extension_sidebar` run the argv in the workspace root, stop after 30 seconds, and stop after 1 MiB of output. Sidebar stdout is returned unchanged. Disabled extensions and untrusted workspace extensions are refused. Enablement is stored per workspace next to the trust file.
 
 Quick Open ranks case-insensitive path matches. Legacy `workspace_search` runs literal case-sensitive search. `workspace_search_query` adds case, whole-word, regex, include and exclude globs, open-buffer search, and `search_id` cancellation. `workspace_replace_preview` stages literal or regex edits. `workspace_replace_apply` checks revisions and disk bytes before commit. Both respect ignore files unless `respect_ignore` is false.

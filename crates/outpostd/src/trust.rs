@@ -374,21 +374,7 @@ fn prepend_path(bin: &Path) -> Option<String> {
 }
 
 fn trust_path() -> Option<PathBuf> {
-    if let Some(config) = env::var_os("OUTPOST_CONFIG") {
-        return Path::new(&config)
-            .parent()
-            .map(|dir| dir.join("workspace-trust.json"));
-    }
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|home| home.is_absolute())
-                .map(|home| home.join(".config"))
-        })?;
-    Some(base.join("outpost/workspace-trust.json"))
+    crate::shell::config_dir().map(|dir| dir.join("workspace-trust.json"))
 }
 
 fn read_map() -> BTreeMap<String, TrustChoice> {

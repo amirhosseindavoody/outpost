@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 pub mod local;
 
-pub const VERSION: u32 = 26;
+pub const VERSION: u32 = 27;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -387,6 +387,20 @@ pub enum Request {
     ClientCommandStatus {
         id: u64,
     },
+    ListExtensions,
+    SetExtensionEnabled {
+        id: String,
+        enabled: bool,
+    },
+    ReloadExtensions,
+    RunExtensionCommand {
+        extension: String,
+        command: String,
+    },
+    RunExtensionSidebar {
+        extension: String,
+        sidebar: String,
+    },
 }
 
 /// A command from the CLI for an open outpost window.
@@ -730,6 +744,74 @@ pub struct GitCommitFile {
     pub original_path: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionSource {
+    Workspace,
+    User,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionOutputMode {
+    Buffer,
+    Terminal,
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionCommand {
+    pub id: String,
+    pub title: String,
+    pub run: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    pub output: ExtensionOutputMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionHighlighter {
+    pub id: String,
+    pub pattern: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    pub color: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionSidebar {
+    pub id: String,
+    pub title: String,
+    pub run: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionContributes {
+    #[serde(default)]
+    pub commands: Vec<ExtensionCommand>,
+    #[serde(default)]
+    pub highlighters: Vec<ExtensionHighlighter>,
+    #[serde(default)]
+    pub sidebar: Vec<ExtensionSidebar>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub source: ExtensionSource,
+    pub enabled: bool,
+    pub trusted_required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub contributes: ExtensionContributes,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
@@ -961,6 +1043,14 @@ pub enum Response {
         claimed: bool,
         #[serde(default)]
         result: Option<String>,
+    },
+    Extensions {
+        entries: Vec<ExtensionEntry>,
+    },
+    ExtensionRun {
+        exit_code: i32,
+        stdout: String,
+        stderr: String,
     },
     Ok,
     Error {
@@ -1235,6 +1325,20 @@ mod tests {
                 result: Some("closed".into()),
             },
             Request::ClientCommandStatus { id: 7 },
+            Request::ListExtensions,
+            Request::SetExtensionEnabled {
+                id: "user.tools".into(),
+                enabled: false,
+            },
+            Request::ReloadExtensions,
+            Request::RunExtensionCommand {
+                extension: "user.tools".into(),
+                command: "echo".into(),
+            },
+            Request::RunExtensionSidebar {
+                extension: "user.tools".into(),
+                sidebar: "items".into(),
+            },
         ];
         let mut bytes = Vec::new();
         for request in &requests {
@@ -1525,6 +1629,44 @@ mod tests {
                 claimed: true,
                 result: Some("closed".into()),
             },
+            Response::Extensions {
+                entries: vec![ExtensionEntry {
+                    id: "user.tools".into(),
+                    name: "User Tools".into(),
+                    version: "1.0.0".into(),
+                    description: "tools".into(),
+                    source: ExtensionSource::User,
+                    enabled: true,
+                    trusted_required: false,
+                    error: None,
+                    contributes: ExtensionContributes {
+                        commands: vec![ExtensionCommand {
+                            id: "echo".into(),
+                            title: "Echo".into(),
+                            run: vec!["/bin/echo".into(), "hi".into()],
+                            cwd: Some("workspace".into()),
+                            output: ExtensionOutputMode::Buffer,
+                        }],
+                        highlighters: vec![ExtensionHighlighter {
+                            id: "todo".into(),
+                            pattern: "TODO".into(),
+                            scope: Some("*.rs".into()),
+                            color: "keyword".into(),
+                        }],
+                        sidebar: vec![ExtensionSidebar {
+                            id: "items".into(),
+                            title: "Items".into(),
+                            run: vec!["/bin/echo".into()],
+                            refresh: Some(true),
+                        }],
+                    },
+                }],
+            },
+            Response::ExtensionRun {
+                exit_code: 0,
+                stdout: "hi\n".into(),
+                stderr: String::new(),
+            },
             Response::WorkspaceTrust {
                 choice: TrustChoice::Restricted,
                 environment: "venv".into(),
@@ -1559,6 +1701,25 @@ mod tests {
             write_frame(&mut bytes, &response).unwrap();
             assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(response));
         }
+    }
+
+    #[test]
+    fn extension_commands_default_omitted_fields() {
+        let command: ExtensionCommand = serde_json::from_str(
+            r#"{"id":"echo","title":"Echo","run":["echo","hi"],"output":"none"}"#,
+        )
+        .unwrap();
+        assert_eq!(command.cwd, None);
+        assert_eq!(command.output, ExtensionOutputMode::None);
+        let sidebar: ExtensionSidebar =
+            serde_json::from_str(r#"{"id":"items","title":"Items","run":["echo"]}"#).unwrap();
+        assert_eq!(sidebar.refresh, None);
+        let entry: ExtensionEntry = serde_json::from_str(
+            r#"{"id":"user.tools","name":"User","version":"1","description":"","source":"workspace","enabled":false,"trusted_required":true}"#,
+        )
+        .unwrap();
+        assert!(entry.error.is_none());
+        assert!(entry.contributes.commands.is_empty());
     }
 
     #[test]

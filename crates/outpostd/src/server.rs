@@ -1069,6 +1069,38 @@ impl Session {
                     result: status.result,
                 }
             }
+            Request::ListExtensions | Request::ReloadExtensions => {
+                let workspace = self.workspace()?;
+                Response::Extensions {
+                    entries: crate::extensions::list(workspace.path())?,
+                }
+            }
+            Request::SetExtensionEnabled { id, enabled } => {
+                let workspace = self.workspace()?;
+                Response::Extensions {
+                    entries: crate::extensions::set_enabled(workspace.path(), &id, enabled)?,
+                }
+            }
+            Request::RunExtensionCommand { extension, command } => {
+                let workspace = self.workspace()?;
+                let output =
+                    crate::extensions::run_command(workspace.path(), &extension, &command)?;
+                Response::ExtensionRun {
+                    exit_code: output.exit_code,
+                    stdout: output.stdout,
+                    stderr: output.stderr,
+                }
+            }
+            Request::RunExtensionSidebar { extension, sidebar } => {
+                let workspace = self.workspace()?;
+                let output =
+                    crate::extensions::run_sidebar(workspace.path(), &extension, &sidebar)?;
+                Response::ExtensionRun {
+                    exit_code: output.exit_code,
+                    stdout: output.stdout,
+                    stderr: output.stderr,
+                }
+            }
         })
     }
 }

@@ -64,22 +64,33 @@ pub struct ConfigState {
     config: Config,
 }
 
+/// Directory that holds daemon configuration, workspace trust, and user extensions.
+///
+/// When `OUTPOST_CONFIG` is set this is the directory that contains that file.
+/// Otherwise it is `$XDG_CONFIG_HOME/outpost` or `$HOME/.config/outpost`.
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(config) = env::var_os("OUTPOST_CONFIG") {
+        return Path::new(&config).parent().map(Path::to_path_buf);
+    }
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .map(|home| home.join(".config"))
+        })
+        .map(|dir| dir.join("outpost"))
+}
+
 impl ConfigState {
     pub fn load() -> Result<Self> {
         let override_path = env::var_os("OUTPOST_CONFIG");
         let required = override_path.is_some();
-        let path = override_path.map(PathBuf::from).or_else(|| {
-            env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .filter(|dir| dir.is_absolute())
-                .or_else(|| {
-                    env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .filter(|home| home.is_absolute())
-                        .map(|home| home.join(".config"))
-                })
-                .map(|dir| dir.join("outpost/config.json"))
-        });
+        let path = override_path
+            .map(PathBuf::from)
+            .or_else(|| config_dir().map(|dir| dir.join("config.json")));
         let Some(path) = path.as_ref() else {
             let json = "{}".to_owned();
             let config = Self::parse(&json)?;

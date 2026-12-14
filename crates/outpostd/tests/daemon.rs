@@ -1,9 +1,9 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, ClientCommand, EntryKind, GitDiffRef, GitHunkAction,
-    LspFeature, LspPosition, LspServerAction, LspServerState, PtyStatus, Request, Response,
-    TerminalSize, TrustChoice, VERSION, WorkspaceEditKind, read_frame, write_frame,
+    BufferRefreshAction, BufferRevision, ClientCommand, EntryKind, ExtensionSource, GitDiffRef,
+    GitHunkAction, LspFeature, LspPosition, LspServerAction, LspServerState, PtyStatus, Request,
+    Response, TerminalSize, TrustChoice, VERSION, WorkspaceEditKind, read_frame, write_frame,
 };
 use std::fs;
 use std::io::{self, BufReader};
@@ -4744,4 +4744,156 @@ fn client_commands_reach_only_the_matching_workspace() {
         }),
         Response::Error { message } if message.contains("1 MiB")
     ));
+}
+
+#[test]
+fn extensions_list_trust_enablement_and_commands() {
+    let mut daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let user = daemon.temp.path().join("extensions/user.tools");
+    fs::create_dir_all(&user).unwrap();
+    fs::write(
+        user.join("extension.json"),
+        r#"{
+            "outpost": 1,
+            "id": "user.tools",
+            "name": "User Tools",
+            "version": "1.0.0",
+            "description": "user",
+            "ignored": true,
+            "contributes": {
+                "commands": [{
+                    "id": "echo",
+                    "title": "Echo",
+                    "run": ["/bin/echo", "from-user"],
+                    "output": "buffer"
+                }],
+                "sidebar": [{
+                    "id": "items",
+                    "title": "Items",
+                    "run": ["/bin/echo", "{\"label\":\"One\",\"detail\":\"row\",\"path\":\"README.md\",\"line\":2}"]
+                }]
+            }
+        }"#,
+    )
+    .unwrap();
+    let workspace = root.join(".outpost/extensions/ws.tools");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::write(
+        workspace.join("extension.json"),
+        r#"{
+            "outpost": 1,
+            "id": "ws.tools",
+            "name": "Workspace Tools",
+            "version": "0.1.0",
+            "description": "workspace",
+            "contributes": {
+                "commands": [{
+                    "id": "echo",
+                    "title": "Echo",
+                    "run": ["/bin/echo", "from-workspace"],
+                    "cwd": "workspace",
+                    "output": "terminal"
+                }]
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let Response::Extensions { entries } = client.request(Request::ListExtensions) else {
+        panic!("expected extensions");
+    };
+    let user_entry = entries
+        .iter()
+        .find(|entry| entry.id == "user.tools")
+        .unwrap();
+    assert_eq!(user_entry.source, ExtensionSource::User);
+    assert!(user_entry.enabled && user_entry.error.is_none());
+    let workspace_entry = entries.iter().find(|entry| entry.id == "ws.tools").unwrap();
+    assert_eq!(workspace_entry.source, ExtensionSource::Workspace);
+    assert_eq!(
+        workspace_entry.error.as_deref(),
+        Some("workspace is not trusted")
+    );
+    assert!(workspace_entry.contributes.commands.is_empty());
+
+    match client.request(Request::RunExtensionCommand {
+        extension: "ws.tools".into(),
+        command: "echo".into(),
+    }) {
+        Response::Error { message } => assert!(message.contains("not trusted"), "{message}"),
+        other => panic!("expected a trust error, got {other:?}"),
+    }
+    match client.request(Request::RunExtensionCommand {
+        extension: "user.tools".into(),
+        command: "echo".into(),
+    }) {
+        Response::ExtensionRun {
+            exit_code, stdout, ..
+        } => {
+            assert_eq!(exit_code, 0);
+            assert_eq!(stdout, "from-user\n");
+        }
+        other => panic!("expected user command output, got {other:?}"),
+    }
+    match client.request(Request::RunExtensionSidebar {
+        extension: "user.tools".into(),
+        sidebar: "items".into(),
+    }) {
+        Response::ExtensionRun { stdout, .. } => {
+            assert!(stdout.contains("\"label\":\"One\""), "{stdout}");
+            assert!(stdout.contains("\"path\":\"README.md\""), "{stdout}");
+            assert!(stdout.contains("\"line\":2"), "{stdout}");
+        }
+        other => panic!("expected sidebar stdout, got {other:?}"),
+    }
+
+    client.trust();
+    let Response::Extensions { entries } = client.request(Request::ReloadExtensions) else {
+        panic!("expected extensions");
+    };
+    let workspace_entry = entries.iter().find(|entry| entry.id == "ws.tools").unwrap();
+    assert!(workspace_entry.error.is_none(), "{workspace_entry:?}");
+    assert!(workspace_entry.enabled);
+    match client.request(Request::RunExtensionCommand {
+        extension: "ws.tools".into(),
+        command: "echo".into(),
+    }) {
+        Response::ExtensionRun { stdout, .. } => assert_eq!(stdout, "from-workspace\n"),
+        other => panic!("expected workspace command output, got {other:?}"),
+    }
+
+    let Response::Extensions { entries } = client.request(Request::SetExtensionEnabled {
+        id: "ws.tools".into(),
+        enabled: false,
+    }) else {
+        panic!("expected extensions");
+    };
+    assert!(
+        !entries
+            .iter()
+            .find(|entry| entry.id == "ws.tools")
+            .unwrap()
+            .enabled
+    );
+    match client.request(Request::RunExtensionCommand {
+        extension: "ws.tools".into(),
+        command: "echo".into(),
+    }) {
+        Response::Error { message } => assert!(message.contains("disabled"), "{message}"),
+        other => panic!("expected a disabled error, got {other:?}"),
+    }
+
+    drop(client);
+    daemon.restart();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let Response::Extensions { entries } = client.request(Request::ListExtensions) else {
+        panic!("expected extensions");
+    };
+    let workspace_entry = entries.iter().find(|entry| entry.id == "ws.tools").unwrap();
+    assert!(!workspace_entry.enabled);
+    assert!(workspace_entry.error.is_none(), "{workspace_entry:?}");
 }

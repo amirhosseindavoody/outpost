@@ -5,6 +5,8 @@ mod checkpoint;
 #[cfg(unix)]
 mod commands;
 #[cfg(unix)]
+mod extensions;
+#[cfg(unix)]
 mod git;
 #[cfg(unix)]
 mod graph;

@@ -662,6 +662,24 @@ fn daemon_config_request(request: Request) -> Result<String, String> {
     })
 }
 
+fn extension_entries(request: Request) -> Result<String, String> {
+    with_client_request(request, |response| match response {
+        Response::Extensions { .. } => {
+            serde_json::to_string(&response).map_err(|error| error.to_string())
+        }
+        _ => Err("Unexpected extensions response".into()),
+    })
+}
+
+fn extension_run(request: Request) -> Result<String, String> {
+    with_client_request(request, |response| match response {
+        Response::ExtensionRun { .. } => {
+            serde_json::to_string(&response).map_err(|error| error.to_string())
+        }
+        _ => Err("Unexpected extension response".into()),
+    })
+}
+
 fn workspace_config_request(request: Request) -> Result<String, String> {
     with_client_request(request, |response| match response {
         Response::WorkspaceConfig { path, json } => serde_json::to_string(&ConfigPayload {
@@ -1196,6 +1214,47 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// List user and workspace extensions for the open workspace.
+    pub async fn list_extensions() -> Result<String, String> {
+        blocking(move || extension_entries(Request::ListExtensions))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Enable or disable one extension in the open workspace.
+    pub async fn set_extension_enabled(id: String, enabled: bool) -> Result<String, String> {
+        blocking(move || extension_entries(Request::SetExtensionEnabled { id, enabled }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Read extension manifests again.
+    pub async fn reload_extensions() -> Result<String, String> {
+        blocking(move || extension_entries(Request::ReloadExtensions))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Run one contributed command in the workspace root.
+    pub async fn run_extension_command(
+        extension: String,
+        command: String,
+    ) -> Result<String, String> {
+        blocking(move || extension_run(Request::RunExtensionCommand { extension, command }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Run one sidebar contribution and return its stdout unchanged.
+    pub async fn run_extension_sidebar(
+        extension: String,
+        sidebar: String,
+    ) -> Result<String, String> {
+        blocking(move || extension_run(Request::RunExtensionSidebar { extension, sidebar }))
+            .await
+            .map_err(|error| error.to_string())?
     }
 
     /// Read one window from a workspace file. The window is at most 64 KiB.
