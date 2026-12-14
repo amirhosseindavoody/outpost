@@ -1,6 +1,7 @@
 import { Image, type ImageAsset, type ImageStyle, type StyleProp, type ViewStyle } from "nsh";
 import { Button, Tooltip, type AccessibilityRole } from "nsh/base";
 import { Text, type JSX } from "nsh";
+import { rtlLabel } from "./i18n";
 import { colors, layout, radius, styles } from "./theme";
 
 import arrowDown from "../assets/icons/arrow-down.svg";
@@ -185,7 +186,7 @@ export function IconButton(props: {
       onPress={props.onPress}
       tooltip={
         <Tooltip placement={props.tooltipPlacement ?? "bottom"} offset={4} style={styles.tooltip}>
-          <Text style={styles.tooltipText}>{props.tooltip ?? props.label}</Text>
+          <Text style={{ ...styles.tooltipText, ...rtlLabel }}>{props.tooltip ?? props.label}</Text>
         </Tooltip>
       }
       style={[

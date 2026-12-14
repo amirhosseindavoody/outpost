@@ -3,6 +3,7 @@ import { Button } from "nsh/base";
 import { MarkdownPreview } from "./MarkdownPreview";
 import type { FileLocation } from "./TerminalPane";
 import { tourDescriptionIsSimpleMarkdown, type CodeTour } from "./tours";
+import { rtlLabel, t } from "./i18n";
 import { colors, fontSize, layout, radius, space } from "./theme";
 
 export function ToursPanel(props: {
@@ -35,7 +36,7 @@ export function ToursPanel(props: {
         borderBottomWidth: 1,
         borderColor: colors.border,
       }}>
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>TOURS</Text>
+        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.tours")}</Text>
       </View>
       {active() ? (
         <View style={{ flex: 1, minHeight: 0, padding: space.section, gap: space.base }}>

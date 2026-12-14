@@ -5,6 +5,7 @@ import type { FileLocation } from "./TerminalPane";
 import type { BufferRevision, WorkspaceEditBufferUpdate } from "./FileEditor";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton } from "./Icon";
+import { rtlLabel, t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
 
 export type WorkspaceSearchMatch = {
@@ -294,7 +295,7 @@ export function SearchPanel(props: {
         borderBottomWidth: 1,
         borderColor: colors.border,
       }}>
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>SEARCH</Text>
+        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.search")}</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
           <If when={searching()}>
             <IconButton testID="ws-search-cancel" icon="x" label="Cancel search" color={colors.destructive} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void cancelSearch(); }} />

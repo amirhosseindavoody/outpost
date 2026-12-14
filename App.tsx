@@ -103,7 +103,7 @@ import {
   visibleExplorerEntries,
   type ExplorerEntry,
 } from "./src/explorerOps";
-import { t } from "./src/i18n";
+import { localizeCommand, rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import {
@@ -810,7 +810,7 @@ function App() {
         connectionState.set("stopped");
         reconnectAttempt.set(0);
         reconnectDelay.set(0);
-        serverNotice.set("Daemon stopped");
+        serverNotice.set(t("message.daemonStopped"));
       });
     });
   }
@@ -832,7 +832,7 @@ function App() {
       if (!restored()) {
         await restoreWorkspaceState(reopened);
       }
-      serverNotice.set("Daemon restarted");
+      serverNotice.set(t("message.daemonRestarted"));
     });
   }
 
@@ -1077,14 +1077,14 @@ function App() {
     const name = workspaceName().trim();
     const target = workspaceTargetInput().trim();
     if (!name || !target) {
-      error.set("Enter a workspace name and target");
+      error.set(t("error.workspaceNameTarget"));
       return;
     }
     const items = [...workspaces()];
     const index = editingWorkspace();
     const normalized = normalizeTargetString(target);
     if (items.some((entry, idx) => idx !== index && normalizeTargetString(entry.target) === normalized)) {
-      error.set("A workspace with that target already exists");
+      error.set(t("error.workspaceExists"));
       return;
     }
     const previous = index === null ? null : items[index];
@@ -1222,11 +1222,11 @@ function App() {
     const branch = worktreeBranch().trim();
     const path = (worktreePath().trim() || defaultWorktreePath(current.root, branch)).trim();
     if (!branch) {
-      error.set("Enter a branch name");
+      error.set(t("error.branchName"));
       return;
     }
     if (!path) {
-      error.set("Enter a worktree path");
+      error.set(t("error.worktreePath"));
       return;
     }
     const createBranch = worktreeCreateBranch();
@@ -1271,11 +1271,11 @@ function App() {
     if (!canRemoveWorktree(tree, worktreeIsActive(tree))) return;
     const name = worktreeFolderName(tree.path);
     const result = await AlertDialog.show({
-      title: `Remove worktree ${name}?`,
-      description: `Remove ${tree.path} from the repository. The branch stays.`,
+      title: t("dialog.removeWorktree", { name }),
+      description: t("dialog.removeWorktreeDescription", { path: tree.path }),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "confirm", label: "Remove", role: "destructive" },
+        { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
+        { id: "confirm", label: t("dialog.remove"), role: "destructive" },
       ],
     });
     if (result.action !== "confirm") return;
@@ -1550,11 +1550,11 @@ function App() {
     const paths = explorerSelection().slice();
     if (!paths.length) return;
     const result = await AlertDialog.show({
-      title: `Delete ${paths.length} ${paths.length === 1 ? "entry" : "entries"}?`,
-      description: `${paths.join("\n")}\nThis cannot be undone.`,
+      title: t("dialog.deleteEntries", { count: paths.length }),
+      description: `${paths.join("\n")}\n${t("dialog.cannotUndo")}`,
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "confirm", label: "Delete", role: "destructive" },
+        { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
+        { id: "confirm", label: t("dialog.delete"), role: "destructive" },
       ],
     });
     if (result.action !== "confirm") return;
@@ -1594,14 +1594,14 @@ function App() {
         let overwrite = overwriteAll;
         if (exists && !overwriteAll && !skipAll) {
           const result = await AlertDialog.show({
-            title: `Replace ${name}?`,
-            description: `${to} already exists.`,
+            title: t("dialog.replace", { name }),
+            description: t("dialog.alreadyExists", { path: to }),
             actions: [
-              { id: "cancel", label: "Cancel", role: "cancel" },
-              { id: "skip", label: "Skip" },
-              { id: "overwrite", label: "Overwrite", role: "destructive" },
-              { id: "skip-all", label: "Skip remaining" },
-              { id: "overwrite-all", label: "Overwrite remaining", role: "destructive" },
+              { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
+              { id: "skip", label: t("dialog.skip") },
+              { id: "overwrite", label: t("dialog.overwrite"), role: "destructive" },
+              { id: "skip-all", label: t("dialog.skipRemaining") },
+              { id: "overwrite-all", label: t("dialog.overwriteRemaining"), role: "destructive" },
             ],
           });
           if (result.action === "cancel") break;
@@ -2117,13 +2117,11 @@ function App() {
   async function revertEntry(entry: GitEntry) {
     const hasStaged = entry.staged !== " " && entry.staged !== "?";
     const result = await AlertDialog.show({
-      title: `Revert ${entry.path}?`,
-      description: hasStaged
-        ? "Restore from HEAD? Both staged and working tree changes will be discarded."
-        : "Restore from HEAD? Working tree changes will be discarded.",
+      title: t("dialog.revertPath", { path: entry.path }),
+      description: hasStaged ? t("dialog.revertStaged") : t("dialog.revertWorking"),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "confirm", label: "Revert", role: "destructive" },
+        { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
+        { id: "confirm", label: t("dialog.revert"), role: "destructive" },
       ],
     });
     if (result.action !== "confirm") return;
@@ -2138,11 +2136,11 @@ function App() {
 
   async function removeUntrackedEntry(entry: GitEntry) {
     const result = await AlertDialog.show({
-      title: `Delete ${entry.path}?`,
-      description: "Delete this untracked file from disk? This cannot be undone.",
+      title: t("dialog.deletePath", { path: entry.path }),
+      description: t("dialog.deleteUntracked"),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "confirm", label: "Delete", role: "destructive" },
+        { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
+        { id: "confirm", label: t("dialog.delete"), role: "destructive" },
       ],
     });
     if (result.action !== "confirm") return;
@@ -2369,7 +2367,7 @@ function App() {
 
   async function runDevcontainerJob(action: DevcontainerLifecycle, root: string, reopen: boolean) {
     if (devcontainerJobRunning) {
-      error.set("A dev container task is already running");
+      error.set(t("error.devcontainerBusy"));
       return;
     }
     if (typeof WorkspaceHost.devcontainerStart !== "function" || typeof WorkspaceHost.devcontainerPoll !== "function") {
@@ -2518,7 +2516,7 @@ function App() {
     const saved: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document)));
     clientConfig.set(saved);
     error.set("");
-    serverNotice.set("Restart outpost to apply the theme");
+    serverNotice.set(t("message.restartTheme"));
   }
 
   const displayLanguageChoices = [
@@ -2563,7 +2561,9 @@ function App() {
     }));
   }
 
-  const commands = (): Command[] => palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : [
+  const localizeBuiltin = (list: Command[]): Command[] => list.map(localizeCommand);
+
+  const commands = (): Command[] => palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : localizeBuiltin([
     { id: "quick-open", label: "Quick open", detail: "Navigation", icon: "folder-open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
     { id: "search", label: "Search in files", detail: "Search", icon: "search", run: () => showPalette("search") },
     { id: "workspace-search", label: "Search in workspace", detail: "Search", icon: "search", shortcut: shortcut("search"), run: () => openSearchSidebar(false) },
@@ -2666,7 +2666,7 @@ function App() {
     { id: "zoom-ui-out", label: "Decrease UI zoom", detail: "Appearance", icon: "chevron-down", run: () => { void bumpZoom("uiZoom", -10).catch(reportError); } },
     { id: "zoom-reset", label: "Reset zoom", detail: "Appearance", icon: "rotate-ccw", run: () => { void bumpZoom("contentZoom", 100 - effective().contentZoom).then(() => bumpZoom("uiZoom", 100 - effective().uiZoom)).catch(reportError); } },
     { id: "select-theme", label: "Select Theme", detail: "Appearance", icon: "sparkles", run: () => { palette.set("themes"); } },
-    { id: "select-display-language", label: t("command.selectDisplayLanguage"), detail: "Appearance", icon: "map", run: () => { palette.set("displayLanguages"); } },
+    { id: "select-display-language", label: "Select Display Language", detail: "Appearance", icon: "map", run: () => { palette.set("displayLanguages"); } },
     { id: "change-language-mode", label: "Change Language Mode", detail: editor.selected() ? "Editor" : "Open a file first", icon: "code", disabled: !editor.selected(), run: () => { palette.set("languages"); } },
     { id: "pin-tab", label: "Pin or unpin tab", detail: "Tabs", icon: "pin", shortcut: shortcut("pinTab"), run: () => editor.togglePin() },
     { id: "editor-split-right", label: "Split editor right", detail: "Tabs", icon: "columns-2", shortcut: shortcut("splitEditorRight"), run: () => editor.split("right") },
@@ -2688,7 +2688,8 @@ function App() {
       const trusted = workspaceTrust()?.choice === "trusted";
       return {
         id: workspaceCommandActionId(item.id),
-        label: `Run: ${item.title}`,
+        label: t("command.runWorkspace", { title: item.title }),
+        english: `Run: ${item.title}`,
         detail: trusted ? "Workspace command" : "Trust the workspace to run commands",
         icon: "terminal" as const,
         disabled: !trusted,
@@ -2723,7 +2724,7 @@ function App() {
     { id: "git-push", label: "Git: Push", detail: "Git", icon: "upload", run: pushRepo },
     { id: "git-history", label: "Git: Show history", detail: "Git", icon: "history", run: () => openHistory(null) },
     { id: "git-file-history", label: "Git: Show file history", detail: "Git", icon: "history", run: () => openHistory(activeDiffItem()?.spec.path ?? editor.selected()) },
-  ];
+  ]);
 
   function rememberClientWait(path: string, id: number) {
     const ids = clientWaits.get(path) ?? [];
@@ -2878,21 +2879,28 @@ function App() {
   const connectionLabel = () => {
     switch (connectionState()) {
       case "connected":
-        return "Connected";
+        return t("status.connected");
       case "connecting":
-        return "Connecting…";
+        return t("status.connecting");
       case "reconnecting": {
         const secs = Math.round((reconnectDelay() / 1000) * 10) / 10;
         return reconnectAttempt() > 0
-          ? `Reconnecting (attempt ${reconnectAttempt()}, ${secs}s)…`
-          : "Reconnecting…";
+          ? t("status.reconnectingAttempt", { attempt: reconnectAttempt(), secs })
+          : t("status.reconnecting");
       }
       case "stopped":
-        return "Server stopped";
+        return t("status.serverStopped");
       case "upgrade":
-        return "Upgrade required";
+        return t("status.upgradeRequired");
     }
   };
+
+  function containerStatusText(label: string): string {
+    if (label === "Dev Container") return t("status.devContainer");
+    const prefix = "Container: ";
+    if (label.startsWith(prefix)) return t("status.container", { name: label.slice(prefix.length) });
+    return label;
+  }
 
   const connectionColor = () => {
     switch (connectionState()) {
@@ -3344,7 +3352,7 @@ function App() {
               <IconButton
                 testID="tab-explorer"
                 icon="files"
-                label="Explorer"
+                label={t("activity.explorer")}
                 role="tab"
                 tooltipPlacement="right"
                 size={layout.controlLg}
@@ -3355,7 +3363,7 @@ function App() {
               <IconButton
                 testID="tab-source-control"
                 icon="git-branch"
-                label={gitStatus()?.entries.length ? `Source Control (${gitStatus()!.entries.length})` : "Source Control"}
+                label={gitStatus()?.entries.length ? t("activity.sourceControlCount", { count: gitStatus()!.entries.length }) : t("activity.sourceControl")}
                 role="tab"
                 tooltipPlacement="right"
                 size={layout.controlLg}
@@ -3387,7 +3395,7 @@ function App() {
               <IconButton
                 testID="tab-agents"
                 icon="bot"
-                label="Agents"
+                label={t("activity.agents")}
                 role="tab"
                 tooltipPlacement="right"
                 size={layout.controlLg}
@@ -3398,8 +3406,8 @@ function App() {
               <IconButton
                 testID="activity-search"
                 icon="search"
-                label="Search in workspace"
-                tooltip={`Search in workspace (${shortcut("search") || "Ctrl+Shift+F"})`}
+                label={t("activity.search")}
+                tooltip={`${t("activity.search")} (${shortcut("search") || "Ctrl+Shift+F"})`}
                 tooltipPlacement="right"
                 size={layout.controlLg}
                 iconSize={layout.activityIcon}
@@ -3409,7 +3417,7 @@ function App() {
               <IconButton
                 testID="tab-tours"
                 icon="map"
-                label="Tours"
+                label={t("activity.tours")}
                 role="tab"
                 tooltipPlacement="right"
                 size={layout.controlLg}
@@ -3422,8 +3430,8 @@ function App() {
               <IconButton
                 testID="open-settings"
                 icon="settings"
-                label="Settings"
-                tooltip={`Settings (${shortcut("settings") || "Ctrl+,"})`}
+                label={t("activity.settings")}
+                tooltip={`${t("activity.settings")} (${shortcut("settings") || "Ctrl+,"})`}
                 tooltipPlacement="right"
                 size={layout.controlLg}
                 iconSize={layout.activityIcon}
@@ -3467,7 +3475,7 @@ function App() {
                 borderBottomWidth: 1,
                 borderColor: colors.border,
               }}>
-                <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>EXPLORER</Text>
+                <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.explorer")}</Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
                   <IconButton
                     testID="explorer-show-hidden"
@@ -4054,7 +4062,7 @@ function App() {
             <If when={gitStatus()?.repo}>
               <Button
                 testID="status-branch"
-                accessibilityLabel={"Git branch " + (gitStatus()!.branch || "HEAD")}
+                accessibilityLabel={t("status.gitBranch", { branch: gitStatus()!.branch || "HEAD" })}
                 onPress={() => switchSidebar("git")}
                 hoverStyle={{ backgroundColor: colors.accent }}
                 style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
@@ -4065,17 +4073,17 @@ function App() {
             </If>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
               <Icon name={workspace()?.host ? "server" : "laptop"} size={layout.iconXs} color={connectionColor()} />
-              <Text testID="status-host" style={{ color: colors.muted, fontSize: Math.round(fontSize.sm * effective().uiZoom / 100) }}>{workspace()?.host || "Local"}</Text>
+              <Text testID="status-host" style={{ color: colors.muted, fontSize: Math.round(fontSize.sm * effective().uiZoom / 100), ...(workspace()?.host ? {} : rtlLabel) }}>{workspace()?.host || t("status.local")}</Text>
               <If when={effective().uiZoom !== 100}>
-                <Text testID="zoom-ui" style={{ color: colors.muted, fontSize: fontSize.sm }}>{`UI ${effective().uiZoom}`}</Text>
+                <Text testID="zoom-ui" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("status.uiZoom", { percent: effective().uiZoom })}</Text>
               </If>
               <If when={effective().contentZoom !== 100}>
-                <Text testID="zoom-content" style={{ color: colors.muted, fontSize: fontSize.sm }}>{`Content ${effective().contentZoom}`}</Text>
+                <Text testID="zoom-content" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("status.contentZoom", { percent: effective().contentZoom })}</Text>
               </If>
               <If when={workspaceTrust()?.environment && workspaceTrust()!.environment !== "none" && workspaceTrust()!.choice === "trusted"}>
                 <Text testID="workspace-env" style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspaceTrust()!.environment}</Text>
               </If>
-              <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm }}>{connectionLabel()}</Text>
+              <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm, ...rtlLabel }}>{connectionLabel()}</Text>
             </View>
             <If when={devcontainerStatusLabel({
               kind: devcontainerWorkspaceKind(workspace()?.host, workspace() !== null),
@@ -4084,47 +4092,47 @@ function App() {
             })?.action === "reopen"}>
               <Button
                 testID="status-devcontainer"
-                accessibilityLabel="Dev Container"
+                accessibilityLabel={t("status.devContainer")}
                 onPress={() => { void runDevcontainerCommand("reopen"); }}
                 hoverStyle={{ backgroundColor: colors.accent }}
                 style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
               >
                 <Icon name="server" size={layout.iconXs} color={colors.muted} />
-                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Dev Container</Text>
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("status.devContainer")}</Text>
               </Button>
             </If>
             <If when={devcontainerWorkspaceKind(workspace()?.host, workspace() !== null) === "container"}>
               <View testID="status-devcontainer" style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18 }}>
                 <Icon name="server" size={layout.iconXs} color={colors.muted} />
-                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                  {devcontainerStatusLabel({
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+                  {containerStatusText(devcontainerStatusLabel({
                     kind: "container",
                     configFound: false,
                     containerName: devcontainerLink()?.name || containerIdFromHost(workspace()?.host),
-                  })?.label}
+                  })?.label ?? "")}
                 </Text>
               </View>
             </If>
             <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
               <Button
                 testID="reconnect-now"
-                accessibilityLabel={connectionState() === "stopped" ? "Start server" : "Reconnect now"}
+                accessibilityLabel={connectionState() === "stopped" ? t("status.startServer") : t("status.reconnectNow")}
                 onPress={() => void triggerManualReconnect()}
                 style={{ paddingHorizontal: space.cozy, height: 18, justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.selected }}
               >
-                <Text style={{ color: colors.primary, fontSize: fontSize.label }}>
-                  {connectionState() === "stopped" ? "Start server" : "Reconnect now"}
+                <Text style={{ color: colors.primary, fontSize: fontSize.label, ...rtlLabel }}>
+                  {connectionState() === "stopped" ? t("status.startServer") : t("status.reconnectNow")}
                 </Text>
               </Button>
             </If>
             <Button
               testID="status-problems"
-              accessibilityLabel="Problems"
+              accessibilityLabel={t("status.problemsLabel")}
               onPress={() => editorToolActions?.toggleProblems()}
               tooltip={
                 <Tooltip placement="top" offset={4} style={styles.tooltip}>
-                  <Text style={styles.tooltipText}>
-                    {editorStatus().errorCount} errors, {editorStatus().warningCount} warnings
+                  <Text style={{ ...styles.tooltipText, ...rtlLabel }}>
+                    {t("status.problemsTooltip", { errors: editorStatus().errorCount, warnings: editorStatus().warningCount })}
                   </Text>
                 </Tooltip>
               }
@@ -4136,13 +4144,13 @@ function App() {
                 size={layout.iconXs}
                 color={editorStatus().errorCount > 0 ? colors.destructive : editorStatus().warningCount > 0 ? colors.warning : colors.muted}
               />
-              <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                {editorStatus().problemsCount} {editorStatus().problemsCount === 1 ? "problem" : "problems"}
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+                {t("status.problems", { count: editorStatus().problemsCount })}
               </Text>
             </Button>
             <Button
               testID="status-lsp"
-              accessibilityLabel="Language servers"
+              accessibilityLabel={t("status.languageServers")}
               onPress={() => editorToolActions?.toggleServers()}
               hoverStyle={{ backgroundColor: colors.accent }}
               style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
@@ -4152,19 +4160,19 @@ function App() {
                 size={layout.iconXs}
                 color={editorStatus().lspErrorCount > 0 ? colors.destructive : editorStatus().lspRunningCount > 0 ? colors.success : colors.muted}
               />
-              <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
                 {editorStatus().lspErrorCount > 0
-                  ? `LSP: ${editorStatus().lspErrorCount} error`
+                  ? t("status.lspError", { count: editorStatus().lspErrorCount })
                   : editorStatus().lspRunningCount > 0
-                    ? `LSP: ${editorStatus().lspRunningCount} running`
-                    : "LSP"}
+                    ? t("status.lspRunning", { count: editorStatus().lspRunningCount })
+                    : t("status.lsp")}
               </Text>
             </Button>
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.group }}>
             <If when={editorStatus().cursor}>
-              <Text testID="status-cursor" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                Ln {editorStatus().cursor!.line}, Col {editorStatus().cursor!.column}
+              <Text testID="status-cursor" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+                {t("status.cursor", { line: editorStatus().cursor!.line, column: editorStatus().cursor!.column })}
               </Text>
             </If>
             <If when={extrasStatus("default", (editor.bookmarks()[editor.selected() ?? ""] ?? []).length > 0, editor.recording(), editor.macro().length) !== ""}>
@@ -4178,13 +4186,13 @@ function App() {
               </Text>
             </If>
             <If when={editor.foldCount() > 0}>
-              <Text testID="status-folds" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                {editor.foldCount()} folded
+              <Text testID="status-folds" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+                {t("status.folded", { count: editor.foldCount() })}
               </Text>
             </If>
             <If when={editor.viewReadOnly()}>
-              <Text testID="status-view-readonly" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                Read-only view
+              <Text testID="status-view-readonly" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+                {t("status.readOnlyView")}
               </Text>
             </If>
             <If when={editor.active()}>

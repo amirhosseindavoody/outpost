@@ -4,7 +4,6 @@ import { WorkspaceHost } from "outpost-native";
 import { formatRulerText, parseRulerText } from "./editorView";
 import { Icon, IconButton, type IconName } from "./Icon";
 import {
-  ACTION_LABELS,
   ACTION_META,
   DEFAULT_KEYBINDINGS,
   normalizeKeystroke,
@@ -36,6 +35,7 @@ import {
 } from "./settings";
 
 import { compileHighlighters, flattenColorTokens, type ExtensionEntry } from "./extensions";
+import { rtlLabel, t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 export type SettingsScope = "local" | "daemon" | "workspace";
@@ -43,23 +43,23 @@ type CategoryItem = { id: string; label: string; icon: IconName };
 
 const SCOPE_CATEGORIES: Record<SettingsScope, CategoryItem[]> = {
   local: [
-    { id: "editor", label: "Editor", icon: "code" },
-    { id: "terminal", label: "Terminal", icon: "terminal" },
-    { id: "explorer", label: "Explorer", icon: "folder-open" },
-    { id: "keybindings", label: "Keybindings", icon: "command" },
-    { id: "extensions", label: "Extensions", icon: "command" },
+    { id: "editor", label: t("settings.category.editor"), icon: "code" },
+    { id: "terminal", label: t("settings.category.terminal"), icon: "terminal" },
+    { id: "explorer", label: t("settings.category.explorer"), icon: "folder-open" },
+    { id: "keybindings", label: t("settings.category.keybindings"), icon: "command" },
+    { id: "extensions", label: t("settings.category.extensions"), icon: "command" },
   ],
   daemon: [
-    { id: "terminal", label: "Terminal Shell", icon: "terminal" },
-    { id: "agents", label: "Coding Agents", icon: "bot" },
-    { id: "lsp", label: "Language Servers", icon: "server" },
-    { id: "extensions", label: "Extensions", icon: "command" },
+    { id: "terminal", label: t("settings.category.terminalShell"), icon: "terminal" },
+    { id: "agents", label: t("settings.category.agents"), icon: "bot" },
+    { id: "lsp", label: t("settings.category.lsp"), icon: "server" },
+    { id: "extensions", label: t("settings.category.extensions"), icon: "command" },
   ],
   workspace: [
-    { id: "editor", label: "Editor", icon: "code" },
-    { id: "terminal", label: "Terminal", icon: "terminal" },
-    { id: "explorer", label: "Explorer", icon: "folder-open" },
-    { id: "extensions", label: "Extensions", icon: "command" },
+    { id: "editor", label: t("settings.category.editor"), icon: "code" },
+    { id: "terminal", label: t("settings.category.terminal"), icon: "terminal" },
+    { id: "explorer", label: t("settings.category.explorer"), icon: "folder-open" },
+    { id: "extensions", label: t("settings.category.extensions"), icon: "command" },
   ],
 };
 
@@ -75,10 +75,18 @@ const inputStyle = {
   borderWidth: 1,
   borderColor: colors.border,
 };
+function keybindingLabel(action: string | null | undefined): string {
+  if (!action) return t("settings.label.unbound");
+  const key = `keybinding.${action}`;
+  const text = t(key);
+  return text === key ? action : text;
+}
+
 const sectionHeaderStyle = {
   color: colors.muted,
   fontSize: fontSize.label,
   fontWeight: 600 as const,
+  ...rtlLabel,
 };
 const cardStyle = {
   backgroundColor: colors.surface,
@@ -111,7 +119,7 @@ function SettingRow(props: {
       }}
     >
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500 }}>{props.label}</Text>
+        <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500, ...rtlLabel }}>{props.label}</Text>
         <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{props.description}</Text>
       </View>
       <View style={{ flexShrink: 0, alignItems: "flex-end" }}>
@@ -538,20 +546,20 @@ export function SettingsView(props: {
         borderBottomWidth: 1,
         borderColor: colors.border,
       }}>
-        <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>Settings</Text>
+        <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, ...rtlLabel }}>{t("settings.title")}</Text>
         <Tabs orientation="horizontal" accessibilityLabel="Settings scope" style={{ flexDirection: "row", gap: space.snug, flex: 1 }}>
           <Tab testID="settings-scope-local" selected={scope() === "local"} onPress={() => switchScope("local")}
             selectedStyle={{ backgroundColor: colors.selected }} style={button}>
-            <Text style={{ color: scope() === "local" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Local</Text>
+            <Text style={{ color: scope() === "local" ? colors.foreground : colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("settings.local")}</Text>
           </Tab>
           <Tab testID="settings-scope-daemon" selected={scope() === "daemon"} onPress={() => switchScope("daemon")}
             selectedStyle={{ backgroundColor: colors.selected }} style={button}>
-            <Text style={{ color: scope() === "daemon" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Daemon</Text>
+            <Text style={{ color: scope() === "daemon" ? colors.foreground : colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("settings.daemon")}</Text>
           </Tab>
           <If when={props.hasWorkspace}>
             <Tab testID="settings-scope-workspace" selected={scope() === "workspace"} onPress={() => switchScope("workspace")}
               selectedStyle={{ backgroundColor: colors.selected }} style={button}>
-              <Text style={{ color: scope() === "workspace" ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>Workspace</Text>
+              <Text style={{ color: scope() === "workspace" ? colors.foreground : colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("settings.workspace")}</Text>
             </Tab>
           </If>
         </Tabs>
@@ -605,7 +613,7 @@ export function SettingsView(props: {
             }}
           >
             <Text style={{ ...sectionHeaderStyle, paddingHorizontal: space.base, paddingVertical: space.snug }}>
-              CATEGORIES
+              {t("settings.section.categories")}
             </Text>
             <Each of={SCOPE_CATEGORIES[scope()]} key={(item) => `${scope()}:${item.id}`}>
               {(item) => {
@@ -628,7 +636,7 @@ export function SettingsView(props: {
                     }}
                   >
                     <Icon name={item().icon} size={layout.iconSm} color={active() ? colors.foreground : colors.muted} />
-                    <Text class="truncate" style={{ color: active() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: active() ? 500 : 400 }}>
+                    <Text class="truncate" style={{ color: active() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: active() ? 500 : 400, ...rtlLabel }}>
                       {item().label}
                     </Text>
                   </Button>
@@ -640,75 +648,75 @@ export function SettingsView(props: {
             <View style={{ padding: space.page, gap: space.group, maxWidth: 780, width: "100%" }}>
               <If when={scope() === "local" && category() === "editor"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>EDITOR</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.editor")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label="Editor font size" description="Font size in points (8–72, default 13).">
+                    <SettingRow first label={t("settings.label.editorFontSize")} description="Font size in points (8–72, default 13).">
                       <Input testID="settings-local-editor-font-size" value={localEditorFontSize()} placeholder="13"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => localEditorFontSize.set(value)} style={{ ...inputStyle, width: 140 }} />
                     </SettingRow>
-                    <SettingRow label="Word wrap" description="Wrap long lines at the editor viewport edge.">
+                    <SettingRow label={t("settings.label.wordWrap")} description="Wrap long lines at the editor viewport edge.">
                       <SettingSwitch
                         testID="settings-local-word-wrap"
-                        label="Word wrap"
+                        label={t("settings.label.wordWrap")}
                         checked={localWordWrap()}
                         onChange={(checked) => localWordWrap.set(checked)}
                       />
                     </SettingRow>
-                    <SettingRow label="Format on save" description="Run the language formatter automatically before saving.">
+                    <SettingRow label={t("settings.label.formatOnSave")} description="Run the language formatter automatically before saving.">
                       <SettingSwitch
                         testID="settings-local-format-on-save"
-                        label="Format on save"
+                        label={t("settings.label.formatOnSave")}
                         checked={localFormatOnSave()}
                         onChange={(checked) => localFormatOnSave.set(checked)}
                       />
                     </SettingRow>
-                    <SettingRow label="Auto-save" description="Save a changed file one second after the last edit.">
+                    <SettingRow label={t("settings.label.autoSave")} description="Save a changed file one second after the last edit.">
                       <SettingSwitch
                         testID="settings-local-auto-save"
-                        label="Auto-save"
+                        label={t("settings.label.autoSave")}
                         checked={localAutoSave()}
                         onChange={(checked) => localAutoSave.set(checked)}
                       />
                     </SettingRow>
-                    <SettingRow label="Trim trailing whitespace" description="Remove spaces and tabs at the end of each line on save.">
+                    <SettingRow label={t("settings.label.trimTrailing")} description="Remove spaces and tabs at the end of each line on save.">
                       <SettingSwitch
                         testID="settings-local-trim-trailing"
-                        label="Trim trailing whitespace"
+                        label={t("settings.label.trimTrailing")}
                         checked={localTrimTrailing()}
                         onChange={(checked) => localTrimTrailing.set(checked)}
                       />
                     </SettingRow>
-                    <SettingRow label="Show whitespace" description="Show spaces and tabs in the editor.">
+                    <SettingRow label={t("settings.label.showWhitespace")} description="Show spaces and tabs in the editor.">
                       <SettingSwitch
                         testID="settings-local-whitespace"
-                        label="Show whitespace"
+                        label={t("settings.label.showWhitespace")}
                         checked={localShowWhitespaces()}
                         onChange={(checked) => localShowWhitespaces.set(checked)}
                       />
                     </SettingRow>
-                    <SettingRow label="Indent guides" description="Show vertical guides for indentation.">
+                    <SettingRow label={t("settings.label.indentGuides")} description="Show vertical guides for indentation.">
                       <SettingSwitch
                         testID="settings-local-indent-guides"
-                        label="Indent guides"
+                        label={t("settings.label.indentGuides")}
                         checked={localIndentGuides()}
                         onChange={(checked) => localIndentGuides.set(checked)}
                       />
                     </SettingRow>
-                    <SettingRow label="Column rulers" description="Comma-separated columns, such as 80, 120.">
+                    <SettingRow label={t("settings.label.rulers")} description="Comma-separated columns, such as 80, 120.">
                       <Input testID="settings-local-rulers" value={localRulers()} placeholder="80, 120"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => localRulers.set(value)} style={{ ...inputStyle, width: 160 }} />
                     </SettingRow>
-                    <SettingRow label="File associations" description="Comma-separated pattern=language, such as *.foo=rust. Saved as files.associations.">
+                    <SettingRow label={t("settings.label.associations")} description="Comma-separated pattern=language, such as *.foo=rust. Saved as files.associations.">
                       <Input testID="settings-local-associations" value={localAssociations()} placeholder="*.foo=rust"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => localAssociations.set(value)} style={{ ...inputStyle, width: 280 }} />
                     </SettingRow>
-                    <SettingRow label="Insert final newline" description="Add a newline at the end of the file on save when it is missing.">
+                    <SettingRow label={t("settings.label.finalNewline")} description="Add a newline at the end of the file on save when it is missing.">
                       <SettingSwitch
                         testID="settings-local-final-newline"
-                        label="Insert final newline"
+                        label={t("settings.label.finalNewline")}
                         checked={localFinalNewline()}
                         onChange={(checked) => localFinalNewline.set(checked)}
                       />
@@ -719,9 +727,9 @@ export function SettingsView(props: {
 
               <If when={scope() === "local" && category() === "terminal"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>TERMINAL</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.terminal")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label="Terminal font size" description="Font size in points (8–72, inherits editor when blank).">
+                    <SettingRow first label={t("settings.label.terminalFontSize")} description="Font size in points (8–72, inherits editor when blank).">
                       <Input testID="settings-local-terminal-font-size" value={localTerminalFontSize()} placeholder="Inherit editor"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => localTerminalFontSize.set(value)} style={{ ...inputStyle, width: 160 }} />
@@ -732,9 +740,9 @@ export function SettingsView(props: {
 
               <If when={scope() === "local" && category() === "explorer"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>EXPLORER</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.explorer")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label="Hidden glob patterns" description="Comma-separated file or directory patterns to hide (default .git).">
+                    <SettingRow first label={t("settings.label.hiddenGlobs")} description="Comma-separated file or directory patterns to hide (default .git).">
                       <Input testID="settings-local-hidden-patterns" value={localHiddenPatterns()} placeholder=".git"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => localHiddenPatterns.set(value)} style={{ ...inputStyle, width: 220 }} />
@@ -746,19 +754,19 @@ export function SettingsView(props: {
               <If when={scope() === "local" && category() === "keybindings"}>
                 <View style={{ gap: space.group }}>
                   <View style={{ gap: space.cozy }}>
-                    <Text style={sectionHeaderStyle}>ADD KEYBINDING</Text>
+                    <Text style={sectionHeaderStyle}>{t("settings.section.keybinding")}</Text>
                     <View style={cardStyle}>
-                      <SettingRow first label="Keystroke" description="Shortcut chord such as mod+k, ctrl+shift+p, or alt+z.">
+                      <SettingRow first label={t("settings.label.keystroke")} description="Shortcut chord such as mod+k, ctrl+shift+p, or alt+z.">
                         <Input testID="settings-kb-key" value={kbKey()} placeholder="e.g. mod+k"
                           autoCorrect={false} autoCapitalize="none"
                           onChange={({ value }) => kbKey.set(value)} style={{ ...inputStyle, width: 200 }} />
                       </SettingRow>
-                      <SettingRow label="Action ID" description="Command identifier or choose a preset action below.">
+                      <SettingRow label={t("settings.label.actionId")} description="Command identifier or choose a preset action below.">
                         <Input testID="settings-kb-action" value={kbAction()} placeholder="Action ID"
                           autoCorrect={false} autoCapitalize="none"
                           onChange={({ value }) => kbAction.set(value)} style={{ ...inputStyle, width: 200 }} />
                       </SettingRow>
-                      <SettingRow label="Focus context" description="Where this binding applies: global, editor, or terminal.">
+                      <SettingRow label={t("settings.label.focusContext")} description="Where this binding applies: global, editor, or terminal.">
                         <View style={{ flexDirection: "row", gap: space.snug, alignItems: "center" }}>
                           <Each of={["global", "editor", "terminal"] as KeybindingContext[]} key={(ctx) => ctx}>
                             {(ctx) => (
@@ -771,26 +779,26 @@ export function SettingsView(props: {
                           </Each>
                         </View>
                       </SettingRow>
-                      <SettingRow label="Apply rule" description="Bind or unbind the keystroke for the chosen focus context.">
+                      <SettingRow label={t("settings.label.applyRule")} description="Bind or unbind the keystroke for the chosen focus context.">
                         <View style={{ flexDirection: "row", gap: space.cozy }}>
                           <Button testID="settings-add-keybinding" onPress={() => addBindingRule(false)}
                             style={{ ...button, backgroundColor: colors.selected }}>
-                            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Add rule</Text>
+                            <Text style={{ color: colors.foreground, fontSize: fontSize.sm, ...rtlLabel }}>{t("settings.label.addRule")}</Text>
                           </Button>
                           <Button testID="settings-unbind-keybinding" onPress={() => addBindingRule(true)} style={chip}>
-                            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Unbind</Text>
+                            <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("settings.label.unbind")}</Text>
                           </Button>
                         </View>
                       </SettingRow>
                       <View style={{ paddingHorizontal: space.section, paddingVertical: space.comfy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
-                        <Text style={{ color: colors.muted, fontSize: fontSize.label }}>PRESET ACTIONS</Text>
+                        <Text style={{ color: colors.muted, fontSize: fontSize.label, ...rtlLabel }}>{t("settings.section.presets")}</Text>
                         <View style={{ flexDirection: "row", gap: space.snug, alignItems: "center", flexWrap: "wrap" }}>
                           <Each of={ACTION_META} key={(item) => item.id}>
                             {(item) => (
                               <Button testID={"settings-kb-pick-" + item().id} selected={kbAction() === item().id}
                                 onPress={() => kbAction.set(item().id)}
                                 style={chip} selectedStyle={{ backgroundColor: colors.selected }}>
-                                <Text style={{ color: kbAction() === item().id ? colors.foreground : colors.muted, fontSize: fontSize.label }}>{item().label}</Text>
+                                <Text style={{ color: kbAction() === item().id ? colors.foreground : colors.muted, fontSize: fontSize.label, ...rtlLabel }}>{keybindingLabel(item().id)}</Text>
                               </Button>
                             )}
                           </Each>
@@ -801,7 +809,7 @@ export function SettingsView(props: {
 
                   <If when={userBindings().length > 0}>
                     <View style={{ gap: space.cozy }}>
-                      <Text style={sectionHeaderStyle}>USER OVERRIDES</Text>
+                      <Text style={sectionHeaderStyle}>{t("settings.section.overrides")}</Text>
                       <View style={cardStyle}>
                         <Each of={userBindings()} key={(_, index) => index}>
                           {(rule, index) => (
@@ -819,11 +827,11 @@ export function SettingsView(props: {
                             >
                               <Text style={{ color: colors.primary, fontSize: fontSize.sm, fontFamily: font.mono, width: 120 }}>{rule().key}</Text>
                               <Text style={{ color: colors.muted, fontSize: fontSize.sm, width: 70 }}>{rule().context ?? "global"}</Text>
-                              <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
-                                {rule().action ? (ACTION_LABELS[rule().action!] ?? rule().action) : "Unbound"}
+                              <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1, ...rtlLabel }}>
+                                {keybindingLabel(rule().action)}
                               </Text>
                               <Button testID={"settings-kb-remove-" + index()} onPress={() => removeBinding(index())} style={chip}>
-                                <Text style={{ color: colors.destructive, fontSize: fontSize.label }}>Remove</Text>
+                                <Text style={{ color: colors.destructive, fontSize: fontSize.label, ...rtlLabel }}>{t("dialog.remove")}</Text>
                               </Button>
                             </View>
                           )}
@@ -833,7 +841,7 @@ export function SettingsView(props: {
                   </If>
 
                   <View style={{ gap: space.cozy }}>
-                    <Text style={sectionHeaderStyle}>DEFAULTS</Text>
+                    <Text style={sectionHeaderStyle}>{t("settings.section.defaults")}</Text>
                     <View style={cardStyle}>
                       <Each of={[...DEFAULT_KEYBINDINGS]} key={(rule) => `${rule.context ?? "global"}:${rule.key}`}>
                         {(rule, index) => (
@@ -850,11 +858,11 @@ export function SettingsView(props: {
                           >
                             <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontFamily: font.mono, width: 120 }}>{rule().key}</Text>
                             <Text style={{ color: colors.muted, fontSize: fontSize.sm, width: 70 }}>{rule().context ?? "global"}</Text>
-                            <Text style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1 }}>
-                              {rule().action ? (ACTION_LABELS[rule().action!] ?? rule().action) : "Unbound"}
+                            <Text style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1, ...rtlLabel }}>
+                              {keybindingLabel(rule().action)}
                             </Text>
                             <Button testID={"settings-kb-default-unbind-" + index()} onPress={() => unbindDefault(rule())} style={chip}>
-                              <Text style={{ color: colors.muted, fontSize: fontSize.label }}>Unbind</Text>
+                              <Text style={{ color: colors.muted, fontSize: fontSize.label, ...rtlLabel }}>{t("settings.label.unbind")}</Text>
                             </Button>
                           </View>
                         )}
@@ -866,14 +874,14 @@ export function SettingsView(props: {
 
               <If when={scope() === "daemon" && category() === "terminal"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>DEFAULT TERMINAL SHELL</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.shell")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label="Shell path" description="Executable used for new PTY sessions (blank uses $SHELL or /bin/sh).">
+                    <SettingRow first label={t("settings.label.shellPath")} description="Executable used for new PTY sessions (blank uses $SHELL or /bin/sh).">
                       <Input testID="settings-daemon-shell" value={daemonShell()} placeholder="/bin/bash"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => daemonShell.set(value)} style={{ ...inputStyle, width: 220 }} />
                     </SettingRow>
-                    <SettingRow label="Shell arguments" description="Space-separated flags or a JSON array passed to the shell.">
+                    <SettingRow label={t("settings.label.shellArgs")} description="Space-separated flags or a JSON array passed to the shell.">
                       <Input testID="settings-daemon-args" value={daemonArgs()} placeholder="-l"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => daemonArgs.set(value)} style={{ ...inputStyle, width: 220 }} />
@@ -884,9 +892,9 @@ export function SettingsView(props: {
 
               <If when={scope() === "daemon" && category() === "agents"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>CODING AGENTS</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.agents")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label="Agent definitions" description="JSON list of name, command, and optional args. Blank uses Codex, Claude, and Cursor Agent.">
+                    <SettingRow first label={t("settings.label.agentDefinitions")} description="JSON list of name, command, and optional args. Blank uses Codex, Claude, and Cursor Agent.">
                       <Input testID="settings-daemon-agents" value={daemonAgents()} placeholder={'[{"name":"Codex","command":"codex"}]'}
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => daemonAgents.set(value)} style={{ ...inputStyle, width: 260 }} />
@@ -898,7 +906,7 @@ export function SettingsView(props: {
               <If when={scope() === "daemon" && category() === "lsp"}>
                 <View style={{ gap: space.group }}>
                   <View style={{ gap: space.cozy }}>
-                    <Text style={sectionHeaderStyle}>LANGUAGE SERVERS</Text>
+                    <Text style={sectionHeaderStyle}>{t("settings.section.lsp")}</Text>
                     <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
                       Saving or reloading restarts changed or disabled language servers immediately without restarting outpostd.
                     </Text>
@@ -908,7 +916,7 @@ export function SettingsView(props: {
                       <View style={{ gap: space.cozy }}>
                         <Text style={sectionHeaderStyle}>{entry().label.toUpperCase()}</Text>
                         <View style={cardStyle}>
-                          <SettingRow first label="Enable server" description={`Run ${entry().label} diagnostics, hover, and formatting.`}>
+                          <SettingRow first label={t("settings.label.enableServer")} description={`Run ${entry().label} diagnostics, hover, and formatting.`}>
                             <SettingSwitch
                               testID={"settings-lsp-" + entry().name + "-enabled"}
                               label={"Enable " + entry().label}
@@ -916,12 +924,12 @@ export function SettingsView(props: {
                               onChange={(checked) => updateLsp(entry().name, { enabled: checked })}
                             />
                           </SettingRow>
-                          <SettingRow label="Executable" description="Server command name or absolute executable path.">
+                          <SettingRow label={t("settings.label.executable")} description="Server command name or absolute executable path.">
                             <Input testID={"settings-lsp-" + entry().name + "-command"} value={entry().command}
                               placeholder="Executable or path" autoCorrect={false} autoCapitalize="none"
                               onChange={({ value }) => updateLsp(entry().name, { command: value })} style={{ ...inputStyle, width: 220 }} />
                           </SettingRow>
-                          <SettingRow label="Arguments" description="Optional command-line arguments for the language server.">
+                          <SettingRow label={t("settings.label.arguments")} description="Optional command-line arguments for the language server.">
                             <Input testID={"settings-lsp-" + entry().name + "-args"} value={entry().argsText}
                               placeholder="Arguments" autoCorrect={false} autoCapitalize="none"
                               onChange={({ value }) => updateLsp(entry().name, { argsText: value })} style={{ ...inputStyle, width: 220 }} />
@@ -940,9 +948,9 @@ export function SettingsView(props: {
 
               <If when={scope() === "workspace" && category() === "editor"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>WORKSPACE EDITOR OVERRIDES</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.workspaceEditor")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label="Word wrap" description="Override the Local word wrap setting for this workspace.">
+                    <SettingRow first label={t("settings.label.wordWrap")} description="Override the Local word wrap setting for this workspace.">
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => mode}>
                           {(mode) => (
@@ -957,7 +965,7 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label="Format on save" description="Override the Local format-on-save setting for this workspace.">
+                    <SettingRow label={t("settings.label.formatOnSave")} description="Override the Local format-on-save setting for this workspace.">
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => mode}>
                           {(mode) => (
@@ -972,7 +980,7 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label="Auto-save" description="Override the Local auto-save setting for this workspace.">
+                    <SettingRow label={t("settings.label.autoSave")} description="Override the Local auto-save setting for this workspace.">
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "auto-" + mode}>
                           {(mode) => (
@@ -987,7 +995,7 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label="Trim trailing whitespace" description="Override the Local trim setting for this workspace.">
+                    <SettingRow label={t("settings.label.trimTrailing")} description="Override the Local trim setting for this workspace.">
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "trim-" + mode}>
                           {(mode) => (
@@ -1002,7 +1010,7 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label="Insert final newline" description="Override the Local final-newline setting for this workspace.">
+                    <SettingRow label={t("settings.label.finalNewline")} description="Override the Local final-newline setting for this workspace.">
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "newline-" + mode}>
                           {(mode) => (
@@ -1017,7 +1025,7 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label="Show whitespace" description="Override the Local whitespace setting for this workspace.">
+                    <SettingRow label={t("settings.label.showWhitespace")} description="Override the Local whitespace setting for this workspace.">
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "space-" + mode}>
                           {(mode) => (
@@ -1032,7 +1040,7 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label="Indent guides" description="Override the Local indent-guide setting for this workspace.">
+                    <SettingRow label={t("settings.label.indentGuides")} description="Override the Local indent-guide setting for this workspace.">
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => "guide-" + mode}>
                           {(mode) => (
@@ -1047,17 +1055,17 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label="Column rulers" description="Blank inherits. Use none for no rulers. Or list columns, such as 80, 120.">
+                    <SettingRow label={t("settings.label.rulers")} description="Blank inherits. Use none for no rulers. Or list columns, such as 80, 120.">
                       <Input testID="settings-workspace-rulers" value={workspaceRulers()} placeholder="Inherit from Local"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => workspaceRulers.set(value)} style={{ ...inputStyle, width: 180 }} />
                     </SettingRow>
-                    <SettingRow label="File associations" description="Blank inherits Local. Otherwise pattern=language, such as *.foo=python.">
+                    <SettingRow label={t("settings.label.associations")} description="Blank inherits Local. Otherwise pattern=language, such as *.foo=python.">
                       <Input testID="settings-workspace-associations" value={workspaceAssociations()} placeholder="Inherit from Local"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => workspaceAssociations.set(value)} style={{ ...inputStyle, width: 280 }} />
                     </SettingRow>
-                    <SettingRow label="Editor font size" description="Override size in points (8–72, blank inherits Local).">
+                    <SettingRow label={t("settings.label.editorFontSize")} description="Override size in points (8–72, blank inherits Local).">
                       <Input testID="settings-workspace-editor-font-size" value={workspaceEditorFontSize()} placeholder="Inherit from Local"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => workspaceEditorFontSize.set(value)} style={{ ...inputStyle, width: 160 }} />
@@ -1068,9 +1076,9 @@ export function SettingsView(props: {
 
               <If when={scope() === "workspace" && category() === "terminal"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>WORKSPACE TERMINAL OVERRIDES</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.workspaceTerminal")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label="Terminal font size" description="Override size in points (8–72, blank inherits Local).">
+                    <SettingRow first label={t("settings.label.terminalFontSize")} description="Override size in points (8–72, blank inherits Local).">
                       <Input testID="settings-workspace-terminal-font-size" value={workspaceTerminalFontSize()} placeholder="Inherit from Local"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => workspaceTerminalFontSize.set(value)} style={{ ...inputStyle, width: 160 }} />
@@ -1084,7 +1092,7 @@ export function SettingsView(props: {
 
               <If when={category() === "extensions"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>EXTENSIONS</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.extensions")}</Text>
                   <Text testID="extensions-trust-note" style={{ color: colors.muted, fontSize: fontSize.sm }}>
                     Workspace extensions need a trusted workspace.
                   </Text>
@@ -1164,9 +1172,9 @@ export function SettingsView(props: {
 
               <If when={scope() === "workspace" && category() === "explorer"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>WORKSPACE EXPLORER OVERRIDES</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.workspaceExplorer")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label="Hidden glob patterns" description="Comma-separated pattern override (blank inherits Local).">
+                    <SettingRow first label={t("settings.label.hiddenGlobs")} description="Comma-separated pattern override (blank inherits Local).">
                       <Input testID="settings-workspace-hidden-patterns" value={workspaceHiddenPatterns()} placeholder="Inherit from Local"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => workspaceHiddenPatterns.set(value)} style={{ ...inputStyle, width: 220 }} />

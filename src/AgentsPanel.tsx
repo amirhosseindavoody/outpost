@@ -3,6 +3,7 @@ import { Button, Popover } from "nsh/base";
 import { agentStatusText, type PtySession } from "./TerminalPane";
 import { tryParseJsonObject } from "./settings";
 import { Icon, IconButton } from "./Icon";
+import { rtlLabel, t } from "./i18n";
 import { colors, fontSize, layout, radius, space, styles } from "./theme";
 
 export function configuredAgents(json: string): string[] {
@@ -41,7 +42,7 @@ export function AgentsPanel(props: {
         borderBottomWidth: 1,
         borderColor: colors.border,
       }}>
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>AGENTS</Text>
+        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.agents")}</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
           <Popover
             open={pickerOpen()}

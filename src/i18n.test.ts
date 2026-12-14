@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
-import { createI18n, interpolate, isRtl, resolveDisplayLocale, type Catalog } from "./i18n";
+import { commandMatchesQuery } from "./CommandPalette";
+import { createI18n, englishText, interpolate, isRtl, localizeCommand, resolveDisplayLocale, type Catalog, type Message } from "./i18n";
 import { de } from "./locales/de";
 import { en } from "./locales/en";
 import { fa } from "./locales/fa";
@@ -67,6 +68,31 @@ test("plural selection uses Intl when it returns a category and count === 1 othe
   expect(frenchZero.t("files", { count: 0 })).toBe("0 file");
   const few = createI18n(catalogs, "ar", () => "few");
   expect(few.t("files", { count: 1 })).toBe("1 files");
+});
+
+function messageShape(message: Message): string {
+  return typeof message === "string" ? "string" : "plural";
+}
+
+test("de and fa have exactly the keys in en, with the same message shape", () => {
+  const english = Object.keys(en).sort();
+  expect(Object.keys(de).sort()).toEqual(english);
+  expect(Object.keys(fa).sort()).toEqual(english);
+  for (const key of english) {
+    expect(messageShape(de[key])).toBe(messageShape(en[key]));
+    expect(messageShape(fa[key])).toBe(messageShape(en[key]));
+  }
+});
+
+test("palette search matches the English title and the translated title", () => {
+  const command = localizeCommand({ id: "save", label: "Save file", run: () => {} });
+  expect(command.english).toBe("Save file");
+  expect(command.label).toBe(englishText("command.saveFile"));
+  expect(commandMatchesQuery(command, "save file")).toBe(true);
+  expect(commandMatchesQuery({ label: "Datei speichern", english: "Save file" }, "speichern")).toBe(true);
+  expect(commandMatchesQuery({ label: "Datei speichern", english: "Save file" }, "Save file")).toBe(true);
+  expect(commandMatchesQuery({ label: "User Tools: Echo" }, "Save file")).toBe(false);
+  expect(commandMatchesQuery({ label: "Run: Lint", english: "Run: Lint" }, "lint")).toBe(true);
 });
 
 test("bundled catalogs name the display languages and the restart message", () => {

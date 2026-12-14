@@ -118,5 +118,52 @@ function startupLocale(): string {
   }
 }
 
+const active = createI18n(bundled, startupLocale());
+
 /** Active translator. The locale is chosen once, before UI strings are built. */
-export const t = createI18n(bundled, startupLocale()).t;
+export const t = active.t;
+
+/** Resolved display locale for this process. */
+export const displayLocale = active.locale;
+
+/**
+ * Label alignment for a right-to-left locale.
+ * nsh 0.9 can set `textAlign` and `writingDirection` on a `<Text>` label, and
+ * `direction` on a view (that mirrors layout). This only right-aligns the
+ * label and sets its base direction. It does not change layout direction.
+ */
+export const rtlLabel: { textAlign?: "right"; writingDirection?: "rtl" } = isRtl(displayLocale)
+  ? { textAlign: "right", writingDirection: "rtl" }
+  : {};
+
+/** English catalog text for a key, used so palette search still matches English. */
+export function englishText(key: string): string {
+  const message = en[key];
+  if (typeof message === "string") return message;
+  if (message && typeof message === "object" && "other" in message) return message.other;
+  return key;
+}
+
+/** Translated command title plus the English title for palette search. */
+export function commandTitle(key: string): { label: string; english: string } {
+  return { label: t(key), english: englishText(key) };
+}
+
+const commandKeyByEnglish = new Map<string, string>();
+for (const [key, message] of Object.entries(en)) {
+  if (!key.startsWith("command.") || typeof message !== "string" || message.includes("{")) continue;
+  if (!commandKeyByEnglish.has(message)) commandKeyByEnglish.set(message, key);
+}
+
+/**
+ * Translate a built-in command title. Extension labels and other contributed
+ * text stay as written. `english` keeps palette search on the English title.
+ */
+export function localizeCommand<T extends { label: string; english?: string }>(command: T): T & { english?: string } {
+  if (command.english) return command;
+  const key = commandKeyByEnglish.get(command.label);
+  if (!key) return command;
+  return { ...command, label: t(key), english: command.label };
+}
+
+/** Translate built-in command titles. The list stays typed as `Command`. */

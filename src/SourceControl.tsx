@@ -5,6 +5,7 @@ import { GitGraph } from "./GitGraph";
 import type { GitGraphRow } from "./gitReview";
 import { buildGitTree, sectionItems, type GitEntry, type GitSection, type GitStatusSnapshot, type GitTreeNode } from "./gitTree";
 import { Icon, IconButton } from "./Icon";
+import { rtlLabel, t } from "./i18n";
 import { GRAPH_MAX, GRAPH_MIN, clampSize, readResizeSize } from "./panelSize";
 import { colors, font, fontSize, gitStatusColor, layout, radius, space } from "./theme";
 
@@ -226,7 +227,7 @@ export function SourceControl(props: {
         borderBottomWidth: 1,
         borderColor: colors.border,
       }}>
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>SOURCE CONTROL</Text>
+        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.sourceControl")}</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
           <If when={props.status?.repo}>
             <IconButton testID="sc-history" icon="history" label="Git history" disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onShowHistory} />

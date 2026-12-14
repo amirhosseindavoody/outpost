@@ -4,13 +4,15 @@ import { WorkspaceHost } from "outpost-native";
 import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton, type IconName } from "./Icon";
-import { t } from "./i18n";
+import { rtlLabel, t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 export type PaletteMode = "commands" | "themes" | "languages" | "displayLanguages" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
 export type Command = {
   id: string;
   label: string;
+  /** English title. Palette search matches this as well as `label`. */
+  english?: string;
   detail?: string;
   icon?: IconName;
   shortcut?: string;
@@ -75,6 +77,14 @@ function fuzzy(value: string, query: string) {
     offset = found + character.length;
   }
   return true;
+}
+
+/** Match the visible title or the English title so translated palettes keep English search. */
+export function commandMatchesQuery(command: { label: string; english?: string }, query: string): boolean {
+  const needle = query.trim();
+  if (!needle) return true;
+  if (fuzzy(command.label, needle)) return true;
+  return Boolean(command.english && fuzzy(command.english, needle));
 }
 
 function KbdChip(props: { keys: string; highlighted?: boolean; testID?: string }) {
@@ -161,7 +171,7 @@ export function CommandPalette(props: {
       lastDocMode = false;
     }
     if (mode === "commands" || mode === "themes" || mode === "languages" || mode === "displayLanguages") {
-      results.set(props.commands().filter((command) => fuzzy(command.label, value.trim())).map((command) => ({
+      results.set(props.commands().filter((command) => commandMatchesQuery(command, value)).map((command) => ({
         key: command.id,
         label: command.label,
         detail: command.detail,
@@ -363,7 +373,7 @@ export function CommandPalette(props: {
                         </If>
                       </View>
                       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                        <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: isSelected() ? 500 : 400 }}>
+                        <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: isSelected() ? 500 : 400, ...(props.mode === "commands" || props.mode === "displayLanguages" ? rtlLabel : {}) }}>
                           {row().label}
                         </Text>
                         <If when={row().detail}>
