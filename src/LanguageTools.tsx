@@ -18,6 +18,7 @@ import {
 } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import type { BufferRevision, FileEditorState, WorkspaceEditBufferUpdate } from "./FileEditor";
+import { isVirtualBufferPath } from "./clientCommands";
 import { isDisconnectError } from "./session";
 import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
@@ -537,6 +538,7 @@ export function createLanguageTools(
 
   async function call(path: string, feature: Feature, position?: EditorPosition) {
     if (!toolsAllowed()) return;
+    if (isVirtualBufferPath(path)) return;
     const id = language(path);
     if (!id || editor.selected() !== path) return;
     const file = await editor.synchronize(path);

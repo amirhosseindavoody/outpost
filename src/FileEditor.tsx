@@ -3,6 +3,7 @@ import type { Point } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
+import { isVirtualBufferPath, virtualBufferPath } from "./clientCommands";
 import type { FileLocation } from "./TerminalPane";
 import type { SymbolPaletteItem } from "./CommandPalette";
 import { createNavigationHistory, type NavLocation } from "./navigation";
@@ -196,6 +197,7 @@ export function bufferLabel(path: string): string {
 }
 
 export function tabLabel(path: string): string {
+  if (isVirtualBufferPath(path)) return path;
   return isUntitledPath(path) ? bufferLabel(path) : path.split("/").pop() ?? path;
 }
 
@@ -204,7 +206,11 @@ function dirty(file: FileBuffer) {
   return file.dirty || file.value !== file.text;
 }
 
-export function createFileEditor(onError: (failure: unknown) => void, onSaved: (path: string) => void) {
+export function createFileEditor(
+  onError: (failure: unknown) => void,
+  onSaved: (path: string) => void,
+  onClosed?: (path: string) => void,
+) {
   const files = signal<FileBuffer[]>([]);
   const selected = signal<string | null>(null);
   const pinned = signal<string[]>([]);
@@ -795,6 +801,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   function format(path = selected()) {
+    if (path && isVirtualBufferPath(path)) return Promise.resolve();
     return path ? enqueue(path, async () => {
       await flush(path);
       await formatNow(path, false);
@@ -802,6 +809,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   async function saveNow(path: string) {
+    if (isVirtualBufferPath(path)) return;
     clearTimeout(timers.get(path));
     timers.delete(path);
     clearTimeout(autoSaveTimers.get(path));
@@ -1022,6 +1030,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     syncLayout(remaining, nextSelected, nextPinned);
     refs.delete(path);
     if (closing() === path) nextQueuedClose();
+    onClosed?.(path);
   }
 
   function closeDraft(action: CloseAction) {
@@ -1071,7 +1080,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   async function checkActive() {
     if (!connected()) return;
     const file = active();
-    if (!file || file.stale || operations.has(file.path) || timers.has(file.path)) return;
+    if (!file || isVirtualBufferPath(file.path) || file.stale || operations.has(file.path) || timers.has(file.path)) return;
     await enqueue(file.path, async () => {
       if (!connected()) return;
       const next = await refresh(file, "check");
@@ -1097,6 +1106,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 
   async function reconnectSync() {
     for (const file of [...files()]) {
+      if (isVirtualBufferPath(file.path)) continue;
       clearTimeout(timers.get(file.path));
       timers.delete(file.path);
       await enqueue(file.path, async () => {
@@ -1119,7 +1129,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 
   async function syncExternal(paths: string[]) {
     for (const path of paths) {
-      if (!find(path)) continue;
+      if (isVirtualBufferPath(path) || !find(path)) continue;
       await enqueue(path, async () => {
         const current = find(path);
         if (!current) return;
@@ -1138,6 +1148,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
 
   async function prepareWorkspaceSwitch() {
     for (const file of [...files()]) {
+      if (isVirtualBufferPath(file.path)) continue;
       const synchronized = await synchronize(file.path);
       if (!synchronized) throw new Error("Resolve conflicting edits before switching workspaces");
     }
@@ -1184,6 +1195,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   function clearWorkspace() {
+    const closed = files().map((file) => file.path);
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
     refs.clear();
@@ -1211,6 +1223,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     nav.clear();
     applyPersistedExtras(undefined);
     filePage.set(null);
+    for (const path of closed) onClosed?.(path);
   }
 
   function applyPersistedSearchOptions(saved?: PersistedSearchOptions) {
@@ -1372,7 +1385,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   async function knownRevisions(): Promise<BufferRevision[]> {
     const out: BufferRevision[] = [];
     for (const entry of [...files()]) {
-      if (isUntitledPath(entry.path)) continue;
+      if (isUntitledPath(entry.path) || isVirtualBufferPath(entry.path)) continue;
       const synced = await synchronize(entry.path);
       if (!synced) {
         throw new Error(`Resolve conflicting or unsynchronized changes in ${entry.path} before editing`);
@@ -1421,7 +1434,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   async function reloadAs(encoding: TextEncoding, path = selected()) {
-    if (!path || isUntitledPath(path)) throw new Error("Open a file before changing its encoding");
+    if (!path || isUntitledPath(path) || isVirtualBufferPath(path)) throw new Error("Open a file before changing its encoding");
     const file = find(path);
     if (!file) return;
     const snapshot = parseSnapshot(await WorkspaceHost.bufferReloadAs(path, file.revision, encoding));
@@ -1429,7 +1442,7 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
   }
 
   async function saveWithFormat(encoding: TextEncoding | null, bom: boolean | null, eol: LineEnding | null, path = selected()) {
-    if (!path) return;
+    if (!path || isVirtualBufferPath(path)) return;
     await flush(path);
     const file = find(path);
     if (!file) return;
@@ -1438,8 +1451,28 @@ export function createFileEditor(onError: (failure: unknown) => void, onSaved: (
     await save(path);
   }
 
+  function showVirtual(title: string, text: string) {
+    const path = virtualBufferPath(title, files().map((file) => file.path));
+    store({
+      path,
+      text,
+      value: text,
+      revision: 0,
+      dirty: false,
+      conflict: false,
+      exists: false,
+      encoding: "utf-8",
+      bom: false,
+      eol: "lf",
+      readOnly: true,
+      lossy: false,
+    });
+    select(path);
+    return path;
+  }
+
   return {
-    active, files, selected, select, open, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
+    active, files, selected, select, open, showVirtual, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
     nav, cursors, recordCursor, recordSelections, selections, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format, runCommand,
     bookmarks, recording, macro, filePage, showFilePage, editFilePage, recoverFilePage, discardFilePageJournal, toggleBookmarkAtCaret, jumpBookmark, startMacro, stopMacro, playMacro, persistedExtras, applyPersistedExtras,
     showWhitespaces, indentGuides, activeLineHighlight, rulersFor, viewReadOnly, foldCount, savedFolds, rememberFolds,
@@ -1486,7 +1519,9 @@ export type EditorStatusInfo = {
 };
 
 export function pathBreadcrumbSegments(path: string): Array<{ label: string; folderPath: string | null }> {
-  if (isUntitledPath(path)) return [{ label: bufferLabel(path), folderPath: null }];
+  if (isUntitledPath(path) || isVirtualBufferPath(path)) {
+    return [{ label: isVirtualBufferPath(path) ? path : bufferLabel(path), folderPath: null }];
+  }
   const parts = path.split("/").filter(Boolean);
   return parts.map((label, index) => ({
     label,
@@ -1515,6 +1550,7 @@ export function FileEditor(props: {
   onWorkspaceFilesMutated?: (paths: string[]) => void;
   onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
   onStatusChange?: (status: EditorStatusInfo) => void;
+  clientWaitPaths?: () => readonly string[];
   liveBaseText?: (path: string) => string | null | undefined;
   mergeStages?: (path: string) => { base: string | null; current: string | null; incoming: string | null } | null;
   onError: (failure: unknown) => void;
@@ -1598,7 +1634,7 @@ export function FileEditor(props: {
     const cursor = editor.cursors()[active.path] ?? { line: 1, column: 1 };
     props.onStatusChange?.({
       cursor,
-      language: isUntitledPath(active.path) ? "Plain Text" : languageLabel(active.path),
+      language: isUntitledPath(active.path) || isVirtualBufferPath(active.path) ? "Plain Text" : languageLabel(active.path),
       problemsCount: all.length,
       errorCount,
       warningCount,
@@ -2042,6 +2078,11 @@ export function FileEditor(props: {
             <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>This file is read-only.</Text>
           </View>
         </If>
+        <If when={props.clientWaitPaths && editor.selected() && props.clientWaitPaths().includes(editor.selected()!)}>
+          <View testID="client-open-wait" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.warningBg }}>
+            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Close this tab to continue (outpost open --wait)</Text>
+          </View>
+        </If>
         <If when={activeMerge()}>
           <ConflictBar
             text={() => editor.active()?.value ?? ""}
@@ -2218,7 +2259,7 @@ export function FileEditor(props: {
                           size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("split", panel.id)} />
                       </View>
                     </If>
-                    <If when={!isUntitledPath(panel.id)}>
+                    <If when={!isUntitledPath(panel.id) && !isVirtualBufferPath(panel.id)}>
                       <IconButton testID={isSelected() ? "lsp-format" : "lsp-format-" + panel.id} icon="sparkles" label="Format document" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format(panel.id))} />
                     </If>
                   </View>
@@ -2236,7 +2277,7 @@ export function FileEditor(props: {
                         }}
                         value={file()!.value}
                         readOnly={Boolean(file()?.readOnly) || editor.viewReadOnly(panel.id)}
-                        language={isUntitledPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
+                        language={isUntitledPath(panel.id) || isVirtualBufferPath(panel.id) ? "plaintext" : panel.id.split("/").pop()}
                         softWrap={editor.wrap(panel.id)}
                         folding
                         showWhitespaces={editor.showWhitespaces(panel.id)}

@@ -58,6 +58,59 @@ function parseCommand(value: unknown): ClientCommand {
   throw new Error("Invalid client commands");
 }
 
+/** Workspace-relative path when `absolutePath` is a file inside `root`; otherwise null. */
+export function pathInsideWorkspace(root: string, absolutePath: string): string | null {
+  const base = normalizeAbsolutePath(root);
+  const target = normalizeAbsolutePath(absolutePath);
+  if (!base || !target || target === base) return null;
+  const prefix = base === "/" ? "/" : `${base}/`;
+  if (!target.startsWith(prefix)) return null;
+  const relative = target.slice(prefix.length);
+  return relative.length > 0 ? relative : null;
+}
+
+function normalizeAbsolutePath(path: string): string | null {
+  const unified = path.replace(/\\/g, "/").trim();
+  if (!unified) return null;
+  const windows = /^[A-Za-z]:/.test(unified);
+  if (!windows && !unified.startsWith("/")) return null;
+  const drive = windows ? unified.slice(0, 2) : "";
+  const rest = windows ? unified.slice(2) : unified;
+  if (windows && !rest.startsWith("/")) return null;
+  const parts: string[] = [];
+  for (const part of rest.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  if (windows) return `${drive}/${parts.join("/")}`;
+  return `/${parts.join("/")}`;
+}
+
+/** Command palette entry with this action id, if the palette lists it. */
+export function lookupCommand<T extends { id: string }>(commands: readonly T[], action: string): T | undefined {
+  return commands.find((command) => command.id === action);
+}
+
+export const VIRTUAL_BUFFER_PREFIX = "outpost: ";
+
+export function isVirtualBufferPath(path: string): boolean {
+  return path.startsWith(VIRTUAL_BUFFER_PREFIX);
+}
+
+/** Tab path titled `outpost: ${title}`, unique among `taken`. */
+export function virtualBufferPath(title: string, taken: readonly string[]): string {
+  const base = `${VIRTUAL_BUFFER_PREFIX}${title}`;
+  if (!taken.includes(base)) return base;
+  let index = 2;
+  while (taken.includes(`${base} (${index})`)) index += 1;
+  return `${base} (${index})`;
+}
+
 export function parseClientCommands(raw: string): QueuedClientCommand[] {
   let parsed: unknown;
   try {

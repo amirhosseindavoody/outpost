@@ -1,6 +1,7 @@
 import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { isVirtualBufferPath, lookupCommand, parseClientCommands, pathInsideWorkspace, type QueuedClientCommand } from "./src/clientCommands";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
@@ -70,7 +71,7 @@ import {
   type ConnectionState,
   type DaemonStatusPayload,
 } from "./src/session";
-import type { PersistedEditorLayout } from "./src/dockLayout";
+import { serializeDockLayout, syncEditorLayout, type PersistedEditorLayout } from "./src/dockLayout";
 import type { SavedTerminalScrollback } from "./src/terminalScroll";
 import {
   defaultExplorerView,
@@ -157,6 +158,14 @@ function App() {
   let checkAgentLoss = false;
   let agentRequest = 0;
   let agentPoll: number | undefined;
+  let clientCommandTimer: number | undefined;
+  let clientCommandAfter = 0;
+  let clientCommandGeneration = -1;
+  let clientCommandEpoch = 0;
+  let clientCommandBusy = false;
+  let clientCommandErrorReported = false;
+  const clientWaits = new Map<string, number[]>();
+  const clientWaitPaths = signal<string[]>([]);
   const folder = signal("");
   const entries = signal<Entry[]>([]);
   const explorerFilter = signal("");
@@ -280,13 +289,14 @@ function App() {
     disposed = true;
     clearTimeout(reconnectTimer);
     clearTimeout(agentPoll);
+    clearTimeout(clientCommandTimer);
   });
 
   const editor = createFileEditor(reportError, (path) => {
     const parent = path.split("/").slice(0, -1).join("/");
     if (folder() === parent) void listFolder(parent).catch(reportError);
     if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
-  });
+  }, (path) => finishClientWait(path));
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
   effect(() => {
@@ -397,6 +407,7 @@ function App() {
       editor.applyPersistedViews(saved.editorViews);
       editor.applyPersistedExtras(saved.editorExtras);
       for (const path of saved.tabs) {
+        if (isVirtualBufferPath(path)) continue;
         try {
           await editor.open(path);
         } catch {
@@ -437,16 +448,24 @@ function App() {
 
   effect(() => {
     const ws = workspace();
-    const tabs = editor.files().map((file) => file.path);
-    const activeFile = editor.selected();
+    const hasVirtual = editor.files().some((file) => isVirtualBufferPath(file.path));
+    const tabs = editor.files().map((file) => file.path).filter((path) => !isVirtualBufferPath(path));
+    const selectedFile = editor.selected();
+    const activeFile = selectedFile && tabs.includes(selectedFile) ? selectedFile : null;
     const currentFolder = folder();
     const activeSidebar = sidebar();
     const terminals = terminalLayout();
     const scrollback = terminalScrollback();
-    const editorLayout: PersistedEditorLayout | undefined = editor.persistedLayout();
-    const pinnedTabs = editor.pinned();
+    const pinnedTabs = editor.pinned().filter((path) => !isVirtualBufferPath(path));
+    const editorLayout: PersistedEditorLayout | undefined = hasVirtual
+      ? serializeDockLayout(syncEditorLayout(editor.dockLayout(), tabs, activeFile, new Set(pinnedTabs)))
+      : editor.persistedLayout();
     const editorSearch = editor.persistedSearchOptions();
-    const editorViews = editor.persistedViews();
+    const rawViews = editor.persistedViews();
+    const editorViews = rawViews && hasVirtual
+      ? Object.fromEntries(Object.entries(rawViews).filter(([path]) => !isVirtualBufferPath(path)))
+      : rawViews;
+    const persistedViews = editorViews && Object.keys(editorViews).length ? editorViews : undefined;
     const persistedDiffs: PersistedDiffTab[] = diffTabs().map((tab) => {
       const item: PersistedDiffTab = { id: tab.id, layout: tab.layout, editable: tab.editable };
       if (tab.spec.contextPath) item.contextPath = tab.spec.contextPath;
@@ -475,7 +494,7 @@ function App() {
       editorLayout,
       pinnedTabs,
       editorSearch,
-      editorViews,
+      editorViews: persistedViews,
       diffTabs: persistedDiffs,
       activeDiffId: activeDiff,
       explorer,
@@ -2033,6 +2052,133 @@ function App() {
     { id: "git-file-history", label: "Git: Show file history", detail: "Git", icon: "history", run: () => openHistory(activeDiffItem()?.spec.path ?? editor.selected()) },
   ];
 
+  function rememberClientWait(path: string, id: number) {
+    const ids = clientWaits.get(path) ?? [];
+    ids.push(id);
+    clientWaits.set(path, ids);
+    if (!clientWaitPaths().includes(path)) clientWaitPaths.set([...clientWaitPaths(), path]);
+  }
+
+  function finishClientWait(path: string) {
+    const ids = clientWaits.get(path);
+    if (!ids?.length) return;
+    clientWaits.delete(path);
+    clientWaitPaths.set(clientWaitPaths().filter((item) => item !== path));
+    for (const id of ids) void completeClientCommand(id, "closed");
+  }
+
+  function reportClientCommandError(failure: unknown) {
+    if (disposed || clientCommandErrorReported) return;
+    clientCommandErrorReported = true;
+    reportError(failure);
+  }
+
+  async function completeClientCommand(id: number, result: string) {
+    try {
+      await WorkspaceHost.clientCommandDone(id, result);
+    } catch (failure) {
+      reportClientCommandError(failure);
+    }
+  }
+
+  function focusCommandWindow() {
+    try {
+      Window.get("main")?.focus();
+    } catch {
+      // The desktop window API is unavailable in this host.
+    }
+  }
+
+  async function handleClientCommand(item: QueuedClientCommand) {
+    const { id, command } = item;
+    try {
+      if (command.type === "open") {
+        const root = workspace()?.root;
+        const relative = root ? pathInsideWorkspace(root, command.path) : null;
+        if (!root || !relative) {
+          await completeClientCommand(id, "outside workspace");
+          return;
+        }
+        const location = command.line == null ? undefined : {
+          path: relative,
+          line: command.line,
+          ...(command.column == null ? {} : { column: command.column }),
+        };
+        await openFile(relative, location);
+        if (!editor.files().some((file) => file.path === relative)) {
+          await completeClientCommand(id, error() || "open failed");
+          return;
+        }
+        focusCommandWindow();
+        if (command.wait) rememberClientWait(relative, id);
+        else await completeClientCommand(id, "opened");
+        return;
+      }
+      if (command.type === "run_action") {
+        const match = lookupCommand(commands(), command.action);
+        if (!match) {
+          await completeClientCommand(id, "unknown action");
+          return;
+        }
+        await match.run();
+        await completeClientCommand(id, "ran");
+        return;
+      }
+      editor.showVirtual(command.title, command.text);
+      activeDiffId.set(null);
+      historyOpen.set(false);
+      searchReplacePreview.set(null);
+      settingsOpen.set(null);
+      await completeClientCommand(id, "shown");
+    } catch (failure) {
+      reportClientCommandError(failure);
+      const message = failure instanceof Error ? failure.message : String(failure);
+      await completeClientCommand(id, message);
+    }
+  }
+
+  async function pollClientCommands(epoch: number) {
+    if (clientCommandBusy || epoch !== clientCommandEpoch || disposed) return;
+    if (typeof WorkspaceHost.clientCommandPoll !== "function") return;
+    clientCommandBusy = true;
+    try {
+      const raw = await WorkspaceHost.clientCommandPoll(clientCommandAfter);
+      if (disposed || epoch !== clientCommandEpoch || connectionState() !== "connected") return;
+      const queued = parseClientCommands(raw);
+      clientCommandErrorReported = false;
+      for (const item of queued) {
+        if (epoch !== clientCommandEpoch || connectionState() !== "connected") return;
+        if (item.id <= clientCommandAfter) continue;
+        clientCommandAfter = item.id;
+        await handleClientCommand(item);
+      }
+    } catch (failure) {
+      if (epoch === clientCommandEpoch) reportClientCommandError(failure);
+    } finally {
+      clientCommandBusy = false;
+    }
+  }
+
+  effect(() => {
+    const connected = connectionState() === "connected";
+    const generation = workspaceGeneration();
+    const root = workspace()?.root ?? "";
+    clearTimeout(clientCommandTimer);
+    clientCommandTimer = undefined;
+    const epoch = ++clientCommandEpoch;
+    if (!connected || !root) return;
+    if (clientCommandGeneration !== generation) {
+      clientCommandGeneration = generation;
+      clientCommandAfter = 0;
+      clientCommandErrorReported = false;
+    }
+    const tick = () => {
+      void pollClientCommands(epoch);
+      clientCommandTimer = setTimeout(tick, 500);
+    };
+    tick();
+  });
+
   effect(() => {
     if (terminalCapture()) return;
     const activeBindings = resolveBindingsForContext(effective().keybindings, focusContext());
@@ -2948,6 +3094,7 @@ function App() {
                     }}
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
+                    clientWaitPaths={clientWaitPaths}
                     onError={reportError} />
                 )}
               </Each>

@@ -135,6 +135,8 @@ function modules() {
         _filesJson: string | null,
       ) => JSON.stringify({ proposal_id: "replace-1", applied_files: [], buffers: [] }),
       "WorkspaceHost.workspaceReplaceCancel": (_proposalId: string) => {},
+      "WorkspaceHost.clientCommandPoll": () => JSON.stringify({ type: "client_commands", commands: [] }),
+      "WorkspaceHost.clientCommandDone": () => {},
     },
   };
 }
@@ -4850,4 +4852,92 @@ test("switches to the next and previous workspace from the command palette and k
     "dev@lab:/home/dev/other",
     "dev@lab:/home/dev/project",
   ]);
+});
+
+test("handles daemon client commands for open, actions, and virtual buffers", async () => {
+  const stubs = modules();
+  const source = Array.from({ length: 20 }, (_, index) => `line ${index + 1} ----`).join("\n");
+  const snap = (path: string, text: string) => JSON.stringify({
+    path, text, revision: 0, dirty: false, conflict: false, exists: true,
+    encoding: "utf-8", bom: false, eol: "lf", read_only: false, lossy: false,
+  });
+  let clientJson = JSON.stringify({ appearance: { uiZoom: 120, contentZoom: 150 } });
+  let stateJson = "{}";
+  const done: Array<{ id: number; result: string | null }> = [];
+  let queue: Array<{ id: number; command: Record<string, unknown> }> = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+          clientJson = json;
+          return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
+        },
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return json;
+        },
+        "WorkspaceHost.bufferOpen": (path: string) => path === "src/main.rs"
+          ? snap(path, source)
+          : stubs["outpost-native"]["WorkspaceHost.bufferOpen"](path),
+        "WorkspaceHost.bufferRefresh": (path: string) => path === "src/main.rs"
+          ? snap(path, source)
+          : stubs["outpost-native"]["WorkspaceHost.bufferRefresh"](path),
+        "WorkspaceHost.clientCommandPoll": (after: number) => JSON.stringify({
+          type: "client_commands",
+          commands: queue.filter((item) => item.id > after),
+        }),
+        "WorkspaceHost.clientCommandDone": (id: number, result?: string | null) => {
+          done.push({ id, result: result ?? null });
+        },
+      },
+    },
+  });
+
+  await app.waitFor("text:Content 150");
+  queue = [{ id: 1, command: { type: "open", path: "/home/dev/project/src/main.rs", line: 12, column: 3, wait: false } }];
+  await app.waitUntil(() => done.some((item) => item.id === 1 && item.result === "opened") && app.texts().includes("Ln 12, Col 3"));
+  expect(app.value("id:file-view")).toContain("line 12");
+
+  queue = [
+    ...queue,
+    { id: 2, command: { type: "open", path: "/home/dev/project/README.md", line: null, column: null, wait: true } },
+  ];
+  await app.waitUntil(() => app.shows("id:editor-tab-README.md") && app.texts().includes("Close this tab to continue (outpost open --wait)"));
+  expect(done.some((item) => item.id === 2)).toBe(false);
+  await app.press("id:close-file-README.md");
+  await app.waitUntil(() => done.some((item) => item.id === 2 && item.result === "closed"));
+
+  queue = [
+    ...queue,
+    { id: 3, command: { type: "run_action", action: "zoom-reset" } },
+    { id: 4, command: { type: "run_action", action: "not-a-command" } },
+  ];
+  await app.waitUntil(() => done.some((item) => item.id === 3 && item.result === "ran") && done.some((item) => item.id === 4 && item.result === "unknown action"));
+  await app.waitUntil(() => !app.texts().includes("Content 150") && !app.texts().includes("UI 120"));
+
+  queue = [
+    ...queue,
+    { id: 5, command: { type: "show_buffer", title: "Note", text: "hello from outpost" } },
+  ];
+  await app.waitUntil(() => done.some((item) => item.id === 5 && item.result === "shown") && app.value("id:file-view") === "hello from outpost");
+  expect(app.texts()).toContain("outpost: Note");
+  expect(app.shows("id:file-readonly")).toBe(true);
+  expect(app.shows("id:editor-tab-outpost: Note")).toBe(true);
+  await app.waitUntil(() => {
+    const saved = JSON.parse(stateJson) as { workspaces?: Record<string, { tabs?: string[] }> };
+    const tabs = saved.workspaces?.["dev@lab:/home/dev/project"]?.tabs ?? [];
+    return tabs.length > 0 && tabs.every((tab) => !tab.startsWith("outpost: "));
+  });
+
+  queue = [
+    ...queue,
+    { id: 6, command: { type: "open", path: "/etc/passwd", line: null, column: null, wait: false } },
+  ];
+  await app.waitUntil(() => done.some((item) => item.id === 6 && item.result === "outside workspace"));
+  expect(app.texts()).not.toContain("/etc/passwd");
 });

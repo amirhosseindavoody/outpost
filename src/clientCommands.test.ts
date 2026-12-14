@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { parseClientCommands } from "./clientCommands";
+import { isVirtualBufferPath, lookupCommand, parseClientCommands, pathInsideWorkspace, virtualBufferPath } from "./clientCommands";
 
 test("parses queued open, run, and show commands", () => {
   const commands = parseClientCommands(JSON.stringify({
@@ -15,6 +15,33 @@ test("parses queued open, run, and show commands", () => {
     { id: 8, command: { type: "run_action", action: "workbench.action.files.save" } },
     { id: 9, command: { type: "show_buffer", title: "Note", text: "hello" } },
   ]);
+});
+
+test("maps an absolute path inside the workspace root", () => {
+  expect(pathInsideWorkspace("/home/dev/project", "/home/dev/project/src/main.rs")).toBe("src/main.rs");
+  expect(pathInsideWorkspace("/home/dev/project/", "/home/dev/project/src/./main.rs")).toBe("src/main.rs");
+  expect(pathInsideWorkspace("/home/dev/project", "/home/dev/project/src/../README.md")).toBe("README.md");
+  expect(pathInsideWorkspace("/home/dev/project", "/home/dev/project")).toBe(null);
+  expect(pathInsideWorkspace("/home/dev/project", "/home/dev/project-extra/file")).toBe(null);
+  expect(pathInsideWorkspace("/home/dev/project", "/home/dev/project/../../etc/passwd")).toBe(null);
+  expect(pathInsideWorkspace("/home/dev/project", "src/main.rs")).toBe(null);
+  expect(pathInsideWorkspace("C:/work/app", "C:\\work\\app\\src\\main.rs")).toBe("src/main.rs");
+});
+
+test("looks up a palette action by id", () => {
+  const commands = [
+    { id: "zoom-reset", label: "Reset zoom" },
+    { id: "save", label: "Save file" },
+  ];
+  expect(lookupCommand(commands, "zoom-reset")?.label).toBe("Reset zoom");
+  expect(lookupCommand(commands, "missing")).toBe(undefined);
+});
+
+test("names virtual buffers with an outpost prefix", () => {
+  expect(virtualBufferPath("Note", [])).toBe("outpost: Note");
+  expect(virtualBufferPath("Note", ["outpost: Note"])).toBe("outpost: Note (2)");
+  expect(isVirtualBufferPath("outpost: Note")).toBe(true);
+  expect(isVirtualBufferPath("src/main.rs")).toBe(false);
 });
 
 test("rejects a command queue with an unknown command", () => {
