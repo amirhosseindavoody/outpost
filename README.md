@@ -10,6 +10,12 @@ outpost is an open-source development environment with a desktop app and a headl
 2. Check the SHA256 file.
 3. On Linux, run the included `install.sh`, or install the .deb package. On Windows, unzip the archive and run `outpost.exe`. The Windows client connects to a Linux daemon over SSH.
 
+### Platforms
+
+Linux x86_64 releases are a glibc tar.gz, a musl tar.gz, and a .deb package.
+Linux ARM64 releases are a musl tar.gz with `outpost` and `outpostd` for an SSH host or the CLI. This build has no desktop app.
+Windows x86_64 releases are a portable zip.
+
 ## Run
 
 Run `outpost /path/to/project` to open a local project.
