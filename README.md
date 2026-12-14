@@ -75,6 +75,7 @@ The form edits local, daemon, and workspace JSON settings.
 ![Settings form](docs/screenshots/settings.png)
 
 - You can develop on a remote host over SSH.
+- CLI automation includes `outpost open --wait`, `outpost run`, and `outpost show`, plus workspace commands, code tours, and a start dashboard.
 - You can create, switch, and safely remove Git worktree workspaces from the project switcher.
 - The daemon runs the language servers tombi, ruff, and ty.
 - A new workspace stays restricted until you trust it.
