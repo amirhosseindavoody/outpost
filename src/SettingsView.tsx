@@ -32,6 +32,7 @@ import {
   type LspUiEntry,
 } from "./settings";
 
+import { compileHighlighters, flattenColorTokens, type ExtensionEntry } from "./extensions";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 export type SettingsScope = "local" | "daemon" | "workspace";
@@ -43,16 +44,19 @@ const SCOPE_CATEGORIES: Record<SettingsScope, CategoryItem[]> = {
     { id: "terminal", label: "Terminal", icon: "terminal" },
     { id: "explorer", label: "Explorer", icon: "folder-open" },
     { id: "keybindings", label: "Keybindings", icon: "command" },
+    { id: "extensions", label: "Extensions", icon: "command" },
   ],
   daemon: [
     { id: "terminal", label: "Terminal Shell", icon: "terminal" },
     { id: "agents", label: "Coding Agents", icon: "bot" },
     { id: "lsp", label: "Language Servers", icon: "server" },
+    { id: "extensions", label: "Extensions", icon: "command" },
   ],
   workspace: [
     { id: "editor", label: "Editor", icon: "code" },
     { id: "terminal", label: "Terminal", icon: "terminal" },
     { id: "explorer", label: "Explorer", icon: "folder-open" },
+    { id: "extensions", label: "Extensions", icon: "command" },
   ],
 };
 
@@ -154,6 +158,10 @@ export function SettingsView(props: {
   daemonConfig: ConfigPayload;
   workspaceConfig: ConfigPayload;
   hasWorkspace: boolean;
+  extensions: () => ExtensionEntry[];
+  extensionsBusy: () => boolean;
+  onSetExtensionEnabled: (id: string, enabled: boolean) => void;
+  onReloadExtensions: () => void;
   onClientSaved: (payload: ConfigPayload) => void;
   onDaemonSaved: (payload: ConfigPayload) => void;
   onWorkspaceSaved: (payload: ConfigPayload) => void;
@@ -1052,6 +1060,86 @@ export function SettingsView(props: {
                   <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
                     Stored in .outpost/settings.json. Terminal shell and language server executables are configured in Daemon settings.
                   </Text>
+                </View>
+              </If>
+
+              <If when={category() === "extensions"}>
+                <View style={{ gap: space.cozy }}>
+                  <Text style={sectionHeaderStyle}>EXTENSIONS</Text>
+                  <Text testID="extensions-trust-note" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                    Workspace extensions need a trusted workspace.
+                  </Text>
+                  <View style={{ flexDirection: "row" }}>
+                    <Button
+                      testID="reload-extensions"
+                      disabled={props.extensionsBusy() || !props.hasWorkspace}
+                      onPress={() => props.onReloadExtensions()}
+                      style={{ ...button, backgroundColor: colors.selected }}
+                    >
+                      <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Reload extensions</Text>
+                    </Button>
+                  </View>
+                  <If when={!props.hasWorkspace}>
+                    <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Open a workspace to manage extensions.</Text>
+                  </If>
+                  <If when={props.hasWorkspace && props.extensions().length === 0}>
+                    <Text testID="extensions-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No extensions</Text>
+                  </If>
+                  <If when={props.extensions().length > 0}>
+                    <View style={cardStyle}>
+                      <Each of={props.extensions()} key={(item) => `${item.source}:${item.id}`}>
+                        {(item, index) => {
+                          const problems = () => compileHighlighters(
+                            [{ ...item(), enabled: true, error: undefined }],
+                            flattenColorTokens(colors),
+                          ).filter((highlighter) => highlighter.error);
+                          return (
+                            <View
+                              testID={"extension-row-" + item().source + "-" + item().id}
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: space.wide,
+                                paddingHorizontal: space.section,
+                                paddingVertical: space.comfy,
+                                borderTopWidth: index() === 0 ? 0 : 1,
+                                borderColor: colors.border,
+                              }}
+                            >
+                              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                                <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500 }}>{item().name}</Text>
+                                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                                  {`${item().id} · ${item().version} · ${item().source}`}
+                                </Text>
+                                <If when={item().description}>
+                                  <Text style={{ color: colors.subtle, fontSize: fontSize.sm }}>{item().description}</Text>
+                                </If>
+                                <If when={item().error}>
+                                  <Text testID={"extension-error-" + item().id} style={{ color: colors.destructive, fontSize: fontSize.sm }}>{item().error}</Text>
+                                </If>
+                                <Each of={problems()} key={(problem) => problem.id}>
+                                  {(problem) => (
+                                    <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>
+                                      {`${problem().id}: ${problem().error}`}
+                                    </Text>
+                                  )}
+                                </Each>
+                              </View>
+                              <SettingSwitch
+                                testID={"extension-enabled-" + item().source + "-" + item().id}
+                                label={"Enable " + item().name}
+                                checked={item().enabled}
+                                onChange={(checked) => {
+                                  if (!props.extensionsBusy()) props.onSetExtensionEnabled(item().id, checked);
+                                }}
+                              />
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </If>
                 </View>
               </If>
 

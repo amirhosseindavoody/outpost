@@ -18,6 +18,22 @@ import { Dashboard, type DashboardShortcut } from "./src/Dashboard";
 import { ToursPanel } from "./src/ToursPanel";
 import { isWorkspaceTourPath, parseCodeTour, type ActiveTour, type CodeTour } from "./src/tours";
 import { parseWorkspaceCommands, workspaceCommandActionId, workspaceCommandInput, type WorkspaceCommand } from "./src/workspaceScripts";
+import {
+  compileHighlighters,
+  extensionCommandShellLine,
+  extensionCommandUsesTerminal,
+  extensionPaletteCommands,
+  extensionSidebarSections,
+  flattenColorTokens,
+  highlighterDecorations,
+  parseExtensionList,
+  parseExtensionRun,
+  parseSidebarLines,
+  presentExtensionResult,
+  type ExtensionEntry,
+  type ExtensionPaletteCommand,
+  type ExtensionSidebarLine,
+} from "./src/extensions";
 import { DiffPane, type DiffTabItem } from "./src/DiffPane";
 import { GitHistory } from "./src/GitHistory";
 import { diffTabLabel, encodeDiffTabId, type DiffComparisonMode, type DiffTabSpec } from "./src/gitDiff";
@@ -165,6 +181,15 @@ function App() {
   const workspaceTrust = signal<WorkspaceTrustState | null>(null);
   const sidebar = signal<Sidebar>("explorer");
   const workspaceCommands = signal<WorkspaceCommand[]>([]);
+  const extensions = signal<ExtensionEntry[]>([]);
+  const extensionsBusy = signal(false);
+  const extensionSidebarOpen = signal<Record<string, boolean>>({});
+  const extensionSidebarState = signal<Record<string, {
+    loading: boolean;
+    error: string;
+    skipped: number;
+    items: ExtensionSidebarLine[];
+  }>>({});
   const codeTours = signal<CodeTour[]>([]);
   const activeTour = signal<ActiveTour | null>(null);
   const scriptsReload = signal(0);
@@ -1748,6 +1773,32 @@ function App() {
     return () => { cancelled = true; };
   });
 
+  let extensionsRoot = "";
+  const extensionSidebarTokens = new Map<string, number>();
+  effect(() => {
+    const root = workspace()?.root ?? "";
+    const connected = connectionState() === "connected";
+    if (!root || !connected) return;
+    if (extensionsRoot !== root) {
+      extensionsRoot = root;
+      extensions.set([]);
+      extensionSidebarOpen.set({});
+      extensionSidebarState.set({});
+    }
+    let cancelled = false;
+    void (async () => {
+      if (typeof WorkspaceHost.listExtensions !== "function") return;
+      try {
+        const next = parseExtensionList(await WorkspaceHost.listExtensions());
+        if (cancelled || disposed || workspace()?.root !== root) return;
+        extensions.set(next);
+      } catch (failure) {
+        if (!cancelled && !disposed) reportError(failure);
+      }
+    })();
+    return () => { cancelled = true; };
+  });
+
   effect(() => {
     const active = activeTour();
     const tours = codeTours();
@@ -1779,6 +1830,111 @@ function App() {
     if (!active || !tour) return;
     const step = Math.max(0, Math.min(tour.steps.length - 1, active.step + delta));
     if (step !== active.step) activeTour.set({ id: active.id, step });
+  }
+
+  async function reloadExtensions() {
+    if (typeof WorkspaceHost.reloadExtensions !== "function") return;
+    extensionsBusy.set(true);
+    try {
+      extensions.set(parseExtensionList(await WorkspaceHost.reloadExtensions()));
+    } catch (failure) {
+      reportError(failure);
+    } finally {
+      if (!disposed) extensionsBusy.set(false);
+    }
+  }
+
+  async function setExtensionEnabled(id: string, enabled: boolean) {
+    if (typeof WorkspaceHost.setExtensionEnabled !== "function") return;
+    extensionsBusy.set(true);
+    try {
+      extensions.set(parseExtensionList(await WorkspaceHost.setExtensionEnabled(id, enabled)));
+    } catch (failure) {
+      reportError(failure);
+    } finally {
+      if (!disposed) extensionsBusy.set(false);
+    }
+  }
+
+  function revealEditorSurface() {
+    settingsOpen.set(null);
+    historyOpen.set(false);
+    activeDiffId.set(null);
+    searchReplacePreview.set(null);
+    dashboardPinned.set(false);
+  }
+
+  async function runExtensionPaletteCommand(command: ExtensionPaletteCommand) {
+    if (command.disabled) return;
+    if (extensionCommandUsesTerminal(command.output, Boolean(terminalActions?.runLine)) && command.run.length > 0) {
+      const runLine = terminalActions?.runLine;
+      if (!runLine) return;
+      revealEditorSurface();
+      await runLine(extensionCommandShellLine(command.run));
+      return;
+    }
+    const result = parseExtensionRun(await WorkspaceHost.runExtensionCommand(command.extensionId, command.commandId));
+    const presentation = presentExtensionResult({
+      label: command.label,
+      output: command.output === "terminal" ? "buffer" : command.output,
+      exitCode: result.exitCode,
+      stdout: result.stdout,
+      stderr: result.stderr,
+    });
+    if (presentation.kind === "status") {
+      serverNotice.set(presentation.message);
+      return;
+    }
+    if (presentation.status) serverNotice.set(presentation.status);
+    revealEditorSurface();
+    editor.showVirtual(presentation.title, presentation.text);
+  }
+
+  async function loadExtensionSidebar(extensionId: string, sidebarId: string) {
+    const key = `${extensionId}:${sidebarId}`;
+    const token = (extensionSidebarTokens.get(key) ?? 0) + 1;
+    extensionSidebarTokens.set(key, token);
+    const previous = extensionSidebarState()[key];
+    extensionSidebarState.set({
+      ...extensionSidebarState(),
+      [key]: { loading: true, error: "", skipped: previous?.skipped ?? 0, items: previous?.items ?? [] },
+    });
+    try {
+      const result = parseExtensionRun(await WorkspaceHost.runExtensionSidebar(extensionId, sidebarId));
+      if (disposed || extensionSidebarTokens.get(key) !== token) return;
+      if (result.exitCode !== 0) {
+        const message = result.stderr.trim() || `Sidebar failed (${result.exitCode})`;
+        extensionSidebarState.set({
+          ...extensionSidebarState(),
+          [key]: { loading: false, error: message, skipped: 0, items: [] },
+        });
+        return;
+      }
+      const parsed = parseSidebarLines(result.stdout);
+      extensionSidebarState.set({
+        ...extensionSidebarState(),
+        [key]: { loading: false, error: "", skipped: parsed.skipped, items: parsed.items },
+      });
+    } catch (failure) {
+      if (disposed || extensionSidebarTokens.get(key) !== token) return;
+      extensionSidebarState.set({
+        ...extensionSidebarState(),
+        [key]: {
+          loading: false,
+          error: failure instanceof Error ? failure.message : String(failure),
+          skipped: previous?.skipped ?? 0,
+          items: previous?.items ?? [],
+        },
+      });
+      reportError(failure);
+    }
+  }
+
+  function toggleExtensionSidebar(extensionId: string, sidebarId: string) {
+    const key = `${extensionId}:${sidebarId}`;
+    const next = extensionSidebarOpen()[key] !== true;
+    extensionSidebarOpen.set({ ...extensionSidebarOpen(), [key]: next });
+    if (next) void loadExtensionSidebar(extensionId, sidebarId);
   }
 
   async function runWorkspaceCommand(item: WorkspaceCommand) {
@@ -2435,6 +2591,15 @@ function App() {
     { id: "close-tabs-right", label: "Close tabs to the right", detail: "Tabs", icon: "x", shortcut: shortcut("closeTabsToRight"), run: () => editor.closeBulk("right") },
     { id: "close-saved-tabs", label: "Close saved tabs", detail: "Tabs", icon: "x", shortcut: shortcut("closeSavedTabs"), run: () => editor.closeBulk("saved") },
     { id: "close-all-tabs", label: "Close all tabs", detail: "Tabs", icon: "x", shortcut: shortcut("closeAllTabs"), run: () => editor.closeBulk("all") },
+    ...extensionPaletteCommands(extensions(), workspaceTrust()?.choice === "trusted").map((item) => ({
+      id: item.id,
+      label: item.label,
+      detail: item.detail,
+      icon: "command" as const,
+      disabled: item.disabled,
+      run: () => runExtensionPaletteCommand(item),
+    })),
+    { id: "extensions", label: "Show Extensions", detail: "Extensions", icon: "command" as const, run: () => openSettings("local", "extensions") },
     ...workspaceCommands().map((item) => {
       const trusted = workspaceTrust()?.choice === "trusted";
       return {
@@ -3438,6 +3603,92 @@ function App() {
                   </If>
                 </View>
               </Scroll>
+              <Each of={extensionSidebarSections(extensions(), workspaceTrust()?.choice === "trusted")} key={(section) => section.key}>
+                {(section) => {
+                  const sectionKey = () => section().key;
+                  const open = () => extensionSidebarOpen()[sectionKey()] === true;
+                  const state = () => extensionSidebarState()[sectionKey()];
+                  return (
+                    <View style={{ borderTopWidth: 1, borderColor: colors.border }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", paddingRight: space.tight }}>
+                        <Button
+                          testID={"extension-sidebar-toggle-" + section().extensionId + "-" + section().sidebarId}
+                          accessibilityLabel={section().title}
+                          onPress={() => toggleExtensionSidebar(section().extensionId, section().sidebarId)}
+                          hoverStyle={{ backgroundColor: colors.accent }}
+                          style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, borderRadius: radius.base }}
+                        >
+                          <Icon name={open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
+                          <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{section().title}</Text>
+                        </Button>
+                        <IconButton
+                          testID={"extension-sidebar-refresh-" + section().extensionId + "-" + section().sidebarId}
+                          icon="refresh-cw"
+                          label={"Refresh " + section().title}
+                          size={layout.controlXs}
+                          iconSize={layout.iconXs}
+                          onPress={() => { void loadExtensionSidebar(section().extensionId, section().sidebarId); }}
+                        />
+                      </View>
+                      <If when={open()}>
+                        <View style={{ paddingHorizontal: space.base, paddingBottom: space.cozy, gap: 1 }}>
+                          <If when={state()?.loading}>
+                            <Text style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>Loading…</Text>
+                          </If>
+                          <If when={state()?.error}>
+                            <Text testID={"extension-sidebar-error-" + section().extensionId + "-" + section().sidebarId} style={{ color: colors.destructive, fontSize: fontSize.sm, paddingHorizontal: space.snug }}>{state()?.error}</Text>
+                          </If>
+                          <If when={(state()?.skipped ?? 0) > 0}>
+                            <Text testID={"extension-sidebar-skipped-" + section().extensionId + "-" + section().sidebarId} style={{ color: colors.muted, fontSize: fontSize.label, paddingHorizontal: space.snug }}>
+                              {`Skipped ${state()?.skipped} ${state()?.skipped === 1 ? "line" : "lines"}`}
+                            </Text>
+                          </If>
+                          <If when={!state()?.loading && !state()?.error && (state()?.items.length ?? 0) === 0}>
+                            <Text style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>No items</Text>
+                          </If>
+                          <Each of={state()?.items ?? []} key={(item, index) => `${item.label}:${item.path ?? ""}:${item.line ?? ""}:${index}`}>
+                            {(item, index) => {
+                              const meta = () => {
+                                const current = item();
+                                const parts: string[] = [];
+                                if (current.detail) parts.push(current.detail);
+                                if (current.path) parts.push(current.line ? `${current.path}:${current.line}` : current.path);
+                                return parts.join(" · ");
+                              };
+                              return (
+                                <Button
+                                  testID={"extension-sidebar-item-" + section().extensionId + "-" + section().sidebarId + "-" + index()}
+                                  accessibilityLabel={item().label}
+                                  disabled={!item().path}
+                                  onPress={() => {
+                                    const path = item().path;
+                                    if (!path) return;
+                                    void openFile(path, item().line ? { path, line: item().line } : undefined);
+                                  }}
+                                  hoverStyle={{ backgroundColor: colors.accent }}
+                                  style={{
+                                    minHeight: layout.treeRowHeight,
+                                    justifyContent: "center",
+                                    paddingHorizontal: space.snug,
+                                    paddingVertical: space.tight,
+                                    borderRadius: radius.base,
+                                    opacity: item().path ? 1 : 0.7,
+                                  }}
+                                >
+                                  <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item().label}</Text>
+                                  <If when={meta()}>
+                                    <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>{meta()}</Text>
+                                  </If>
+                                </Button>
+                              );
+                            }}
+                          </Each>
+                        </View>
+                      </If>
+                    </View>
+                  );
+                }}
+              </Each>
             </View>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "git" ? "flex" : "none" }}>
               <SourceControl status={gitStatus()} loading={gitLoading()} selectedDiffPath={activeDiffItem()?.spec.path ?? null}
@@ -3551,6 +3802,7 @@ function App() {
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientWaitPaths}
+                    extensionDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(extensions(), flattenColorTokens(colors)))}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.filePage()}
                     dashboard={
                       <Dashboard
@@ -3579,6 +3831,10 @@ function App() {
                 <SettingsView initialScope={scope()} initialCategory={settingsCategory()}
                   clientConfig={clientConfig()} daemonConfig={daemonConfig()} workspaceConfig={workspaceConfig()}
                   hasWorkspace={workspace() !== null}
+                  extensions={extensions}
+                  extensionsBusy={extensionsBusy}
+                  onSetExtensionEnabled={(id, enabled) => { void setExtensionEnabled(id, enabled); }}
+                  onReloadExtensions={() => { void reloadExtensions(); }}
                   onClientSaved={(payload) => {
                     clientConfig.set(payload);
                     syncExplicitWrap(payload.json, workspaceConfig().json);

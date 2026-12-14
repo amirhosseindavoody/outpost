@@ -1,7 +1,7 @@
 import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal, type JSX } from "nsh";
 import type { Point } from "nsh";
 import { Menu } from "nsh/desktop";
-import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
+import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { isVirtualBufferPath, virtualBufferPath } from "./clientCommands";
 import type { FileLocation } from "./TerminalPane";
@@ -1554,6 +1554,7 @@ export function FileEditor(props: {
   onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
   onStatusChange?: (status: EditorStatusInfo) => void;
   clientWaitPaths?: () => readonly string[];
+  extensionDecorations?: (path: string, value: string) => EditorDecoration[];
   liveBaseText?: (path: string) => string | null | undefined;
   mergeStages?: (path: string) => { base: string | null; current: string | null; incoming: string | null } | null;
   onError: (failure: unknown) => void;
@@ -1658,7 +1659,7 @@ export function FileEditor(props: {
   };
 
   function editorDecorations(path: string, value: string) {
-    const items = [...logDecorations(path, value)];
+    const items = [...logDecorations(path, value), ...(props.extensionDecorations?.(path, value) ?? [])];
     const stages = props.mergeStages?.(path);
     if (stages) {
       items.push(...conflictDecorations(parseMergeConflicts(value), conflictIndex(), {

@@ -1,0 +1,523 @@
+import type { EditorDecoration } from "nsh/base";
+
+export type ExtensionSource = "workspace" | "user";
+export type ExtensionOutputMode = "buffer" | "terminal" | "none";
+
+export type ExtensionCommandSpec = {
+  id: string;
+  title: string;
+  run: string[];
+  cwd?: string;
+  output: ExtensionOutputMode;
+};
+
+export type ExtensionHighlighterSpec = {
+  id: string;
+  pattern: string;
+  scope?: string;
+  color: string;
+};
+
+export type ExtensionSidebarSpec = {
+  id: string;
+  title: string;
+  run: string[];
+  refresh?: boolean;
+};
+
+export type ExtensionEntry = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  source: ExtensionSource;
+  enabled: boolean;
+  trustedRequired: boolean;
+  error?: string;
+  contributes: {
+    commands: ExtensionCommandSpec[];
+    highlighters: ExtensionHighlighterSpec[];
+    sidebar: ExtensionSidebarSpec[];
+  };
+};
+
+export type ExtensionPaletteCommand = {
+  id: string;
+  extensionId: string;
+  commandId: string;
+  label: string;
+  detail: string;
+  output: ExtensionOutputMode;
+  run: string[];
+  disabled: boolean;
+};
+
+export type ExtensionSidebarSection = {
+  key: string;
+  extensionId: string;
+  sidebarId: string;
+  title: string;
+};
+
+/** One sidebar stdout line. `line` is 1-based. */
+export type ExtensionSidebarLine = {
+  label: string;
+  detail?: string;
+  path?: string;
+  line?: number;
+};
+
+export type CompiledHighlighter = {
+  extensionId: string;
+  id: string;
+  scope?: string;
+  color?: string;
+  regex?: RegExp;
+  error?: string;
+};
+
+export type ExtensionRunResult = {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+};
+
+export type ExtensionCommandPresentation =
+  | { kind: "status"; message: string }
+  | { kind: "buffer"; title: string; text: string; status?: string };
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+const COLOR_TOKEN = /^[A-Za-z][A-Za-z0-9._-]*$/;
+const HIGHLIGHT_CAP = 500;
+
+const COLOR_ALIASES: Record<string, string> = {
+  keyword: "primary",
+  type: "primary",
+  function: "info",
+  string: "success",
+  comment: "subtle",
+  number: "info",
+  constant: "warning",
+  title: "foreground",
+  attr: "info",
+  built: "primary",
+  deletion: "destructive",
+  error: "destructive",
+  invalid: "destructive",
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Shell line for a new terminal tab. The trailing CR submits it. */
+export function extensionCommandShellLine(argv: readonly string[]): string {
+  return `${argv.map(shellQuote).join(" ")}\r`;
+}
+
+/** Terminal output uses a terminal tab when that API exists. Otherwise the caller shows a buffer. */
+export function extensionCommandUsesTerminal(output: ExtensionOutputMode, terminalAvailable: boolean): boolean {
+  return output === "terminal" && terminalAvailable;
+}
+
+export function extensionSuccessMessage(label: string): string {
+  return `${label} finished`;
+}
+
+export function extensionFailureMessage(label: string, exitCode: number, stderr: string): string {
+  const text = stderr.trim();
+  if (text) return text;
+  return `${label} failed (${exitCode})`;
+}
+
+export function extensionBufferText(stdout: string, stderr: string, exitCode: number): string {
+  if (exitCode === 0) return stdout;
+  if (stdout && stderr) return stdout.endsWith("\n") ? stdout + stderr : `${stdout}\n${stderr}`;
+  return stderr || stdout;
+}
+
+/** How to show a command the daemon already ran. Terminal output falls back to a buffer here. */
+export function presentExtensionResult(input: {
+  label: string;
+  output: ExtensionOutputMode;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}): ExtensionCommandPresentation {
+  const failure = input.exitCode !== 0
+    ? extensionFailureMessage(input.label, input.exitCode, input.stderr)
+    : undefined;
+  if (input.output === "none") {
+    return { kind: "status", message: failure ?? extensionSuccessMessage(input.label) };
+  }
+  return {
+    kind: "buffer",
+    title: input.label,
+    text: extensionBufferText(input.stdout, input.stderr, input.exitCode),
+    ...(failure ? { status: failure } : {}),
+  };
+}
+
+function parseStringList(value: unknown): string[] | null {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return null;
+  return value;
+}
+
+function parseCommand(value: unknown): ExtensionCommandSpec | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || typeof value.title !== "string") return null;
+  const run = parseStringList(value.run);
+  const output = value.output === "buffer" || value.output === "terminal" || value.output === "none" ? value.output : null;
+  if (!run || !output) return null;
+  const command: ExtensionCommandSpec = { id: value.id, title: value.title, run, output };
+  if (typeof value.cwd === "string") command.cwd = value.cwd;
+  return command;
+}
+
+function parseHighlighter(value: unknown): ExtensionHighlighterSpec | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || typeof value.pattern !== "string" || typeof value.color !== "string") return null;
+  const highlighter: ExtensionHighlighterSpec = { id: value.id, pattern: value.pattern, color: value.color };
+  if (typeof value.scope === "string") highlighter.scope = value.scope;
+  return highlighter;
+}
+
+function parseSidebar(value: unknown): ExtensionSidebarSpec | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || typeof value.title !== "string") return null;
+  const run = parseStringList(value.run);
+  if (!run) return null;
+  const sidebar: ExtensionSidebarSpec = { id: value.id, title: value.title, run };
+  if (typeof value.refresh === "boolean") sidebar.refresh = value.refresh;
+  return sidebar;
+}
+
+function parseList<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
+  if (!Array.isArray(value)) return [];
+  const items: T[] = [];
+  for (const item of value) {
+    const parsed = parse(item);
+    if (parsed) items.push(parsed);
+  }
+  return items;
+}
+
+function parseEntry(value: unknown): ExtensionEntry | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || !value.id) return null;
+  if (typeof value.name !== "string" || typeof value.version !== "string") return null;
+  if (value.source !== "workspace" && value.source !== "user") return null;
+  if (typeof value.enabled !== "boolean") return null;
+  const contributes = isRecord(value.contributes) ? value.contributes : {};
+  const entry: ExtensionEntry = {
+    id: value.id,
+    name: value.name,
+    version: value.version,
+    description: typeof value.description === "string" ? value.description : "",
+    source: value.source,
+    enabled: value.enabled,
+    trustedRequired: value.trusted_required === true,
+    contributes: {
+      commands: parseList(contributes.commands, parseCommand),
+      highlighters: parseList(contributes.highlighters, parseHighlighter),
+      sidebar: parseList(contributes.sidebar, parseSidebar),
+    },
+  };
+  if (typeof value.error === "string" && value.error) entry.error = value.error;
+  return entry;
+}
+
+/** Parse a `list_extensions` / `reload_extensions` / `set_extension_enabled` payload. Invalid JSON yields an empty list. */
+export function parseExtensionList(raw: string): ExtensionEntry[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!isRecord(parsed)) return [];
+  if (parsed.type != null && parsed.type !== "extensions") return [];
+  return parseList(parsed.entries, parseEntry);
+}
+
+export function parseExtensionRun(raw: string): ExtensionRunResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("Invalid extension result");
+  }
+  if (!isRecord(parsed)) throw new Error("Invalid extension result");
+  if (parsed.type != null && parsed.type !== "extension_run") throw new Error("Invalid extension result");
+  return {
+    exitCode: typeof parsed.exit_code === "number" && Number.isFinite(parsed.exit_code) ? parsed.exit_code : 1,
+    stdout: typeof parsed.stdout === "string" ? parsed.stdout : "",
+    stderr: typeof parsed.stderr === "string" ? parsed.stderr : "",
+  };
+}
+
+/** Enabled extensions' commands, labeled `<name>: <title>`. */
+export function extensionPaletteCommands(entries: readonly ExtensionEntry[], trusted: boolean): ExtensionPaletteCommand[] {
+  const commands: ExtensionPaletteCommand[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.enabled || entry.error) continue;
+    const blocked = entry.trustedRequired && !trusted;
+    for (const command of entry.contributes.commands) {
+      if (!command.id || !command.title) continue;
+      let id = `extension:${entry.id}:${command.id}`;
+      let suffix = 2;
+      while (seen.has(id)) {
+        id = `extension:${entry.id}:${command.id}:${suffix}`;
+        suffix += 1;
+      }
+      seen.add(id);
+      commands.push({
+        id,
+        extensionId: entry.id,
+        commandId: command.id,
+        label: `${entry.name}: ${command.title}`,
+        detail: blocked ? "Trust the workspace to run this extension" : "Extension",
+        output: command.output,
+        run: command.run,
+        disabled: blocked,
+      });
+    }
+  }
+  return commands;
+}
+
+/** Enabled sidebar contributions that can run in the current trust state. */
+export function extensionSidebarSections(entries: readonly ExtensionEntry[], trusted: boolean): ExtensionSidebarSection[] {
+  const sections: ExtensionSidebarSection[] = [];
+  for (const entry of entries) {
+    if (!entry.enabled || entry.error) continue;
+    if (entry.trustedRequired && !trusted) continue;
+    for (const item of entry.contributes.sidebar) {
+      if (!item.id) continue;
+      sections.push({
+        key: `${entry.id}:${item.id}`,
+        extensionId: entry.id,
+        sidebarId: item.id,
+        title: item.title || item.id,
+      });
+    }
+  }
+  return sections;
+}
+
+function parseSidebarLine(line: string): ExtensionSidebarLine | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || typeof parsed.label !== "string" || !parsed.label.trim()) return null;
+  if (parsed.detail != null && typeof parsed.detail !== "string") return null;
+  if (parsed.path != null && typeof parsed.path !== "string") return null;
+  if (parsed.line != null && (typeof parsed.line !== "number" || !Number.isInteger(parsed.line) || parsed.line < 1)) return null;
+  const item: ExtensionSidebarLine = { label: parsed.label.trim() };
+  if (typeof parsed.detail === "string" && parsed.detail) item.detail = parsed.detail;
+  if (typeof parsed.path === "string" && parsed.path && !parsed.path.includes("\0")) item.path = parsed.path;
+  if (parsed.path != null && !item.path) return null;
+  if (typeof parsed.line === "number") item.line = parsed.line;
+  return item;
+}
+
+/** Parse JSON lines from sidebar stdout. Blank lines are ignored. `skipped` counts the other lines that are not items. */
+export function parseSidebarLines(stdout: string): { items: ExtensionSidebarLine[]; skipped: number } {
+  const items: ExtensionSidebarLine[] = [];
+  let skipped = 0;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const item = parseSidebarLine(line.trim());
+    if (item) items.push(item);
+    else skipped += 1;
+  }
+  return { items, skipped };
+}
+
+/** Theme color map plus a few editor token names (`keyword`, `string`, …). */
+export function flattenColorTokens(palette: object): Record<string, string> {
+  const tokens: Record<string, string> = {};
+  for (const [key, value] of Object.entries(palette)) {
+    if (typeof value === "string") tokens[key] = value;
+    else if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [child, color] of Object.entries(value as Record<string, unknown>)) {
+        if (typeof color === "string") tokens[`${key}.${child}`] = color;
+      }
+    }
+  }
+  for (const [name, key] of Object.entries(COLOR_ALIASES)) {
+    if (tokens[key] && tokens[name] === undefined) tokens[name] = tokens[key];
+  }
+  return tokens;
+}
+
+/** `#rrggbb`, or a token name present in `tokens`. Anything else is null. */
+export function resolveHighlighterColor(color: string, tokens: Readonly<Record<string, string>>): string | null {
+  const value = color.trim();
+  if (HEX_COLOR.test(value)) return value.toLowerCase();
+  if (!COLOR_TOKEN.test(value)) return null;
+  return tokens[value] ?? null;
+}
+
+function expandBraces(pattern: string, limit: number): string[] {
+  const start = pattern.indexOf("{");
+  if (start < 0) return [pattern];
+  const end = pattern.indexOf("}", start + 1);
+  if (end < 0) return [pattern];
+  const body = pattern.slice(start + 1, end);
+  if (body.includes("{") || body.includes("}")) return [pattern];
+  const parts = body.split(",");
+  if (parts.length < 2 || parts.some((part) => part === "")) return [pattern];
+  const prefix = pattern.slice(0, start);
+  const suffix = pattern.slice(end + 1);
+  const expanded: string[] = [];
+  for (const part of parts) {
+    for (const next of expandBraces(prefix + part + suffix, limit)) {
+      expanded.push(next);
+      if (expanded.length >= limit) return expanded;
+    }
+  }
+  return expanded;
+}
+
+function globRegex(glob: string): RegExp {
+  let source = "";
+  for (let index = 0; index < glob.length; index += 1) {
+    const character = glob[index] ?? "";
+    if (character === "*") {
+      if (glob[index + 1] === "*") {
+        index += 1;
+        if (glob[index + 1] === "/") {
+          index += 1;
+          source += "(?:.*/)?";
+        } else {
+          source += ".*";
+        }
+      } else {
+        source += "[^/]*";
+      }
+      continue;
+    }
+    if (character === "?") {
+      source += "[^/]";
+      continue;
+    }
+    source += /[\\^$+?.()|[\]{}]/.test(character) ? `\\${character}` : character;
+  }
+  return new RegExp(`^${source}$`);
+}
+
+/** `*.rs` matches a file name in any directory. A glob that contains `/` matches the workspace-relative path. */
+export function matchFileGlob(glob: string | undefined, path: string): boolean {
+  if (glob == null) return true;
+  const pattern = glob.trim();
+  if (!pattern) return false;
+  const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
+  const name = normalized.split("/").pop() ?? normalized;
+  for (const alternative of expandBraces(pattern, 32)) {
+    let regex: RegExp;
+    try {
+      regex = globRegex(alternative);
+    } catch {
+      return false;
+    }
+    if (regex.test(normalized)) return true;
+    if (!alternative.includes("/") && regex.test(name)) return true;
+  }
+  return false;
+}
+
+/** Compile enabled highlighters. A bad pattern or color becomes an error entry and does not throw. */
+export function compileHighlighters(
+  entries: readonly ExtensionEntry[],
+  tokens: Readonly<Record<string, string>>,
+): CompiledHighlighter[] {
+  const compiled: CompiledHighlighter[] = [];
+  for (const entry of entries) {
+    if (!entry.enabled || entry.error) continue;
+    for (const highlighter of entry.contributes.highlighters) {
+      const base = { extensionId: entry.id, id: highlighter.id, scope: highlighter.scope };
+      const color = resolveHighlighterColor(highlighter.color, tokens);
+      if (!color) {
+        compiled.push({ ...base, error: `invalid color ${highlighter.color}` });
+        continue;
+      }
+      if (!highlighter.pattern) {
+        compiled.push({ ...base, error: "empty pattern" });
+        continue;
+      }
+      try {
+        compiled.push({ ...base, color, regex: new RegExp(highlighter.pattern, "g") });
+      } catch (failure) {
+        const message = failure instanceof Error ? failure.message : String(failure);
+        compiled.push({ ...base, error: message });
+      }
+    }
+  }
+  return compiled;
+}
+
+function lineStarts(text: string): number[] {
+  const starts = [0];
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) === 10) starts.push(index + 1);
+  }
+  return starts;
+}
+
+function positionAt(starts: readonly number[], index: number): { line: number; column: number } {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high + 1) / 2);
+    if ((starts[mid] ?? 0) <= index) low = mid;
+    else high = mid - 1;
+  }
+  return { line: low, column: index - (starts[low] ?? 0) };
+}
+
+function highlightStyle(color: string): { color?: string; backgroundColor: string } {
+  const hex = /^#([0-9a-f]{6})$/.exec(color);
+  if (!hex) return { backgroundColor: color };
+  const value = hex[1] ?? "";
+  const red = parseInt(value.slice(0, 2), 16);
+  const green = parseInt(value.slice(2, 4), 16);
+  const blue = parseInt(value.slice(4, 6), 16);
+  return { color, backgroundColor: `rgba(${red}, ${green}, ${blue}, 0.28)` };
+}
+
+/** Text ranges for enabled highlighters whose glob matches `path`. */
+export function highlighterDecorations(
+  path: string,
+  text: string,
+  compiled: readonly CompiledHighlighter[],
+): EditorDecoration[] {
+  const decorations: EditorDecoration[] = [];
+  const starts = lineStarts(text);
+  for (const rule of compiled) {
+    if (rule.error || !rule.regex || !rule.color) continue;
+    if (!matchFileGlob(rule.scope, path)) continue;
+    const regex = new RegExp(rule.regex.source, rule.regex.flags.includes("g") ? rule.regex.flags : `${rule.regex.flags}g`);
+    for (const match of text.matchAll(regex)) {
+      const value = match[0];
+      if (!value) continue;
+      const index = match.index ?? 0;
+      const start = positionAt(starts, index);
+      const end = positionAt(starts, index + value.length);
+      decorations.push({
+        range: { start, end },
+        style: highlightStyle(rule.color),
+      });
+      if (decorations.length >= HIGHLIGHT_CAP) return decorations;
+    }
+  }
+  return decorations;
+}

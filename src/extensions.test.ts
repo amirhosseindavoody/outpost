@@ -1,0 +1,304 @@
+import { expect, test } from "nsh/test";
+import {
+  compileHighlighters,
+  extensionBufferText,
+  extensionCommandShellLine,
+  extensionCommandUsesTerminal,
+  extensionPaletteCommands,
+  extensionSidebarSections,
+  flattenColorTokens,
+  highlighterDecorations,
+  matchFileGlob,
+  parseExtensionList,
+  parseExtensionRun,
+  parseSidebarLines,
+  presentExtensionResult,
+  resolveHighlighterColor,
+  type ExtensionEntry,
+} from "./extensions";
+
+const tokens = flattenColorTokens({
+  primary: "#416fd2",
+  foreground: "#282a30",
+  subtle: "#6f737b",
+  success: "#1b7f55",
+  warning: "#8f5a12",
+  info: "#1667c9",
+  destructive: "#c0392f",
+  git: { added: "#1b7f55" },
+});
+
+function entry(patch: Partial<ExtensionEntry> & Pick<ExtensionEntry, "id" | "name" | "enabled">): ExtensionEntry {
+  return {
+    version: "1.0.0",
+    description: "",
+    source: "user",
+    trustedRequired: false,
+    contributes: { commands: [], highlighters: [], sidebar: [] },
+    ...patch,
+  };
+}
+
+test("maps enabled extension commands to palette labels", () => {
+  const commands = extensionPaletteCommands([
+    entry({
+      id: "user.tools",
+      name: "User Tools",
+      enabled: true,
+      contributes: {
+        commands: [
+          { id: "echo", title: "Echo", run: ["/bin/echo", "hi"], output: "buffer" },
+          { id: "quiet", title: "Quiet", run: ["/bin/true"], output: "none" },
+        ],
+        highlighters: [],
+        sidebar: [],
+      },
+    }),
+    entry({
+      id: "off.tools",
+      name: "Off",
+      enabled: false,
+      contributes: {
+        commands: [{ id: "nope", title: "Nope", run: ["/bin/true"], output: "none" }],
+        highlighters: [],
+        sidebar: [],
+      },
+    }),
+    entry({
+      id: "ws.tools",
+      name: "Workspace Tools",
+      source: "workspace",
+      enabled: true,
+      trustedRequired: true,
+      error: "workspace is not trusted",
+      contributes: {
+        commands: [{ id: "echo", title: "Echo", run: ["/bin/echo"], output: "terminal" }],
+        highlighters: [],
+        sidebar: [],
+      },
+    }),
+  ], true);
+  expect(commands.map((command) => command.label)).toEqual(["User Tools: Echo", "User Tools: Quiet"]);
+  expect(commands[0]).toMatchObject({
+    extensionId: "user.tools",
+    commandId: "echo",
+    output: "buffer",
+    disabled: false,
+    detail: "Extension",
+  });
+  expect(extensionPaletteCommands([
+    entry({
+      id: "ws.tools",
+      name: "Workspace Tools",
+      source: "workspace",
+      enabled: true,
+      trustedRequired: true,
+      contributes: {
+        commands: [{ id: "echo", title: "Echo", run: ["/bin/echo", "hi"], output: "terminal" }],
+        highlighters: [],
+        sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"] }],
+      },
+    }),
+  ], false)[0]).toMatchObject({
+    label: "Workspace Tools: Echo",
+    disabled: true,
+    detail: "Trust the workspace to run this extension",
+  });
+});
+
+test("parses extension list and run payloads", () => {
+  const entries = parseExtensionList(JSON.stringify({
+    type: "extensions",
+    entries: [{
+      id: "user.tools",
+      name: "User Tools",
+      version: "1.2.0",
+      description: "tools",
+      source: "user",
+      enabled: true,
+      trusted_required: false,
+      contributes: {
+        commands: [{ id: "echo", title: "Echo", run: ["/bin/echo", "hi"], cwd: "workspace", output: "buffer" }],
+        highlighters: [{ id: "todo", pattern: "TODO", scope: "*.rs", color: "keyword" }],
+        sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"], refresh: true }],
+      },
+    }, { id: "", name: "Nope", version: "1", source: "user", enabled: true }],
+  }));
+  expect(entries).toEqual([{
+    id: "user.tools",
+    name: "User Tools",
+    version: "1.2.0",
+    description: "tools",
+    source: "user",
+    enabled: true,
+    trustedRequired: false,
+    contributes: {
+      commands: [{ id: "echo", title: "Echo", run: ["/bin/echo", "hi"], cwd: "workspace", output: "buffer" }],
+      highlighters: [{ id: "todo", pattern: "TODO", scope: "*.rs", color: "keyword" }],
+      sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"], refresh: true }],
+    },
+  }]);
+  expect(parseExtensionList("")).toEqual([]);
+  expect(parseExtensionList("{")).toEqual([]);
+  expect(parseExtensionRun(JSON.stringify({ type: "extension_run", exit_code: 2, stdout: "out", stderr: "err" }))).toEqual({
+    exitCode: 2,
+    stdout: "out",
+    stderr: "err",
+  });
+});
+
+test("parses sidebar JSON lines and counts the lines it skips", () => {
+  const parsed = parseSidebarLines([
+    JSON.stringify({ label: " Main ", detail: "fn", path: "src/main.rs", line: 12 }),
+    "not json",
+    JSON.stringify({ label: "" }),
+    JSON.stringify({ detail: "missing label" }),
+    JSON.stringify({ label: "Bad line", line: 0 }),
+    "",
+    JSON.stringify({ label: "Note" }),
+    JSON.stringify({ label: "File", path: "README.md" }),
+  ].join("\n"));
+  expect(parsed.skipped).toBe(4);
+  expect(parsed.items).toEqual([
+    { label: "Main", detail: "fn", path: "src/main.rs", line: 12 },
+    { label: "Note" },
+    { label: "File", path: "README.md" },
+  ]);
+  expect(extensionSidebarSections(parseExtensionList(JSON.stringify({
+    type: "extensions",
+    entries: [{
+      id: "user.tools",
+      name: "User Tools",
+      version: "1",
+      description: "",
+      source: "user",
+      enabled: true,
+      trusted_required: false,
+      contributes: { sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"] }] },
+    }],
+  })), true)).toEqual([{
+    key: "user.tools:items",
+    extensionId: "user.tools",
+    sidebarId: "items",
+    title: "Items",
+  }]);
+});
+
+test("compiles highlighter patterns without throwing and resolves colors", () => {
+  expect(resolveHighlighterColor("#FF8800", tokens)).toBe("#ff8800");
+  expect(resolveHighlighterColor(" keyword ", tokens)).toBe("#416fd2");
+  expect(resolveHighlighterColor("git.added", tokens)).toBe("#1b7f55");
+  expect(resolveHighlighterColor("#abc", tokens)).toBe(null);
+  expect(resolveHighlighterColor("nope", tokens)).toBe(null);
+
+  const compiled = compileHighlighters([
+    entry({
+      id: "user.tools",
+      name: "User Tools",
+      enabled: true,
+      contributes: {
+        commands: [],
+        highlighters: [
+          { id: "todo", pattern: "TODO|FIXME", scope: "*.rs", color: "#ff8800" },
+          { id: "bad", pattern: "(", color: "keyword" },
+          { id: "hue", pattern: "OK", color: "nope" },
+        ],
+        sidebar: [],
+      },
+    }),
+    entry({
+      id: "off.tools",
+      name: "Off",
+      enabled: false,
+      contributes: {
+        commands: [],
+        highlighters: [{ id: "skip", pattern: "(", color: "#ff0000" }],
+        sidebar: [],
+      },
+    }),
+  ], tokens);
+  expect(compiled.map((item) => item.id)).toEqual(["todo", "bad", "hue"]);
+  expect(compiled[0]?.regex?.source).toBe("TODO|FIXME");
+  expect(compiled[0]?.color).toBe("#ff8800");
+  expect(compiled[1]?.regex).toBeUndefined();
+  expect(compiled[1]?.error).toBeTruthy();
+  expect(compiled[2]?.error).toContain("invalid color");
+
+  const text = "TODO now\nFIXME later\n";
+  expect(highlighterDecorations("src/main.rs", text, compiled)).toEqual([
+    {
+      range: { start: { line: 0, column: 0 }, end: { line: 0, column: 4 } },
+      style: { color: "#ff8800", backgroundColor: "rgba(255, 136, 0, 0.28)" },
+    },
+    {
+      range: { start: { line: 1, column: 0 }, end: { line: 1, column: 5 } },
+      style: { color: "#ff8800", backgroundColor: "rgba(255, 136, 0, 0.28)" },
+    },
+  ]);
+  expect(highlighterDecorations("README.md", text, compiled)).toEqual([]);
+  expect(highlighterDecorations("src/main.rs", "((", compiled.filter((item) => item.error))).toEqual([]);
+});
+
+test("matches highlighter file globs", () => {
+  expect(matchFileGlob(undefined, "src/main.rs")).toBe(true);
+  expect(matchFileGlob("*.rs", "src/main.rs")).toBe(true);
+  expect(matchFileGlob("*.rs", "main.rs")).toBe(true);
+  expect(matchFileGlob("*.rs", "src/main.ts")).toBe(false);
+  expect(matchFileGlob("src/*.rs", "src/main.rs")).toBe(true);
+  expect(matchFileGlob("src/*.rs", "src/sub/main.rs")).toBe(false);
+  expect(matchFileGlob("**/*.rs", "src/sub/main.rs")).toBe(true);
+  expect(matchFileGlob("src/**/*.rs", "src/a.rs")).toBe(true);
+  expect(matchFileGlob("*.{rs,ts}", "lib/app.ts")).toBe(true);
+  expect(matchFileGlob("*.{rs,ts}", "lib/app.js")).toBe(false);
+  expect(matchFileGlob("file?.txt", "file1.txt")).toBe(true);
+  expect(matchFileGlob("file?.txt", "file12.txt")).toBe(false);
+  expect(matchFileGlob("", "src/main.rs")).toBe(false);
+});
+
+test("presents command output as a buffer, a status, or a terminal line", () => {
+  expect(extensionCommandUsesTerminal("terminal", true)).toBe(true);
+  expect(extensionCommandUsesTerminal("terminal", false)).toBe(false);
+  expect(extensionCommandUsesTerminal("buffer", true)).toBe(false);
+  expect(extensionCommandShellLine(["/bin/echo", "a'b"])).toBe("'/bin/echo' 'a'\\''b'\r");
+  expect(presentExtensionResult({
+    label: "User Tools: Echo",
+    output: "buffer",
+    exitCode: 0,
+    stdout: "hi\n",
+    stderr: "",
+  })).toEqual({ kind: "buffer", title: "User Tools: Echo", text: "hi\n" });
+  expect(presentExtensionResult({
+    label: "User Tools: Echo",
+    output: "terminal",
+    exitCode: 1,
+    stdout: "partial",
+    stderr: "boom\n",
+  })).toEqual({
+    kind: "buffer",
+    title: "User Tools: Echo",
+    text: "partial\nboom\n",
+    status: "boom",
+  });
+  expect(extensionBufferText("partial", "boom\n", 1)).toBe("partial\nboom\n");
+  expect(presentExtensionResult({
+    label: "User Tools: Quiet",
+    output: "none",
+    exitCode: 0,
+    stdout: "ignored",
+    stderr: "",
+  })).toEqual({ kind: "status", message: "User Tools: Quiet finished" });
+  expect(presentExtensionResult({
+    label: "User Tools: Quiet",
+    output: "none",
+    exitCode: 3,
+    stdout: "",
+    stderr: "  no such file  ",
+  })).toEqual({ kind: "status", message: "no such file" });
+  expect(presentExtensionResult({
+    label: "User Tools: Quiet",
+    output: "none",
+    exitCode: 3,
+    stdout: "",
+    stderr: " \n",
+  })).toEqual({ kind: "status", message: "User Tools: Quiet failed (3)" });
+});
