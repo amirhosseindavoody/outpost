@@ -7,7 +7,7 @@ pub mod update;
 
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
-    ClientCommand, Entry, ExtensionEntry, Request, Response, VERSION, read_frame, write_frame,
+    ClientCommand, Entry, ExtensionEntry, Request, Response, StreamEvent, VERSION, read_frame, write_frame,
 };
 use std::env;
 use std::fmt;
@@ -301,6 +301,8 @@ pub struct Client {
     input: BufReader<Box<dyn Read + Send>>,
     output: Box<dyn Write + Send>,
     child: Option<Child>,
+    /// Ends a socket connection whose halves are separate handles.
+    shutdown: Option<Box<dyn FnOnce() + Send>>,
     root: String,
 }
 
@@ -353,7 +355,7 @@ impl Client {
             }
             Err(error) => return Err(error).context("connect to running outpostd"),
         };
-        let mut client = Self::new(stream.try_clone()?, stream, None);
+        let mut client = Self::socket(stream)?;
         client.handshake(&Target::Local(PathBuf::from(".")))?;
         Ok(Some(client))
     }
@@ -428,8 +430,19 @@ impl Client {
             input: BufReader::new(Box::new(input)),
             output: Box::new(output),
             child,
+            shutdown: None,
             root: String::new(),
         }
+    }
+
+    #[cfg(unix)]
+    fn socket(stream: std::os::unix::net::UnixStream) -> Result<Self> {
+        let closer = stream.try_clone()?;
+        let mut client = Self::new(stream.try_clone()?, stream, None);
+        client.shutdown = Some(Box::new(move || {
+            let _ = closer.shutdown(std::net::Shutdown::Both);
+        }));
+        Ok(client)
     }
 
     #[cfg(unix)]
@@ -443,7 +456,7 @@ impl Client {
         let stream = outpost_protocol::local::connect_or_start(&daemon).context(
             "connect to or start outpostd (build it alongside outpost or set OUTPOST_DAEMON)",
         )?;
-        Ok(Self::new(stream.try_clone()?, stream, None))
+        Self::socket(stream)
     }
 
     #[cfg(not(unix))]
@@ -649,6 +662,30 @@ impl Client {
         }
     }
 
+    /// Turns this connection into an event stream for its open workspace.
+    ///
+    /// The returned halves are independent: the sender writes stream frames
+    /// and closes the connection when dropped, which ends the receiver too.
+    pub fn subscribe(mut self) -> Result<(EventSender, EventReceiver)> {
+        match self.request(Request::StreamSubscribe)? {
+            Response::StreamSubscribed => {}
+            _ => bail!("unexpected event stream response"),
+        }
+        let input = std::mem::replace(&mut self.input, BufReader::new(Box::new(std::io::empty())));
+        let output = std::mem::replace(&mut self.output, Box::new(std::io::sink()));
+        let closer = Closer {
+            child: self.child.take(),
+            shutdown: self.shutdown.take(),
+        };
+        Ok((
+            EventSender {
+                output,
+                _closer: closer,
+            },
+            EventReceiver { input },
+        ))
+    }
+
     pub fn request(&mut self, request: Request) -> Result<Response> {
         write_frame(&mut self.output, &request)
             .map_err(|error| RequestError::Transport(error.into()))?;
@@ -727,6 +764,60 @@ impl Drop for Client {
         if let Some(child) = &mut self.child {
             let _ = child.kill();
             let _ = child.wait();
+        }
+    }
+}
+
+struct Closer {
+    child: Option<Child>,
+    shutdown: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for Closer {
+    fn drop(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            shutdown();
+        }
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Writes frames to an event stream; dropping it closes the connection.
+pub struct EventSender {
+    output: Box<dyn Write + Send>,
+    _closer: Closer,
+}
+
+impl EventSender {
+    /// Sends one fire-and-forget stream frame. Failures are transport errors.
+    pub fn send(&mut self, request: Request) -> Result<()> {
+        write_frame(&mut self.output, &request)
+            .map_err(|error| RequestError::Transport(error.into()).into())
+    }
+}
+
+/// Reads events pushed by the daemon.
+pub struct EventReceiver {
+    input: BufReader<Box<dyn Read + Send>>,
+}
+
+impl EventReceiver {
+    /// Blocks until the next event. `None` means the daemon closed the stream.
+    pub fn next(&mut self) -> Result<Option<StreamEvent>> {
+        loop {
+            let response = read_frame(&mut self.input)
+                .map_err(|error| RequestError::Transport(error.into()))?;
+            match response {
+                None => return Ok(None),
+                Some(Response::StreamEvent { event }) => return Ok(Some(event)),
+                Some(Response::Error { message }) => {
+                    return Err(RequestError::Daemon(message).into());
+                }
+                Some(_) => {}
+            }
         }
     }
 }
@@ -1179,6 +1270,45 @@ mod tests {
         );
         handle.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subscribe_splits_the_connection_and_closes_it_with_the_sender() {
+        use outpost_protocol::StreamEvent;
+        let (near, mut far) = std::os::unix::net::UnixStream::pair().unwrap();
+        let handle = std::thread::spawn(move || {
+            assert_eq!(
+                read_frame(&mut far).unwrap(),
+                Some(Request::StreamSubscribe)
+            );
+            write_frame(&mut far, &Response::StreamSubscribed).unwrap();
+            write_frame(
+                &mut far,
+                &Response::StreamEvent {
+                    event: StreamEvent::LspActivity { generation: 3 },
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                read_frame(&mut far).unwrap(),
+                Some(Request::StreamPtyDetach { id: "pty-1".into() })
+            );
+            // Dropping the sender shuts the socket down.
+            assert_eq!(read_frame::<Request>(&mut far).unwrap(), None);
+        });
+        let client = Client::socket(near).unwrap();
+        let (mut sender, mut receiver) = client.subscribe().unwrap();
+        assert_eq!(
+            receiver.next().unwrap(),
+            Some(StreamEvent::LspActivity { generation: 3 })
+        );
+        sender
+            .send(Request::StreamPtyDetach { id: "pty-1".into() })
+            .unwrap();
+        drop(sender);
+        assert_eq!(receiver.next().unwrap(), None);
+        handle.join().unwrap();
     }
 
     #[cfg(unix)]
