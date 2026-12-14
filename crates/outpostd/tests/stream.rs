@@ -255,7 +255,9 @@ fn stream_reports_bad_frames_as_events_and_keeps_running() {
         data: b"printf 'still:%s\\n' alive\n".to_vec(),
         size: None,
     });
-    read_until(&mut stream, &id, 0, |pushed| contains(pushed, "still:alive"));
+    read_until(&mut stream, &id, 0, |pushed| {
+        contains(pushed, "still:alive")
+    });
 }
 
 #[test]
@@ -328,9 +330,12 @@ fn stream_claims_and_pushes_client_commands_for_its_workspace() {
     let commands = |stream: &mut StdioDaemon| {
         stream
             .event_where(WAIT, |event| match event {
-                StreamEvent::ClientCommands { commands } => {
-                    Some(commands.into_iter().map(|command| command.id).collect::<Vec<_>>())
-                }
+                StreamEvent::ClientCommands { commands } => Some(
+                    commands
+                        .into_iter()
+                        .map(|command| command.id)
+                        .collect::<Vec<_>>(),
+                ),
                 _ => None,
             })
             .expect("commands are pushed")
@@ -346,7 +351,11 @@ fn stream_claims_and_pushes_client_commands_for_its_workspace() {
     assert_eq!(commands(&mut stream), vec![here]);
     assert!(matches!(
         poster.request(Request::ClientCommandStatus { id: here }),
-        Response::ClientCommandState { claimed: true, done: false, .. }
+        Response::ClientCommandState {
+            claimed: true,
+            done: false,
+            ..
+        }
     ));
     // The window finishes a command on its request connection.
     assert_eq!(

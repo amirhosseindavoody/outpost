@@ -4756,3 +4756,76 @@ fn extensions_list_trust_enablement_and_commands() {
     assert!(!workspace_entry.enabled);
     assert!(workspace_entry.error.is_none(), "{workspace_entry:?}");
 }
+
+#[test]
+fn connections_on_the_same_workspace_share_language_servers() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("server.py");
+    fs::write(
+        &script,
+        r#"
+import json, sys
+def send(data):
+    data = json.dumps(data).encode()
+    sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(data) + data)
+    sys.stdout.buffer.flush()
+while True:
+    headers = {}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            sys.exit()
+        if line in (b'\r\n', b'\n'):
+            break
+        key, value = line.decode().split(':', 1)
+        headers[key.lower()] = value.strip()
+    msg = json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
+    if msg.get('method') == 'exit':
+        sys.exit()
+    if 'id' in msg:
+        result = {'capabilities': {'textDocumentSync': 1}} if msg.get('method') == 'initialize' else None
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': result})
+"#,
+    )
+    .unwrap();
+    let config = serde_json::json!({"lsp": {"servers": [
+        {"name": "shared", "command": "python3", "args": [script], "languages": ["python"], "features": ["hover"], "timeout_ms": 10000}
+    ]}});
+    let daemon = Daemon::start_with_config(temp, config);
+    let workspace = daemon.workspace();
+
+    let mut first = daemon.stdio();
+    first.open(&workspace);
+    first.trust();
+    let Response::LspServerStatuses { servers } = first.request(Request::LspServerControl {
+        server: "shared".into(),
+        action: LspServerAction::Start,
+    }) else {
+        panic!("start status expected");
+    };
+    assert_eq!(servers[0].state, LspServerState::Running);
+    let pid = servers[0].pid.expect("pid expected");
+
+    let mut second = daemon.stdio();
+    second.open(&workspace);
+    let Response::LspServerStatuses { servers } = second.request(Request::LspServerStatus) else {
+        panic!("statuses expected");
+    };
+    assert_eq!(servers[0].state, LspServerState::Running);
+    assert_eq!(
+        servers[0].pid,
+        Some(pid),
+        "the second window reuses the server"
+    );
+
+    drop(first);
+    thread::sleep(Duration::from_millis(200));
+    let Response::LspServerStatuses { servers } = second.request(Request::LspServerStatus) else {
+        panic!("statuses expected");
+    };
+    assert_eq!(
+        servers[0].pid,
+        Some(pid),
+        "the server outlives one of the connections"
+    );
+}

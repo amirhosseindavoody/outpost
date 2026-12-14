@@ -71,7 +71,9 @@ pub fn run(input: impl Read, output: impl Write + Send, shared: Shared<'_>) -> R
         let result = receive(input, &subscriptions, &closed, &shared);
         closed.store(true, Ordering::SeqCst);
         crate::events::pulse();
-        let pushed = pusher.join().unwrap_or_else(|_| Err(anyhow!("stream pusher panicked")));
+        let pushed = pusher
+            .join()
+            .unwrap_or_else(|_| Err(anyhow!("stream pusher panicked")));
         result.and(pushed)
     })
 }
@@ -128,7 +130,11 @@ fn receive(
 
 type Failure = (Option<String>, anyhow::Error);
 
-fn handle(request: Request, state: &Mutex<Subscriptions>, shared: &Shared<'_>) -> Result<(), Failure> {
+fn handle(
+    request: Request,
+    state: &Mutex<Subscriptions>,
+    shared: &Shared<'_>,
+) -> Result<(), Failure> {
     let lock = |state| subscriptions(state).map_err(|error| (None, error));
     match request {
         Request::StreamPtyAttach { id, offset } => {
@@ -159,7 +165,10 @@ fn handle(request: Request, state: &Mutex<Subscriptions>, shared: &Shared<'_>) -
         }
         Request::StreamPtyInput { id, data, size } => {
             let write = || -> Result<()> {
-                ensure!(data.len() <= INPUT_LIMIT, "terminal input must fit in 64 KiB");
+                ensure!(
+                    data.len() <= INPUT_LIMIT,
+                    "terminal input must fit in 64 KiB"
+                );
                 let shell = shared.ptys()?.get(shared.workspace, &id)?;
                 let mut shell = shell
                     .lock()
@@ -287,7 +296,10 @@ fn push(
 type PtyUpdate = Result<(crate::shell::OutputChunk, String)>;
 
 /// Collects new output for each attached PTY and advances its offset.
-fn pty_updates(state: &Mutex<Subscriptions>, shared: &Shared<'_>) -> Result<Vec<(String, PtyUpdate)>> {
+fn pty_updates(
+    state: &Mutex<Subscriptions>,
+    shared: &Shared<'_>,
+) -> Result<Vec<(String, PtyUpdate)>> {
     let attached: Vec<(String, u64, bool)> = subscriptions(state)?
         .ptys
         .iter()

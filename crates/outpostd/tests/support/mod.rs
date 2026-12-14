@@ -3,7 +3,9 @@
 
 #![allow(dead_code)]
 
-use outpost_protocol::{Request, Response, StreamEvent, TrustChoice, VERSION, read_frame, write_frame};
+use outpost_protocol::{
+    Request, Response, StreamEvent, TrustChoice, VERSION, read_frame, write_frame,
+};
 use std::fs;
 use std::io::{self, BufReader};
 use std::os::unix::net::UnixStream;
@@ -164,7 +166,6 @@ impl Drop for StdioDaemon {
         let _ = self.process.wait();
     }
 }
-
 
 impl StdioDaemon {
     /// Sends a frame that gets no reply, such as stream input.
