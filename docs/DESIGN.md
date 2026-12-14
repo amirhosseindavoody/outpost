@@ -1,6 +1,6 @@
 # Design
 
-Native Shell 0.9 renders the TSX desktop application. A Rust extension runs blocking daemon requests off the UI thread (see [Native Shell's Rust extension model](https://nsh.dev/docs/nshm.md)). On Linux, the local client and the SSH gateway connect to the same per-user Unix socket. A lock held for the daemon's lifetime serializes startup. The daemon serves concurrent connections, each with its own workspace and terminals. Client reconnection, buffer reconciliation, and workspace layout recovery run in the desktop host, while a multi-root workspace rail remains a future milestone.
+Native Shell 0.9 renders the TSX desktop application. A Rust extension runs blocking daemon requests off the UI thread (see [Native Shell's Rust extension model](https://nsh.dev/docs/nshm.md)). On Linux, the local client and the SSH gateway connect to the same per-user Unix socket. A lock held for the daemon's lifetime serializes startup. The daemon serves concurrent connections, each with its own workspace and terminals. Client reconnection, buffer reconciliation, and workspace layout recovery run in the desktop host. The workspace rail in the project menu switches one window between saved workspaces and Git worktrees, one open root at a time.
 
 The socket lives in a private user-owned directory. Remote connections inherit OpenSSH authentication and host-key verification. A connection grants shell access as the daemon user. Directory and file reads use a workspace directory handle to constrain paths. Terminal processes run with the daemon user's ordinary OS permissions. The daemon reads shell settings from its own machine (see [Protocol](PROTOCOL.md)).
 
@@ -14,7 +14,7 @@ Inside the daemon, PTY readers, language-server readers and the client-command q
 
 - `crates/outpost-protocol` defines frames, requests, responses and stream events. `crates/outpostd` is the daemon. `events.rs` holds the shared pulse and `stream.rs` serves subscribed connections. `crates/outpost` is the CLI and the client library, including `Client::subscribe`, which splits a connection into an event sender and receiver.
 - `ext/outpost-native` is the Native Shell module that the TSX app calls. `host.rs` holds the methods that the app calls, `connection.rs` owns the daemon connections and reconnect state, `stream.rs` owns the event connection and its inbox, and `config.rs`, `terminal.rs` and `devcontainer.rs` hold client config and state files, terminal text decoding, and dev container jobs.
-- `App.tsx` composes the window. Self-contained behavior lives in `src/`: for example `clientCommandRunner.ts` runs `outpost open`, `run` and `show` commands, `agentSessions.ts` tracks agent processes, `workspaceEvents.ts` shares the event loop, and `TerminalPane.tsx`, `LanguageTools.tsx`, `FileEditor.tsx` and the panel components own their panes.
+- `App.tsx` composes the window. Self-contained behavior lives in `src/`: for example `clientCommandRunner.ts` runs `outpost open`, `run` and `show` commands, `agentSessions.ts` tracks agent processes, `gitHistory.ts` holds the commit graph and history view, `workspaceEvents.ts` shares the event loop, and `TerminalPane.tsx`, `LanguageTools.tsx`, `FileEditor.tsx` and the panel components own their panes.
 
 ## Terminal reports
 
