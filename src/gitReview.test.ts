@@ -7,7 +7,7 @@ import {
   resolveMergeConflict,
 } from "./mergeConflicts";
 import { extractWorkspaceState, updateWorkspaceStateDoc } from "./session";
-import { formatGitDate, gitRefsForMode, normalizeGitDiff, parseGitLog, sanitizeDiffTabs } from "./gitReview";
+import { formatGitDate, gitRefsForMode, normalizeGitDiff, parseGitGraph, parseGitLog, sanitizeDiffTabs } from "./gitReview";
 
 test("builds a one-hunk patch from zero-based diff ranges", () => {
   const oldText = "alpha\nbeta\ngamma\n";
@@ -98,4 +98,50 @@ test("round-trips diff tab ids and persisted workspace diff tabs", () => {
   const restored = extractWorkspaceState(doc, "local:/repo");
   expect(restored?.activeDiffId).toBe("diff:src/main.rs");
   expect(restored?.diffTabs?.[0]?.layout).toBe("unified");
+});
+
+test("parses git graph rows and drops invalid lanes", () => {
+  const graph = parseGitGraph(JSON.stringify({
+    type: "git_graph",
+    rows: [
+      {
+        sha: "0123456789abcdef0123456789abcdef01234567",
+        short_sha: "0123456",
+        summary: "Merge branch",
+        author: "Dev",
+        date_unix: 1_700_000_000,
+        refs: ["HEAD -> main", 1],
+        parents: [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ],
+        lane: 0,
+        lanes: [
+          { column: 0, color: 0, kind: "start" },
+          { column: 1, color: 1, kind: "fork_out" },
+          { column: 1, color: 1, kind: "not_a_lane" },
+        ],
+      },
+      {
+        sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        short_sha: "bbbbbbb",
+        summary: "Side",
+        author: "Dev",
+        date_unix: 1_699_000_000,
+        refs: [],
+        parents: ["cccccccccccccccccccccccccccccccccccccccc"],
+        lane: 1,
+        lanes: [{ column: 1, color: 2, kind: "unknown" }],
+      },
+      { sha: "missing fields" },
+    ],
+    has_more: true,
+  }));
+  expect(graph.hasMore).toBe(true);
+  expect(graph.rows).toHaveLength(2);
+  expect(graph.rows[0]?.summary).toBe("Merge branch");
+  expect(graph.rows[0]?.refs).toEqual(["HEAD -> main"]);
+  expect(graph.rows[0]?.parents).toHaveLength(2);
+  expect(graph.rows[0]?.lanes.map((lane) => lane.kind)).toEqual(["start", "fork_out"]);
+  expect(graph.rows[1]?.lanes).toEqual([]);
 });

@@ -1756,6 +1756,12 @@ impl WorkspaceHost {
         background_request(&GIT_CLIENT, Request::GitLog { path, limit }).await
     }
 
+    /// List the commit graph across all refs, newest first.
+    pub async fn git_graph(limit: Option<u32>, skip: Option<u32>) -> Result<String, String> {
+        let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
+        background_request(&GIT_CLIENT, Request::GitGraph { limit, skip }).await
+    }
+
     /// Fetch commit metadata and changed files for a single revision.
     pub async fn git_commit_show(rev: String) -> Result<String, String> {
         background_request(&GIT_CLIENT, Request::GitCommitShow { rev }).await

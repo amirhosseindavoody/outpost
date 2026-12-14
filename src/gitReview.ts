@@ -15,6 +15,24 @@ export type GitLogEntry = {
   refs: string[];
 };
 
+export type GitGraphLane = {
+  column: number;
+  color: number;
+  kind: "pass" | "start" | "end" | "merge_in" | "fork_out";
+};
+
+export type GitGraphRow = {
+  sha: string;
+  short_sha: string;
+  summary: string;
+  author: string;
+  date_unix: number;
+  refs: string[];
+  parents: string[];
+  lane: number;
+  lanes: GitGraphLane[];
+};
+
 export type GitCommitFile = {
   path: string;
   status: string;
@@ -99,6 +117,51 @@ export function parseGitLog(raw: string): { entries: GitLogEntry[]; hasMore: boo
     refs: entry.refs.filter((item): item is string => typeof item === "string"),
   }));
   return { entries, hasMore: parsed.has_more === true };
+}
+
+function isGraphLaneKind(value: unknown): value is GitGraphLane["kind"] {
+  return value === "pass" || value === "start" || value === "end" || value === "merge_in" || value === "fork_out";
+}
+
+function graphLane(value: unknown): GitGraphLane | null {
+  if (!isRecord(value) || typeof value.column !== "number" || typeof value.color !== "number" || !isGraphLaneKind(value.kind)) {
+    return null;
+  }
+  return { column: value.column, color: value.color, kind: value.kind };
+}
+
+function isGraphRow(value: unknown): value is Omit<GitGraphRow, "refs" | "parents" | "lanes"> & {
+  refs: unknown[];
+  parents: unknown[];
+  lanes: unknown[];
+} {
+  if (!isRecord(value)) return false;
+  return typeof value.sha === "string"
+    && typeof value.short_sha === "string"
+    && typeof value.summary === "string"
+    && typeof value.author === "string"
+    && typeof value.date_unix === "number"
+    && Array.isArray(value.refs)
+    && Array.isArray(value.parents)
+    && typeof value.lane === "number"
+    && Array.isArray(value.lanes);
+}
+
+export function parseGitGraph(raw: string): { rows: GitGraphRow[]; hasMore: boolean } {
+  const parsed: unknown = JSON.parse(raw);
+  if (!isRecord(parsed) || !Array.isArray(parsed.rows)) throw new Error("Invalid Git graph");
+  const rows = parsed.rows.filter(isGraphRow).map((row) => ({
+    sha: row.sha,
+    short_sha: row.short_sha,
+    summary: row.summary,
+    author: row.author,
+    date_unix: row.date_unix,
+    refs: row.refs.filter((item): item is string => typeof item === "string"),
+    parents: row.parents.filter((item): item is string => typeof item === "string"),
+    lane: row.lane,
+    lanes: row.lanes.map(graphLane).filter((lane): lane is GitGraphLane => lane !== null),
+  }));
+  return { rows, hasMore: parsed.has_more === true };
 }
 
 export function parseGitCommit(raw: string): GitCommitDetails {
