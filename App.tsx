@@ -1,9 +1,12 @@
 import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { isVirtualBufferPath, lookupCommand, parseClientCommands, pathInsideWorkspace, VIRTUAL_BUFFER_PREFIX, type QueuedClientCommand } from "./src/clientCommands";
+import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
+import { createClientCommandRunner } from "./src/clientCommandRunner";
+import { createAgentSessions } from "./src/agentSessions";
+import { createGitHistory } from "./src/gitHistoryState";
 import { WorkspaceHost } from "outpost-native";
-import { TerminalPane, type FileLocation, type PtySession } from "./src/TerminalPane";
+import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import { AskOverlay } from "./src/AskOverlay";
 import { askMessage, editorAskContext, insertAnswer } from "./src/askContext";
@@ -42,16 +45,11 @@ import {
   diffSpecFromEntry,
   gitRefsForMode,
   normalizeGitDiff,
-  parseGitCommit,
   parseGitConflict,
-  parseGitGraph,
-  parseGitLog,
   parseGitWorktrees,
   specFromPersistedTab,
   type GitCommitFile,
   type GitWorktree,
-  type GitGraphRow,
-  type GitLogEntry,
   type PersistedDiffTab,
 } from "./src/gitReview";
 import { isConflictedGitEntry } from "./src/mergeConflicts";
@@ -213,23 +211,6 @@ function App() {
     lspTotalCount: 0,
     lspErrorCount: 0,
   });
-  const agentSessions = signal<PtySession[]>([]);
-  const selectedAgent = signal<PtySession | null>(null);
-  const agentAnswer = signal("");
-  const agentBusy = signal(false);
-  const agentNotice = signal<string | null>(null);
-  const knownAgentIds = new Set<string>();
-  let checkAgentLoss = false;
-  let agentRequest = 0;
-  let agentPoll: number | undefined;
-  let clientCommandTimer: number | undefined;
-  let clientCommandAfter = 0;
-  let clientCommandGeneration = -1;
-  let clientCommandEpoch = 0;
-  let clientCommandBusy = false;
-  let clientCommandErrorReported = false;
-  const clientWaits = new Map<string, number[]>();
-  const clientWaitPaths = signal<string[]>([]);
   const folder = signal("");
   const entries = signal<Entry[]>([]);
   const explorerFilter = signal("");
@@ -250,23 +231,8 @@ function App() {
   const gitLoading = signal(false);
   const diffTabs = signal<DiffTabItem[]>([]);
   const activeDiffId = signal<string | null>(null);
-  const historyOpen = signal(false);
-  const historyPath = signal<string | null>(null);
-  const historyEntries = signal<GitLogEntry[]>([]);
-  const historyHasMore = signal(false);
-  const historyLimit = signal(50);
-  const historyLoading = signal(false);
-  const historySelected = signal<string | null>(null);
-  const historyMessage = signal("");
-  const historyFiles = signal<GitCommitFile[]>([]);
-  const graphRows = signal<GitGraphRow[]>([]);
-  const graphHasMore = signal(false);
-  const graphLoading = signal(false);
-  const graphLimit = signal(100);
   const graphCollapsed = signal(false);
   const graphHeight = signal(GRAPH_DEFAULT);
-  const graphSelected = signal<string | null>(null);
-  let graphRequest = 0;
   const liveBases = signal<Record<string, string>>({});
   const conflictStages = signal<Record<string, { base: string | null; current: string | null; incoming: string | null }>>({});
   let liveBaseMap: Record<string, string> = {};
@@ -359,6 +325,20 @@ function App() {
   let selectionCursor = "";
   let navigation = 0;
   let disposed = false;
+  const gitHistory = createGitHistory({
+    runGit,
+    beforeOpen: () => {
+      searchReplacePreview.set(null);
+      settingsOpen.set(null);
+    },
+    disposed: () => disposed,
+  });
+  const {
+    historyOpen, historyPath, historyEntries, historyHasMore, historyLimit, historyLoading,
+    historySelected, historyMessage, historyFiles,
+    graphRows, graphHasMore, graphLoading, graphLimit, graphSelected,
+    loadGraph, clearGraph, loadHistory, openHistory, selectHistoryCommit, selectGraphCommit,
+  } = gitHistory;
   let intentionalStop = false;
   let reconnectTimer: number | undefined;
   let reconnectInFlight = false;
@@ -369,8 +349,8 @@ function App() {
   cleanup(() => {
     disposed = true;
     clearTimeout(reconnectTimer);
-    clearTimeout(agentPoll);
-    clearTimeout(clientCommandTimer);
+    agents.dispose();
+    clientCommands.dispose();
   });
 
   const editor = createFileEditor(reportError, (path) => {
@@ -378,7 +358,7 @@ function App() {
     if (folder() === parent) void listFolder(parent).catch(reportError);
     if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
     if (path === ".outpost/commands.json" || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
-  }, (path) => finishClientWait(path));
+  }, (path) => clientCommands.finishWait(path));
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
   effect(() => {
@@ -659,7 +639,7 @@ function App() {
 
   function startReconnect() {
     if (disposed || intentionalStop || connectionState() === "reconnecting" || connectionState() === "upgrade") return;
-    if (knownAgentIds.size > 0) checkAgentLoss = true;
+    agents.expectLoss();
     scheduleNextReconnect(0);
   }
 
@@ -673,25 +653,14 @@ function App() {
         folder.set("");
         explorerFilter.set("");
         gitStatus.set(null);
-        graphRequest += 1;
-        graphRows.set([]);
-        graphHasMore.set(false);
-        graphLoading.set(false);
-        graphSelected.set(null);
-        graphLimit.set(100);
+        gitHistory.resetForWorkspace();
         diffTabs.set([]);
         activeDiffId.set(null);
-        historyOpen.set(false);
         liveBaseMap = {};
         liveBases.set({});
         conflictStageMap = {};
         conflictStages.set({});
-        agentSessions.set([]);
-        selectedAgent.set(null);
-        agentAnswer.set("");
-        knownAgentIds.clear();
-        agentNotice.set(null);
-        checkAgentLoss = false;
+        agents.reset();
       }
       connectionState.set("connected");
       reconnectAttempt.set(0);
@@ -717,7 +686,7 @@ function App() {
         reportError(failure);
       }
     }
-    await loadAgents();
+    await agents.load();
     if (sidebar() === "git" || gitStatus() !== null) {
       void runGit(loadGitStatus);
     } else {
@@ -820,7 +789,7 @@ function App() {
     clearReconnectTimer();
     editor.setConnected(false);
     connectionState.set("reconnecting");
-    if (knownAgentIds.size > 0) checkAgentLoss = true;
+    agents.expectLoss();
     await run(async () => {
       const reopened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.daemonRestart());
       if ("upgrade" in reopened) {
@@ -967,10 +936,7 @@ function App() {
     if (next.repo) {
       void loadGraph(graphLimit()).catch(reportError);
     } else {
-      graphRequest += 1;
-      graphRows.set([]);
-      graphHasMore.set(false);
-      graphLoading.set(false);
+      clearGraph();
     }
     const tabs = diffTabs();
     if (!tabs.length) return;
@@ -1288,53 +1254,11 @@ function App() {
     });
   }
 
-  async function loadAgents() {
-    const request = ++agentRequest;
-    try {
-      const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
-      if (disposed || request !== agentRequest) return;
-      const agents = sessions.filter((session) => session.agent !== null);
-      if (checkAgentLoss) {
-        const missing = [...knownAgentIds].filter((id) => !agents.some((session) => session.id === id));
-        agentNotice.set(missing.length
-          ? "The daemon restarted. Agent processes are new. Earlier conversations were not restored."
-          : null);
-        checkAgentLoss = false;
-      }
-      knownAgentIds.clear();
-      for (const session of agents) knownAgentIds.add(session.id);
-      agentSessions.set(agents);
-      const selected = selectedAgent();
-      if (selected && !agents.some((session) => session.id === selected.id)) selectedAgent.set(null);
-    } catch (failure) {
-      if (!disposed && request === agentRequest) reportError(failure);
-    }
-  }
-
-  effect(() => {
-    const active = (sidebar() === "agents" || selectedAgent() !== null) && connectionState() === "connected";
-    clearTimeout(agentPoll);
-    agentPoll = undefined;
-    if (!active) return;
-    const tick = () => {
-      void loadAgents();
-      agentPoll = setTimeout(tick, 2000);
-    };
-    tick();
+  const agents = createAgentSessions({
+    connected: () => connectionState() === "connected",
+    listVisible: () => sidebar() === "agents",
+    reportError,
   });
-
-  async function changeAgent(change: () => Promise<void>) {
-    if (agentBusy() || connectionState() !== "connected") return;
-    ++agentRequest;
-    agentBusy.set(true);
-    try {
-      await change();
-    } catch (failure) {
-      if (!disposed) reportError(failure);
-    } finally {
-      if (!disposed) agentBusy.set(false);
-    }
-  }
 
   function currentAskContext() {
     const path = editor.selected();
@@ -1347,17 +1271,8 @@ function App() {
     });
   }
 
-  function showAgent(session: PtySession) {
-    if (selectedAgent()?.id !== session.id) agentAnswer.set("");
-    selectedAgent.set(session);
-  }
-
-  function rememberAgentAnswer(id: string, text: string) {
-    if (selectedAgent()?.id === id) agentAnswer.set(text);
-  }
-
   function insertAgentAnswer() {
-    const answer = agentAnswer();
+    const answer = agents.answer();
     const path = editor.selected();
     if (!answer.trim() || !path || editor.filePage()?.path === path) return;
     const file = editor.files().find((item) => item.path === path);
@@ -1376,41 +1291,7 @@ function App() {
   function askAgent(name: string, question: string) {
     const message = `${askMessage(currentAskContext(), question)}\r`;
     askOpen.set(false);
-    return changeAgent(async () => {
-      const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(name, 24, 80));
-      await WorkspaceHost.ptyExchange(session.id, 0, message, 24, 80);
-      if (!disposed) {
-        knownAgentIds.add(session.id);
-        agentSessions.set([...agentSessions(), session]);
-        showAgent(session);
-        switchSidebar("agents");
-      }
-    });
-  }
-
-  function startAgent(name: string) {
-    return changeAgent(async () => {
-      const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(name, 24, 80));
-      if (!disposed) {
-        knownAgentIds.add(session.id);
-        agentSessions.set([...agentSessions(), session]);
-        showAgent(session);
-      }
-    });
-  }
-
-  function closeAgent(id: string) {
-    return changeAgent(async () => {
-      await WorkspaceHost.ptyClose(id);
-      if (!disposed) {
-        knownAgentIds.delete(id);
-        agentSessions.set(agentSessions().filter((session) => session.id !== id));
-        if (selectedAgent()?.id === id) {
-          selectedAgent.set(null);
-          agentAnswer.set("");
-        }
-      }
-    });
+    return agents.ask(name, message, () => switchSidebar("agents"));
   }
 
   function connect(approveUpgrade = false) {
@@ -2029,64 +1910,6 @@ function App() {
     if (item.draft !== null && item.draft !== item.diff.new_text) return true;
     const file = editor.files().find((entry) => entry.path === item.spec.path);
     return Boolean(file && (file.dirty || file.value !== file.text));
-  }
-
-  async function loadGraph(limit: number) {
-    const request = ++graphRequest;
-    graphLoading.set(true);
-    try {
-      const result = parseGitGraph(await WorkspaceHost.gitGraph(limit, 0));
-      if (disposed || request !== graphRequest) return;
-      graphRows.set(result.rows);
-      graphHasMore.set(result.hasMore);
-      graphLimit.set(limit);
-    } finally {
-      if (request === graphRequest) graphLoading.set(false);
-    }
-  }
-
-  async function loadHistory(path: string | null, limit: number) {
-    historyLoading.set(true);
-    try {
-      const result = parseGitLog(await WorkspaceHost.gitLog(path, limit));
-      historyEntries.set(result.entries);
-      historyHasMore.set(result.hasMore);
-      historyLimit.set(limit);
-    } finally {
-      historyLoading.set(false);
-    }
-  }
-
-  function openHistory(path: string | null) {
-    return runGit(async () => {
-      historyPath.set(path);
-      historyOpen.set(true);
-      historySelected.set(null);
-      historyMessage.set("");
-      historyFiles.set([]);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
-      await loadHistory(path, 50);
-    });
-  }
-
-  async function selectGraphCommit(sha: string) {
-    graphSelected.set(sha);
-    await openHistory(null);
-    await selectHistoryCommit(sha);
-  }
-
-  async function selectHistoryCommit(sha: string) {
-    historySelected.set(sha);
-    historyLoading.set(true);
-    try {
-      const details = parseGitCommit(await WorkspaceHost.gitCommitShow(sha));
-      if (historySelected() !== sha) return;
-      historyMessage.set(details.message);
-      historyFiles.set(details.files);
-    } finally {
-      historyLoading.set(false);
-    }
   }
 
   function openHistoryFile(file: GitCommitFile) {
@@ -2726,131 +2549,29 @@ function App() {
     { id: "git-file-history", label: "Git: Show file history", detail: "Git", icon: "history", run: () => openHistory(activeDiffItem()?.spec.path ?? editor.selected()) },
   ]);
 
-  function rememberClientWait(path: string, id: number) {
-    const ids = clientWaits.get(path) ?? [];
-    ids.push(id);
-    clientWaits.set(path, ids);
-    if (!clientWaitPaths().includes(path)) clientWaitPaths.set([...clientWaitPaths(), path]);
-  }
-
-  function finishClientWait(path: string) {
-    const ids = clientWaits.get(path);
-    if (!ids?.length) return;
-    clientWaits.delete(path);
-    clientWaitPaths.set(clientWaitPaths().filter((item) => item !== path));
-    for (const id of ids) void completeClientCommand(id, "closed");
-  }
-
-  function reportClientCommandError(failure: unknown) {
-    if (disposed || clientCommandErrorReported) return;
-    clientCommandErrorReported = true;
-    reportError(failure);
-  }
-
-  async function completeClientCommand(id: number, result: string) {
-    try {
-      await WorkspaceHost.clientCommandDone(id, result);
-    } catch (failure) {
-      reportClientCommandError(failure);
-    }
-  }
-
-  function focusCommandWindow() {
-    try {
-      Window.get("main")?.focus();
-    } catch {
-      // The desktop window API is unavailable in this host.
-    }
-  }
-
-  async function handleClientCommand(item: QueuedClientCommand) {
-    const { id, command } = item;
-    try {
-      if (command.type === "open") {
-        const root = workspace()?.root;
-        const relative = root ? pathInsideWorkspace(root, command.path) : null;
-        if (!root || !relative) {
-          await completeClientCommand(id, "outside workspace");
-          return;
-        }
-        const location = command.line == null ? undefined : {
-          path: relative,
-          line: command.line,
-          ...(command.column == null ? {} : { column: command.column }),
-        };
-        await openFile(relative, location);
-        if (!editor.files().some((file) => file.path === relative)) {
-          await completeClientCommand(id, error() || "open failed");
-          return;
-        }
-        focusCommandWindow();
-        if (command.wait) rememberClientWait(relative, id);
-        else await completeClientCommand(id, "opened");
-        return;
-      }
-      if (command.type === "run_action") {
-        const match = lookupCommand(commands(), command.action);
-        if (!match) {
-          await completeClientCommand(id, "unknown action");
-          return;
-        }
-        await match.run();
-        await completeClientCommand(id, "ran");
-        return;
-      }
-      editor.showVirtual(command.title, command.text);
+  const clientCommands = createClientCommandRunner({
+    connected: () => connectionState() === "connected",
+    generation: () => workspaceGeneration(),
+    root: () => workspace()?.root ?? null,
+    openFile: (path, location) => openFile(path, location),
+    isFileOpen: (path) => editor.files().some((file) => file.path === path),
+    lastError: () => error(),
+    actions: () => commands(),
+    showText: (title, text) => {
+      editor.showVirtual(title, text);
       activeDiffId.set(null);
       historyOpen.set(false);
       searchReplacePreview.set(null);
       settingsOpen.set(null);
-      await completeClientCommand(id, "shown");
-    } catch (failure) {
-      reportClientCommandError(failure);
-      const message = failure instanceof Error ? failure.message : String(failure);
-      await completeClientCommand(id, message);
-    }
-  }
-
-  async function pollClientCommands(epoch: number) {
-    if (clientCommandBusy || epoch !== clientCommandEpoch || disposed) return;
-    if (typeof WorkspaceHost.clientCommandPoll !== "function") return;
-    clientCommandBusy = true;
-    try {
-      const raw = await WorkspaceHost.clientCommandPoll(clientCommandAfter);
-      if (disposed || epoch !== clientCommandEpoch || connectionState() !== "connected") return;
-      const queued = parseClientCommands(raw);
-      clientCommandErrorReported = false;
-      for (const item of queued) {
-        if (epoch !== clientCommandEpoch || connectionState() !== "connected") return;
-        if (item.id <= clientCommandAfter) continue;
-        clientCommandAfter = item.id;
-        await handleClientCommand(item);
+    },
+    focusWindow: () => {
+      try {
+        Window.get("main")?.focus();
+      } catch {
+        // The desktop window API is unavailable in this host.
       }
-    } catch (failure) {
-      if (epoch === clientCommandEpoch) reportClientCommandError(failure);
-    } finally {
-      clientCommandBusy = false;
-    }
-  }
-
-  effect(() => {
-    const connected = connectionState() === "connected";
-    const generation = workspaceGeneration();
-    const root = workspace()?.root ?? "";
-    clearTimeout(clientCommandTimer);
-    clientCommandTimer = undefined;
-    const epoch = ++clientCommandEpoch;
-    if (!connected || !root) return;
-    if (clientCommandGeneration !== generation) {
-      clientCommandGeneration = generation;
-      clientCommandAfter = 0;
-      clientCommandErrorReported = false;
-    }
-    const tick = () => {
-      void pollClientCommands(epoch);
-      clientCommandTimer = setTimeout(tick, 500);
-    };
-    tick();
+    },
+    reportError,
   });
 
   effect(() => {
@@ -3265,7 +2986,7 @@ function App() {
           <AskOverlay
             context={context()}
             names={configuredAgents(daemonConfig().json)}
-            busy={agentBusy() || connectionState() !== "connected"}
+            busy={agents.busy() || connectionState() !== "connected"}
             onAsk={(name, question) => { void askAgent(name, question); }}
             onConfigure={() => { askOpen.set(false); openSettings("daemon", "agents"); }}
             onClose={() => askOpen.set(false)}
@@ -3798,11 +3519,11 @@ function App() {
                 onGraphResize={(height) => graphHeight.set(clampSize(height, GRAPH_MIN, GRAPH_MAX))} />
             </View>
             <If when={sidebar() === "agents"}>
-              <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agentSessions()}
-                selected={selectedAgent()?.id ?? null} busy={agentBusy() || connectionState() !== "connected"}
-                notice={agentNotice()}
-                onStart={startAgent} onSelect={showAgent} onClose={closeAgent}
-                onRefresh={loadAgents} onSettings={() => openSettings("daemon", "agents")} />
+              <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
+                selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
+                notice={agents.notice()}
+                onStart={agents.start} onSelect={agents.show} onClose={agents.close}
+                onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
             </If>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "tours" ? "flex" : "none" }}>
               <ToursPanel
@@ -3893,7 +3614,7 @@ function App() {
                     }}
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
-                    clientWaitPaths={clientWaitPaths}
+                    clientWaitPaths={clientCommands.waitPaths}
                     extensionDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(extensions(), flattenColorTokens(colors)))}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.filePage()}
                     dashboard={
@@ -4032,9 +3753,9 @@ function App() {
                   onScrollback={terminalScrollback.set}
                   onCaptureChange={terminalCapture.set}
                   onOpenChange={(open) => terminalOpen.set(open)}
-                  agent={selectedAgent()} agentAnswer={agentAnswer()}
-                  onAgentTranscript={rememberAgentAnswer} onInsertAnswer={insertAgentAnswer}
-                  onHideAgent={() => selectedAgent.set(null)}
+                  agent={agents.selected()} agentAnswer={agents.answer()}
+                  onAgentTranscript={agents.rememberAnswer} onInsertAnswer={insertAgentAnswer}
+                  onHideAgent={() => agents.selected.set(null)}
                   onFocusChange={(focused) => terminalFocused.set(focused)}
                   onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
                   onFile={(location) => openFile(location.path, location)} />

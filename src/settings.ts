@@ -19,6 +19,8 @@ export type LspServerConfig = {
   args: string[];
   languages: string[];
   features: string[];
+  /** How long a request waits for this server, in milliseconds. */
+  timeout_ms?: number;
 };
 
 export type BuiltInLspName = "tombi" | "ruff" | "ty";
@@ -31,6 +33,8 @@ export type LspUiEntry = {
   argsText: string;
   languages: string[];
   features: string[];
+  /** Kept from the daemon config; the form has no field for it. */
+  timeoutMs?: number;
 };
 
 export type EffectiveSettings = {
@@ -465,6 +469,7 @@ export function parseLspUi(daemonObj: Record<string, unknown>): {
       features: Array.isArray(match?.features)
         ? match.features.filter((feature): feature is string => typeof feature === "string")
         : [...fallback.features],
+      ...(typeof match?.timeout_ms === "number" ? { timeoutMs: match.timeout_ms } : {}),
     };
   });
   const custom = (configured ?? []).filter(
@@ -491,6 +496,7 @@ export function applyLspUi(
       args: parseArgs(entry.argsText),
       languages: entry.languages,
       features: entry.features,
+      ...(entry.timeoutMs === undefined ? {} : { timeout_ms: entry.timeoutMs }),
     });
   }
   for (const extra of custom) {
@@ -502,6 +508,7 @@ export function applyLspUi(
     && nextServers.every((server) => {
       const def = DEFAULT_LSP_SERVERS[server.name as BuiltInLspName];
       return def
+        && server.timeout_ms === undefined
         && server.command === def.command
         && JSON.stringify(server.args) === JSON.stringify(def.args);
     });

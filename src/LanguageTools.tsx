@@ -20,6 +20,7 @@ import { WorkspaceHost } from "outpost-native";
 import type { BufferRevision, FileEditorState, WorkspaceEditBufferUpdate } from "./FileEditor";
 import { isVirtualBufferPath } from "./clientCommands";
 import { isDisconnectError } from "./session";
+import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
 import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
@@ -104,6 +105,10 @@ type SymbolInformation = {
   containerName?: string;
   location?: { uri?: string; range?: Range };
 };
+
+/** Delay that folds bursts of changes into one diagnostics refresh. */
+const refreshDebounceMs = 100;
+
 export type LocationEntry = {
   uri: string;
   path: string | null;
@@ -479,6 +484,9 @@ export function createLanguageTools(
   let completionTimer: number | undefined;
   let signatureTimer: number | undefined;
   let pollTimer: number | undefined;
+  let refreshTimer: number | undefined;
+  let collecting = false;
+  let collectAgain = false;
   let disposed = false;
   const fileLanguage = (path: string) => language(path, editor.languageContext());
 
@@ -487,6 +495,7 @@ export function createLanguageTools(
     clearTimeout(completionTimer);
     clearTimeout(signatureTimer);
     clearTimeout(pollTimer);
+    clearTimeout(refreshTimer);
     const activePreview = editPreview();
     if (activePreview && !activePreview.consumed) {
       void WorkspaceHost.lspWorkspaceEditCancel(activePreview.proposalId).catch(() => {});
@@ -679,22 +688,75 @@ export function createLanguageTools(
     if (target) await controlServer(target.name, "restart");
   }
 
-  function poll() {
+  /// Runs one collection, reporting failures the way the panel shows them.
+  /// Overlapping requests fold into one more run after the current one.
+  async function refresh() {
+    if (collecting) {
+      collectAgain = true;
+      return;
+    }
+    collecting = true;
+    try {
+      do {
+        collectAgain = false;
+        try { await collect(); }
+        catch (failure) {
+          if (isDisconnectError(failure)) {
+            onError(failure);
+            return;
+          }
+          const file = editor.active();
+          if (file && !String(failure).includes("stale")) diagnostics.set({ path: file.path, revision: file.revision, problems: [], errors: [String(failure)] });
+        }
+      } while (collectAgain && !disposed);
+    } finally {
+      collecting = false;
+    }
+  }
+
+  function scheduleRefresh() {
+    if (disposed) return;
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => { void refresh(); }, refreshDebounceMs);
+  }
+
+  /// With pushed events, language server activity triggers a refresh and the
+  /// timer only catches what no event announces, such as new log lines.
+  function pollDelay(): number {
+    if (!workspaceEventsAvailable()) return 900;
+    return serversOpen() ? 2000 : 10000;
+  }
+
+  let pollEpoch = 0;
+  function poll(epoch: number) {
     if (disposed) return;
     pollTimer = setTimeout(async () => {
-      try { await collect(); }
-      catch (failure) {
-        if (isDisconnectError(failure)) {
-          onError(failure);
-          return;
-        }
-        const file = editor.active();
-        if (file && !String(failure).includes("stale")) diagnostics.set({ path: file.path, revision: file.revision, problems: [], errors: [String(failure)] });
-      }
-      finally { poll(); }
-    }, 900);
+      await refresh();
+      if (epoch === pollEpoch) poll(epoch);
+    }, pollDelay());
   }
-  poll();
+  // Restart the timer when pushed events start or stop, since that changes the delay.
+  effect(() => {
+    workspaceEventsAvailable();
+    const epoch = ++pollEpoch;
+    clearTimeout(pollTimer);
+    poll(epoch);
+  });
+
+  const stopEvents = watchWorkspaceEvents({ lsp: scheduleRefresh });
+  cleanup(stopEvents);
+
+  // The active file's diagnostics need a request once its text is in sync,
+  // which no pushed event announces.
+  let activeKey = "";
+  effect(() => {
+    const file = editor.active();
+    const key = file ? `${file.path}\n${file.revision}\n${file.value === file.text}\n${file.stale}` : "";
+    const connected = editor.connected();
+    if (key === activeKey || !connected || !workspaceEventsAvailable()) return;
+    activeKey = key;
+    scheduleRefresh();
+  });
 
   function clearHover() { tooltipSequence++; hoverCard.set(null); }
 

@@ -18,7 +18,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const FRAME_LIMIT: usize = 4 * 1024 * 1024;
+/// How long a request waits for a server unless its `timeout_ms` says otherwise.
 const TIMEOUT: Duration = Duration::from_secs(3);
+const TIMEOUT_RANGE_MS: std::ops::RangeInclusive<u64> = 100..=120_000;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(400);
 const DOCUMENT_LIMIT: usize = 128;
 const RESULT_LIMIT: usize = 512 * 1024;
@@ -64,6 +66,12 @@ impl Config {
                     .all(|lang| !lang.is_empty() && !lang.contains('\0')),
                 "language server languages must be non-empty and not contain NUL"
             );
+            ensure!(
+                server
+                    .timeout_ms
+                    .is_none_or(|timeout| TIMEOUT_RANGE_MS.contains(&timeout)),
+                "language server timeout_ms must be 100 through 120000"
+            );
         }
         Ok(())
     }
@@ -85,6 +93,15 @@ struct ServerConfig {
     args: Vec<String>,
     languages: Vec<String>,
     features: Vec<LspFeature>,
+    /// Request timeout in milliseconds, 100 through 120000.
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+impl ServerConfig {
+    fn timeout(&self) -> Duration {
+        self.timeout_ms.map_or(TIMEOUT, Duration::from_millis)
+    }
 }
 
 fn defaults() -> Vec<ServerConfig> {
@@ -110,6 +127,7 @@ fn defaults() -> Vec<ServerConfig> {
             args: vec!["lsp".into()],
             languages: vec!["toml".into()],
             features: all,
+            timeout_ms: None,
         },
         ServerConfig {
             name: "ruff".into(),
@@ -117,6 +135,7 @@ fn defaults() -> Vec<ServerConfig> {
             args: vec!["server".into()],
             languages: vec!["python".into()],
             features: vec![Diagnostics, CodeActions, Formatting],
+            timeout_ms: None,
         },
         ServerConfig {
             name: "ty".into(),
@@ -136,6 +155,7 @@ fn defaults() -> Vec<ServerConfig> {
                 Rename,
                 CodeActions,
             ],
+            timeout_ms: None,
         },
     ]
 }
@@ -285,6 +305,28 @@ fn progress_token_key(token: Option<&Value>) -> Option<String> {
         Some(Value::String(s)) => Some(s.clone()),
         Some(Value::Number(n)) => Some(n.to_string()),
         _ => None,
+    }
+}
+
+/// Language servers shared by every connection that has the same workspace
+/// open. A workspace's servers live as long as at least one connection holds
+/// them, so two windows on one project start each server once.
+#[derive(Default)]
+pub struct Pool(Mutex<HashMap<PathBuf, std::sync::Weak<Mutex<Servers>>>>);
+
+impl Pool {
+    pub fn get(&self, root: &Path) -> Arc<Mutex<Servers>> {
+        let mut map = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.retain(|_, servers| servers.strong_count() > 0);
+        if let Some(servers) = map.get(root).and_then(std::sync::Weak::upgrade) {
+            return servers;
+        }
+        let servers = Arc::new(Mutex::new(Servers::default()));
+        map.insert(root.to_owned(), Arc::downgrade(&servers));
+        servers
     }
 }
 
@@ -1152,13 +1194,24 @@ impl Server {
                 }
             }
         });
+        let activity_root = root.to_owned();
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             loop {
                 let message = read_message(&mut reader).map_err(|error| format!("{error:#}"));
                 let finished = message.is_err();
+                // Server-initiated messages (diagnostics, progress, logs, requests)
+                // and exits are news for event streams. Replies to our own calls
+                // are not: the caller is already waiting for them.
+                let news = message
+                    .as_ref()
+                    .map_or(true, |value| value.get("method").is_some());
                 if responses.send(message).is_err() || finished {
+                    crate::events::lsp_activity(&activity_root);
                     break;
+                }
+                if news {
+                    crate::events::lsp_activity(&activity_root);
                 }
             }
         });
@@ -1285,7 +1338,8 @@ impl Server {
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
-        self.call_internal(method, params, None, TIMEOUT)
+        let timeout = self.config.timeout();
+        self.call_internal(method, params, None, timeout)
     }
 
     fn call_with_timeout(
@@ -1303,7 +1357,8 @@ impl Server {
         params: Value,
         apply_edit: ApplyEditHandler<'_>,
     ) -> Result<Value> {
-        self.call_internal(method, params, Some(apply_edit), TIMEOUT)
+        let timeout = self.config.timeout();
+        self.call_internal(method, params, Some(apply_edit), timeout)
     }
 
     fn call_internal(
@@ -1726,4 +1781,53 @@ fn read_message(reader: &mut impl BufRead) -> Result<Value> {
     let mut body = vec![0; length.context("missing content length")?];
     reader.read_exact(&mut body)?;
     serde_json::from_slice(&body).context("invalid language server JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(server: Value) -> Config {
+        serde_json::from_value(json!({ "servers": [server] })).unwrap()
+    }
+
+    #[test]
+    fn timeout_defaults_and_can_be_configured_within_range() {
+        let default =
+            config(json!({"name": "a", "command": "a", "languages": ["x"], "features": ["hover"]}));
+        default.validate().unwrap();
+        assert_eq!(default.servers[0].timeout(), TIMEOUT);
+
+        let slow = config(
+            json!({"name": "a", "command": "a", "languages": ["x"], "features": ["hover"], "timeout_ms": 20000}),
+        );
+        slow.validate().unwrap();
+        assert_eq!(slow.servers[0].timeout(), Duration::from_secs(20));
+
+        for bad in [0, 99, 120_001] {
+            let error =
+                config(json!({"name": "a", "command": "a", "languages": ["x"], "features": ["hover"], "timeout_ms": bad}))
+                    .validate()
+                    .unwrap_err();
+            assert!(error.to_string().contains("timeout_ms"), "{error}");
+        }
+    }
+
+    #[test]
+    fn pool_shares_servers_per_root_while_held() {
+        let pool = Pool::default();
+        let first = pool.get(Path::new("/a"));
+        let second = pool.get(Path::new("/a"));
+        let other = pool.get(Path::new("/b"));
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(!Arc::ptr_eq(&first, &other));
+        let weak = Arc::downgrade(&first);
+        drop(first);
+        drop(second);
+        assert!(
+            weak.upgrade().is_none(),
+            "servers stop once no connection holds them"
+        );
+        assert!(!Arc::ptr_eq(&pool.get(Path::new("/a")), &other));
+    }
 }

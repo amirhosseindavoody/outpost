@@ -36,6 +36,14 @@ export function agentStatusText(session: PtySession): string {
 type ShellPane = { key: number; tabs: PtySession[]; active: string | null };
 type TerminalUpdate = { text: string; eof: boolean; dropped: number; cwd: string; offset?: number };
 type Size = { rows: number; cols: number };
+/** How long one pushed-output read waits before the pane asks again. */
+const streamWaitMs = 15000;
+
+function hasPtyStream(): boolean {
+  return typeof WorkspaceHost.ptyStreamNext === "function"
+    && typeof WorkspaceHost.ptyStreamSend === "function"
+    && typeof WorkspaceHost.ptyStreamClose === "function";
+}
 export type TerminalMouseMode = 0 | 1000 | 1002 | 1003;
 export type TerminalMouseEncoding = "x10" | "utf8" | "sgr";
 
@@ -853,6 +861,9 @@ function TerminalSession(props: {
   let syncBuffer = "";
   let stopped = false;
   let inFlight = false;
+  let pumping = false;
+  let sending = false;
+  let pollOnly = false;
   let offset = 0;
   let scrolled = false;
   let mouseDown: Point | undefined;
@@ -872,6 +883,7 @@ function TerminalSession(props: {
     stopped = true;
     clearTimeout(timer);
     clearTimeout(syncTimer);
+    if (streaming()) void WorkspaceHost.ptyStreamClose(props.id).catch(() => {});
     if (inputFocused()) props.onFocusChange?.(false);
   });
 
@@ -1082,15 +1094,26 @@ function TerminalSession(props: {
     syncModeSignals();
   }
 
+  /// Output arrives pushed over the window's event stream when the native
+  /// bridge offers it; otherwise, or after the stream fails for this pane,
+  /// the pane polls with ptyExchange.
+  function streaming(): boolean {
+    return !pollOnly && hasPtyStream();
+  }
+
   function schedule(delay: number) {
-    if (stopped || inFlight || !terminal || props.connected?.() === false) return;
+    if (stopped || !terminal || props.connected?.() === false) return;
+    if (streaming()) {
+      void pump();
+      void flush();
+      return;
+    }
+    if (inFlight) return;
     clearTimeout(timer);
     timer = setTimeout(exchange, delay);
   }
 
-  async function exchange() {
-    if (stopped || inFlight || props.connected?.() === false) return;
-    inFlight = true;
+  function takeInput(): { input: string; rows: number; cols: number } {
     let end = Math.min(queued.length, 8192);
     const tail = queued.charCodeAt(end - 1);
     if (tail >= 0xd800 && tail <= 0xdbff && end < queued.length) end--;
@@ -1098,43 +1121,103 @@ function TerminalSession(props: {
     const resize = pendingSize;
     queued = queued.slice(end);
     pendingSize = undefined;
+    return { input, rows: resize?.rows ?? 0, cols: resize?.cols ?? 0 };
+  }
+
+  function applyUpdate(update: TerminalUpdate) {
+    if (update.dropped) {
+      flushSyncBuffer();
+      terminal?.reset();
+      partialEscape = "";
+      oscPending = "";
+      oscDirectory = undefined;
+      Object.assign(modes, createTerminalModeState());
+      syncModeSignals();
+      scrolled = false;
+      write(`[${update.dropped} bytes of terminal output were dropped]\r\n`);
+    }
+    if (update.text) write(update.text);
+    if (update.offset !== undefined) offset = update.offset;
+    if (update.cwd && !oscDirectory) props.onDirectory(update.cwd);
+    if (update.eof) {
+      flushSyncBuffer();
+      status.set(props.onRestart ? "Shell exited" : "Session exited");
+      stopped = true;
+      ended.set(true);
+    }
+  }
+
+  function fail(failure: unknown, fromStream = false) {
+    const disconnect = isDisconnectError(failure);
+    if (!disconnect && fromStream) {
+      // The stream could not serve this pane; polling decides whether the
+      // shell is really gone.
+      pollOnly = true;
+      schedule(0);
+      return;
+    }
+    status.set(disconnect ? "Terminal disconnected" : "Shell unavailable");
+    if (!disconnect) {
+      stopped = true;
+      ended.set(true);
+    }
+    if (disconnect || !props.connected || props.connected()) props.onError(failure);
+  }
+
+  /// Reads pushed output until the pane stops or the connection drops.
+  async function pump() {
+    if (pumping) return;
+    pumping = true;
+    try {
+      while (!stopped && streaming() && props.connected?.() !== false) {
+        const raw = await WorkspaceHost.ptyStreamNext(props.id, offset, streamWaitMs);
+        if (stopped) return;
+        applyUpdate(JSON.parse(raw));
+      }
+    } catch (failure) {
+      if (!stopped) fail(failure, true);
+    } finally {
+      pumping = false;
+    }
+  }
+
+  /// Sends queued keystrokes and resizes over the stream, in order.
+  async function flush() {
+    if (sending) return;
+    sending = true;
+    try {
+      while ((queued || pendingSize) && !stopped && streaming() && props.connected?.() !== false) {
+        const { input, rows, cols } = takeInput();
+        try {
+          await WorkspaceHost.ptyStreamSend(props.id, input, rows, cols);
+        } catch (failure) {
+          // Keep the keystrokes and the size for the next attempt or for polling.
+          queued = input + queued;
+          if (rows && cols && !pendingSize) pendingSize = { rows, cols };
+          throw failure;
+        }
+      }
+    } catch (failure) {
+      if (!stopped) fail(failure, true);
+    } finally {
+      sending = false;
+    }
+  }
+
+  async function exchange() {
+    if (stopped || inFlight || props.connected?.() === false) return;
+    inFlight = true;
+    const { input, rows, cols } = takeInput();
     let delay = props.visible ? 32 : 180;
     try {
-      const rows = resize?.rows ?? 0;
-      const cols = resize?.cols ?? 0;
       const raw = await WorkspaceHost.ptyExchange(props.id, offset, input, rows, cols);
       const update: TerminalUpdate = JSON.parse(raw);
       if (stopped) return;
-      if (update.dropped) {
-        flushSyncBuffer();
-        terminal?.reset();
-        partialEscape = "";
-        oscPending = "";
-        oscDirectory = undefined;
-        Object.assign(modes, createTerminalModeState());
-        syncModeSignals();
-        scrolled = false;
-        write(`[${update.dropped} bytes of terminal output were dropped]\r\n`);
-      }
-      if (update.text) write(update.text);
-      if (update.offset !== undefined) offset = update.offset;
-      if (update.cwd && !oscDirectory) props.onDirectory(update.cwd);
-      if (update.eof) {
-        flushSyncBuffer();
-        status.set(props.onRestart ? "Shell exited" : "Session exited");
-        stopped = true;
-        ended.set(true);
-      }
+      applyUpdate(update);
       if (update.text.length >= 8192) delay = 0;
     } catch (failure) {
       if (stopped) return;
-      const disconnect = isDisconnectError(failure);
-      status.set(disconnect ? "Terminal disconnected" : "Shell unavailable");
-      if (!disconnect) {
-        stopped = true;
-        ended.set(true);
-      }
-      if (disconnect || !props.connected || props.connected()) props.onError(failure);
+      fail(failure);
     } finally {
       inFlight = false;
       schedule(queued || pendingSize ? 0 : delay);

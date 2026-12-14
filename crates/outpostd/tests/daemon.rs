@@ -6,166 +6,17 @@ use outpost_protocol::{
     Response, TerminalSize, TrustChoice, VERSION, WorkspaceEditKind, read_frame, write_frame,
 };
 use std::fs;
-use std::io::{self, BufReader};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
 
-struct Daemon {
-    temp: TempDir,
-    process: Child,
-}
+mod support;
 
-impl Daemon {
-    fn start(shell: Option<&Path>) -> Self {
-        let temp = tempfile::tempdir().unwrap();
-        let config = match shell {
-            Some(shell) => {
-                serde_json::json!({ "terminal": { "shell": shell, "args": ["configured"] } })
-            }
-            None => serde_json::json!({}),
-        };
-        Self::start_with_config(temp, config)
-    }
-
-    fn start_with_config(temp: TempDir, config: serde_json::Value) -> Self {
-        fs::write(temp.path().join("config.json"), config.to_string()).unwrap();
-        let process = Self::command(temp.path()).arg("--socket").spawn().unwrap();
-        let daemon = Self { temp, process };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while UnixStream::connect(daemon.socket()).is_err() {
-            assert!(Instant::now() < deadline, "daemon did not start");
-            thread::sleep(Duration::from_millis(10));
-        }
-        daemon
-    }
-
-    fn command(temp: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_outpostd"));
-        command
-            .env("OUTPOST_RUNTIME_DIR", temp.join("run"))
-            .env("XDG_STATE_HOME", temp.join("state"))
-            .env("OUTPOST_CONFIG", temp.join("config.json"))
-            .env("SHELL", "/bin/sh");
-        command
-    }
-
-    fn socket(&self) -> PathBuf {
-        self.temp.path().join("run/outpostd.sock")
-    }
-
-    fn restart(&mut self) {
-        self.process.kill().unwrap();
-        self.process.wait().unwrap();
-        self.process = Self::command(self.temp.path())
-            .arg("--socket")
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while UnixStream::connect(self.socket()).is_err() {
-            assert!(Instant::now() < deadline, "daemon did not restart");
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn workspace(&self) -> PathBuf {
-        let root = self.temp.path().join("project files");
-        fs::create_dir(&root).unwrap();
-        root
-    }
-
-    fn stdio(&self) -> StdioDaemon {
-        let mut process = Self::command(self.temp.path())
-            .arg("--stdio")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let input = process.stdin.take().unwrap();
-        let mut output = BufReader::new(process.stdout.take().unwrap());
-        let (sender, replies) = mpsc::channel();
-        thread::spawn(move || {
-            loop {
-                match read_frame(&mut output) {
-                    Ok(Some(response)) => {
-                        if sender.send(Ok(response)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(None) => break,
-                    Err(error) => {
-                        let _ = sender.send(Err(error));
-                        break;
-                    }
-                }
-            }
-        });
-        StdioDaemon {
-            process,
-            input,
-            replies,
-        }
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
-
-struct StdioDaemon {
-    process: Child,
-    input: ChildStdin,
-    replies: Receiver<io::Result<Response>>,
-}
-
-impl StdioDaemon {
-    fn request(&mut self, request: Request) -> Response {
-        write_frame(&mut self.input, &request).unwrap();
-        self.replies
-            .recv_timeout(Duration::from_secs(5))
-            .expect("daemon reply")
-            .expect("valid response frame")
-    }
-
-    fn open(&mut self, workspace: &Path) {
-        assert_eq!(
-            self.request(Request::Hello { version: VERSION }),
-            Response::Hello { version: VERSION }
-        );
-        assert_eq!(
-            self.request(Request::Open {
-                path: workspace.to_str().unwrap().into()
-            }),
-            Response::Opened {
-                root: workspace.to_str().unwrap().into()
-            }
-        );
-    }
-
-    fn trust(&mut self) {
-        let Response::WorkspaceTrust { choice, .. } = self.request(Request::WorkspaceTrustSet {
-            choice: TrustChoice::Trusted,
-        }) else {
-            panic!("expected workspace trust");
-        };
-        assert_eq!(choice, TrustChoice::Trusted);
-    }
-}
-
-impl Drop for StdioDaemon {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
+use support::{Daemon, StdioDaemon};
 
 #[test]
 fn configured_agent_sessions_survive_disconnect_and_replay_in_the_same_workspace() {
@@ -1764,6 +1615,14 @@ while True:
         panic!("rollback preview expected");
     };
     fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    // Root ignores directory permissions, so the failure cannot be staged.
+    let probe = ro_dir.join(".write-probe");
+    if fs::write(&probe, "").is_ok() {
+        fs::remove_file(&probe).unwrap();
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        eprintln!("skipping rollback check: read-only directories are writable here");
+        return;
+    }
     let rollback_apply = client.request(Request::LspWorkspaceEditApply {
         proposal_id: rollback_id,
         known_revisions: vec![BufferRevision {
@@ -4896,4 +4755,128 @@ fn extensions_list_trust_enablement_and_commands() {
     let workspace_entry = entries.iter().find(|entry| entry.id == "ws.tools").unwrap();
     assert!(!workspace_entry.enabled);
     assert!(workspace_entry.error.is_none(), "{workspace_entry:?}");
+}
+
+#[test]
+fn connections_on_the_same_workspace_share_language_servers() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("server.py");
+    fs::write(
+        &script,
+        r#"
+import json, sys
+def send(data):
+    data = json.dumps(data).encode()
+    sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(data) + data)
+    sys.stdout.buffer.flush()
+while True:
+    headers = {}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            sys.exit()
+        if line in (b'\r\n', b'\n'):
+            break
+        key, value = line.decode().split(':', 1)
+        headers[key.lower()] = value.strip()
+    msg = json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
+    if msg.get('method') == 'exit':
+        sys.exit()
+    if 'id' in msg:
+        result = {'capabilities': {'textDocumentSync': 1}} if msg.get('method') == 'initialize' else None
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': result})
+"#,
+    )
+    .unwrap();
+    let config = serde_json::json!({"lsp": {"servers": [
+        {"name": "shared", "command": "python3", "args": [script], "languages": ["python"], "features": ["hover"], "timeout_ms": 10000}
+    ]}});
+    let daemon = Daemon::start_with_config(temp, config);
+    let workspace = daemon.workspace();
+
+    let mut first = daemon.stdio();
+    first.open(&workspace);
+    first.trust();
+    let Response::LspServerStatuses { servers } = first.request(Request::LspServerControl {
+        server: "shared".into(),
+        action: LspServerAction::Start,
+    }) else {
+        panic!("start status expected");
+    };
+    assert_eq!(servers[0].state, LspServerState::Running);
+    let pid = servers[0].pid.expect("pid expected");
+
+    let mut second = daemon.stdio();
+    second.open(&workspace);
+    let Response::LspServerStatuses { servers } = second.request(Request::LspServerStatus) else {
+        panic!("statuses expected");
+    };
+    assert_eq!(servers[0].state, LspServerState::Running);
+    assert_eq!(
+        servers[0].pid,
+        Some(pid),
+        "the second window reuses the server"
+    );
+
+    drop(first);
+    thread::sleep(Duration::from_millis(200));
+    let Response::LspServerStatuses { servers } = second.request(Request::LspServerStatus) else {
+        panic!("statuses expected");
+    };
+    assert_eq!(
+        servers[0].pid,
+        Some(pid),
+        "the server outlives one of the connections"
+    );
+}
+
+#[test]
+fn buffer_patches_send_only_the_changed_span() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::write(root.join("file.txt"), "hello world").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    let open = || Request::BufferOpen {
+        path: "file.txt".into(),
+    };
+    let Response::Buffer { text, revision, .. } = client.request(open()) else {
+        panic!("expected a buffer");
+    };
+    let patch = outpost_protocol::patch::diff(&text, "hello brave world");
+    let response = client.request(Request::BufferPatch {
+        path: "file.txt".into(),
+        revision,
+        start: patch.start as u64,
+        end: patch.end as u64,
+        text: patch.text,
+        digest: outpost_protocol::patch::digest(&text),
+    });
+    assert!(
+        matches!(
+            response,
+            Response::BufferPatched {
+                revision: 1,
+                dirty: true,
+                ..
+            }
+        ),
+        "{response:?}"
+    );
+    assert!(
+        matches!(client.request(open()), Response::Buffer { ref text, revision: 1, .. } if text == "hello brave world")
+    );
+    // A patch made against other text is refused; the client then sends the
+    // whole text.
+    assert!(matches!(
+        client.request(Request::BufferPatch {
+            path: "file.txt".into(),
+            revision: 1,
+            start: 0,
+            end: 0,
+            text: "x".into(),
+            digest: outpost_protocol::patch::digest("something else"),
+        }),
+        Response::Error { .. }
+    ));
 }

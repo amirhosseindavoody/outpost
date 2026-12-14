@@ -1312,9 +1312,12 @@ mod tests {
         let found = detect(root).unwrap();
         assert!(found.found);
         assert_eq!(found.name, "Demo");
+        // detect() resolves the root, which on Windows turns a short 8.3
+        // temp path into the long \\?\ form.
+        let resolved = fs::canonicalize(root).unwrap();
         assert_eq!(
             found.config_path,
-            root.join(".devcontainer/devcontainer.json")
+            resolved.join(".devcontainer").join("devcontainer.json")
         );
 
         fs::write(root.join(".devcontainer/devcontainer.json"), b"{}\n").unwrap();
@@ -1326,7 +1329,7 @@ mod tests {
         assert_eq!(detect(root).unwrap().name, "Flat");
         assert_eq!(
             detect(root).unwrap().config_path,
-            root.join(".devcontainer.json")
+            resolved.join(".devcontainer.json")
         );
 
         fs::write(root.join(".devcontainer.json"), b"[]").unwrap();

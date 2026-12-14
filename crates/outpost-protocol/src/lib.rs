@@ -3,10 +3,12 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 
+pub mod base64;
 #[cfg(unix)]
 pub mod local;
+pub mod patch;
 
-pub const VERSION: u32 = 27;
+pub const VERSION: u32 = 28;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -220,6 +222,18 @@ pub enum Request {
         revision: u64,
         text: String,
     },
+    /// Replaces bytes `start..end` of the buffer's text at `revision` with
+    /// `text`. `digest` is `patch::digest` of the text the client edited; the
+    /// daemon refuses the patch when its text differs, and the client sends
+    /// the whole text with `buffer_edit` instead.
+    BufferPatch {
+        path: String,
+        revision: u64,
+        start: u64,
+        end: u64,
+        text: String,
+        digest: u64,
+    },
     BufferSave {
         path: String,
         revision: u64,
@@ -328,6 +342,7 @@ pub enum Request {
     },
     TerminalWrite {
         id: u32,
+        #[serde(with = "base64")]
         data: Vec<u8>,
     },
     TerminalRead {
@@ -335,6 +350,7 @@ pub enum Request {
     },
     TerminalExchange {
         id: u32,
+        #[serde(with = "base64")]
         data: Vec<u8>,
         size: Option<TerminalSize>,
     },
@@ -361,6 +377,7 @@ pub enum Request {
     PtyExchange {
         id: String,
         offset: u64,
+        #[serde(with = "base64")]
         data: Vec<u8>,
         size: Option<TerminalSize>,
     },
@@ -401,6 +418,60 @@ pub enum Request {
         extension: String,
         sidebar: String,
     },
+    /// Switch this connection to a full-duplex event stream for the open
+    /// workspace. After `stream_subscribed`, the client sends only the
+    /// `stream_*` frames below, which get no reply, and the daemon pushes
+    /// `stream_event` frames.
+    StreamSubscribe,
+    /// Push output of a workspace PTY from byte `offset`.
+    StreamPtyAttach {
+        id: String,
+        offset: u64,
+    },
+    /// Stop pushing output of a workspace PTY.
+    StreamPtyDetach {
+        id: String,
+    },
+    /// Write input to a workspace PTY and apply an optional resize.
+    StreamPtyInput {
+        id: String,
+        #[serde(with = "base64")]
+        data: Vec<u8>,
+        #[serde(default)]
+        size: Option<TerminalSize>,
+    },
+    /// Claim and push client commands with an ID greater than `after`.
+    StreamWatchCommands {
+        after: u64,
+    },
+}
+
+/// One event the daemon pushes on a subscribed stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StreamEvent {
+    /// New output of an attached PTY. `offset` is the byte offset after
+    /// `data`. `dropped` counts bytes that fell out of history before `data`.
+    PtyOutput {
+        id: String,
+        #[serde(with = "base64")]
+        data: Vec<u8>,
+        offset: u64,
+        dropped: u64,
+        eof: bool,
+        cwd: String,
+    },
+    /// An attach or an input for this PTY failed. The PTY is detached.
+    PtyError { id: String, message: String },
+    /// The set of workspace PTYs or their running state changed.
+    PtysChanged { generation: u64 },
+    /// A language server of this workspace sent a message, started, or
+    /// stopped. The client refreshes diagnostics and server status.
+    LspActivity { generation: u64 },
+    /// Client commands claimed by this stream.
+    ClientCommands { commands: Vec<QueuedClientCommand> },
+    /// A stream frame the daemon could not use.
+    Error { message: String },
 }
 
 /// A command from the CLI for an open outpost window.
@@ -959,6 +1030,20 @@ pub enum Response {
         #[serde(default)]
         lossy: bool,
     },
+    /// The answer to `buffer_patch`: `buffer` without the text, which the
+    /// client already has.
+    BufferPatched {
+        path: String,
+        revision: u64,
+        dirty: bool,
+        conflict: bool,
+        exists: bool,
+        encoding: String,
+        bom: bool,
+        eol: String,
+        read_only: bool,
+        lossy: bool,
+    },
     BufferDrafts {
         paths: Vec<String>,
     },
@@ -1016,11 +1101,13 @@ pub enum Response {
         shell: String,
     },
     TerminalOutput {
+        #[serde(with = "base64")]
         data: Vec<u8>,
         dropped: u64,
         eof: bool,
     },
     TerminalUpdate {
+        #[serde(with = "base64")]
         data: Vec<u8>,
         dropped: u64,
         eof: bool,
@@ -1039,6 +1126,7 @@ pub enum Response {
         session: PtySession,
     },
     PtyUpdate {
+        #[serde(with = "base64")]
         data: Vec<u8>,
         offset: u64,
         dropped: u64,
@@ -1068,6 +1156,10 @@ pub enum Response {
     Ok,
     Error {
         message: String,
+    },
+    StreamSubscribed,
+    StreamEvent {
+        event: StreamEvent,
     },
 }
 
@@ -1715,6 +1807,23 @@ mod tests {
             write_frame(&mut bytes, &response).unwrap();
             assert_eq!(read_frame(bytes.as_slice()).unwrap(), Some(response));
         }
+    }
+
+    #[test]
+    fn terminal_bytes_travel_as_base64() {
+        let request = serde_json::to_value(Request::PtyExchange {
+            id: "p".into(),
+            offset: 0,
+            data: b"ls\n".to_vec(),
+            size: None,
+        })
+        .unwrap();
+        assert_eq!(request["data"], "bHMK");
+        let response: Response = serde_json::from_value(serde_json::json!({
+            "type": "terminal_output", "data": "aGk=", "dropped": 0, "eof": false
+        }))
+        .unwrap();
+        assert!(matches!(response, Response::TerminalOutput { data, .. } if data == b"hi"));
     }
 
     #[test]

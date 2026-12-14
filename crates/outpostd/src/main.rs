@@ -5,6 +5,8 @@ mod checkpoint;
 #[cfg(unix)]
 mod commands;
 #[cfg(unix)]
+mod events;
+#[cfg(unix)]
 mod extensions;
 #[cfg(unix)]
 mod git;
@@ -24,6 +26,8 @@ mod search;
 mod server;
 #[cfg(unix)]
 mod shell;
+#[cfg(unix)]
+mod stream;
 #[cfg(unix)]
 mod textfile;
 #[cfg(unix)]

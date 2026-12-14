@@ -1,12 +1,12 @@
-# Protocol v27
+# Protocol v28
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
 SSH does not allocate its own terminal. The client sends the remote workspace path in a frame. The gateway uses stdout for frames and stderr for errors.
 
-A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Byte arrays use JSON integers from 0 through 255.
+A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. The first request must be `{"type":"hello","version":27}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule; see [Event stream](#event-stream). The first request must be `{"type":"hello","version":28}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -55,6 +55,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `file_page_recover` | `path` | `file_page`. The daemon applies the journaled page edit, or drops the journal when that edit is already on disk. |
 | `file_page_discard` | `path` | `ok`. The daemon deletes the journaled page edit. |
 | `buffer_edit` | `path`, `revision`, `text` | `buffer` |
+| `buffer_patch` | `path`, `revision`, `start`, `end`, `text`, `digest` | `buffer_patched`: `buffer` without `text` |
 | `buffer_save` | `path`, `revision` | `buffer` |
 | `buffer_reload_as` | `path`, `revision`, `encoding` | `buffer` |
 | `buffer_set_format` | `path`, `revision`, optional `encoding`, `bom`, `eol` | `buffer` |
@@ -115,11 +116,11 @@ Writes can contain at most 64 KiB. To change the workspace, close its terminals 
 
 Workspace PTYs stay open until the client closes them or the daemon exits. A session has a string `id`, `command`, and optional `agent` name. Agent names come from the daemon configuration. Each session also reports `running` or `exited`. An exited session includes `exit_code` when the process has one. A daemon restart starts a new process. Earlier agent conversations are not restored. An exchange replays up to 64 KiB from the caller's byte offset and does not consume bytes for other clients. Start at zero for a fresh view. The daemon keeps the latest 1 MiB per PTY and reports skipped bytes if the requested offset fell out of history.
 
-Clients that share a workspace share buffers. An edit replaces the stored text and must send the current revision. The editor text uses LF line endings. The daemon restores the file encoding and the line ending on save. Supported encodings are UTF-8, UTF-16 LE, UTF-16 BE, and Latin-1. `buffer` also reports `bom`, `eol`, `read_only`, and `lossy`. `buffer_reload_as` reads the file again in the named encoding. `buffer_set_format` marks the buffer unsaved when the format changes. `check` reads external changes. `reload` takes the disk copy. `keep` keeps the draft and uses the disk copy as the baseline.
+Clients that share a workspace share buffers. An edit replaces the stored text and must send the current revision. `buffer_patch` sends only the changed span: `start` and `end` are UTF-8 byte offsets into the text at `revision`, and `digest` is the 64-bit FNV-1a hash of that text. The daemon refuses a patch whose digest does not match, and the client then sends the whole text with `buffer_edit`. The editor text uses LF line endings. The daemon restores the file encoding and the line ending on save. Supported encodings are UTF-8, UTF-16 LE, UTF-16 BE, and Latin-1. `buffer` also reports `bom`, `eol`, `read_only`, and `lossy`. `buffer_reload_as` reads the file again in the named encoding. `buffer_set_format` marks the buffer unsaved when the format changes. `check` reads external changes. `reload` takes the disk copy. `keep` keeps the draft and uses the disk copy as the baseline.
 
 Both conflict choices require the current revision. The daemon checkpoints dirty drafts and pathless untitled buffers (`untitled:<id>`) separately in its private XDG state directory. To save an untitled buffer, promote it to a workspace path first.
 
-Language requests use the daemon buffer at the requested revision. Supported features are `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, `workspace_symbols`, `rename`, `code_actions`, and `formatting`. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error. The daemon retains bounded stderr, `logMessage`, and lifecycle logs per server and keeps stopped servers off until started.
+Language requests use the daemon buffer at the requested revision. Supported features are `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, `workspace_symbols`, `rename`, `code_actions`, and `formatting`. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error. The daemon retains bounded stderr, `logMessage`, and lifecycle logs per server and keeps stopped servers off until started. Connections that open the same workspace share its language servers, which stop when the last of those connections closes. A request waits 3 seconds for a server unless the server's `timeout_ms` (100 through 120000) says otherwise.
 
 `client_command_post` adds one command to a shared queue. The queue keeps the last 256 commands. `root` null matches every open workspace. A `root` value matches only that workspace root. `client_command_poll` returns commands with an `id` greater than `after` for the open workspace and marks those commands claimed by that connection. A command that no connection claims within 30 seconds stays unclaimed. `client_command_done` stores the optional result. `client_command_status` reports `done`, `claimed`, and `result`.
 
@@ -128,3 +129,27 @@ A `command` is `open`, `run_action`, or `show_buffer`. `open` has `path`, option
 Extension manifests live in `<workspace>/.outpost/extensions/<id>/extension.json` and in `<config dir>/extensions/<id>/extension.json`. The config directory is `OUTPOST_CONFIG`'s parent, `$XDG_CONFIG_HOME/outpost`, or `$HOME/.config/outpost`. Each entry has `id`, `name`, `version`, `description`, `source` (`workspace` or `user`), `enabled`, `trusted_required`, optional `error`, and `contributes`. `contributes` has `commands`, `highlighters`, `sidebar`, and `languages`. A command has `id`, `title`, `run`, optional `cwd` (`workspace`), and `output` (`buffer`, `terminal`, or `none`). A highlighter has `id`, `pattern`, optional `scope`, and `color`. A sidebar item has `id`, `title`, `run`, and optional `refresh`. A language has `id`, `extensions`, `filenames`, and optional `mapsTo`. Workspace extensions load only when the workspace is trusted. `run_extension_command` and `run_extension_sidebar` run the argv in the workspace root, stop after 30 seconds, and stop after 1 MiB of output. Sidebar stdout is returned unchanged. Disabled extensions and untrusted workspace extensions are refused. Enablement is stored per workspace next to the trust file.
 
 Quick Open ranks case-insensitive path matches. Legacy `workspace_search` runs literal case-sensitive search. `workspace_search_query` adds case, whole-word, regex, include and exclude globs, open-buffer search, and `search_id` cancellation. `workspace_replace_preview` stages literal or regex edits. `workspace_replace_apply` checks revisions and disk bytes before commit. Both respect ignore files unless `respect_ignore` is false.
+
+## Event stream
+
+A request connection answers one request at a time, so a client that only polls pays a round trip for every terminal update, and over SSH a slow request delays the polls queued behind it. A window therefore opens a second connection for events. After `hello` and `open`, the client sends `stream_subscribe`. The daemon replies `stream_subscribed`, and from then on the connection is full duplex: the client sends only the fire-and-forget frames below, which get no reply, and the daemon pushes `stream_event` frames as things happen. The request connection keeps working as before, and a client that never subscribes sees no change.
+
+| Client frame | Fields | Effect |
+| --- | --- | --- |
+| `stream_pty_attach` | `id`, byte `offset` | Push output of a workspace PTY from `offset`. Start at zero for a fresh view. Attaching again moves the offset. |
+| `stream_pty_detach` | `id` | Stop pushing output of that PTY. |
+| `stream_pty_input` | `id`, base64 `data` (at most 64 KiB), optional `size` with `rows` and `cols` | Apply the resize, then write the input. |
+| `stream_watch_commands` | `after` | Claim client commands with an `id` greater than `after` for this workspace, now and as they are posted, and push them. |
+
+Each `stream_event` has an `event` object whose `kind` is one of these:
+
+| Kind | Fields | Meaning |
+| --- | --- | --- |
+| `pty_output` | `id`, base64 `data`, `offset`, `dropped`, `eof`, absolute `cwd` | New output of an attached PTY. `offset` is the byte offset after `data`. `dropped` counts bytes that fell out of the 1 MiB history before `data`. A frame holds at most 64 KiB. After `eof` the daemon detaches the PTY. |
+| `pty_error` | `id`, `message` | An attach or an input for that PTY failed, for example because the PTY closed or the offset is past the end. The PTY is detached. |
+| `ptys_changed` | `generation` | The set of workspace PTYs or their running state changed. The client reloads `pty_list`. The first event has generation 0. |
+| `lsp_activity` | `generation` | A language server of this workspace sent a message, started or stopped. The client refreshes diagnostics and server status. |
+| `client_commands` | `commands` | Client commands that this stream claimed, in the same shape as `client_command_poll`. |
+| `error` | `message` | The daemon could not use a client frame, for example a request type that is not a stream frame. The stream stays open. |
+
+The daemon wakes the stream when PTY output arrives, a PTY starts or exits, a language server speaks, or a client command is posted, and checks it at least once a second. Events coalesce: a burst of output arrives as a few larger `pty_output` frames, and several changes produce one `ptys_changed`. `stream_subscribe` needs an open workspace, and a `stream_*` frame on a connection that has not subscribed is an error. Closing either end ends the stream and its attachments.

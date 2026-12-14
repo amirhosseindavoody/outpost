@@ -2,10 +2,11 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use std::env;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const RELEASE_MANIFEST: &str =
@@ -154,20 +155,14 @@ fn read_url(url: &str) -> Result<Vec<u8>> {
         url.starts_with("https://") || url.starts_with("http://"),
         "unsupported release URL"
     );
+    // curl reads the usual proxy variables (`https_proxy`, `no_proxy`), so an
+    // update works behind the same proxy as other downloads.
     let output = Command::new("curl")
-        .env_remove("http_proxy")
-        .env_remove("https_proxy")
-        .env_remove("HTTP_PROXY")
-        .env_remove("HTTPS_PROXY")
-        .env_remove("ALL_PROXY")
-        .env_remove("all_proxy")
         .args([
             "--fail",
             "--silent",
             "--show-error",
             "--location",
-            "--noproxy",
-            "*",
             "--proto",
             "=http,https",
             "--max-time",
@@ -284,10 +279,8 @@ fn unpack(
     version: &str,
 ) -> Result<Vec<(String, Vec<u8>)>> {
     let cleanup = Cleanup(temp_dir("unpack")?);
-    if asset_name.ends_with(".zip") {
-        extract_zip(archive, &cleanup.0)?;
-    } else if asset_name.ends_with(".tar.gz") {
-        extract_tar(archive, &cleanup.0)?;
+    if asset_name.ends_with(".zip") || asset_name.ends_with(".tar.gz") {
+        extract(archive, &cleanup.0)?;
     } else {
         bail!("unsupported archive {asset_name}");
     }
@@ -320,12 +313,54 @@ fn payload_names(triple: &str) -> Result<&'static [&'static str]> {
     }
 }
 
-fn extract_tar(archive: &Path, dest: &Path) -> Result<()> {
-    let listed = Command::new("tar")
-        .args(["-tzf"])
-        .arg(archive)
+/// Unpacks a release archive with the system `tar`. Windows 10 and later
+/// ship bsdtar, which also reads the zip archive of the Windows client, so
+/// no other tool is needed there.
+/// Unpacks a release archive. Windows' own `tar` (bsdtar) reads both zip and
+/// tar.gz, so no Python is needed there. GNU tar can't read zip, so other
+/// hosts use `unzip` for a zip, which only happens when they install a
+/// Windows build for testing.
+fn extract(archive: &Path, dest: &Path) -> Result<()> {
+    let zip_elsewhere = !cfg!(windows)
+        && archive
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+    // Use Windows' own bsdtar by path: a GNU tar from Git or MSYS earlier on
+    // PATH can't read zip.
+    let windows_tar = env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
+        .filter(|path| cfg!(windows) && path.is_file());
+    let tar = windows_tar
+        .as_deref()
+        .map_or(OsStr::new("tar"), Path::as_os_str);
+    let (tool, list, unpack): (&OsStr, Vec<&OsStr>, Vec<&OsStr>) = if zip_elsewhere {
+        (
+            OsStr::new("unzip"),
+            vec!["-Z1".as_ref(), archive.as_os_str()],
+            vec![
+                "-q".as_ref(),
+                "-o".as_ref(),
+                archive.as_os_str(),
+                "-d".as_ref(),
+                dest.as_os_str(),
+            ],
+        )
+    } else {
+        (
+            tar,
+            vec!["-tf".as_ref(), archive.as_os_str()],
+            vec![
+                "-xf".as_ref(),
+                archive.as_os_str(),
+                "-C".as_ref(),
+                dest.as_os_str(),
+            ],
+        )
+    };
+    let listed = Command::new(tool)
+        .args(&list)
         .output()
-        .context("run tar")?;
+        .with_context(|| format!("run {}", tool.to_string_lossy()))?;
     ensure!(
         listed.status.success(),
         "cannot list the archive: {}",
@@ -338,61 +373,14 @@ fn extract_tar(archive: &Path, dest: &Path) -> Result<()> {
     for member in members {
         ensure!(member_is_safe(member), "archive path is not safe: {member}");
     }
-    let extracted = Command::new("tar")
-        .args(["-xzf"])
-        .arg(archive)
-        .arg("-C")
-        .arg(dest)
+    let extracted = Command::new(tool)
+        .args(&unpack)
         .output()
-        .context("run tar")?;
+        .with_context(|| format!("run {}", tool.to_string_lossy()))?;
     ensure!(
         extracted.status.success(),
         "cannot extract the archive: {}",
         String::from_utf8_lossy(&extracted.stderr).trim()
-    );
-    Ok(())
-}
-
-fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
-    const SCRIPT: &str = r#"
-import sys, zipfile
-archive, dest = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(archive) as bundle:
-    names = bundle.namelist()
-    if not names or len(names) > 64:
-        raise SystemExit("archive file list is not usable")
-    for name in names:
-        parts = name.replace("\\", "/").split("/")
-        if name.startswith("/") or any(part == ".." or part == "" and name.startswith("/") for part in parts):
-            raise SystemExit("unsafe path")
-        if ".." in parts:
-            raise SystemExit("unsafe path")
-    bundle.extractall(dest)
-"#;
-    run_python(SCRIPT, &[archive, dest])
-}
-
-fn run_python(script: &str, args: &[&Path]) -> Result<()> {
-    let mut command = Command::new("python3");
-    command
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    for arg in args {
-        command.arg(arg);
-    }
-    let mut child = command.spawn().context("run python3")?;
-    child
-        .stdin
-        .take()
-        .context("open python3 input")?
-        .write_all(script.as_bytes())?;
-    let output = child.wait_with_output().context("wait for python3")?;
-    ensure!(
-        output.status.success(),
-        "cannot unpack the zip archive: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
     );
     Ok(())
 }
@@ -721,6 +709,33 @@ mod tests {
         assert!(!member_is_safe("/tmp/outpost"));
         assert!(!member_is_safe("dir/../../etc/passwd"));
         assert!(!member_is_safe(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extracts_a_release_archive_with_tar() {
+        let work = Cleanup(temp_dir("extract-test").unwrap());
+        let package = work.0.join("outpost-1.2.3-x86_64-unknown-linux-gnu");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("outpost"), b"cli").unwrap();
+        fs::write(package.join("VERSION"), b"1.2.3\n").unwrap();
+        let archive = work.0.join("release.tar.gz");
+        let packed = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&work.0)
+            .arg("outpost-1.2.3-x86_64-unknown-linux-gnu")
+            .status()
+            .unwrap();
+        assert!(packed.success());
+        let dest = work.0.join("out");
+        fs::create_dir_all(&dest).unwrap();
+        extract(&archive, &dest).unwrap();
+        assert_eq!(
+            fs::read(dest.join("outpost-1.2.3-x86_64-unknown-linux-gnu/outpost")).unwrap(),
+            b"cli"
+        );
     }
 
     #[test]

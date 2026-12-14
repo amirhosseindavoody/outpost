@@ -5,7 +5,7 @@ use crate::{
 use anyhow::{Context, Result, anyhow, ensure};
 use outpost_protocol::{PtySession, PtyStatus, TerminalSize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,6 +18,8 @@ struct Session {
 pub struct Sessions {
     epoch: u128,
     next: u64,
+    /// Counts spawns and removals, so a stream can tell the list changed.
+    generation: u64,
     sessions: BTreeMap<u64, Session>,
 }
 
@@ -29,6 +31,7 @@ impl Sessions {
                 .unwrap_or_default()
                 .as_nanos(),
             next: 0,
+            generation: 0,
             sessions: BTreeMap::new(),
         }
     }
@@ -91,6 +94,7 @@ impl Sessions {
             status: PtyStatus::Running,
             exit_code: None,
         };
+        self.generation += 1;
         self.sessions.insert(
             serial,
             Session {
@@ -122,8 +126,21 @@ impl Sessions {
         ))
     }
 
+    /// A cheap fingerprint of the workspace's PTYs: the spawn and removal
+    /// count, and which PTYs have reached the end of their output.
+    pub fn roster(&self, root: &Path) -> (u64, Vec<bool>) {
+        let ended = self
+            .sessions
+            .values()
+            .filter(|session| session.root == root)
+            .map(|session| session.shell.lock().is_ok_and(|shell| shell.output_eof()))
+            .collect();
+        (self.generation, ended)
+    }
+
     pub fn remove(&mut self, workspace: &Workspace, id: &str) -> Result<Arc<Mutex<Shell>>> {
         let serial = self.serial(workspace, id)?;
+        self.generation += 1;
         Ok(self
             .sessions
             .remove(&serial)

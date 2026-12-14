@@ -28,6 +28,7 @@ struct ServerState {
     searches: crate::search::SearchRegistry,
     memory: Arc<crate::memory::MemoryMonitor>,
     pages: crate::page::PageJournal,
+    lsp: crate::lsp::Pool,
 }
 
 impl ServerState {
@@ -88,6 +89,7 @@ pub fn listen() -> Result<()> {
         searches: crate::search::SearchRegistry::default(),
         memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
         pages: crate::page::PageJournal::open()?,
+        lsp: crate::lsp::Pool::default(),
     });
     for connection in listener.incoming() {
         let stream = connection?;
@@ -126,7 +128,7 @@ pub fn stdio() -> Result<()> {
 
 fn serve(
     mut input: impl Read,
-    mut output: impl Write,
+    mut output: impl Write + Send,
     config: &Mutex<ConfigState>,
     buffers: &Mutex<Buffers>,
     state: &ServerState,
@@ -156,6 +158,27 @@ fn serve(
         ..Session::default()
     };
     while let Some(request) = read_frame(&mut input)? {
+        if matches!(request, Request::StreamSubscribe) {
+            let Some(workspace) = session.workspace.as_ref() else {
+                write_frame(
+                    &mut output,
+                    &Response::Error {
+                        message: "open a workspace before subscribing to events".into(),
+                    },
+                )?;
+                continue;
+            };
+            return crate::stream::run(
+                input,
+                output,
+                crate::stream::Shared {
+                    workspace,
+                    ptys: &state.ptys,
+                    commands: &state.commands,
+                    connection_id: session.connection_id,
+                },
+            );
+        }
         let stop = matches!(request, Request::DaemonStop);
         let response = match session.request(request, config, buffers, state) {
             Ok(response) => response,
@@ -180,7 +203,7 @@ struct Session {
     workspace: Option<Workspace>,
     shells: HashMap<u32, Shell>,
     next_id: u32,
-    lsp: crate::lsp::Servers,
+    lsp: Option<Arc<Mutex<crate::lsp::Servers>>>,
     proposals: crate::workspace_edit::Proposals,
 }
 
@@ -270,6 +293,16 @@ impl Session {
         self.workspace.as_ref().context("open a workspace first")
     }
 
+    /// The language servers this connection's workspace shares with every
+    /// other connection that has the same workspace open.
+    fn lsp(&self) -> Result<std::sync::MutexGuard<'_, crate::lsp::Servers>> {
+        self.lsp
+            .as_ref()
+            .context("open a workspace first")?
+            .lock()
+            .map_err(|_| anyhow!("language server state unavailable"))
+    }
+
     fn shell(&mut self, id: u32) -> Result<&mut Shell> {
         self.shells
             .get_mut(&id)
@@ -296,7 +329,7 @@ impl Session {
                     .to_str()
                     .context("workspace path must be UTF-8")?
                     .to_owned();
-                self.lsp = crate::lsp::Servers::default();
+                self.lsp = Some(state.lsp.get(workspace.path()));
                 self.workspace = Some(workspace);
                 Response::Opened { root }
             }
@@ -388,7 +421,7 @@ impl Session {
                 let root = self.workspace()?.path().to_owned();
                 crate::trust::set_choice(&root, choice)?;
                 if choice != outpost_protocol::TrustChoice::Trusted {
-                    self.lsp = crate::lsp::Servers::default();
+                    *self.lsp()? = crate::lsp::Servers::default();
                 }
                 workspace_trust_response(self.workspace()?)?
             }
@@ -636,12 +669,12 @@ impl Session {
             Request::LspWorkspaceDiagnostics => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 if !crate::trust::is_trusted(workspace.path()) {
-                    self.lsp = crate::lsp::Servers::default();
+                    *self.lsp()? = crate::lsp::Servers::default();
                     Response::LspWorkspaceDiagnostics {
                         reports: Vec::new(),
                     }
                 } else {
-                    self.lsp.workspace_diagnostics(workspace)?
+                    self.lsp()?.workspace_diagnostics(workspace)?
                 }
             }
             Request::LspResolve { uri } => Response::LspResolved {
@@ -653,8 +686,12 @@ impl Session {
             Request::LspWorkspaceSymbols { query, language } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
-                self.lsp
-                    .workspace_symbols(workspace, &lsp_config, &query, language.as_deref())?
+                self.lsp()?.workspace_symbols(
+                    workspace,
+                    &lsp_config,
+                    &query,
+                    language.as_deref(),
+                )?
             }
             Request::LspRequest {
                 path,
@@ -666,7 +703,7 @@ impl Session {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
                     checked_lsp_document(workspace, buffers, config, &path, revision)?;
-                self.lsp.request(
+                self.lsp()?.request(
                     workspace,
                     &lsp_config,
                     path,
@@ -686,7 +723,7 @@ impl Session {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
                     checked_lsp_document(workspace, buffers, config, &path, revision)?;
-                self.lsp.prepare_rename(
+                self.lsp()?.prepare_rename(
                     workspace,
                     &lsp_config,
                     path,
@@ -706,7 +743,7 @@ impl Session {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
                     checked_lsp_document(workspace, buffers, config, &path, revision)?;
-                self.lsp.rename(
+                self.lsp()?.rename(
                     workspace,
                     &lsp_config,
                     path,
@@ -728,7 +765,7 @@ impl Session {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
                     checked_lsp_document(workspace, buffers, config, &path, revision)?;
-                self.lsp.code_actions(
+                self.lsp()?.code_actions(
                     workspace,
                     &lsp_config,
                     path,
@@ -743,7 +780,7 @@ impl Session {
             Request::LspCodeActionResolve { server, action } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
-                self.lsp
+                self.lsp()?
                     .code_action_resolve(workspace, &lsp_config, server, action)?
             }
             Request::LspExecuteCommand {
@@ -754,7 +791,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
-                self.lsp.execute_command(
+                self.lsp()?.execute_command(
                     workspace,
                     &lsp_config,
                     buffers,
@@ -770,7 +807,7 @@ impl Session {
                 known_revisions,
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
-                let lsp_docs = self.lsp.document_versions();
+                let lsp_docs = self.lsp()?.document_versions();
                 let guard = buffers
                     .lock()
                     .map_err(|_| anyhow!("buffer state unavailable"))?;
@@ -813,14 +850,14 @@ impl Session {
                 let _ = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
                 Response::LspServerStatuses {
-                    servers: self.lsp.statuses(&lsp_config)?,
+                    servers: self.lsp()?.statuses(&lsp_config)?,
                 }
             }
             Request::LspServerLogs { server, tail } => {
                 let _ = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
                 Response::LspServerLogEntries {
-                    entries: self.lsp.logs(&lsp_config, &server, tail)?,
+                    entries: self.lsp()?.logs(&lsp_config, &server, tail)?,
                     server,
                 }
             }
@@ -828,7 +865,9 @@ impl Session {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
                 Response::LspServerStatuses {
-                    servers: self.lsp.control(workspace, &lsp_config, &server, action)?,
+                    servers: self
+                        .lsp()?
+                        .control(workspace, &lsp_config, &server, action)?,
                 }
             }
             Request::FilePage {
@@ -894,6 +933,24 @@ impl Session {
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?
                 .edit(self.workspace()?, &path, revision, text)?,
+            Request::BufferPatch {
+                path,
+                revision,
+                start,
+                end,
+                text,
+                digest,
+            } => buffers
+                .lock()
+                .map_err(|_| anyhow!("buffer state unavailable"))?
+                .patch(
+                    self.workspace()?,
+                    &path,
+                    revision,
+                    (start, end),
+                    &text,
+                    digest,
+                )?,
             Request::BufferSave { path, revision } => buffers
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?
@@ -1004,11 +1061,11 @@ impl Session {
                     .clone();
                 let workspace = self.workspace()?;
                 let extra = terminal_environment(workspace)?;
-                Response::PtySpawned {
-                    session: state
-                        .ptys()?
-                        .spawn(workspace, &config, agent, size, &extra)?,
-                }
+                let session = state
+                    .ptys()?
+                    .spawn(workspace, &config, agent, size, &extra)?;
+                crate::events::pulse();
+                Response::PtySpawned { session }
             }
             Request::PtyExchange {
                 id,
@@ -1042,11 +1099,14 @@ impl Session {
             Request::PtyClose { id } => {
                 let shell = state.ptys()?.remove(self.workspace()?, &id)?;
                 drop(shell);
+                crate::events::pulse();
                 Response::Ok
             }
-            Request::ClientCommandPost { root, command } => Response::ClientCommandQueued {
-                id: state.commands()?.post(root, command)?,
-            },
+            Request::ClientCommandPost { root, command } => {
+                let id = state.commands()?.post(root, command)?;
+                crate::events::pulse();
+                Response::ClientCommandQueued { id }
+            }
             Request::ClientCommandPoll { after } => {
                 let root = self
                     .workspace()?
@@ -1100,6 +1160,13 @@ impl Session {
                     stdout: output.stdout,
                     stderr: output.stderr,
                 }
+            }
+            Request::StreamSubscribe
+            | Request::StreamPtyAttach { .. }
+            | Request::StreamPtyDetach { .. }
+            | Request::StreamPtyInput { .. }
+            | Request::StreamWatchCommands { .. } => {
+                bail!("stream requests need a connection subscribed with stream_subscribe")
             }
         })
     }

@@ -1,0 +1,1588 @@
+//! The `WorkspaceHost` module the UI calls. Methods stay thin and delegate to
+//! the connection, configuration, stream and dev container modules.
+
+use crate::config::*;
+use crate::connection::*;
+use crate::devcontainer::*;
+use crate::terminal::terminal_text;
+use nsh_core::prelude::*;
+use outpost::remote;
+use outpost::{
+    Client, DaemonStatusInfo, Target, container_remote_user, describe_request_error,
+    restart_container_daemon, restart_local_daemon, restart_ssh_daemon, stop_container_daemon,
+    stop_local_daemon, stop_ssh_daemon,
+};
+use outpost_protocol::{
+    BufferRefreshAction, BufferRevision, GitDiffRef, GitHunkAction, LspFeature, LspPosition,
+    LspServerAction, Request, Response, TerminalSize,
+};
+use serde::Serialize;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ConnectionSnapshot {
+    pub(crate) connected: bool,
+    pub(crate) host: Option<String>,
+    pub(crate) reason: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DaemonStatusPayload {
+    pub(crate) running: bool,
+    pub(crate) host: Option<String>,
+    pub(crate) pid: Option<u32>,
+    pub(crate) version: Option<String>,
+    pub(crate) protocol_version: Option<u32>,
+    pub(crate) uptime_secs: Option<u64>,
+    pub(crate) active_sessions: Option<u32>,
+    pub(crate) config_path: Option<String>,
+}
+
+impl DaemonStatusPayload {
+    pub(crate) fn from_info(host: Option<String>, info: DaemonStatusInfo) -> Self {
+        Self {
+            running: true,
+            host,
+            pid: Some(info.pid),
+            version: Some(info.version),
+            protocol_version: Some(info.protocol_version),
+            uptime_secs: Some(info.uptime_secs),
+            active_sessions: Some(info.active_sessions),
+            config_path: info.config_path,
+        }
+    }
+
+    pub(crate) fn stopped(host: Option<String>) -> Self {
+        Self {
+            running: false,
+            host,
+            pid: None,
+            version: None,
+            protocol_version: None,
+            uptime_secs: None,
+            active_sessions: None,
+            config_path: None,
+        }
+    }
+}
+
+pub(crate) fn daemon_config_request(request: Request) -> Result<String, String> {
+    with_client_request(request, |response| match response {
+        Response::DaemonConfig { path, json } => {
+            serde_json::to_string(&ConfigPayload { path, json }).map_err(|error| error.to_string())
+        }
+        _ => Err("Unexpected daemon configuration response".into()),
+    })
+}
+
+pub(crate) fn extension_entries(request: Request) -> Result<String, String> {
+    with_client_request(request, |response| match response {
+        Response::Extensions { .. } => {
+            serde_json::to_string(&response).map_err(|error| error.to_string())
+        }
+        _ => Err("Unexpected extensions response".into()),
+    })
+}
+
+pub(crate) fn extension_run(request: Request) -> Result<String, String> {
+    with_client_request(request, |response| match response {
+        Response::ExtensionRun { .. } => {
+            serde_json::to_string(&response).map_err(|error| error.to_string())
+        }
+        _ => Err("Unexpected extension response".into()),
+    })
+}
+
+pub(crate) fn workspace_config_request(request: Request) -> Result<String, String> {
+    with_client_request(request, |response| match response {
+        Response::WorkspaceConfig { path, json } => serde_json::to_string(&ConfigPayload {
+            path: Some(path),
+            json,
+        })
+        .map_err(|error| error.to_string()),
+        _ => Err("Unexpected workspace configuration response".into()),
+    })
+}
+
+/// Lists and reads files in the connected workspace.
+#[module]
+pub struct WorkspaceHost;
+
+#[module]
+impl WorkspaceHost {
+    /// Open the workspace selected by the launcher and list its root.
+    pub async fn open(approve_upgrade: bool) -> Result<String, String> {
+        blocking(move || open_workspace(approve_upgrade, false))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Open an explicitly selected local path or SSH target (`host:path`).
+    pub async fn open_target(target: String, approve_upgrade: bool) -> Result<String, String> {
+        blocking(move || {
+            let trimmed = target.trim();
+            if trimmed.is_empty() {
+                return Err("Workspace target cannot be empty".into());
+            }
+            let target = Target::parse(trimmed).map_err(|error| format!("{error:#}"))?;
+            open_workspace_target(target, approve_upgrade, false)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Return current daemon connection state.
+    pub async fn connection_status() -> Result<String, String> {
+        blocking(move || {
+            let connected = connection()?.is_some();
+            let host = LAST_TARGET
+                .lock()
+                .ok()
+                .and_then(|slot| slot.as_ref().and_then(Target::host_label));
+            let reason = DISCONNECT_REASON.lock().ok().and_then(|r| r.clone());
+            serde_json::to_string(&ConnectionSnapshot {
+                connected,
+                host,
+                reason,
+            })
+            .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read persisted desktop client state (last workspace, open tabs, active file, explorer folder).
+    pub async fn client_state() -> Result<String, String> {
+        blocking(move || read_client_state_at(client_state_path().as_deref()))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Update persisted desktop client state atomically.
+    pub async fn client_state_update(json: String) -> Result<String, String> {
+        blocking(move || write_client_state_at(client_state_path().as_deref(), json))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Query daemon status (PID, version, protocol, uptime, active sessions, config path).
+    pub async fn daemon_status() -> Result<String, String> {
+        blocking(move || {
+            let target = active_target().ok();
+            let host = target.as_ref().and_then(Target::host_label);
+            {
+                let mut conn = connection()?;
+                if let Some(session) = conn.as_mut() {
+                    match session.client.daemon_status() {
+                        Ok(info) => {
+                            return serde_json::to_string(&DaemonStatusPayload::from_info(
+                                host, info,
+                            ))
+                            .map_err(|error| error.to_string());
+                        }
+                        Err(error) => {
+                            let (transport, message) =
+                                tag_request_error(describe_request_error(error));
+                            if transport {
+                                *conn = None;
+                                drop(conn);
+                                drop_all_connections(Some(
+                                    message.trim_start_matches(DISCONNECT_PREFIX).to_owned(),
+                                ));
+                            } else {
+                                return Err(message);
+                            }
+                        }
+                    }
+                }
+            }
+            let payload = match target {
+                Some(Target::Ssh { host: ssh_host, .. }) => {
+                    if remote::running(&ssh_host)
+                        .map_err(|error| format!("Inspect outpostd on {ssh_host}: {error:#}"))?
+                        .is_none()
+                    {
+                        DaemonStatusPayload::stopped(Some(ssh_host.clone()))
+                    } else {
+                        let mut client = Client::connect_daemon_ssh(&ssh_host)
+                            .map_err(|error| format!("{error:#}"))?;
+                        let info = client
+                            .daemon_status()
+                            .map_err(|error| format!("{error:#}"))?;
+                        DaemonStatusPayload::from_info(Some(ssh_host), info)
+                    }
+                }
+                Some(Target::Container { container, .. }) => {
+                    let user = container_remote_user();
+                    let mut client = Client::connect_daemon_container(&container, user.as_deref())
+                        .map_err(|error| format!("{error:#}"))?;
+                    let info = client
+                        .daemon_status()
+                        .map_err(|error| format!("{error:#}"))?;
+                    DaemonStatusPayload::from_info(Some(format!("container {container}")), info)
+                }
+                _ => match Client::try_connect_existing_local()
+                    .map_err(|error| format!("{error:#}"))?
+                {
+                    Some(mut client) => {
+                        let info = client
+                            .daemon_status()
+                            .map_err(|error| format!("{error:#}"))?;
+                        DaemonStatusPayload::from_info(None, info)
+                    }
+                    None => DaemonStatusPayload::stopped(None),
+                },
+            };
+            serde_json::to_string(&payload).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Stop the running daemon on the active host cleanly.
+    pub async fn daemon_stop() -> Result<(), String> {
+        blocking(move || {
+            let target = active_target().ok();
+            drop_all_connections(Some("Daemon stopped".into()));
+            match target {
+                Some(Target::Ssh { host, .. }) => {
+                    let _ = stop_ssh_daemon(&host).map_err(|error| format!("{error:#}"))?;
+                }
+                Some(Target::Container { container, .. }) => {
+                    let user = container_remote_user();
+                    let _ = stop_container_daemon(&container, user.as_deref())
+                        .map_err(|error| format!("{error:#}"))?;
+                }
+                _ => {
+                    let _ = stop_local_daemon().map_err(|error| format!("{error:#}"))?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Restart the daemon on the active host and reopen the workspace.
+    pub async fn daemon_restart() -> Result<String, String> {
+        blocking(move || {
+            let target = active_target()?;
+            drop_all_connections(Some("Restarting daemon".into()));
+            match &target {
+                Target::Ssh { host, .. } => {
+                    let _ = restart_ssh_daemon(host).map_err(|error| format!("{error:#}"))?;
+                }
+                Target::Local(_) => {
+                    let _ = restart_local_daemon().map_err(|error| format!("{error:#}"))?;
+                }
+                Target::Container { container, .. } => {
+                    let user = container_remote_user();
+                    let _ = restart_container_daemon(container, user.as_deref())
+                        .map_err(|error| format!("{error:#}"))?;
+                }
+            }
+            open_workspace(false, true)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// List entries in a workspace-relative directory.
+    pub async fn list(path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::List { path }, |response| match response {
+                Response::Listed { entries } => {
+                    serde_json::to_string(&entries).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected directory response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Rename a workspace entry. `overwrite` replaces an existing file.
+    pub async fn explorer_rename(from: String, to: String, overwrite: bool) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(
+                Request::ExplorerRename {
+                    from,
+                    to,
+                    overwrite,
+                },
+                |response| match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected rename response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Delete a workspace entry.
+    pub async fn explorer_delete(path: String) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(
+                Request::ExplorerDelete { path },
+                |response| match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected delete response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read a workspace-relative UTF-8 file.
+    pub async fn read(path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::Read { path }, |response| match response {
+                Response::File { text } => Ok(text),
+                _ => Err("Unexpected file response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read the local desktop client configuration.
+    pub async fn client_config() -> Result<String, String> {
+        blocking(move || {
+            let payload = read_client_config_at(client_config_path().as_deref())?;
+            serde_json::to_string(&payload).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Saved `theme` name from the client config. Missing values are empty.
+    pub fn client_theme() -> String {
+        read_client_theme_at(client_config_path().as_deref())
+    }
+
+    /// Saved `locale` from the client config. Missing values are `auto`.
+    pub fn client_locale() -> String {
+        read_client_locale_at(client_config_path().as_deref())
+    }
+
+    /// Process locale: `LC_ALL`, then `LC_MESSAGES`, then `LANG`. Windows returns `en`.
+    pub fn process_locale() -> String {
+        read_process_locale()
+    }
+
+    /// Read `themes/*.json` from the client config directory as `[{file, text}]`.
+    pub fn theme_files() -> Result<String, String> {
+        let files = read_theme_files_at(client_config_path().as_deref())?;
+        serde_json::to_string(&files).map_err(|error| error.to_string())
+    }
+
+    /// Validate and write the local desktop client configuration.
+    pub async fn client_config_update(json: String) -> Result<String, String> {
+        blocking(move || {
+            let payload = write_client_config_at(client_config_path().as_deref(), json)?;
+            serde_json::to_string(&payload).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read the daemon configuration JSON and file path.
+    pub async fn daemon_config() -> Result<String, String> {
+        blocking(move || daemon_config_request(Request::DaemonConfig))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Update and reload the daemon configuration JSON without restarting the daemon.
+    pub async fn daemon_config_update(json: String) -> Result<String, String> {
+        blocking(move || daemon_config_request(Request::DaemonConfigUpdate { json }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Reload the daemon configuration from disk without restarting the daemon.
+    pub async fn daemon_reload() -> Result<String, String> {
+        blocking(move || daemon_config_request(Request::DaemonReload))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Read the open workspace's .outpost/settings.json file.
+    pub async fn workspace_config() -> Result<String, String> {
+        blocking(move || workspace_config_request(Request::WorkspaceConfig))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Update the open workspace's .outpost/settings.json file.
+    pub async fn workspace_config_update(json: String) -> Result<String, String> {
+        blocking(move || workspace_config_request(Request::WorkspaceConfigUpdate { json }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Read the trust choice and detected environment for the open workspace.
+    pub async fn workspace_trust() -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::WorkspaceTrust, |response| match response {
+                Response::WorkspaceTrust { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected workspace trust response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Remember a trust choice for the open workspace root.
+    pub async fn workspace_trust_set(choice: String) -> Result<String, String> {
+        let choice = match choice.as_str() {
+            "trusted" => outpost_protocol::TrustChoice::Trusted,
+            "blocked" => outpost_protocol::TrustChoice::Blocked,
+            "restricted" => outpost_protocol::TrustChoice::Restricted,
+            _ => return Err("trust choice must be trusted, restricted, or blocked".into()),
+        };
+        blocking(move || {
+            with_client_request(
+                Request::WorkspaceTrustSet { choice },
+                |response| match response {
+                    Response::WorkspaceTrust { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected workspace trust response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// List user and workspace extensions for the open workspace.
+    pub async fn list_extensions() -> Result<String, String> {
+        blocking(move || extension_entries(Request::ListExtensions))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Enable or disable one extension in the open workspace.
+    pub async fn set_extension_enabled(id: String, enabled: bool) -> Result<String, String> {
+        blocking(move || extension_entries(Request::SetExtensionEnabled { id, enabled }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Read extension manifests again.
+    pub async fn reload_extensions() -> Result<String, String> {
+        blocking(move || extension_entries(Request::ReloadExtensions))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Run one contributed command in the workspace root.
+    pub async fn run_extension_command(
+        extension: String,
+        command: String,
+    ) -> Result<String, String> {
+        blocking(move || extension_run(Request::RunExtensionCommand { extension, command }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Run one sidebar contribution and return its stdout unchanged.
+    pub async fn run_extension_sidebar(
+        extension: String,
+        sidebar: String,
+    ) -> Result<String, String> {
+        blocking(move || extension_run(Request::RunExtensionSidebar { extension, sidebar }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Read one window from a workspace file. The window is at most 64 KiB.
+    pub async fn file_page(path: String, offset: u64, limit: u32) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::FilePage {
+                    path,
+                    offset,
+                    limit,
+                },
+                |response| match response {
+                    Response::FilePage { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected file page response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Splice an edited page back into a large file.
+    pub async fn file_page_save(
+        path: String,
+        offset: u64,
+        end: u64,
+        size: u64,
+        mtime_secs: i64,
+        mtime_nanos: u32,
+        text: String,
+    ) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::FilePageSave {
+                    path,
+                    offset,
+                    end,
+                    size,
+                    mtime_secs,
+                    mtime_nanos,
+                    text,
+                },
+                |response| match response {
+                    Response::FilePage { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected file page response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Apply a journaled page edit.
+    pub async fn file_page_recover(path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::FilePageRecover { path },
+                |response| match response {
+                    Response::FilePage { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected file page response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Drop a journaled page edit.
+    pub async fn file_page_discard(path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::FilePageDiscard { path },
+                |response| match response {
+                    Response::Ok => Ok("{}".to_owned()),
+                    _ => Err("Unexpected file page response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Open or recover a revisioned workspace buffer.
+    pub async fn buffer_open(path: String) -> Result<String, String> {
+        buffer_request(Request::BufferOpen { path }).await
+    }
+
+    /// List the workspace's recoverable draft paths.
+    pub async fn buffer_drafts() -> Result<String, String> {
+        buffer_request(Request::BufferDrafts).await
+    }
+
+    /// Replace the acknowledged revision with the editor's text.
+    pub async fn buffer_edit(path: String, revision: u64, text: String) -> Result<String, String> {
+        buffer_edit_request(path, revision, text).await
+    }
+
+    /// Write the accepted revision to disk.
+    pub async fn buffer_save(path: String, revision: u64) -> Result<String, String> {
+        buffer_request(Request::BufferSave { path, revision }).await
+    }
+
+    /// Read the file again with `encoding` and replace the buffer text.
+    pub async fn buffer_reload_as(
+        path: String,
+        revision: u64,
+        encoding: String,
+    ) -> Result<String, String> {
+        buffer_request(Request::BufferReloadAs {
+            path,
+            revision,
+            encoding,
+        })
+        .await
+    }
+
+    /// Change the encoding, BOM, or line ending used the next time the buffer is saved.
+    pub async fn buffer_set_format(
+        path: String,
+        revision: u64,
+        encoding: Option<String>,
+        bom: Option<bool>,
+        eol: Option<String>,
+    ) -> Result<String, String> {
+        buffer_request(Request::BufferSetFormat {
+            path,
+            revision,
+            encoding,
+            bom,
+            eol,
+        })
+        .await
+    }
+
+    /// Inspect the disk or resolve a conflict at a known revision.
+    pub async fn buffer_refresh(
+        path: String,
+        action: String,
+        revision: Option<u64>,
+    ) -> Result<String, String> {
+        let action = match action.as_str() {
+            "check" => BufferRefreshAction::Check,
+            "reload" => BufferRefreshAction::Reload,
+            "keep" => BufferRefreshAction::Keep,
+            _ => return Err("Unknown buffer refresh action".into()),
+        };
+        buffer_request(Request::BufferRefresh {
+            path,
+            action,
+            revision,
+        })
+        .await
+    }
+
+    /// Request a feature from the daemon's language servers for a buffer revision.
+    pub async fn lsp_request(
+        path: String,
+        language: String,
+        revision: u64,
+        feature: String,
+        line: Option<u32>,
+        character: Option<u32>,
+    ) -> Result<String, String> {
+        let feature = match feature.as_str() {
+            "diagnostics" => LspFeature::Diagnostics,
+            "hover" => LspFeature::Hover,
+            "completion" => LspFeature::Completion,
+            "signature_help" => LspFeature::SignatureHelp,
+            "definition" => LspFeature::Definition,
+            "references" => LspFeature::References,
+            "implementation" => LspFeature::Implementation,
+            "document_symbols" => LspFeature::DocumentSymbols,
+            "formatting" => LspFeature::Formatting,
+            _ => return Err("Unknown language server feature".into()),
+        };
+        let position = line
+            .zip(character)
+            .map(|(line, character)| LspPosition { line, character });
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspRequest {
+                path,
+                language,
+                revision,
+                feature,
+                position,
+            },
+        )
+        .await
+    }
+
+    /// Read diagnostics reported across workspace files.
+    pub async fn lsp_workspace_diagnostics() -> Result<String, String> {
+        background_request(&LANGUAGE_CLIENT, Request::LspWorkspaceDiagnostics).await
+    }
+
+    /// Resolve a language-server file URI to a file in the open workspace.
+    pub async fn lsp_resolve(uri: String) -> Result<String, String> {
+        background_request(&LANGUAGE_CLIENT, Request::LspResolve { uri }).await
+    }
+
+    /// Resolve a JSON array of language-server file URIs against the open workspace.
+    pub async fn lsp_resolve_many(uris_json: String) -> Result<String, String> {
+        let uris: Vec<String> =
+            serde_json::from_str(&uris_json).map_err(|error| error.to_string())?;
+        background_request(&LANGUAGE_CLIENT, Request::LspResolveMany { uris }).await
+    }
+
+    /// Query matching workspace symbol providers across the open workspace.
+    pub async fn lsp_workspace_symbols(
+        query: String,
+        language: Option<String>,
+    ) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspWorkspaceSymbols { query, language },
+        )
+        .await
+    }
+
+    /// Ask matching language servers whether rename is allowed and get its range/placeholder.
+    pub async fn lsp_prepare_rename(
+        path: String,
+        language: String,
+        revision: u64,
+        line: u32,
+        character: u32,
+    ) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspPrepareRename {
+                path,
+                language,
+                revision,
+                position: LspPosition { line, character },
+            },
+        )
+        .await
+    }
+
+    /// Ask matching language servers to compute a workspace edit renaming the symbol at `(line, character)`.
+    pub async fn lsp_rename(
+        path: String,
+        language: String,
+        revision: u64,
+        line: u32,
+        character: u32,
+        new_name: String,
+    ) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspRename {
+                path,
+                language,
+                revision,
+                position: LspPosition { line, character },
+                new_name,
+            },
+        )
+        .await
+    }
+
+    /// Ask matching language servers for code actions at a range and diagnostics JSON array.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn lsp_code_actions(
+        path: String,
+        language: String,
+        revision: u64,
+        start_line: u32,
+        start_character: u32,
+        end_line: u32,
+        end_character: u32,
+        diagnostics_json: String,
+    ) -> Result<String, String> {
+        let diagnostics: Vec<serde_json::Value> =
+            serde_json::from_str(&diagnostics_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspCodeActions {
+                path,
+                language,
+                revision,
+                start: LspPosition {
+                    line: start_line,
+                    character: start_character,
+                },
+                end: LspPosition {
+                    line: end_line,
+                    character: end_character,
+                },
+                diagnostics,
+            },
+        )
+        .await
+    }
+
+    /// Resolve a deferred code action on `server`.
+    pub async fn lsp_code_action_resolve(
+        server: String,
+        action_json: String,
+    ) -> Result<String, String> {
+        let action: serde_json::Value =
+            serde_json::from_str(&action_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspCodeActionResolve { server, action },
+        )
+        .await
+    }
+
+    /// Execute a language server command on `server`, applying any server-sent workspace edits transactionally.
+    pub async fn lsp_execute_command(
+        server: String,
+        command: String,
+        arguments_json: String,
+        known_revisions_json: String,
+    ) -> Result<String, String> {
+        let arguments: Vec<serde_json::Value> =
+            serde_json::from_str(&arguments_json).map_err(|error| error.to_string())?;
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspExecuteCommand {
+                server,
+                command,
+                arguments,
+                known_revisions,
+            },
+        )
+        .await
+    }
+
+    /// Validate a WorkspaceEdit JSON against open buffer revisions and disk state and generate per-file diff previews.
+    pub async fn lsp_workspace_edit_preview(
+        title: Option<String>,
+        edit_json: String,
+        known_revisions_json: String,
+    ) -> Result<String, String> {
+        let edit: serde_json::Value =
+            serde_json::from_str(&edit_json).map_err(|error| error.to_string())?;
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspWorkspaceEditPreview {
+                title,
+                edit,
+                known_revisions,
+            },
+        )
+        .await
+    }
+
+    /// Apply a previously previewed workspace edit transactionally after re-checking open buffer revisions and disk state.
+    pub async fn lsp_workspace_edit_apply(
+        proposal_id: String,
+        known_revisions_json: String,
+    ) -> Result<String, String> {
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspWorkspaceEditApply {
+                proposal_id,
+                known_revisions,
+            },
+        )
+        .await
+    }
+
+    /// Discard a pending workspace edit proposal.
+    pub async fn lsp_workspace_edit_cancel(proposal_id: String) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspWorkspaceEditCancel { proposal_id },
+        )
+        .await
+    }
+
+    /// Inspect status of configured language servers for the open workspace.
+    pub async fn lsp_server_status() -> Result<String, String> {
+        background_request(&LANGUAGE_CLIENT, Request::LspServerStatus).await
+    }
+
+    /// Fetch bounded logs captured from a configured language server.
+    pub async fn lsp_server_logs(server: String, tail: Option<u32>) -> Result<String, String> {
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspServerLogs {
+                server,
+                tail: tail.map(|value| value as usize),
+            },
+        )
+        .await
+    }
+
+    /// Start, stop, or restart an individual configured language server.
+    pub async fn lsp_server_control(server: String, action: String) -> Result<String, String> {
+        let action = match action.as_str() {
+            "start" => LspServerAction::Start,
+            "stop" => LspServerAction::Stop,
+            "restart" => LspServerAction::Restart,
+            _ => return Err("Unknown language server control action".into()),
+        };
+        background_request(
+            &LANGUAGE_CLIENT,
+            Request::LspServerControl { server, action },
+        )
+        .await
+    }
+
+    /// Find workspace paths by name or fuzzy path match.
+    pub async fn quick_open(query: String, limit: u16) -> Result<String, String> {
+        background_request(&SEARCH_CLIENT, Request::QuickOpen { query, limit }).await
+    }
+
+    /// Search bounded workspace file contents on the daemon host.
+    pub async fn workspace_search(query: String, limit: u16) -> Result<String, String> {
+        background_request(&SEARCH_CLIENT, Request::WorkspaceSearch { query, limit }).await
+    }
+
+    /// Search workspace file contents and open buffers with options, globs, and cancellation ID.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn workspace_search_query(
+        search_id: Option<String>,
+        query: String,
+        limit: u16,
+        case_sensitive: bool,
+        whole_word: bool,
+        regex: bool,
+        include_json: String,
+        exclude_json: String,
+        respect_ignore: bool,
+    ) -> Result<String, String> {
+        let include: Vec<String> =
+            serde_json::from_str(&include_json).map_err(|error| error.to_string())?;
+        let exclude: Vec<String> =
+            serde_json::from_str(&exclude_json).map_err(|error| error.to_string())?;
+        background_request(
+            &SEARCH_CLIENT,
+            Request::WorkspaceSearchQuery {
+                search_id,
+                query,
+                limit,
+                case_sensitive,
+                whole_word,
+                regex,
+                include,
+                exclude,
+                respect_ignore,
+            },
+        )
+        .await
+    }
+
+    /// Cancel an active daemon-side workspace search.
+    pub async fn workspace_search_cancel(search_id: String) -> Result<(), String> {
+        background_request(
+            &SEARCH_CANCEL_CLIENT,
+            Request::WorkspaceSearchCancel { search_id },
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Compute a revision-checked preview for replacing across workspace files and open buffers.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn workspace_replace_preview(
+        query: String,
+        replacement: String,
+        case_sensitive: bool,
+        whole_word: bool,
+        regex: bool,
+        include_json: String,
+        exclude_json: String,
+        respect_ignore: bool,
+        files_json: Option<String>,
+        known_revisions_json: String,
+    ) -> Result<String, String> {
+        let include: Vec<String> =
+            serde_json::from_str(&include_json).map_err(|error| error.to_string())?;
+        let exclude: Vec<String> =
+            serde_json::from_str(&exclude_json).map_err(|error| error.to_string())?;
+        let files: Option<Vec<String>> = match files_json {
+            Some(raw) => Some(serde_json::from_str(&raw).map_err(|error| error.to_string())?),
+            None => None,
+        };
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        background_request(
+            &SEARCH_CLIENT,
+            Request::WorkspaceReplacePreview {
+                query,
+                replacement,
+                case_sensitive,
+                whole_word,
+                regex,
+                include,
+                exclude,
+                respect_ignore,
+                files,
+                known_revisions,
+            },
+        )
+        .await
+    }
+
+    /// Apply a previously previewed workspace replace transactionally across files and open buffers.
+    pub async fn workspace_replace_apply(
+        proposal_id: String,
+        known_revisions_json: String,
+        files_json: Option<String>,
+    ) -> Result<String, String> {
+        let known_revisions: Vec<BufferRevision> =
+            serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
+        let files: Option<Vec<String>> = match files_json {
+            Some(raw) => Some(serde_json::from_str(&raw).map_err(|error| error.to_string())?),
+            None => None,
+        };
+        background_request(
+            &SEARCH_CLIENT,
+            Request::WorkspaceReplaceApply {
+                proposal_id,
+                known_revisions,
+                files,
+            },
+        )
+        .await
+    }
+
+    /// Discard a pending workspace replace preview proposal.
+    pub async fn workspace_replace_cancel(proposal_id: String) -> Result<(), String> {
+        background_request(
+            &SEARCH_CLIENT,
+            Request::WorkspaceReplaceCancel { proposal_id },
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Inspect Git repository status in the open workspace.
+    pub async fn git_status() -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitStatus).await
+    }
+
+    /// Compare a workspace file against HEAD on the daemon host.
+    pub async fn git_diff(path: String) -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitDiff { path }).await
+    }
+
+    /// Stage unstaged or untracked changes for a workspace file.
+    pub async fn git_stage(path: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitStage { path })
+            .await
+            .map(|_| ())
+    }
+
+    /// Unstage staged changes for a workspace file.
+    pub async fn git_unstage(path: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitUnstage { path })
+            .await
+            .map(|_| ())
+    }
+
+    /// Restore a tracked file (including staged changes) to HEAD.
+    pub async fn git_revert(path: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitRevert { path })
+            .await
+            .map(|_| ())
+    }
+
+    /// Delete an untracked file from the workspace.
+    pub async fn git_remove_untracked(path: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitRemoveUntracked { path })
+            .await
+            .map(|_| ())
+    }
+
+    /// Commit staged changes in the repository root.
+    pub async fn git_commit(message: String) -> Result<(), String> {
+        background_request(&GIT_CLIENT, Request::GitCommit { message })
+            .await
+            .map(|_| ())
+    }
+
+    /// Fetch and integrate changes from the configured remote tracking branch.
+    pub async fn git_pull() -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitPull).await
+    }
+
+    /// Update remote refs with committed local objects.
+    pub async fn git_push() -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitPush).await
+    }
+
+    /// List commit history for the repository or a single file.
+    pub async fn git_log(path: Option<String>, limit: Option<u32>) -> Result<String, String> {
+        let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
+        background_request(&GIT_CLIENT, Request::GitLog { path, limit }).await
+    }
+
+    /// List the commit graph across all refs, newest first.
+    pub async fn git_graph(limit: Option<u32>, skip: Option<u32>) -> Result<String, String> {
+        let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
+        background_request(&GIT_CLIENT, Request::GitGraph { limit, skip }).await
+    }
+
+    /// List Git worktrees for the open repository, including dirty and upstream counts.
+    pub async fn git_worktree_list() -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitWorktreeList).await
+    }
+
+    /// Add a Git worktree. `path` is absolute, or relative to the parent of the repository.
+    /// `create_branch` creates `branch` from optional `base`; otherwise `branch` must already exist.
+    pub async fn git_worktree_add(
+        path: String,
+        branch: String,
+        create_branch: bool,
+        base: Option<String>,
+    ) -> Result<String, String> {
+        background_request(
+            &GIT_CLIENT,
+            Request::GitWorktreeAdd {
+                path,
+                branch,
+                create_branch,
+                base,
+            },
+        )
+        .await
+    }
+
+    /// Remove a clean linked worktree and return the updated list. The branch is kept.
+    pub async fn git_worktree_remove(path: String) -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitWorktreeRemove { path }).await
+    }
+
+    /// Fetch commit metadata and changed files for a single revision.
+    pub async fn git_commit_show(rev: String) -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitCommitShow { rev }).await
+    }
+
+    /// Compare two Git refs (`Worktree`, `Index`, or `Commit`) for one file.
+    pub async fn git_diff_between(
+        path: String,
+        base_json: Option<String>,
+        target_json: Option<String>,
+        context_path: Option<String>,
+    ) -> Result<String, String> {
+        let base: Option<GitDiffRef> = base_json
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| format!("Invalid Git base ref: {error}"))?;
+        let target: Option<GitDiffRef> = target_json
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|error| format!("Invalid Git target ref: {error}"))?;
+        background_request(
+            &GIT_CLIENT,
+            Request::GitDiffBetween {
+                path,
+                base,
+                target,
+                context_path,
+            },
+        )
+        .await
+    }
+
+    /// Stage, unstage, or revert a single unified diff hunk for a workspace file.
+    pub async fn git_apply_hunk(path: String, patch: String, action: String) -> Result<(), String> {
+        let action = match action.as_str() {
+            "stage" => GitHunkAction::Stage,
+            "unstage" => GitHunkAction::Unstage,
+            "revert" => GitHunkAction::Revert,
+            _ => return Err(format!("Unsupported hunk action: {action}")),
+        };
+        background_request(
+            &GIT_CLIENT,
+            Request::GitApplyHunk {
+                path,
+                patch,
+                action,
+            },
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Load index merge-conflict stages (base, current, incoming) for a workspace file.
+    pub async fn git_conflict_stages(path: String) -> Result<String, String> {
+        background_request(&GIT_CLIENT, Request::GitConflictStages { path }).await
+    }
+
+    /// List daemon-owned PTYs in the current workspace.
+    pub async fn pty_list() -> Result<String, String> {
+        blocking(|| {
+            with_client_request(Request::PtyList, |response| match response {
+                Response::PtyList { sessions } => {
+                    serde_json::to_string(&sessions).map_err(|e| e.to_string())
+                }
+                _ => Err("Unexpected PTY list response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Launch a shell or configured coding agent on the daemon host.
+    pub async fn pty_spawn(agent: Option<String>, rows: u16, cols: u16) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::PtySpawn {
+                    agent,
+                    size: TerminalSize { rows, cols },
+                },
+                |response| match response {
+                    Response::PtySpawned { session } => {
+                        serde_json::to_string(&session).map_err(|e| e.to_string())
+                    }
+                    _ => Err("Unexpected PTY spawn response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Exchange input and replay output from the client's cursor.
+    pub async fn pty_exchange(
+        id: String,
+        offset: u64,
+        input: String,
+        rows: u16,
+        cols: u16,
+    ) -> Result<String, String> {
+        blocking(move || with_client_request(
+            Request::PtyExchange {
+                id, offset, data: input.into_bytes(),
+                size: (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
+            },
+            |response| match response {
+                Response::PtyUpdate { data, offset, dropped, eof, cwd } => {
+                    // An incomplete UTF-8 sequence stays in daemon history for the next read.
+                    let mut tail = Vec::new();
+                    let text = terminal_text(&mut tail, data, eof);
+                    let offset = offset - tail.len() as u64;
+                    Ok(serde_json::json!({ "text": text, "offset": offset, "dropped": dropped, "eof": eof, "cwd": cwd }).to_string())
+                }
+                _ => Err("Unexpected PTY exchange response".into()),
+            }
+        )).await.map_err(|error| error.to_string())?
+    }
+
+    /// Wait up to `timeout_ms` for pushed output of a workspace PTY after
+    /// `offset`. Returns the same shape as `pty_exchange` without a round trip
+    /// per read: the daemon pushes output over the window's event stream.
+    pub async fn pty_stream_next(
+        id: String,
+        offset: u64,
+        timeout_ms: u32,
+    ) -> Result<String, String> {
+        blocking(move || {
+            let chunk = crate::stream::pty_next(
+                id,
+                offset,
+                std::time::Duration::from_millis(timeout_ms.into()),
+            )?;
+            serde_json::to_string(&chunk).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Send input and an optional new size to a workspace PTY over the event
+    /// stream, without waiting for a reply.
+    pub async fn pty_stream_send(
+        id: String,
+        input: String,
+        rows: u16,
+        cols: u16,
+    ) -> Result<(), String> {
+        blocking(move || {
+            crate::stream::pty_send(
+                id,
+                input,
+                (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Stop pushing a workspace PTY's output to this window.
+    pub async fn pty_stream_close(id: String) -> Result<(), String> {
+        blocking(move || crate::stream::pty_detach(id))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Wait up to `timeout_ms` for language server activity, a change to the
+    /// workspace PTY list, or client commands after `commands_after`.
+    /// Returns `{lsp, ptys, commands}`; pass `lsp` and `ptys` back as seen.
+    pub async fn workspace_events_next(
+        lsp_seen: u64,
+        ptys_seen: u64,
+        commands_after: u64,
+        timeout_ms: u32,
+    ) -> Result<String, String> {
+        blocking(move || {
+            let events = crate::stream::workspace_next(
+                lsp_seen,
+                ptys_seen,
+                commands_after,
+                std::time::Duration::from_millis(timeout_ms.into()),
+            )?;
+            serde_json::to_string(&events).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Resolve a path relative to a daemon-owned PTY.
+    pub async fn pty_resolve(id: String, path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::PtyResolve { id, path },
+                |response| match response {
+                    Response::TerminalResolved { path } => Ok(path),
+                    _ => Err("Unexpected PTY path response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// End a daemon-owned PTY and release its transcript.
+    pub async fn pty_close(id: String) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(Request::PtyClose { id }, |response| match response {
+                Response::Ok => Ok(()),
+                _ => Err("Unexpected PTY close response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Create a PTY in the open workspace.
+    pub async fn terminal_spawn(rows: u16, cols: u16) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::TerminalSpawn { rows, cols },
+                |response| match response {
+                    Response::TerminalSpawned { id, shell } => {
+                        Ok(serde_json::json!({"id": id, "shell": shell}).to_string())
+                    }
+                    _ => Err("Unexpected terminal spawn response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Exchange keystrokes, dimensions, and pending terminal output in one request.
+    pub async fn terminal_exchange(
+        id: u32,
+        input: String,
+        rows: u16,
+        cols: u16,
+    ) -> Result<String, String> {
+        blocking(move || {
+            let mut dropped_reason: Option<String> = None;
+            let result = {
+                let mut conn = connection()?;
+                let Some(session) = conn.as_mut() else {
+                    if let Ok(reason) = DISCONNECT_REASON.lock()
+                        && let Some(message) = reason.as_ref()
+                    {
+                        return Err(format!("{DISCONNECT_PREFIX}{message}"));
+                    }
+                    return Err("Open a workspace first".into());
+                };
+                match session.client.request(Request::TerminalExchange {
+                    id,
+                    data: input.into_bytes(),
+                    size: (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
+                }) {
+                    Ok(Response::TerminalUpdate {
+                        data,
+                        dropped,
+                        eof,
+                        cwd,
+                    }) => {
+                        let pending = session.terminal_utf8.entry(id).or_default();
+                        if dropped > 0 {
+                            pending.clear();
+                        }
+                        let text = terminal_text(pending, data, eof);
+                        Ok(
+                            serde_json::json!({"text": text, "dropped": dropped, "eof": eof, "cwd": cwd})
+                                .to_string(),
+                        )
+                    }
+                    Ok(_) => Err("Unexpected terminal output response".into()),
+                    Err(error) => {
+                        let (transport, message) =
+                            tag_request_error(describe_request_error(error));
+                        if transport {
+                            *conn = None;
+                            dropped_reason = Some(
+                                message.trim_start_matches(DISCONNECT_PREFIX).to_owned(),
+                            );
+                        }
+                        Err(message)
+                    }
+                }
+            };
+            if let Some(reason) = dropped_reason {
+                clear_background_clients();
+                if let Ok(mut slot) = DISCONNECT_REASON.lock() {
+                    *slot = Some(reason);
+                }
+            }
+            result
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Close the PTY belonging to a removed tab.
+    pub async fn terminal_close(id: u32) -> Result<(), String> {
+        blocking(move || {
+            let mut dropped_reason: Option<String> = None;
+            let result = {
+                let mut conn = connection()?;
+                let Some(session) = conn.as_mut() else {
+                    return Ok(());
+                };
+                session.terminal_utf8.remove(&id);
+                match session.client.request(Request::TerminalClose { id }) {
+                    Ok(Response::Ok) => Ok(()),
+                    Ok(_) => Err("Unexpected terminal close response".into()),
+                    Err(error) => {
+                        let (transport, message) = tag_request_error(describe_request_error(error));
+                        if transport {
+                            *conn = None;
+                            dropped_reason =
+                                Some(message.trim_start_matches(DISCONNECT_PREFIX).to_owned());
+                        }
+                        Err(message)
+                    }
+                }
+            };
+            if let Some(reason) = dropped_reason {
+                clear_background_clients();
+                if let Ok(mut slot) = DISCONNECT_REASON.lock() {
+                    *slot = Some(reason);
+                }
+            }
+            result
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Poll client commands queued for this workspace after `after`.
+    pub async fn client_command_poll(after: u64) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::ClientCommandPoll { after },
+                |response| match response {
+                    Response::ClientCommands { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected client command response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Mark a client command done and store its optional result.
+    pub async fn client_command_done(id: u64, result: Option<String>) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(
+                Request::ClientCommandDone { id, result },
+                |response| match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected client command response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Find a devcontainer.json for a local workspace root.
+    pub async fn devcontainer_detect(root: String) -> Result<String, String> {
+        blocking(move || {
+            let path = require_local_workspace_root(&root)?;
+            let detection =
+                outpost::devcontainer::detect(&path).map_err(|error| format!("{error:#}"))?;
+            let config_path = detection
+                .config_path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{} must be UTF-8", detection.config_path.display()))?;
+            serde_json::to_string(&serde_json::json!({
+                "found": detection.found,
+                "name": detection.name,
+                "configPath": config_path,
+            }))
+            .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Report the dev container state, id, image, and ports for a local workspace root.
+    pub async fn devcontainer_status(root: String) -> Result<String, String> {
+        blocking(move || {
+            let path = require_local_workspace_root(&root)?;
+            let status = outpost::devcontainer::status(&path, |_| {})
+                .map_err(|error| format!("{error:#}"))?;
+            serde_json::to_string(&serde_json::json!({
+                "state": status.state,
+                "id": status.id,
+                "image": status.image,
+                "ports": status.ports,
+            }))
+            .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Start an up, rebuild, or down job. Logs are read with `devcontainer_poll`.
+    pub async fn devcontainer_start(root: String, action: String) -> Result<String, String> {
+        blocking(move || {
+            let path = require_local_workspace_root(&root)?;
+            let action = parse_devcontainer_action(&action)?;
+            let job_id = spawn_devcontainer_job(path, action);
+            serde_json::to_string(&serde_json::json!({ "jobId": job_id }))
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read dev container log lines appended since `offset`.
+    pub async fn devcontainer_poll(job_id: String, offset: u64) -> Result<String, String> {
+        blocking(move || poll_devcontainer_job(&job_id, offset))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Resolve a terminal path on the daemon, relative to the shell when applicable.
+    pub async fn terminal_resolve(id: u32, path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::TerminalResolve { id, path },
+                |response| match response {
+                    Response::TerminalResolved { path } => Ok(path),
+                    _ => Err("Unexpected terminal path response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+}
