@@ -144,7 +144,7 @@ fn fail(message: &str) {
 
 fn read(mut receiver: outpost::EventReceiver, epoch: u64) {
     loop {
-        let event = receiver.next();
+        let event = receiver.recv();
         let mut inbox = inbox();
         if inbox.epoch != epoch {
             return;

@@ -806,7 +806,7 @@ pub struct EventReceiver {
 
 impl EventReceiver {
     /// Blocks until the next event. `None` means the daemon closed the stream.
-    pub fn next(&mut self) -> Result<Option<StreamEvent>> {
+    pub fn recv(&mut self) -> Result<Option<StreamEvent>> {
         loop {
             let response = read_frame(&mut self.input)
                 .map_err(|error| RequestError::Transport(error.into()))?;
@@ -1300,14 +1300,14 @@ mod tests {
         let client = Client::socket(near).unwrap();
         let (mut sender, mut receiver) = client.subscribe().unwrap();
         assert_eq!(
-            receiver.next().unwrap(),
+            receiver.recv().unwrap(),
             Some(StreamEvent::LspActivity { generation: 3 })
         );
         sender
             .send(Request::StreamPtyDetach { id: "pty-1".into() })
             .unwrap();
         drop(sender);
-        assert_eq!(receiver.next().unwrap(), None);
+        assert_eq!(receiver.recv().unwrap(), None);
         handle.join().unwrap();
     }
 
