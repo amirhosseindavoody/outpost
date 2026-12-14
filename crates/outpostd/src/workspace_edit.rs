@@ -4,11 +4,11 @@ use crate::{
     workspace::{DirTreeBackup, Workspace, WorkspaceEntrySnapshot},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use cap_std::fs::Permissions;
 use outpost_protocol::{
     BufferRevision, WorkspaceEditBufferUpdate, WorkspaceEditFilePreview, WorkspaceEditKind,
 };
 use serde_json::Value;
-use cap_std::fs::Permissions;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -352,10 +352,7 @@ pub fn prepare_workspace_edit(
 
                 let dest_state = entries.get(&new_path).expect("loaded dest");
                 if dest_state.exists {
-                    ensure!(
-                        !dest_state.is_dir,
-                        "cannot overwrite directory {new_path}"
-                    );
+                    ensure!(!dest_state.is_dir, "cannot overwrite directory {new_path}");
                     ensure!(
                         !dest_state.dirty_before,
                         "save or discard drafts before modifying {new_path}"
@@ -453,9 +450,8 @@ pub fn prepare_workspace_edit(
                 edits,
             } => {
                 if let Some(expected_lsp_version) = version {
-                    let &(synced_rev, current_lsp_version) = lsp_documents
-                        .get(&uri)
-                        .with_context(|| {
+                    let &(synced_rev, current_lsp_version) =
+                        lsp_documents.get(&uri).with_context(|| {
                             format!("workspace edit version specified for unopened document {path}")
                         })?;
                     ensure!(
@@ -480,7 +476,10 @@ pub fn prepare_workspace_edit(
                     &mut order,
                 )?;
                 let entry = entries.get_mut(&path).expect("loaded entry");
-                ensure!(entry.exists && !entry.is_dir, "cannot edit missing file {path}");
+                ensure!(
+                    entry.exists && !entry.is_dir,
+                    "cannot edit missing file {path}"
+                );
                 let (next_text, count) = apply_text_edits(&entry.text, &edits)
                     .with_context(|| format!("apply edits to {path}"))?;
                 entry.text = next_text.clone();
@@ -523,10 +522,7 @@ pub fn prepare_workspace_edit(
         }
         let preview = match entry.kind {
             WorkspaceEditKind::Rename => {
-                let old_path = entry
-                    .initial_path
-                    .clone()
-                    .unwrap_or_else(|| path.clone());
+                let old_path = entry.initial_path.clone().unwrap_or_else(|| path.clone());
                 if initial_open.contains(&old_path) {
                     handled_buffer_paths.insert(old_path.clone());
                     handled_buffer_paths.insert(path.clone());
@@ -662,7 +658,10 @@ pub fn prepare_workspace_replace(
 ) -> Result<PreparedWorkspaceReplace> {
     const MAX_REPLACE_FILES: usize = 500;
     const MAX_REPLACE_BYTES: usize = 16 * 1024 * 1024;
-    ensure!(!replacement.contains('\0'), "replacement must not contain NUL");
+    ensure!(
+        !replacement.contains('\0'),
+        "replacement must not contain NUL"
+    );
     let known_map = build_known_revisions(workspace, known_revisions)?;
     let matcher = crate::search::Matcher::new(query, case_sensitive, whole_word, regex_mode)?;
     let filter = crate::search::PathFilter::new(include, exclude)?;
@@ -810,9 +809,9 @@ impl PendingWorkspaceEdit {
             | InitialExpectation::DiskFile { path, .. } => selected.contains(path),
         });
         self.disk_ops.retain(|op| match op {
-            DiskOp::CreateEmpty { path } | DiskOp::Write { path, .. } | DiskOp::Delete { path, .. } => {
-                selected.contains(path)
-            }
+            DiskOp::CreateEmpty { path }
+            | DiskOp::Write { path, .. }
+            | DiskOp::Delete { path, .. } => selected.contains(path),
             DiskOp::Rename { from, to, .. } => selected.contains(from) || selected.contains(to),
         });
         self.buffer_mutations.retain(|mut_op| match mut_op {

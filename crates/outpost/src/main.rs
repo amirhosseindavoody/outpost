@@ -19,7 +19,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <path[:line[:col]]>\n       outpost run <action-id>\n       outpost show [--title T]"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <path[:line[:col]]>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]"
         );
         return Ok(());
     }
@@ -47,6 +47,7 @@ fn main() -> Result<()> {
             "status" | "stop" | "restart" | "reload" => {
                 return handle_daemon_command(subcommand, &args[1..]);
             }
+            "devcontainer" => return devcontainer_command(&args[1..]),
             _ => {}
         }
     }
@@ -72,6 +73,39 @@ fn main() -> Result<()> {
         return Ok(());
     }
     launch(Some(target))
+}
+
+fn devcontainer_command(args: &[String]) -> Result<()> {
+    let usage = "Usage: outpost devcontainer up|rebuild|down|status [path]";
+    let (action, path) = match args {
+        [action] if !action.starts_with('-') => (action.as_str(), PathBuf::from(".")),
+        [action, path] if !action.starts_with('-') && !path.starts_with('-') => {
+            (action.as_str(), PathBuf::from(path))
+        }
+        _ => bail!("{usage}"),
+    };
+    let mut printed = false;
+    let mut log = |line: &str| {
+        let mut stdout = io::stdout();
+        let _ = writeln!(stdout, "{line}");
+        let _ = stdout.flush();
+        printed = true;
+    };
+    let status = match action {
+        "up" => outpost::devcontainer::up(&path, &mut log)?,
+        "rebuild" => outpost::devcontainer::rebuild(&path, &mut log)?,
+        "down" => outpost::devcontainer::down(&path, &mut log)?,
+        "status" => outpost::devcontainer::status(&path, &mut log)?,
+        _ => bail!("{usage}"),
+    };
+    if printed {
+        println!();
+    }
+    println!("container\t{}", status.id);
+    println!("state\t{}", status.state);
+    println!("image\t{}", status.image);
+    println!("ports\t{}", status.ports);
+    Ok(())
 }
 
 fn handle_daemon_command(subcommand: &str, args: &[String]) -> Result<()> {

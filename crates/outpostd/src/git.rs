@@ -369,7 +369,14 @@ pub fn revert(workspace: &Workspace, path: &str) -> Result<()> {
         "resolve merge conflicts before reverting"
     );
     if has_head(workspace)? {
-        let mut args = vec!["restore", "--source=HEAD", "--staged", "--worktree", "--", path];
+        let mut args = vec![
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            path,
+        ];
         if entry.staged == 'R'
             && let Some(original) = entry.original_path.as_deref()
         {
@@ -482,7 +489,11 @@ fn parse_ref_labels(refs_raw: &str) -> Vec<String> {
 
 fn parse_log_fields(record: &str) -> Option<(GitLogEntry, String)> {
     let mut parts = record.splitn(7, '\x1f');
-    let sha = parts.next().map(str::trim).filter(|s| !s.is_empty())?.to_owned();
+    let sha = parts
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
     let short_sha = parts.next().unwrap_or_default().trim().to_owned();
     let summary = parts.next().unwrap_or_default().to_owned();
     let author = parts.next().unwrap_or_default().to_owned();
@@ -491,7 +502,11 @@ fn parse_log_fields(record: &str) -> Option<(GitLogEntry, String)> {
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(0);
     let refs = parse_ref_labels(parts.next().unwrap_or_default());
-    let message = parts.next().unwrap_or_default().trim_end_matches('\n').to_owned();
+    let message = parts
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('\n')
+        .to_owned();
     Some((
         GitLogEntry {
             sha,
@@ -521,7 +536,11 @@ fn parse_graph_record(record: &str) -> Option<GraphCommit> {
         return None;
     }
     let mut parts = record.splitn(7, '\x1f');
-    let sha = parts.next().map(str::trim).filter(|s| !s.is_empty())?.to_owned();
+    let sha = parts
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
     let short_sha = parts.next().unwrap_or_default().trim().to_owned();
     let parents = parts
         .next()
@@ -691,7 +710,10 @@ pub fn commit_show(
         bail!("open a Git repository first");
     };
     validate_rev(rev)?;
-    let verified = git(workspace, ["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?;
+    let verified = git(
+        workspace,
+        ["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+    )?;
     let canonical = String::from_utf8(verified)
         .context("commit sha is not valid UTF-8")?
         .trim()
@@ -801,7 +823,10 @@ fn read_diff_ref_side(
                     bail!("unknown Git revision: {rev}");
                 }
             } else {
-                let _ = git(workspace, ["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?;
+                let _ = git(
+                    workspace,
+                    ["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+                )?;
             }
             let repo_rel = repo_rel_string(prefix, ws_rel);
             read_git_blob(workspace, &format!("{rev}:{repo_rel}"))
@@ -877,7 +902,10 @@ fn parse_patch_path(header: &str, prefix_char: char) -> Option<&str> {
 }
 
 fn normalize_single_file_patch(patch: &str, ws_rel: &str, repo_rel: &str) -> Result<String> {
-    ensure!(!patch.is_empty() && patch.len() <= 512 * 1024, "invalid patch size");
+    ensure!(
+        !patch.is_empty() && patch.len() <= 512 * 1024,
+        "invalid patch size"
+    );
     ensure!(!patch.contains('\0'), "patch cannot contain NUL bytes");
     let mut old_headers = 0usize;
     let mut new_headers = 0usize;
@@ -1044,11 +1072,7 @@ pub fn conflict_stages(workspace: &Workspace, path: &str) -> Result<ConflictCont
         let (text, is_bin, is_trunc) = decode_diff_side(bytes, trunc);
         binary |= is_bin;
         truncated |= is_trunc;
-        if is_bin {
-            Ok(None)
-        } else {
-            Ok(Some(text))
-        }
+        if is_bin { Ok(None) } else { Ok(Some(text)) }
     };
     let base = decode_stage(base_oid)?;
     let current = decode_stage(current_oid)?;

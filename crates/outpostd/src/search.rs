@@ -64,13 +64,13 @@ impl SearchRegistry {
             .inner
             .lock()
             .map_err(|_| anyhow::anyhow!("search registry unavailable"))?;
-        let pre_canceled = if let Some(pos) = inner.pending_cancels.iter().position(|item| item == id)
-        {
-            inner.pending_cancels.remove(pos);
-            true
-        } else {
-            false
-        };
+        let pre_canceled =
+            if let Some(pos) = inner.pending_cancels.iter().position(|item| item == id) {
+                inner.pending_cancels.remove(pos);
+                true
+            } else {
+                false
+            };
         let canceled = Arc::new(AtomicBool::new(pre_canceled));
         inner.active.insert(id.to_owned(), Arc::clone(&canceled));
         Ok(SearchGuard {
@@ -156,7 +156,12 @@ impl Matcher {
         let matched = &haystack[start..end];
         let first_word = matched.chars().next().is_some_and(is_word_char);
         let last_word = matched.chars().next_back().is_some_and(is_word_char);
-        if first_word && haystack[..start].chars().next_back().is_some_and(is_word_char) {
+        if first_word
+            && haystack[..start]
+                .chars()
+                .next_back()
+                .is_some_and(is_word_char)
+        {
             return false;
         }
         if last_word && haystack[end..].chars().next().is_some_and(is_word_char) {

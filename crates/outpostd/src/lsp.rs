@@ -244,7 +244,9 @@ fn spawn_stderr_reader(stderr: ChildStderr, logs: LogBuffer) {
                 match reader.read(&mut byte) {
                     Ok(0) => {
                         if !buf.is_empty() {
-                            let line = String::from_utf8_lossy(&buf).trim_end_matches('\r').to_owned();
+                            let line = String::from_utf8_lossy(&buf)
+                                .trim_end_matches('\r')
+                                .to_owned();
                             append_log(&logs, "stderr", "stderr", line);
                         }
                         return;
@@ -261,7 +263,9 @@ fn spawn_stderr_reader(stderr: ChildStderr, logs: LogBuffer) {
                     Err(_) => return,
                 }
             }
-            let line = String::from_utf8_lossy(&buf).trim_end_matches('\r').to_owned();
+            let line = String::from_utf8_lossy(&buf)
+                .trim_end_matches('\r')
+                .to_owned();
             append_log(&logs, "stderr", "stderr", line);
         }
     });
@@ -349,7 +353,10 @@ impl Servers {
             crate::trust::is_trusted(workspace.path()),
             "workspace is not trusted"
         );
-        ensure!(!self.stopped.contains(&name), "language server {name} is stopped");
+        ensure!(
+            !self.stopped.contains(&name),
+            "language server {name} is stopped"
+        );
         self.check_running_health();
         if !self.servers.contains_key(&name) {
             if !allow_auto_start && self.last_error.contains_key(&name) {
@@ -702,10 +709,15 @@ impl Servers {
             {
                 continue;
             }
-            results.push(self.run_server_call(workspace, server_config, feature != LspFeature::Diagnostics, |server| {
-                server.sync_document(&uri, &language, &text, revision)?;
-                server.feature(&uri, feature, position)
-            }));
+            results.push(self.run_server_call(
+                workspace,
+                server_config,
+                feature != LspFeature::Diagnostics,
+                |server| {
+                    server.sync_document(&uri, &language, &text, revision)?;
+                    server.feature(&uri, feature, position)
+                },
+            ));
         }
         Ok(Response::LspResult {
             revision,
@@ -773,11 +785,7 @@ impl Servers {
                     saw_rejected = true;
                 }
                 Ok(val) => {
-                    if val
-                        .get("defaultBehavior")
-                        .and_then(Value::as_bool)
-                        == Some(true)
-                    {
+                    if val.get("defaultBehavior").and_then(Value::as_bool) == Some(true) {
                         return Ok(Response::LspPrepareRenameResult {
                             can_rename: true,
                             range: None,
@@ -787,7 +795,8 @@ impl Servers {
                         });
                     }
                     let range = val.get("range").cloned().or_else(|| {
-                        (val.get("start").is_some() && val.get("end").is_some()).then_some(val.clone())
+                        (val.get("start").is_some() && val.get("end").is_some())
+                            .then_some(val.clone())
                     });
                     let placeholder = val
                         .get("placeholder")
@@ -868,17 +877,19 @@ impl Servers {
             {
                 continue;
             }
-            results.push(self.run_server_call(workspace, server_config, true, |server| {
-                server.sync_document(&uri, &language, &text, revision)?;
-                server.call(
-                    "textDocument/rename",
-                    json!({
-                        "textDocument": {"uri": uri},
-                        "position": {"line": position.line, "character": position.character},
-                        "newName": new_name,
-                    }),
-                )
-            }));
+            results.push(
+                self.run_server_call(workspace, server_config, true, |server| {
+                    server.sync_document(&uri, &language, &text, revision)?;
+                    server.call(
+                        "textDocument/rename",
+                        json!({
+                            "textDocument": {"uri": uri},
+                            "position": {"line": position.line, "character": position.character},
+                            "newName": new_name,
+                        }),
+                    )
+                }),
+            );
         }
         Ok(Response::LspResult {
             revision,
@@ -900,7 +911,10 @@ impl Servers {
         end: LspPosition,
         diagnostics: Vec<Value>,
     ) -> Result<Response> {
-        ensure!(diagnostics.len() <= 200, "too many diagnostics in code action request");
+        ensure!(
+            diagnostics.len() <= 200,
+            "too many diagnostics in code action request"
+        );
         let uri = self.validate_doc_request(workspace, config, &path, &text)?;
         let mut results = Vec::new();
         for server_config in &config.servers {
@@ -909,20 +923,22 @@ impl Servers {
             {
                 continue;
             }
-            results.push(self.run_server_call(workspace, server_config, true, |server| {
-                server.sync_document(&uri, &language, &text, revision)?;
-                server.call(
-                    "textDocument/codeAction",
-                    json!({
-                        "textDocument": {"uri": uri},
-                        "range": {
-                            "start": {"line": start.line, "character": start.character},
-                            "end": {"line": end.line, "character": end.character},
-                        },
-                        "context": {"diagnostics": diagnostics},
-                    }),
-                )
-            }));
+            results.push(
+                self.run_server_call(workspace, server_config, true, |server| {
+                    server.sync_document(&uri, &language, &text, revision)?;
+                    server.call(
+                        "textDocument/codeAction",
+                        json!({
+                            "textDocument": {"uri": uri},
+                            "range": {
+                                "start": {"line": start.line, "character": start.character},
+                                "end": {"line": end.line, "character": end.character},
+                            },
+                            "context": {"diagnostics": diagnostics},
+                        }),
+                    )
+                }),
+            );
         }
         Ok(Response::LspResult {
             revision,
@@ -944,7 +960,9 @@ impl Servers {
             .servers
             .iter()
             .find(|cfg| cfg.name == server_name && cfg.features.contains(&LspFeature::CodeActions))
-            .with_context(|| format!("language server {server_name} does not support code actions"))?;
+            .with_context(|| {
+                format!("language server {server_name} does not support code actions")
+            })?;
         let res = self.run_server_call(workspace, server_config, true, |server| {
             server.call("codeAction/resolve", action)
         });
@@ -1020,8 +1038,9 @@ impl Servers {
                     }
                     if update.deleted {
                         current_known.retain(|entry| entry.path != update.path);
-                    } else if let Some(entry) =
-                        current_known.iter_mut().find(|entry| entry.path == update.path)
+                    } else if let Some(entry) = current_known
+                        .iter_mut()
+                        .find(|entry| entry.path == update.path)
                     {
                         entry.revision = update.revision;
                     } else {
@@ -1074,7 +1093,10 @@ impl Servers {
         self.retain_configured(config);
         let mut results = Vec::new();
         for server_config in &config.servers {
-            if !server_config.features.contains(&LspFeature::WorkspaceSymbols) {
+            if !server_config
+                .features
+                .contains(&LspFeature::WorkspaceSymbols)
+            {
                 continue;
             }
             if self.stopped.contains(&server_config.name) {
@@ -1091,9 +1113,12 @@ impl Servers {
             {
                 continue;
             }
-            results.push(self.run_server_call(workspace, server_config, language.is_some(), |server| {
-                server.call("workspace/symbol", json!({"query": query}))
-            }));
+            results.push(self.run_server_call(
+                workspace,
+                server_config,
+                language.is_some(),
+                |server| server.call("workspace/symbol", json!({"query": query})),
+            ));
         }
         Ok(Response::LspWorkspaceSymbolResults { servers: results })
     }
@@ -1263,7 +1288,12 @@ impl Server {
         self.call_internal(method, params, None, TIMEOUT)
     }
 
-    fn call_with_timeout(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+    fn call_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
         self.call_internal(method, params, None, timeout)
     }
 
@@ -1383,7 +1413,10 @@ impl Server {
             let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
             match kind {
                 "begin" => {
-                    let title = value.get("title").and_then(Value::as_str).unwrap_or("Working");
+                    let title = value
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Working");
                     let msg = value.get("message").and_then(Value::as_str);
                     let label = match msg.filter(|s| !s.is_empty()) {
                         Some(msg) => format!("{title}: {msg}"),
@@ -1421,11 +1454,9 @@ impl Server {
                 return Ok(());
             };
             if uri.len() > 8192
-                || message
-                    .pointer("/params/diagnostics")
-                    .is_none_or(|items| {
-                        serde_json::to_vec(items).map_or(true, |encoded| encoded.len() > RESULT_LIMIT)
-                    })
+                || message.pointer("/params/diagnostics").is_none_or(|items| {
+                    serde_json::to_vec(items).map_or(true, |encoded| encoded.len() > RESULT_LIMIT)
+                })
             {
                 return Ok(());
             }

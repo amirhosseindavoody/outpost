@@ -105,7 +105,8 @@ pub fn remove(workspace: &Workspace, path: &str) -> Result<Vec<GitWorktree>> {
     if target.dirty > 0 {
         bail!(
             "cannot remove worktree at {} while it has {} changed or untracked paths",
-            target.path, target.dirty
+            target.path,
+            target.dirty
         );
     }
     let remove_path = target.path.clone();
@@ -374,7 +375,12 @@ mod tests {
 
     fn branch_exists(root: &Path, branch: &str) -> bool {
         Command::new("git")
-            .args(["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")])
+            .args([
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ])
             .current_dir(root)
             .status()
             .expect("launch git")
@@ -470,10 +476,7 @@ prunable gitdir file points to non-existent location
         let workspace = open(&root);
         let error = add(&workspace, "bad-wt", "bad..name", true, None).unwrap_err();
         let message = format!("{error:#}");
-        assert!(
-            message.contains("invalid branch name"),
-            "{message}"
-        );
+        assert!(message.contains("invalid branch name"), "{message}");
         assert!(!dir.path().join("bad-wt").exists());
         assert_eq!(list(&workspace).unwrap().len(), 1);
     }
@@ -499,10 +502,7 @@ prunable gitdir file points to non-existent location
 
         let main_error = remove(&workspace, root.to_str().unwrap()).unwrap_err();
         let main_message = format!("{main_error:#}");
-        assert!(
-            main_message.contains("main worktree"),
-            "{main_message}"
-        );
+        assert!(main_message.contains("main worktree"), "{main_message}");
         assert!(root.join(".git").is_dir());
 
         fs::remove_file(linked.join("dirty.txt")).unwrap();
