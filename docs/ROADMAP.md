@@ -86,7 +86,7 @@ The fresh-gui column uses the reference checkout at `02b5824` and the issue arch
 | Ask overlay and editor context | partial (#49, #107) | M2 | in progress | Done: Ask opens an overlay. It sends the question, the active file, the caret line, and the selection to a configured agent that the daemon starts. Insert answer places the agent answer at the caret. It replaces the selected text. Missing: inline agent completion. Blocked by nsh 0.9: inline completion only. |
 | Resume agent conversations and show background status | open issue #163 | M2 | done | The panel shows Running or Exited for each agent process. Exited includes the exit code. Scrollback stays until you close the session. A generic terminal does not show a Waiting state. The app cannot resume a saved agent chat. A daemon restart starts a new process. The app shows a notice that earlier conversations were not restored. |
 | Extensions, commands, virtual buffers and native surfaces | open issue #158 | M3 | planned | This item adds the outpost extension API with workspace permissions. |
-| CLI automation, blocking editor mode, scripting, tours, dashboard | open issue #168 | M3 | planned | This item adds command registration and daemon-side workspace automation. |
+| CLI automation, blocking editor mode, scripting, tours, dashboard | open issue #168 | M3 | in progress | Done: workspace commands, code tours, and a start dashboard (workspace summary, recent files, commands, tours, and shortcuts) when no editor tab is open. Missing: blocking editor mode and the rest of daemon-side automation. |
 
 ## Git
 

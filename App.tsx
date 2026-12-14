@@ -14,6 +14,7 @@ import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem 
 import { FileIcon, isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
+import { Dashboard, type DashboardShortcut } from "./src/Dashboard";
 import { ToursPanel } from "./src/ToursPanel";
 import { isWorkspaceTourPath, parseCodeTour, type ActiveTour, type CodeTour } from "./src/tours";
 import { parseWorkspaceCommands, workspaceCommandActionId, workspaceCommandInput, type WorkspaceCommand } from "./src/workspaceScripts";
@@ -61,6 +62,8 @@ import {
   extractWorkspaceState,
   formatWorkspaceTarget,
   normalizeTargetString,
+  pushRecentFile,
+  recentFilesFromTabs,
   type NamedWorkspace,
   type PersistedWorkspaceState,
   type TerminalLayout,
@@ -188,6 +191,8 @@ function App() {
   const cutPaths = signal<string[]>([]);
   let lastEntryPress = { path: "", time: 0 };
   const gitStatus = signal<GitStatusSnapshot | null>(null);
+  const recentFiles = signal<string[]>([]);
+  const dashboardPinned = signal(false);
   const gitLoading = signal(false);
   const diffTabs = signal<DiffTabItem[]>([]);
   const activeDiffId = signal<string | null>(null);
@@ -406,7 +411,11 @@ function App() {
       graphHeight.set(saved?.graphHeight ?? GRAPH_DEFAULT);
       graphCollapsed.set(saved?.graphCollapsed ?? false);
       cutPaths.set([]);
-      if (!saved) return;
+      if (!saved) {
+        recentFiles.set([]);
+        return;
+      }
+      recentFiles.set(saved.recentFiles?.length ? saved.recentFiles : recentFilesFromTabs(saved.tabs, saved.activeFile));
       if (saved.folder) {
         try {
           await listFolder(saved.folder);
@@ -491,6 +500,7 @@ function App() {
     });
     const editorExtras = editor.persistedExtras();
     const tour = activeTour();
+    const recent = recentFiles();
     const storedSidebarWidth = sidebarWidth() === SIDEBAR_DEFAULT ? undefined : clampSize(sidebarWidth(), SIDEBAR_MIN, SIDEBAR_MAX);
     const storedTerminalHeight = terminalHeight() === TERMINAL_DEFAULT ? undefined : clampSize(terminalHeight(), TERMINAL_MIN, TERMINAL_MAX);
     const storedGraphHeight = graphHeight() === GRAPH_DEFAULT ? undefined : clampSize(graphHeight(), GRAPH_MIN, GRAPH_MAX);
@@ -516,8 +526,17 @@ function App() {
       graphHeight: storedGraphHeight,
       graphCollapsed: storedGraphCollapsed,
       editorExtras,
+      recentFiles: recent,
       ...(tour ? { tour } : {}),
     }, rail);
+  });
+
+  effect(() => {
+    if (!restored()) return;
+    const path = editor.selected();
+    const current = recentFiles();
+    const next = pushRecentFile(current, path ?? "");
+    if (next !== current) recentFiles.set(next);
   });
 
   effect(() => {
@@ -740,6 +759,41 @@ function App() {
       }
       serverNotice.set("Daemon restarted");
     });
+  }
+
+  function workspaceDashboardGit() {
+    const status = gitStatus();
+    const root = workspace()?.root ?? "";
+    const trees = gitWorktrees();
+    const current = trees.find((tree) => tree.is_current) ?? trees.find((tree) => tree.path === root);
+    if (current) {
+      return {
+        branch: worktreeBranchLabel(current.branch, current.head),
+        dirty: current.dirty,
+        ahead: current.ahead,
+        behind: current.behind,
+      };
+    }
+    if (status?.repo) {
+      return { branch: status.branch || "HEAD", dirty: status.entries.length, ahead: null, behind: null };
+    }
+    return { branch: null, dirty: null, ahead: null, behind: null };
+  }
+
+  function openDashboard() {
+    settingsOpen.set(null);
+    settingsCategory.set(undefined);
+    historyOpen.set(false);
+    activeDiffId.set(null);
+    searchReplacePreview.set(null);
+    dashboardPinned.set(true);
+  }
+
+  function openDashboardShortcut(action: DashboardShortcut) {
+    if (action === "quickOpen") showPalette("files");
+    else if (action === "commands") showPalette("commands");
+    else if (action === "search") openSearchSidebar(false);
+    else openSettings("local");
   }
 
   function openSettings(initialScope: SettingsScope = "local", initialCategory?: string) {
@@ -1017,6 +1071,8 @@ function App() {
         terminalOpen.set(false);
         activeTour.set(null);
         shownTourStep = "";
+        recentFiles.set([]);
+        dashboardPinned.set(false);
         workspaceGeneration.set(workspaceGeneration() + 1);
         searchReplacePreview.set(null);
         diffTabs.set([]);
@@ -1571,6 +1627,7 @@ function App() {
       historyOpen.set(false);
       searchReplacePreview.set(null);
       settingsOpen.set(null);
+      dashboardPinned.set(false);
     });
   }
 
@@ -1582,6 +1639,7 @@ function App() {
       historyOpen.set(false);
       searchReplacePreview.set(null);
       settingsOpen.set(null);
+      dashboardPinned.set(false);
     } catch {
       // A missing file still shows the step description.
     }
@@ -2188,6 +2246,7 @@ function App() {
     { id: "source-control", label: "Show Source Control", detail: "View", icon: "git-branch", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
     { id: "agents", label: "Show Agents", detail: "View", icon: "bot", run: () => switchSidebar("agents") },
     { id: "tours-open", label: "Tours: Open", detail: "Tours", icon: "map", run: () => switchSidebar("tours") },
+    { id: "dashboard-open", label: "Dashboard: Open", detail: "View", icon: "command", run: () => openDashboard() },
     { id: "ask-agent", label: "Ask agent", detail: "Agents", icon: "bot", run: () => askOpen.set(true) },
     { id: "insert-answer", label: "Insert answer", detail: "Agents", icon: "bot", run: () => insertAgentAnswer() },
     { id: "git-refresh", label: "Refresh Source Control", detail: "Git", icon: "refresh-cw", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
@@ -3267,6 +3326,25 @@ function App() {
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientWaitPaths}
+                    dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.filePage()}
+                    dashboard={
+                      <Dashboard
+                        name={activeWorkspaceName()}
+                        host={workspace()?.host || "Local"}
+                        git={workspaceDashboardGit()}
+                        trust={workspaceTrust()?.choice ?? null}
+                        recent={recentFiles()}
+                        commands={workspaceCommands()}
+                        tours={codeTours()}
+                        trusted={workspaceTrust()?.choice === "trusted"}
+                        closable={editor.files().length > 0}
+                        onOpenFile={(path) => { void openFile(path); }}
+                        onRunCommand={(command) => { void runWorkspaceCommand(command).catch(reportError); }}
+                        onStartTour={startTour}
+                        onShortcut={openDashboardShortcut}
+                        onClose={() => dashboardPinned.set(false)}
+                      />
+                    }
                     onError={reportError} />
                 )}
               </Each>

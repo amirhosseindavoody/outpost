@@ -1,4 +1,4 @@
-import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal } from "nsh";
+import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal, type JSX } from "nsh";
 import type { Point } from "nsh";
 import { Menu } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
@@ -1555,6 +1555,8 @@ export function FileEditor(props: {
   mergeStages?: (path: string) => { base: string | null; current: string | null; incoming: string | null } | null;
   onError: (failure: unknown) => void;
   languageToolsEnabled?: () => boolean;
+  dashboardOpen?: () => boolean;
+  dashboard?: JSX.Element;
 }) {
   const { editor } = props;
   const tools = createLanguageTools(editor, props.onError, {
@@ -2053,11 +2055,9 @@ export function FileEditor(props: {
           <Editor testID="file-page-view" value={editor.filePage()!.text} language={editor.filePage()!.path.split("/").pop()} fontFamily={font.mono} fontSize={editorFontSize()} lineHeight={editorLineHeight()} onChange={({ value }) => editor.editFilePage(value)} style={{ flex: 1, minHeight: 0 }} />
         </View>
       </If>
-      <If when={!editor.filePage() && editor.files().length > 0 && editor.dockLayout()} else={
-        <If when={!editor.filePage()}>
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-            <Text style={muted}>Select a file or create one</Text>
-          </View>
+      <If when={!editor.filePage() && !props.dashboardOpen?.() && editor.files().length > 0 && editor.dockLayout()} else={
+        <If when={!editor.filePage() && (editor.files().length === 0 || props.dashboardOpen?.()) && props.dashboard}>
+          <View style={{ flex: 1, minHeight: 0 }}>{props.dashboard}</View>
         </If>
       }>
         <If when={editor.active()?.stale || editor.active()?.conflict}>

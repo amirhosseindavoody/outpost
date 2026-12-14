@@ -1805,7 +1805,7 @@ test("supports editor tab pin, reorder, bulk close, dock splits, and persisted l
   await app.press("id:open-command-palette");
   await app.waitFor("id:palette-close-all-tabs");
   await app.press("id:palette-close-all-tabs");
-  await app.waitFor("text:Select a file or create one");
+  await app.waitFor("id:dashboard");
 });
 
 test("supports Server status, Stop server, Restart server, and Reload in command palette", async () => {
@@ -2179,7 +2179,7 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.waitFor("id:workspace-select-Other");
   await app.press("id:workspace-select-Other");
   await app.waitUntil(() => currentTarget === "/home/dev/other");
-  await app.waitFor("text:Select a file or create one");
+  await app.waitFor("id:dashboard");
   await app.press("id:entry-README.md");
   await app.waitUntil(() => app.value("id:file-view") === "other content");
 
@@ -2204,7 +2204,7 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.type("id:workspace-target", "/home/dev/moved");
   await app.press("id:workspace-save");
   await app.waitUntil(() => currentTarget === "/home/dev/moved");
-  await app.waitFor("text:Select a file or create one");
+  await app.waitFor("id:dashboard");
   await app.press("id:entry-README.md");
   await app.waitUntil(() => app.value("id:file-view") === "moved content");
 
@@ -5067,4 +5067,65 @@ test("opens a code tour and moves to the next step", async () => {
   await app.waitFor("text:Step 3 of 3");
   expect(app.texts()).toContain("No file for this step");
   expect(app.shows("id:tab-tours")).toBe(true);
+});
+
+test("shows the start dashboard when no file is open", async () => {
+  const stubs = modules();
+  const commandsJson = JSON.stringify([{ id: "lint", title: "Lint", command: "npm test" }]);
+  const tour = JSON.stringify({
+    title: "Intro",
+    steps: [{ file: "README.md", title: "Readme", description: "Open the readme" }],
+  });
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.list": (path: string) => {
+          if (path === ".tours") return JSON.stringify([{ name: "intro.json", kind: "file" }]);
+          if (path === ".outpost/tours") return JSON.stringify([]);
+          return stubs["outpost-native"]["WorkspaceHost.list"](path);
+        },
+        "WorkspaceHost.read": (path: string) => {
+          if (path === ".outpost/commands.json") return commandsJson;
+          if (path === ".tours/intro.json") return tour;
+          return stubs["outpost-native"]["WorkspaceHost.read"](path);
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:dashboard");
+  expect(app.shows("id:file-view")).toBe(false);
+  await app.waitFor("id:dashboard-run-lint");
+  await app.waitFor("id:dashboard-start-tour-0");
+  expect(app.texts()).toContain("Lint");
+  expect(app.texts()).toContain("Intro");
+  expect(app.texts()).toContain("Quick Open");
+  expect(app.texts()).toContain("Ctrl+P");
+  expect(app.texts()).toContain("Command Palette");
+  expect(app.texts()).toContain("Ctrl+Shift+P");
+  expect(app.texts()).toContain("Ctrl+Shift+F");
+  expect(app.texts()).toContain("Ctrl+,");
+  expect(app.texts()).toContain("dev@lab");
+
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+  expect(app.value("id:file-view")).toBe("# Outpost");
+  expect(app.shows("id:dashboard")).toBe(false);
+
+  await app.press("id:close-file-README.md");
+  await app.waitFor("id:dashboard-recent-0");
+  await app.press("id:dashboard-recent-0");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+  expect(app.shows("id:dashboard")).toBe(false);
+
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-dashboard-open");
+  await app.press("id:palette-dashboard-open");
+  await app.waitFor("id:dashboard-close");
+  await app.press("id:dashboard-close");
+  await app.waitUntil(() => !app.shows("id:dashboard"));
+  expect(app.value("id:file-view")).toBe("# Outpost");
 });

@@ -36,11 +36,51 @@ export type EditorSearchOptions = {
   regex: boolean;
 };
 
+export const RECENT_FILE_LIMIT = 10;
+
+/** Paths worth showing on the start dashboard. Skips virtual buffers and untitled drafts. */
+export function isTrackableRecentPath(path: string): boolean {
+  const trimmed = path.trim();
+  if (!trimmed || trimmed.includes("\0") || trimmed.startsWith("outpost: ")) return false;
+  return !/^untitled:[A-Za-z0-9_-]{1,64}$/.test(trimmed);
+}
+
+/** Newest-first list, capped at `RECENT_FILE_LIMIT`. Returns `recent` when nothing changes. */
+export function pushRecentFile(recent: readonly string[], path: string): string[] {
+  if (!isTrackableRecentPath(path)) return recent as string[];
+  const trimmed = path.trim();
+  const next = [trimmed, ...recent.filter((item) => item !== trimmed)].slice(0, RECENT_FILE_LIMIT);
+  if (next.length === recent.length && next.every((item, index) => item === recent[index])) return recent as string[];
+  return next;
+}
+
+/** Drops invalid entries and keeps the first occurrence of each path. */
+export function sanitizeRecentFiles(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const files: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !isTrackableRecentPath(item)) continue;
+    const path = item.trim();
+    if (files.includes(path)) continue;
+    files.push(path);
+    if (files.length >= RECENT_FILE_LIMIT) break;
+  }
+  return files;
+}
+
+/** Seeds an MRU list from open tabs, with the active file first. */
+export function recentFilesFromTabs(tabs: readonly string[], activeFile: string | null): string[] {
+  const paths = sanitizeRecentFiles(tabs);
+  if (!activeFile || !isTrackableRecentPath(activeFile)) return paths;
+  return pushRecentFile(paths, activeFile);
+}
+
 export type PersistedWorkspaceState = {
   tabs: string[];
   activeFile: string | null;
   folder: string;
   sidebar?: Sidebar;
+  recentFiles?: string[];
   terminals?: TerminalLayout;
   editorLayout?: PersistedEditorLayout;
   pinnedTabs?: string[];
@@ -194,6 +234,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
     const graphCollapsed = raw.graphCollapsed === true ? true : undefined;
     const editorExtras = sanitizeEditorExtras(raw.editorExtras);
     const tour = sanitizeActiveTour(raw.tour);
+    const recentFiles = sanitizeRecentFiles(raw.recentFiles);
     const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
       ? raw.activeDiffId
       : null;
@@ -217,6 +258,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ...(graphCollapsed ? { graphCollapsed } : {}),
       ...(editorExtras ? { editorExtras } : {}),
       ...(tour ? { tour } : {}),
+      ...(recentFiles.length ? { recentFiles } : {}),
     };
   } catch {
     return null;
@@ -274,6 +316,9 @@ export function updateWorkspaceStateDoc(
   const tour = sanitizeActiveTour(state.tour);
   if (tour) next.tour = tour;
   else delete next.tour;
+  const recentFiles = sanitizeRecentFiles(state.recentFiles);
+  if (recentFiles.length) next.recentFiles = recentFiles;
+  else delete next.recentFiles;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);
