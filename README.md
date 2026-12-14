@@ -124,6 +124,14 @@ An extension can add `contributes.languages` with an `id`, file `extensions` or 
 }
 ```
 
+### Display language
+
+Outpost shows English, German, or Persian.
+Run Select Display Language, then restart Outpost. The app reads the language when it starts.
+In the client config, `locale` is `auto` or a locale tag (`en`, `de`, `fa`, or a regional tag such as `de-AT`).
+`auto` reads the process locale: `LC_ALL`, then `LC_MESSAGES`, then `LANG`. A tag such as `de_AT.UTF-8` uses the German catalog.
+Windows, a blank value, `C`, `POSIX`, and a language with no catalog use English.
+
 - You can develop on a remote host over SSH.
 - CLI automation includes `outpost open --wait`, `outpost run`, and `outpost show`, plus workspace commands, code tours, and a start dashboard.
 - You can create, switch, and safely remove Git worktree workspaces from the project switcher.
