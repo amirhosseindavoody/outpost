@@ -231,6 +231,7 @@ export function TerminalPane(props: {
   onOpenChange?: (open: boolean) => void;
   onActionsReady?: (actions: {
     spawn: () => Promise<void>;
+    runLine: (line: string) => Promise<void>;
     splitRight: () => Promise<void>;
     splitDown: () => Promise<void>;
     findScrollback: () => void;
@@ -250,6 +251,7 @@ export function TerminalPane(props: {
   const replays = new Map<string, string>();
   const initialPolicies = new Map<string, ScrollPolicy>();
   const captureIds = new Set<string>();
+  const startupLines = new Map<string, string>();
   const sessionAction = signal<{ id: string; name: SessionAction; nonce: number } | null>(null);
   let publishTimer: number | undefined;
   const closedLocally = new Set<string>();
@@ -494,11 +496,22 @@ export function TerminalPane(props: {
     }
   }
 
+  function attachSession(session: PtySession) {
+    const index = Math.max(0, panes().findIndex((pane) => pane.active === focused() || pane.tabs.some((tab) => tab.id === focused())));
+    addSession(index, session);
+  }
+
   async function spawn() {
     const session = await createShell();
     if (!session) return;
-    const index = Math.max(0, panes().findIndex((pane) => pane.active === focused() || pane.tabs.some((tab) => tab.id === focused())));
-    addSession(index, session);
+    attachSession(session);
+  }
+
+  async function runLine(line: string) {
+    const session = await createShell();
+    if (!session) throw new Error("Could not open a terminal");
+    if (line) startupLines.set(session.id, line);
+    attachSession(session);
   }
 
   function focusedId(): string | null {
@@ -666,6 +679,7 @@ export function TerminalPane(props: {
   const canMove = () => !props.agent && (panes().length > 1 || (panes()[0]?.tabs.length ?? 0) > 1);
   props.onActionsReady?.({
     spawn,
+    runLine,
     splitRight: () => split("row"),
     splitDown: () => split("column"),
     findScrollback: () => runSessionAction("find"),
@@ -757,6 +771,7 @@ export function TerminalPane(props: {
                       onPolicy={(policy) => rememberRecord(tab().id, { policy })}
                       onCapture={(active) => sessionCapture(tab().id, active)}
                       replay={replays.get(tab().id) ?? ""}
+                      startupLine={startupLines.get(tab().id)}
                       initialPolicy={initialPolicies.get(tab().id) ?? "follow"}
                       action={sessionAction}
                       onFile={props.onFile}
@@ -804,6 +819,7 @@ function TerminalSession(props: {
   onPolicy?: (policy: ScrollPolicy) => void;
   onCapture?: (active: boolean) => void;
   replay?: string;
+  startupLine?: string;
   initialPolicy?: ScrollPolicy;
   action?: () => { id: string; name: SessionAction; nonce: number } | null;
   onFile: (location: FileLocation) => void;
@@ -846,6 +862,7 @@ function TerminalSession(props: {
   let held = "";
   let swallowEscape = false;
   let didReplay = false;
+  let sentStartup = false;
   let seenAction = 0;
   let pressedButton: number | null = null;
   let lastMotionKey = "";
@@ -1272,6 +1289,10 @@ function TerminalSession(props: {
             testID={"terminal-surface-" + props.id}
             ref={(ref) => {
               terminal = ref;
+              if (ref && props.startupLine && !sentStartup) {
+                sentStartup = true;
+                send(props.startupLine);
+              }
               if (!didReplay && props.replay) {
                 didReplay = true;
                 transcript.set(retainScrollback(props.replay));

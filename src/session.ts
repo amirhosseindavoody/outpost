@@ -16,8 +16,9 @@ import {
 } from "./panelSize";
 import { sanitizeTerminalScrollback, type SavedTerminalScrollback } from "./terminalScroll";
 import { sanitizeEditorExtras, type PersistedEditorExtras } from "./editorExtras";
+import { sanitizeActiveTour, type ActiveTour } from "./tours";
 
-export type Sidebar = "explorer" | "git" | "agents" | "search";
+export type Sidebar = "explorer" | "git" | "agents" | "search" | "tours";
 
 export type NamedWorkspace = { name: string; target: string };
 
@@ -54,6 +55,7 @@ export type PersistedWorkspaceState = {
   graphHeight?: number;
   graphCollapsed?: boolean;
   editorExtras?: PersistedEditorExtras;
+  tour?: ActiveTour;
 };
 
 export type DaemonStatusPayload = {
@@ -174,7 +176,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ? raw.activeFile
       : null;
     const folder = typeof raw.folder === "string" ? raw.folder : "";
-    const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents" || raw.sidebar === "search"
+    const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents" || raw.sidebar === "search" || raw.sidebar === "tours"
       ? raw.sidebar : undefined;
     const pinnedTabs = Array.isArray(raw.pinnedTabs)
       ? Array.from(new Set(raw.pinnedTabs.filter((item): item is string => typeof item === "string" && item.length > 0)))
@@ -191,6 +193,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
     const graphHeight = readStoredSize(raw.graphHeight, GRAPH_MIN, GRAPH_MAX, GRAPH_DEFAULT);
     const graphCollapsed = raw.graphCollapsed === true ? true : undefined;
     const editorExtras = sanitizeEditorExtras(raw.editorExtras);
+    const tour = sanitizeActiveTour(raw.tour);
     const activeDiffId = typeof raw.activeDiffId === "string" && diffTabs?.some((tab) => tab.id === raw.activeDiffId)
       ? raw.activeDiffId
       : null;
@@ -213,6 +216,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ...(graphHeight !== undefined ? { graphHeight } : {}),
       ...(graphCollapsed ? { graphCollapsed } : {}),
       ...(editorExtras ? { editorExtras } : {}),
+      ...(tour ? { tour } : {}),
     };
   } catch {
     return null;
@@ -267,6 +271,9 @@ export function updateWorkspaceStateDoc(
   else delete next.graphCollapsed;
   if (state.editorExtras) next.editorExtras = state.editorExtras;
   else delete next.editorExtras;
+  const tour = sanitizeActiveTour(state.tour);
+  if (tour) next.tour = tour;
+  else delete next.tour;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

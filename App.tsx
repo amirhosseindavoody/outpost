@@ -14,6 +14,9 @@ import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem 
 import { FileIcon, isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
+import { ToursPanel } from "./src/ToursPanel";
+import { isWorkspaceTourPath, parseCodeTour, type ActiveTour, type CodeTour } from "./src/tours";
+import { parseWorkspaceCommands, workspaceCommandActionId, workspaceCommandInput, type WorkspaceCommand } from "./src/workspaceScripts";
 import { DiffPane, type DiffTabItem } from "./src/DiffPane";
 import { GitHistory } from "./src/GitHistory";
 import { diffTabLabel, encodeDiffTabId, type DiffComparisonMode, type DiffTabSpec } from "./src/gitDiff";
@@ -134,6 +137,10 @@ function App() {
   const workspace = signal<Workspace | null>(null);
   const workspaceTrust = signal<WorkspaceTrustState | null>(null);
   const sidebar = signal<Sidebar>("explorer");
+  const workspaceCommands = signal<WorkspaceCommand[]>([]);
+  const codeTours = signal<CodeTour[]>([]);
+  const activeTour = signal<ActiveTour | null>(null);
+  const scriptsReload = signal(0);
   const sidebarVisible = signal(true);
   const sidebarWidth = signal(SIDEBAR_DEFAULT);
   const terminalHeight = signal(TERMINAL_DEFAULT);
@@ -250,6 +257,7 @@ function App() {
   let terminalActions:
     | {
         spawn: () => Promise<void>;
+        runLine: (line: string) => Promise<void>;
         splitRight: () => Promise<void>;
         splitDown: () => Promise<void>;
         findScrollback: () => void;
@@ -274,6 +282,7 @@ function App() {
       }
     | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
+  let shownTourStep = "";
   let selectionAnchor = "";
   let selectionCursor = "";
   let navigation = 0;
@@ -296,6 +305,7 @@ function App() {
     const parent = path.split("/").slice(0, -1).join("/");
     if (folder() === parent) void listFolder(parent).catch(reportError);
     if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
+    if (path === ".outpost/commands.json" || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
   }, (path) => finishClientWait(path));
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
@@ -439,6 +449,8 @@ function App() {
         diffTabs.set(restoredTabs);
         activeDiffId.set(saved.activeDiffId && restoredTabs.some((tab) => tab.id === saved.activeDiffId) ? saved.activeDiffId : null);
       }
+      if (saved.tour) activeTour.set(saved.tour);
+      else activeTour.set(null);
       if (saved.sidebar) switchSidebar(saved.sidebar);
     } finally {
       restoring = false;
@@ -478,6 +490,7 @@ function App() {
       foldersFirst: foldersFirst(),
     });
     const editorExtras = editor.persistedExtras();
+    const tour = activeTour();
     const storedSidebarWidth = sidebarWidth() === SIDEBAR_DEFAULT ? undefined : clampSize(sidebarWidth(), SIDEBAR_MIN, SIDEBAR_MAX);
     const storedTerminalHeight = terminalHeight() === TERMINAL_DEFAULT ? undefined : clampSize(terminalHeight(), TERMINAL_MIN, TERMINAL_MAX);
     const storedGraphHeight = graphHeight() === GRAPH_DEFAULT ? undefined : clampSize(graphHeight(), GRAPH_MIN, GRAPH_MAX);
@@ -503,6 +516,7 @@ function App() {
       graphHeight: storedGraphHeight,
       graphCollapsed: storedGraphCollapsed,
       editorExtras,
+      ...(tour ? { tour } : {}),
     }, rail);
   });
 
@@ -1001,6 +1015,8 @@ function App() {
         renaming.set(false);
         cutPaths.set([]);
         terminalOpen.set(false);
+        activeTour.set(null);
+        shownTourStep = "";
         workspaceGeneration.set(workspaceGeneration() + 1);
         searchReplacePreview.set(null);
         diffTabs.set([]);
@@ -1558,6 +1574,126 @@ function App() {
     });
   }
 
+  async function openTourStep(step: { file?: string; line?: number }) {
+    if (!step.file) return;
+    try {
+      await editor.open(step.file, step.line ? { path: step.file, line: step.line } : undefined);
+      activeDiffId.set(null);
+      historyOpen.set(false);
+      searchReplacePreview.set(null);
+      settingsOpen.set(null);
+    } catch {
+      // A missing file still shows the step description.
+    }
+  }
+
+  async function readWorkspaceCommandList(): Promise<WorkspaceCommand[]> {
+    try {
+      return parseWorkspaceCommands(await WorkspaceHost.read(".outpost/commands.json"));
+    } catch {
+      return [];
+    }
+  }
+
+  async function readCodeTourList(): Promise<CodeTour[]> {
+    const tours: CodeTour[] = [];
+    for (const dir of [".tours", ".outpost/tours"]) {
+      let listed: Entry[];
+      try {
+        listed = JSON.parse(await WorkspaceHost.list(dir));
+      } catch {
+        continue;
+      }
+      const names = listed
+        .filter((entry) => entry.kind === "file" && entry.name.endsWith(".json") && !entry.name.includes("/") && !entry.name.startsWith("."))
+        .map((entry) => entry.name)
+        .sort();
+      for (const name of names) {
+        const path = `${dir}/${name}`;
+        try {
+          const tour = parseCodeTour(await WorkspaceHost.read(path), path);
+          if (tour) tours.push(tour);
+        } catch {
+          // Skip a tour file the daemon cannot read.
+        }
+      }
+    }
+    return tours;
+  }
+
+  let scriptsRoot = "";
+  effect(() => {
+    const root = workspace()?.root ?? "";
+    const connected = connectionState() === "connected";
+    scriptsReload();
+    if (!root || !connected) return;
+    if (scriptsRoot !== root) {
+      scriptsRoot = root;
+      workspaceCommands.set([]);
+      codeTours.set([]);
+    }
+    let cancelled = false;
+    void (async () => {
+      const [commands, tours] = await Promise.all([readWorkspaceCommandList(), readCodeTourList()]);
+      if (cancelled || disposed || workspace()?.root !== root) return;
+      workspaceCommands.set(commands);
+      codeTours.set(tours);
+      const active = activeTour();
+      if (!active) return;
+      const tour = tours.find((item) => item.id === active.id);
+      if (!tour) {
+        activeTour.set(null);
+        return;
+      }
+      if (active.step >= tour.steps.length) {
+        activeTour.set({ id: active.id, step: Math.max(0, tour.steps.length - 1) });
+      }
+    })();
+    return () => { cancelled = true; };
+  });
+
+  effect(() => {
+    const active = activeTour();
+    const tours = codeTours();
+    const root = workspace()?.root ?? "";
+    if (!active) {
+      shownTourStep = "";
+      return;
+    }
+    const tour = tours.find((item) => item.id === active.id);
+    const step = tour?.steps[active.step];
+    if (!root || !step?.file) return;
+    const marker = `${root}|${active.id}|${active.step}|${step.file}|${step.line ?? ""}`;
+    if (marker === shownTourStep) return;
+    shownTourStep = marker;
+    void openTourStep(step);
+  });
+
+  function startTour(id: string) {
+    const tour = codeTours().find((item) => item.id === id);
+    if (!tour?.steps.length) return;
+    shownTourStep = "";
+    activeTour.set({ id, step: 0 });
+    switchSidebar("tours");
+  }
+
+  function moveTour(delta: number) {
+    const active = activeTour();
+    const tour = codeTours().find((item) => item.id === active?.id);
+    if (!active || !tour) return;
+    const step = Math.max(0, Math.min(tour.steps.length - 1, active.step + delta));
+    if (step !== active.step) activeTour.set({ id: active.id, step });
+  }
+
+  async function runWorkspaceCommand(item: WorkspaceCommand) {
+    if (workspaceTrust()?.choice !== "trusted") {
+      throw new Error("Trust the workspace to run commands");
+    }
+    const runLine = terminalActions?.runLine;
+    if (!runLine) throw new Error("Terminal is unavailable");
+    await runLine(workspaceCommandInput(item));
+  }
+
   function openDiff(path: string) {
     const entry = gitStatus()?.entries.find((item) => item.path === path);
     return runGit(() => showDiff(diffSpecFromEntry(path, entry)));
@@ -2024,6 +2160,17 @@ function App() {
     { id: "close-tabs-right", label: "Close tabs to the right", detail: "Tabs", icon: "x", shortcut: shortcut("closeTabsToRight"), run: () => editor.closeBulk("right") },
     { id: "close-saved-tabs", label: "Close saved tabs", detail: "Tabs", icon: "x", shortcut: shortcut("closeSavedTabs"), run: () => editor.closeBulk("saved") },
     { id: "close-all-tabs", label: "Close all tabs", detail: "Tabs", icon: "x", shortcut: shortcut("closeAllTabs"), run: () => editor.closeBulk("all") },
+    ...workspaceCommands().map((item) => {
+      const trusted = workspaceTrust()?.choice === "trusted";
+      return {
+        id: workspaceCommandActionId(item.id),
+        label: `Run: ${item.title}`,
+        detail: trusted ? "Workspace command" : "Trust the workspace to run commands",
+        icon: "terminal" as const,
+        disabled: !trusted,
+        run: () => runWorkspaceCommand(item),
+      };
+    }),
     { id: "terminal", label: "New terminal", detail: "Terminal", icon: "terminal", shortcut: shortcut("newTerminal"), run: () => terminalActions?.spawn() },
     { id: "terminal-split-right", label: "Split terminal right", detail: "Terminal", icon: "columns-2", shortcut: shortcut("splitTerminal"), run: () => terminalActions?.splitRight() },
     { id: "terminal-split-down", label: "Split terminal down", detail: "Terminal", icon: "rows-2", shortcut: shortcut("splitTerminalDown"), run: () => terminalActions?.splitDown() },
@@ -2040,6 +2187,7 @@ function App() {
     { id: "explorer", label: "Show Explorer", detail: "View", icon: "files", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
     { id: "source-control", label: "Show Source Control", detail: "View", icon: "git-branch", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
     { id: "agents", label: "Show Agents", detail: "View", icon: "bot", run: () => switchSidebar("agents") },
+    { id: "tours-open", label: "Tours: Open", detail: "Tours", icon: "map", run: () => switchSidebar("tours") },
     { id: "ask-agent", label: "Ask agent", detail: "Agents", icon: "bot", run: () => askOpen.set(true) },
     { id: "insert-answer", label: "Insert answer", detail: "Agents", icon: "bot", run: () => insertAgentAnswer() },
     { id: "git-refresh", label: "Refresh Source Control", detail: "Git", icon: "refresh-cw", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
@@ -2592,7 +2740,7 @@ function App() {
         )}
       </Each>
       <Each of={palette() ? [palette()!] : []} key={(mode) => mode}>
-        {(mode) => <CommandPalette mode={mode()} commands={commands()} openPaths={editor.files().map((file) => file.path)}
+        {(mode) => <CommandPalette mode={mode()} commands={commands} openPaths={editor.files().map((file) => file.path)}
           close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)}
           onDocumentSymbols={() => editorToolActions?.documentSymbols() ?? Promise.resolve([])}
           onWorkspaceSymbols={(q) => editorToolActions?.workspaceSymbols(q) ?? Promise.resolve([])} />}
@@ -2724,6 +2872,17 @@ function App() {
                 iconSize={layout.activityIcon}
                 selected={sidebarVisible() && sidebar() === "search"}
                 onPress={() => openSearchSidebar(false)}
+              />
+              <IconButton
+                testID="tab-tours"
+                icon="map"
+                label="Tours"
+                role="tab"
+                tooltipPlacement="right"
+                size={layout.controlLg}
+                iconSize={layout.activityIcon}
+                selected={sidebarVisible() && sidebar() === "tours"}
+                onPress={() => switchSidebar("tours")}
               />
             </View>
             <View style={{ alignItems: "center", gap: space.snug }}>
@@ -3018,6 +3177,19 @@ function App() {
                 onStart={startAgent} onSelect={showAgent} onClose={closeAgent}
                 onRefresh={loadAgents} onSettings={() => openSettings("daemon", "agents")} />
             </If>
+            <View style={{ flex: 1, minHeight: 0, display: sidebar() === "tours" ? "flex" : "none" }}>
+              <ToursPanel
+                tours={codeTours()}
+                activeId={activeTour()?.id ?? null}
+                activeStep={activeTour()?.step ?? 0}
+                onStart={startTour}
+                onPrevious={() => moveTour(-1)}
+                onNext={() => moveTour(1)}
+                onStop={() => activeTour.set(null)}
+                onOpenFile={(path, location) => openFile(path, location).then(() => {})}
+                onError={reportError}
+              />
+            </View>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "search" ? "flex" : "none" }}>
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (

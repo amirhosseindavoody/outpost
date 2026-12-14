@@ -13,6 +13,7 @@ export type Command = {
   detail?: string;
   icon?: IconName;
   shortcut?: string;
+  disabled?: boolean;
   run: () => void | Promise<void>;
 };
 export type SymbolPaletteItem = {
@@ -29,6 +30,7 @@ type Row = {
   icon?: IconName;
   fileIcon?: string;
   shortcut?: string;
+  disabled?: boolean;
   run: () => void | Promise<void>;
 };
 
@@ -85,7 +87,7 @@ function KbdChip(props: { keys: string; highlighted?: boolean; testID?: string }
 
 export function CommandPalette(props: {
   mode: PaletteMode;
-  commands: Command[];
+  commands: () => Command[];
   openPaths: string[];
   close: () => void;
   onOpen: (location: FileLocation) => void | Promise<void>;
@@ -149,12 +151,13 @@ export function CommandPalette(props: {
       lastDocMode = false;
     }
     if (mode === "commands") {
-      results.set(props.commands.filter((command) => fuzzy(command.label, value.trim())).map((command) => ({
+      results.set(props.commands().filter((command) => fuzzy(command.label, value.trim())).map((command) => ({
         key: command.id,
         label: command.label,
         detail: command.detail,
         icon: command.icon ?? "command",
         shortcut: command.shortcut,
+        disabled: command.disabled,
         run: command.run,
       })));
       pending.set(false);
@@ -225,7 +228,7 @@ export function CommandPalette(props: {
   });
 
   async function execute(row = results()[selected()]) {
-    if (!row) return;
+    if (!row || row.disabled) return;
     props.close();
     try { await row.run(); } catch (error) { props.onError(error); }
   }
@@ -326,9 +329,11 @@ export function CommandPalette(props: {
                   const isSelected = () => selected() === index();
                   return (
                     <Button
-                      testID={"palette-" + row().key}
+                      testID={"palette-" + row().key.replace(/:/g, "-")}
                       onPress={() => execute(row())}
                       selected={isSelected()}
+                      disabled={row().disabled}
+                      disabledStyle={{ opacity: 0.45 }}
                       style={{
                         flexDirection: "row",
                         alignItems: "center",

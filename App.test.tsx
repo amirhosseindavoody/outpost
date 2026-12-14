@@ -4941,3 +4941,130 @@ test("handles daemon client commands for open, actions, and virtual buffers", as
   await app.waitUntil(() => done.some((item) => item.id === 6 && item.result === "outside workspace"));
   expect(app.texts()).not.toContain("/etc/passwd");
 });
+
+test("runs a trusted workspace command in a new terminal and disables it when restricted", async () => {
+  const stubs = modules();
+  const commandsJson = JSON.stringify([
+    { id: "lint", title: "Lint", command: "npm test" },
+    { id: "", title: "Skipped", command: "echo no" },
+  ]);
+  let spawnCount = 0;
+  const ptyInputs: string[] = [];
+  const done: Array<{ id: number; result: string | null }> = [];
+  let queue: Array<{ id: number; command: { type: string; action: string } }> = [];
+  let trustChoice: "trusted" | "restricted" = "trusted";
+
+  function host(choice: "trusted" | "restricted") {
+    trustChoice = choice;
+    return {
+      ...stubs["outpost-native"],
+      "WorkspaceHost.workspaceTrust": () => JSON.stringify({
+        choice, environment: "none", environment_path: null, applied: false,
+      }),
+      "WorkspaceHost.read": (path: string) => {
+        if (path === ".outpost/commands.json") return commandsJson;
+        return stubs["outpost-native"]["WorkspaceHost.read"](path);
+      },
+      "WorkspaceHost.ptySpawn": () => {
+        spawnCount += 1;
+        return JSON.stringify({ id: String(spawnCount), command: "/bin/bash", agent: null });
+      },
+      "WorkspaceHost.ptyExchange": (_id: string, offset: number, input: string) => {
+        if (input) ptyInputs.push(input);
+        return JSON.stringify({ text: "", offset, dropped: 0, eof: false, cwd: "/home/dev/project" });
+      },
+      "WorkspaceHost.clientCommandPoll": (after: number) => JSON.stringify({
+        type: "client_commands",
+        commands: queue.filter((item) => item.id > after),
+      }),
+      "WorkspaceHost.clientCommandDone": (id: number, result?: string | null) => {
+        done.push({ id, result: result ?? null });
+      },
+    };
+  }
+
+  const trusted = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: { "outpost-native": host("trusted") },
+  });
+  await trusted.press("id:open-command-palette");
+  await trusted.waitFor("id:palette-run-lint");
+  expect(trusted.texts()).toContain("Run: Lint");
+  expect(trusted.texts()).toContain("Workspace command");
+  expect(trusted.enabled("id:palette-run-lint")).toBe(true);
+  expect(trusted.texts()).not.toContain("Run: Skipped");
+  await trusted.press("id:palette-run-lint");
+  await trusted.waitUntil(() => ptyInputs.some((input) => input.includes("npm test\r")));
+  expect(spawnCount).toBe(1);
+
+  queue = [{ id: 1, command: { type: "run_action", action: "run:lint" } }];
+  await trusted.waitUntil(() => done.some((item) => item.id === 1 && item.result === "ran") && ptyInputs.filter((input) => input.includes("npm test\r")).length >= 2);
+  expect(spawnCount).toBe(2);
+  expect(trustChoice).toBe("trusted");
+
+  const restricted = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: { "outpost-native": host("restricted") },
+  });
+  await restricted.press("id:open-command-palette");
+  await restricted.waitFor("text:Trust the workspace to run commands");
+  expect(restricted.texts()).toContain("Run: Lint");
+  expect(restricted.enabled("id:palette-run-lint")).toBe(false);
+  await expect(restricted.press("id:palette-run-lint")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  expect(spawnCount).toBe(2);
+});
+
+test("opens a code tour and moves to the next step", async () => {
+  const stubs = modules();
+  const tour = JSON.stringify({
+    title: "Intro",
+    steps: [
+      { file: "src/main.rs", line: 1, title: "Main", description: "Open main" },
+      { file: "README.md", line: 1, title: "Readme", description: "Open the readme" },
+      { title: "Notes", description: "No file for this step" },
+    ],
+  });
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.list": (path: string) => {
+          if (path === ".tours") return JSON.stringify([{ name: "intro.json", kind: "file" }]);
+          if (path === ".outpost/tours") return JSON.stringify([]);
+          return stubs["outpost-native"]["WorkspaceHost.list"](path);
+        },
+        "WorkspaceHost.read": (path: string) => {
+          if (path === ".tours/intro.json") return tour;
+          return stubs["outpost-native"]["WorkspaceHost.read"](path);
+        },
+      },
+    },
+  });
+
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:palette-tours-open");
+  await app.press("id:palette-tours-open");
+  await app.waitFor("id:tour-start-0");
+  expect(app.texts()).toContain("Intro");
+  await app.press("id:tour-start-0");
+  await app.waitFor("text:Step 1 of 3");
+  expect(app.texts()).toContain("Main");
+  expect(app.texts()).toContain("Open main");
+  await app.waitFor("id:editor-tab-src/main.rs");
+  await app.waitUntil(() => app.texts().includes("Ln 1, Col 1"));
+
+  await app.press("id:tour-next");
+  await app.waitFor("text:Step 2 of 3");
+  expect(app.texts()).toContain("Readme");
+  await app.waitFor("id:editor-tab-README.md");
+  await app.waitUntil(() => app.texts().includes("Ln 1, Col 1"));
+
+  await app.press("id:tour-next");
+  await app.waitFor("text:Step 3 of 3");
+  expect(app.texts()).toContain("No file for this step");
+  expect(app.shows("id:tab-tours")).toBe(true);
+});
