@@ -871,7 +871,7 @@ test("creates, recovers, promotes, and persists pathless untitled buffers", asyn
   await app.press("id:new-untitled");
   await app.waitFor("id:editor-tab-untitled:1");
   await app.waitUntil(() => app.texts().includes("Untitled-1"));
-  await app.type("id:file-view", "scratch one");
+  await app.paste("id:file-view", { text: "scratch one" });
   await app.waitUntil(() => drafts.get("untitled:1")?.text === "scratch one");
 
   // Keep draft on close, then open a second untitled tab via Mod+N without ID collision.
@@ -882,7 +882,7 @@ test("creates, recovers, promotes, and persists pathless untitled buffers", asyn
 
   await app.keyboard.press("mod+n");
   await app.waitFor("id:editor-tab-untitled:2");
-  await app.type("id:file-view", "scratch two");
+  await app.paste("id:file-view", { text: "scratch two" });
   await app.waitUntil(() => drafts.get("untitled:2")?.text === "scratch two");
 
   // Recover Untitled-1 from Drafts and promote it via Save -> workspace path.
@@ -1745,6 +1745,8 @@ test("applies context-aware keybindings across global, editor, and terminal focu
   });
   let savedCount = 0;
   let reloadCalls = 0;
+  let buffer = { text: "# Outpost", revision: 0, dirty: false };
+  const snapshot = (path: string) => JSON.stringify({ path, ...buffer, conflict: false, exists: true });
 
   const app = await open("./App.tsx", {
     width: 1100,
@@ -1762,12 +1764,15 @@ test("applies context-aware keybindings across global, editor, and terminal focu
           reloadCalls++;
           return JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" });
         },
-        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => JSON.stringify({
-          path, text, revision: revision + 1, dirty: true, conflict: false, exists: true,
-        }),
-        "WorkspaceHost.bufferSave": (path: string, revision: number) => {
+        "WorkspaceHost.bufferRefresh": snapshot,
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          buffer = { text, revision: revision + 1, dirty: true };
+          return snapshot(path);
+        },
+        "WorkspaceHost.bufferSave": (path: string) => {
           savedCount++;
-          return JSON.stringify({ path, text: "edited# Outpost", revision, dirty: false, conflict: false, exists: true });
+          buffer.dirty = false;
+          return snapshot(path);
         },
         "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
         "WorkspaceHost.ptyExchange": (_id: string, offset: number) => JSON.stringify({ cwd: "/home/dev/project", text: "", offset, dropped: 0, eof: false }),
