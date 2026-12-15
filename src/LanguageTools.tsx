@@ -27,6 +27,7 @@ import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
 
 import type { SymbolPaletteItem } from "./CommandPalette";
+import { parseHoverMarkdown, type HoverSpan } from "./hoverMarkdown";
 import { editorLanguageHint, languageIdForHint, languageLabelFor, type LanguageContext } from "./languages";
 
 type Feature =
@@ -1879,6 +1880,25 @@ function serverStateColor(state: LspServerState): string {
 function serverStateLabel(state: LspServerState): string {
   return t(`lsp.state.${state}`);
 }
+
+const hoverTextStyle = { maxWidth: 404, color: colors.foreground, fontSize: fontSize.sm, lineHeight: 18 };
+
+function HoverParagraph(props: { spans: HoverSpan[] }) {
+  return (
+    <Text style={hoverTextStyle}>
+      {props.spans.map((span) =>
+        span.code ? (
+          <Text style={{ fontFamily: font.mono, backgroundColor: colors.accent }}>
+            {span.text}
+          </Text>
+        ) : (
+          span.text
+        ),
+      )}
+    </Text>
+  );
+}
+
 export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageTools>; editor: FileEditorState }) {
   const { tools, editor } = props;
   const activeServerName = () => {
@@ -2250,8 +2270,34 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
         </View>
       </If>
       <If when={hover()}>
-        <Overlay anchor={hover()?.bounds} offset={4} margin={8} align="start" style={{ width: 360, maxHeight: 185, padding: space.base, backgroundColor: colors.elevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
-          <Scroll><Text testID="lsp-hover" style={{ color: colors.foreground, fontFamily: font.mono, fontSize: fontSize.sm }}>{hover()?.text}</Text></Scroll>
+        <Overlay
+          testID="lsp-hover"
+          anchor={hover()?.bounds}
+          offset={4}
+          margin={8}
+          align="start"
+          style={{ maxWidth: 420, padding: space.base, backgroundColor: colors.elevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}
+        >
+          <Scroll style={{ maxWidth: 404, maxHeight: 420, minHeight: 0 }}>
+            <View style={{ maxWidth: 404, gap: space.cozy }}>
+              <Each of={parseHoverMarkdown(hover()!.text)} key="index">
+                {(block) => {
+                  const item = block();
+                  if (item.kind === "rule") {
+                    return <View testID="lsp-hover-rule" style={{ height: 1, backgroundColor: colors.border, marginVertical: space.tight }} />;
+                  }
+                  if (item.kind === "code") {
+                    return (
+                      <Text testID="lsp-hover-code" style={{ ...hoverTextStyle, fontFamily: font.mono }}>
+                        {item.text.length ? item.text : " "}
+                      </Text>
+                    );
+                  }
+                  return <HoverParagraph spans={item.spans} />;
+                }}
+              </Each>
+            </View>
+          </Scroll>
         </Overlay>
       </If>
       <If when={sigView()}>

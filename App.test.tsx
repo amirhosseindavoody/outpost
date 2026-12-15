@@ -2891,7 +2891,24 @@ test("supports hover, snippet completions with additional edits, and signature h
           if (feature === "hover") {
             return JSON.stringify({
               revision,
-              servers: [{ name: "ty", error: null, result: { contents: { kind: "markdown", value: "Hover docs for ok()" } } }],
+              servers: [{
+                name: "ty",
+                error: null,
+                result: {
+                  contents: {
+                    kind: "markdown",
+                    value: [
+                      "```python",
+                      "def ok() -> None",
+                      "```",
+                      "---",
+                      "Hover docs for ok()",
+                      "",
+                      "x".repeat(180),
+                    ].join("\n"),
+                  },
+                },
+              }],
             });
           }
           if (feature === "completion") {
@@ -3026,7 +3043,20 @@ test("supports hover, snippet completions with additional edits, and signature h
   // 5. Hover over word in editor displays lsp-hover card.
   await app.hover("text:def ok(): pass");
   await app.waitFor("id:lsp-hover");
+  expect(app.texts()).toContain("def ok() -> None");
   expect(app.texts()).toContain("Hover docs for ok()");
+  expect(app.texts().some((text) => text.includes("```"))).toBe(false);
+  expect(app.shows("id:lsp-hover-rule")).toBe(true);
+  const box = app.layout("id:lsp-hover");
+  const docs = app.layout("text:Hover docs for ok()");
+  expect(box).toBeTruthy();
+  expect(docs).toBeTruthy();
+  expect(box!.width).toBeLessThanOrEqual(420);
+  expect(box!.height).toBeGreaterThan(40);
+  expect(box!.height).toBeLessThan(280);
+  expect(box!.clipped).toBe(false);
+  expect(docs!.clipped).toBe(false);
+  expect(docs!.y + docs!.height).toBeLessThanOrEqual(box!.y + box!.height + 1);
 });
 
 test("tracks bounded workspace navigation history across back and forward jumps", () => {
