@@ -77,6 +77,27 @@ cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path w
 .\windows\target\x86_64-pc-windows-msvc\release\outpost.exe ssh user@host:/path/to/project
 ```
 
+### Build the Windows client on Linux
+
+`scripts/build-windows.sh` builds the same `outpost.exe` on Linux. It runs `nsh build`, then cross-compiles `windows/` with [cargo-xwin](https://github.com/rust-cross/cargo-xwin). On first use cargo-xwin downloads the MSVC CRT and the Windows SDK into `~/.cache/cargo-xwin`, and you accept Microsoft's license for them.
+
+You need:
+
+- Native Shell 0.9.0 (`cargo install nsh-cli --version 0.9.0 --locked`, which needs Rust 1.97 or newer)
+- `cargo install cargo-xwin --locked`
+- `rustup target add x86_64-pc-windows-msvc`
+- `clang-cl`, `lld-link` and `llvm-lib` on PATH, and libclang for bindgen. Set `LIBCLANG_PATH` to its folder if it is not in a standard place.
+
+Without root, pixi can provide the LLVM tools: `pixi add clang lld llvm-tools libclang` in a folder of its own, then put that environment's `bin` on PATH and set `LIBCLANG_PATH` to its `lib`.
+
+```sh
+./scripts/build-windows.sh
+```
+
+The script prints the path of `windows/target/x86_64-pc-windows-msvc/release/outpost.exe`. Copy it to Windows and run it there.
+
+The client embeds the app bundle's assets (icons and fonts). `windows/build.rs` reads them from `.nsh/out/windows-portable-bundle/assets`, and the client unpacks them once per build into `%LOCALAPPDATA%\outpost\assets\<hash>`.
+
 ## Release archive
 
 `scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When the Rust target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` is installed, the script also builds static musl binaries for that target. It does not need `musl-gcc` for that build. The aarch64 build links with `ld.lld` and the musl C library shipped with Rust. It does not build the desktop app. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.

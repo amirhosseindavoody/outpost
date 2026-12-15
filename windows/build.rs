@@ -1,0 +1,68 @@
+//! Embeds the app bundle's assets (icons, file icons, fonts) in the portable
+//! client. `nsh build` writes them next to the bytecode, and nsh loads
+//! `asset:/` files from a directory, so `main.rs` unpacks these into one at
+//! startup.
+
+use std::{
+    env,
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+};
+
+const BUNDLE: &str = "../.nsh/out/windows-portable-bundle";
+
+fn main() {
+    let root = PathBuf::from(BUNDLE).join("assets");
+    println!("cargo:rerun-if-changed={BUNDLE}/bundle.nshc");
+    println!("cargo:rerun-if-changed={}", root.display());
+
+    let mut files = Vec::new();
+    if root.is_dir() {
+        collect(&root, &root, &mut files);
+    }
+    files.sort();
+
+    // FNV-1a over every path and byte: the folder the files unpack into is
+    // named after it, so a new build never reuses an old build's files.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut table = String::from("pub const ASSETS: &[(&str, &[u8])] = &[\n");
+    for relative in &files {
+        let path = root.join(relative);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let bytes = fs::read(&path).expect("read asset");
+        for byte in relative.as_bytes().iter().chain([0u8].iter()).chain(bytes.iter()) {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        let absolute = fs::canonicalize(&path).expect("asset path");
+        writeln!(
+            table,
+            "    ({relative:?}, include_bytes!({:?})),",
+            absolute.display().to_string()
+        )
+        .unwrap();
+    }
+    table.push_str("];\n");
+    writeln!(table, "pub const ASSETS_HASH: &str = \"{hash:016x}\";").unwrap();
+
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("assets.rs");
+    fs::write(out, table).expect("write assets.rs");
+}
+
+/// Every file under `dir`, as a `/`-separated path relative to `root`.
+fn collect(root: &Path, dir: &Path, files: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).expect("read asset dir") {
+        let path = entry.expect("asset entry").path();
+        if path.is_dir() {
+            collect(root, &path, files);
+        } else {
+            let relative = path.strip_prefix(root).unwrap();
+            let parts: Vec<_> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            files.push(parts.join("/"));
+        }
+    }
+}
