@@ -350,6 +350,16 @@ impl Shell {
             for (key, value) in extra_env {
                 command.env(key, value);
             }
+            // `outpost open`, `run` and `show` reach the window from this terminal.
+            let base = extra_env
+                .iter()
+                .rev()
+                .find(|(key, _)| key == "PATH")
+                .map(|(_, value)| value.into())
+                .or_else(|| env::var_os("PATH"));
+            if let Some(path) = crate::cli::terminal_path(base) {
+                command.env("PATH", path);
+            }
             match pair.slave.spawn_command(command) {
                 Ok(process) => {
                     child = Some((process, program));

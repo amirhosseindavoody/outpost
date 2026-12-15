@@ -44,6 +44,8 @@ outpost --list [ssh] <target>   # Print the workspace root and entries without o
 outpost devcontainer up|rebuild|down|status|open [path]  # Start, rebuild, stop, show, or open the dev container for a local path
 ```
 
+On a host that has only `outpostd` (one the Windows client or an SSH connection set up), the terminals in outpost have `outpost open`, `run`, and `show` on PATH. From any other shell there, run `outpostd open`, `run`, or `show`. They reach the window that is connected to that host's daemon.
+
 Save named SSH targets in `remotes.json`, such as `{"lab": "dev@host:~/project"}`. Connect to a saved target with `outpost ssh lab`.
 
 ## Config and state files

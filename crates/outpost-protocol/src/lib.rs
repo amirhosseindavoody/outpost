@@ -7,6 +7,7 @@ pub mod base64;
 #[cfg(unix)]
 pub mod local;
 pub mod patch;
+pub mod window;
 
 pub const VERSION: u32 = 29;
 /// Maximum `show_buffer` text, in bytes.

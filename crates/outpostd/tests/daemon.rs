@@ -217,6 +217,123 @@ fn agent_exit_status_stays_visible_until_the_session_closes() {
 }
 
 #[test]
+fn terminals_reach_the_window_with_the_outpost_command() {
+    let project = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start_with_config(
+        project,
+        serde_json::json!({
+            "agents": [{
+                "name": "Path",
+                "command": "/bin/sh",
+                "args": ["-c", "command -v outpost"]
+            }]
+        }),
+    );
+    let root = daemon.workspace();
+    fs::write(root.join("notes.txt"), "notes\n").unwrap();
+    let mut window = daemon.stdio();
+    window.open(&root);
+
+    // A terminal the daemon starts finds `outpost` on PATH.
+    let Response::PtySpawned { session } = window.request(Request::PtySpawn {
+        agent: Some("Path".into()),
+        size: TerminalSize {
+            rows: 24,
+            cols: 120,
+        },
+    }) else {
+        panic!("expected agent PTY");
+    };
+    let shim = daemon.temp.path().join("run/cli/outpost");
+    let mut output = Vec::new();
+    let mut cursor = 0u64;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let Response::PtyUpdate {
+            data, offset, eof, ..
+        } = window.request(Request::PtyExchange {
+            id: session.id.clone(),
+            offset: cursor,
+            data: vec![],
+            size: None,
+        })
+        else {
+            panic!("expected PTY output");
+        };
+        output.extend(data);
+        cursor = offset;
+        if eof {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        String::from_utf8_lossy(&output).contains(shim.to_str().unwrap()),
+        "{}",
+        String::from_utf8_lossy(&output)
+    );
+
+    // `outpost open` there opens the file in the window of this workspace.
+    let opened = Command::new(&shim)
+        .args(["open", "notes.txt:3:2"])
+        .current_dir(&root)
+        .env("OUTPOST_RUNTIME_DIR", daemon.temp.path().join("run"))
+        .output()
+        .unwrap();
+    assert!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    let shown = Command::new(&shim)
+        .args(["show", "--title", "Log"])
+        .env("OUTPOST_RUNTIME_DIR", daemon.temp.path().join("run"))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            child.stdin.take().unwrap().write_all(b"line one\n")?;
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert!(shown.status.success());
+    let Response::ClientCommands { commands } =
+        window.request(Request::ClientCommandPoll { after: 0 })
+    else {
+        panic!("expected client commands");
+    };
+    let commands = commands
+        .into_iter()
+        .map(|queued| queued.command)
+        .collect::<Vec<_>>();
+    assert!(
+        commands.contains(&ClientCommand::Open {
+            path: fs::canonicalize(root.join("notes.txt"))
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .into(),
+            line: Some(3),
+            column: Some(2),
+            wait: false,
+        })
+    );
+    assert!(commands.contains(&ClientCommand::ShowBuffer {
+        title: "Log".into(),
+        text: "line one\n".into(),
+    }));
+
+    // A mistake prints the usage.
+    let wrong = Command::new(&shim)
+        .args(["open"])
+        .env("OUTPOST_RUNTIME_DIR", daemon.temp.path().join("run"))
+        .output()
+        .unwrap();
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("outpost open"));
+}
+
+#[test]
 fn stdio_lists_and_reads_workspace_files() {
     let daemon = Daemon::start(None);
     let workspace = daemon.workspace();
@@ -3729,7 +3846,10 @@ fn explorer_create_makes_files_and_folders_inside_the_workspace() {
         }),
         Response::Ok
     );
-    assert_eq!(fs::read_to_string(root.join("src/deep/new.rs")).unwrap(), "");
+    assert_eq!(
+        fs::read_to_string(root.join("src/deep/new.rs")).unwrap(),
+        ""
+    );
     // A folder.
     assert_eq!(
         client.request(Request::ExplorerCreate {
@@ -3756,7 +3876,11 @@ fn explorer_create_makes_files_and_folders_inside_the_workspace() {
         Response::Error { .. }
     ));
     // Nothing is created outside the workspace.
-    for path in ["../escape.txt", "/tmp/outpost-create-escape.txt", "link/escape.txt"] {
+    for path in [
+        "../escape.txt",
+        "/tmp/outpost-create-escape.txt",
+        "link/escape.txt",
+    ] {
         assert!(
             matches!(
                 client.request(Request::ExplorerCreate {

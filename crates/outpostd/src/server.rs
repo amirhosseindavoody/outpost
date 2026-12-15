@@ -70,6 +70,9 @@ pub fn listen() -> Result<()> {
 
     let config = Arc::new(Mutex::new(ConfigState::load()?));
     let buffers = Arc::new(Mutex::new(Buffers::new()?));
+    if let Err(error) = crate::cli::install_shim(&dir) {
+        eprintln!("outpost command for terminals unavailable: {error:#}");
+    }
     let path = dir.join("outpostd.sock");
     match fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_socket() => fs::remove_file(&path)?,
