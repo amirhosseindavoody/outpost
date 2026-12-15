@@ -1517,7 +1517,7 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   const savedDaemon = JSON.parse(daemonJson);
   expect(savedDaemon.terminal).toEqual({ shell: "/bin/zsh", args: ["-l", "-i"] });
-  expect(savedDaemon.lsp.servers.map((server: { name: string }) => server.name)).toEqual(["ruff", "ty"]);
+  expect(savedDaemon.lsp.servers.map((server: { name: string }) => server.name)).toEqual(["ruff", "ty", "clangd", "rust-analyzer", "json"]);
   expect(savedDaemon.lsp.servers[1].command).toBe("/opt/bin/ty");
 
   await app.press("id:settings-daemon-reload");

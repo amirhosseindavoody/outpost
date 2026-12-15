@@ -54,7 +54,7 @@ A new workspace stays restricted until you trust it. Restricted mode does not st
 
 ## Language servers
 
-The daemon starts `tombi lsp` for TOML and `ruff server` for Python diagnostics, code actions, and format. It starts `ty server` for Python diagnostics, hover, completion, signature help, definitions, references, implementations, symbols, rename, and code actions. The daemon finds these tools on its `PATH`. You can edit them in **Settings → Daemon** or set `lsp.servers` in the daemon `config.json`. Then run `outpost reload`, or save in the Settings view, to restart only changed or removed servers and keep `outpostd` active. An empty list disables language servers.
+The daemon manages Tombi for TOML, Ruff and ty for Python, clangd for C and C++, rust-analyzer for Rust, and a JSON language server for JSON and JSONC. It installs pinned releases in its own cache when a matching file opens in a trusted workspace. Daemon `lsp.servers` settings can disable a server, use a custom path, prefer the daemon's PATH, or configure arguments and feature routing. An empty list disables language servers. Run `outpost reload` or save in Settings to apply configuration changes. See [Building](building.md#language-servers) for configuration examples.
 
 ```json
 {

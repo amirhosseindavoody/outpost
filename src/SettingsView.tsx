@@ -30,7 +30,7 @@ import {
   type ConfigPayload,
   type KeybindingContext,
   type KeybindingRule,
-  type LspServerConfig,
+  type LspServerEntry,
   type LspUiEntry,
 } from "./settings";
 
@@ -213,7 +213,7 @@ export function SettingsView(props: {
   const daemonArgs = signal("");
   const daemonAgents = signal("");
   const lspEntries = signal<LspUiEntry[]>([]);
-  const customServers = signal<LspServerConfig[]>([]);
+  const customServers = signal<LspServerEntry[]>([]);
 
   // Workspace settings state
   const workspaceWordWrap = signal<"inherit" | "on" | "off">("inherit");
@@ -940,7 +940,7 @@ export function SettingsView(props: {
                   </Each>
                   <If when={customServers().length > 0}>
                     <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                      Custom configured servers preserved: {customServers().map((server) => server.name).join(", ")}
+                      Additional configured servers preserved: {customServers().map((server) => server.name).join(", ")}
                     </Text>
                   </If>
                 </View>

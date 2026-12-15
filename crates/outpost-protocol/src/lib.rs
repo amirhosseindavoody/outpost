@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 31;
+pub const VERSION: u32 = 32;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -456,10 +456,31 @@ pub enum StreamEvent {
     /// A language server of this workspace sent a message, started, or
     /// stopped. The client refreshes diagnostics and server status.
     LspActivity { generation: u64 },
+    /// The latest stage of a managed language server installation.
+    LspInstall { status: LspInstallStatus },
     /// Client commands claimed by this stream.
     ClientCommands { commands: Vec<QueuedClientCommand> },
     /// A stream frame the daemon could not use.
     Error { message: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LspInstallStage {
+    Downloading,
+    Verifying,
+    Extracting,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspInstallStatus {
+    pub server: String,
+    pub version: String,
+    pub stage: LspInstallStage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// A command from the CLI for an open outpost window.

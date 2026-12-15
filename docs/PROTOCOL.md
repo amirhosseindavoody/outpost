@@ -1,4 +1,4 @@
-# Protocol v31
+# Protocol v32
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule; see [Event stream](#event-stream). The first request must be `{"type":"hello","version":31}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule; see [Event stream](#event-stream). The first request must be `{"type":"hello","version":32}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -148,6 +148,7 @@ Each `stream_event` has an `event` object whose `kind` is one of these:
 | `pty_error` | `id`, `message` | An attach or an input for that PTY failed, for example because the PTY closed or the offset is past the end. The PTY is detached. |
 | `ptys_changed` | `generation` | The set of workspace PTYs or their running state changed. The client reloads `pty_list`. The first event has generation 0. |
 | `lsp_activity` | `generation` | A language server of this workspace sent a message, started or stopped. The client refreshes diagnostics and server status. |
+| `lsp_install` | `status` with `server`, `version`, `stage`, and optional `error` | The current stage of a managed install requested by this workspace. Stages are `downloading`, `verifying`, `extracting`, `ready`, and `failed`. The client refreshes diagnostics and server status. |
 | `client_commands` | `commands` | Client commands that this stream claimed, in the same shape as `client_command_poll`. |
 | `error` | `message` | The daemon could not use a client frame, for example a request type that is not a stream frame. The stream stays open. |
 

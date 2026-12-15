@@ -8,9 +8,9 @@
 use crate::connection::{DISCONNECT_PREFIX, drop_all_connections, with_session};
 use crate::terminal::terminal_text;
 use outpost::{Client, EventSender, describe_request_error};
-use outpost_protocol::{QueuedClientCommand, Request, StreamEvent, TerminalSize};
+use outpost_protocol::{LspInstallStatus, QueuedClientCommand, Request, StreamEvent, TerminalSize};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -37,6 +37,7 @@ struct Inbox {
     failure: Option<String>,
     ptys: HashMap<String, Pty>,
     lsp: u64,
+    lsp_installs: BTreeMap<String, LspInstallStatus>,
     roster: u64,
     commands: Vec<QueuedClientCommand>,
 }
@@ -64,6 +65,7 @@ pub(crate) struct PtyChunk {
 #[derive(Serialize)]
 pub(crate) struct WorkspaceEvents {
     pub lsp: u64,
+    pub lsp_installs: Vec<LspInstallStatus>,
     pub ptys: u64,
     pub commands: Vec<QueuedClientCommand>,
 }
@@ -215,6 +217,9 @@ fn file(inbox: &mut Inbox, event: StreamEvent) {
         }
         StreamEvent::PtysChanged { generation } => inbox.roster = generation,
         StreamEvent::LspActivity { generation } => inbox.lsp = generation,
+        StreamEvent::LspInstall { status } => {
+            inbox.lsp_installs.insert(status.server.clone(), status);
+        }
         StreamEvent::ClientCommands { commands } => inbox.commands.extend(commands),
         // A frame this window sent was rejected; the stream itself is fine.
         StreamEvent::Error { message } => eprintln!("outpost event stream: {message}"),
@@ -372,17 +377,22 @@ pub(crate) fn workspace_next(
     })?;
     let mut inbox = wait(epoch, timeout, |inbox| {
         inbox.commands.retain(|command| command.id > commands_after);
-        inbox.lsp != lsp_seen || inbox.roster != ptys_seen || !inbox.commands.is_empty()
+        inbox.lsp != lsp_seen
+            || !inbox.lsp_installs.is_empty()
+            || inbox.roster != ptys_seen
+            || !inbox.commands.is_empty()
     })?;
     if inbox.epoch != epoch {
         return Ok(WorkspaceEvents {
             lsp: lsp_seen,
+            lsp_installs: Vec::new(),
             ptys: ptys_seen,
             commands: Vec::new(),
         });
     }
     Ok(WorkspaceEvents {
         lsp: inbox.lsp,
+        lsp_installs: std::mem::take(&mut inbox.lsp_installs).into_values().collect(),
         ptys: inbox.roster,
         commands: std::mem::take(&mut inbox.commands),
     })

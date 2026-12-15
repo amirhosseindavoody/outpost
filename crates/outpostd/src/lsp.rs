@@ -1,10 +1,15 @@
 //! Language server processes live on the workspace host and belong to a connection.
 
+mod install;
+mod manifest;
+
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
+pub use install::WorkspaceInstalls;
+use install::{InstallError, Launch, Source};
 use outpost_protocol::{
-    LspDiagnosticReport, LspFeature, LspLogEntry, LspPosition, LspServerAction, LspServerInfo,
-    LspServerResult, LspServerState, Response,
+    LspDiagnosticReport, LspFeature, LspInstallStage, LspLogEntry, LspPosition, LspServerAction,
+    LspServerInfo, LspServerResult, LspServerState, Response,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,7 +36,7 @@ type LogBuffer = Arc<Mutex<VecDeque<LspLogEntry>>>;
 
 #[derive(Clone, Deserialize)]
 pub struct Config {
-    #[serde(default = "defaults")]
+    #[serde(default = "defaults", deserialize_with = "deserialize_servers")]
     servers: Vec<ServerConfig>,
 }
 
@@ -48,7 +53,13 @@ impl Config {
                 "server name and command are required"
             );
             ensure!(
-                !server.name.contains('\0') && !server.command.contains('\0'),
+                !server.name.contains('\0')
+                    && !server.command.contains('\0')
+                    && server
+                        .path
+                        .as_ref()
+                        .is_none_or(|path| !path.as_os_str().is_empty()
+                            && !path.as_os_str().as_encoded_bytes().contains(&0)),
                 "language server configuration must not contain NUL"
             );
             ensure!(
@@ -75,6 +86,10 @@ impl Config {
         }
         Ok(())
     }
+
+    fn enabled(&self) -> impl Iterator<Item = &ServerConfig> {
+        self.servers.iter().filter(|server| server.enabled)
+    }
 }
 
 impl Default for Config {
@@ -85,28 +100,97 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Deserialize)]
+struct ServerEntry {
+    name: String,
+    command: Option<String>,
+    args: Option<Vec<String>>,
+    languages: Option<Vec<String>>,
+    features: Option<Vec<LspFeature>>,
+    timeout_ms: Option<u64>,
+    enabled: Option<bool>,
+    path: Option<PathBuf>,
+    #[serde(rename = "preferPath", default)]
+    prefer_path: bool,
+}
+
+fn deserialize_servers<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ServerConfig>, D::Error> {
+    use serde::de::Error;
+    let defaults = defaults();
+    Vec::<ServerEntry>::deserialize(deserializer)?
+        .into_iter()
+        .map(|entry| {
+            let default = defaults.iter().find(|cfg| cfg.name == entry.name);
+            Ok(ServerConfig {
+                name: entry.name,
+                command: entry
+                    .command
+                    .or_else(|| default.map(|cfg| cfg.command.clone()))
+                    .ok_or_else(|| D::Error::missing_field("command"))?,
+                args: entry
+                    .args
+                    .or_else(|| default.map(|cfg| cfg.args.clone()))
+                    .unwrap_or_default(),
+                languages: entry
+                    .languages
+                    .or_else(|| default.map(|cfg| cfg.languages.clone()))
+                    .ok_or_else(|| D::Error::missing_field("languages"))?,
+                features: entry
+                    .features
+                    .or_else(|| default.map(|cfg| cfg.features.clone()))
+                    .ok_or_else(|| D::Error::missing_field("features"))?,
+                timeout_ms: entry.timeout_ms,
+                enabled: entry.enabled.unwrap_or(true),
+                path: entry.path,
+                prefer_path: entry.prefer_path,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, PartialEq, Eq)]
 struct ServerConfig {
     name: String,
     command: String,
-    #[serde(default)]
     args: Vec<String>,
     languages: Vec<String>,
     features: Vec<LspFeature>,
-    /// Request timeout in milliseconds, 100 through 120000.
-    #[serde(default)]
     timeout_ms: Option<u64>,
+    enabled: bool,
+    path: Option<PathBuf>,
+    prefer_path: bool,
 }
 
 impl ServerConfig {
     fn timeout(&self) -> Duration {
         self.timeout_ms.map_or(TIMEOUT, Duration::from_millis)
     }
+
+    fn source(&self) -> Source {
+        install::source(
+            self.enabled,
+            self.path.as_deref(),
+            &self.command,
+            built_in_command(&self.name),
+            self.prefer_path,
+            install::find_on_path,
+        )
+    }
+}
+
+fn built_in_command(name: &str) -> Option<&str> {
+    match name {
+        "tombi" | "ruff" | "ty" | "clangd" | "rust-analyzer" => Some(name),
+        "json" => Some("light-json-lsp"),
+        _ => None,
+    }
 }
 
 fn defaults() -> Vec<ServerConfig> {
     use LspFeature::*;
-    let all = vec![
+    let navigation = [
         Diagnostics,
         Hover,
         Completion,
@@ -118,50 +202,71 @@ fn defaults() -> Vec<ServerConfig> {
         WorkspaceSymbols,
         Rename,
         CodeActions,
-        Formatting,
     ];
-    vec![
-        ServerConfig {
-            name: "tombi".into(),
-            command: "tombi".into(),
-            args: vec!["lsp".into()],
-            languages: vec!["toml".into()],
-            features: all,
-            timeout_ms: None,
-        },
-        ServerConfig {
-            name: "ruff".into(),
-            command: "ruff".into(),
-            args: vec!["server".into()],
-            languages: vec!["python".into()],
-            features: vec![Diagnostics, CodeActions, Formatting],
-            timeout_ms: None,
-        },
-        ServerConfig {
-            name: "ty".into(),
-            command: "ty".into(),
-            args: vec!["server".into()],
-            languages: vec!["python".into()],
-            features: vec![
+    let all = [navigation.as_slice(), &[Formatting]].concat();
+    [
+        ("tombi", &["lsp"][..], &["toml"][..], all.clone()),
+        (
+            "ruff",
+            &["server"][..],
+            &["python"][..],
+            vec![Diagnostics, CodeActions, Formatting],
+        ),
+        ("ty", &["server"][..], &["python"][..], navigation.to_vec()),
+        ("clangd", &[][..], &["c", "cpp"][..], all.clone()),
+        ("rust-analyzer", &[][..], &["rust"][..], all),
+        (
+            "json",
+            &[][..],
+            &["json", "jsonc"][..],
+            vec![
                 Diagnostics,
                 Hover,
                 Completion,
-                SignatureHelp,
                 Definition,
-                References,
-                Implementation,
                 DocumentSymbols,
-                WorkspaceSymbols,
-                Rename,
-                CodeActions,
+                Formatting,
             ],
-            timeout_ms: None,
-        },
+        ),
     ]
+    .into_iter()
+    .map(|(name, args, languages, features)| ServerConfig {
+        name: name.into(),
+        command: built_in_command(name).expect("built-in command").into(),
+        args: args.iter().map(|arg| (*arg).into()).collect(),
+        languages: languages
+            .iter()
+            .map(|language| (*language).into())
+            .collect(),
+        features,
+        timeout_ms: None,
+        enabled: true,
+        path: None,
+        prefer_path: false,
+    })
+    .collect()
+}
+
+fn language_for_path(path: &str) -> Option<&'static str> {
+    let extension = Path::new(path).extension()?.to_str()?;
+    if extension == "C" {
+        return Some("cpp");
+    }
+    match extension.to_ascii_lowercase().as_str() {
+        "py" | "pyi" => Some("python"),
+        "toml" => Some("toml"),
+        "rs" => Some("rust"),
+        "c" => Some("c"),
+        "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => Some("cpp"),
+        "json" => Some("json"),
+        "jsonc" => Some("jsonc"),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
 pub struct Servers {
+    installs: WorkspaceInstalls,
     servers: HashMap<String, Server>,
     stopped: HashSet<String>,
     last_error: HashMap<String, String>,
@@ -331,6 +436,50 @@ impl Pool {
 }
 
 impl Servers {
+    pub fn installs(&self) -> WorkspaceInstalls {
+        self.installs.clone()
+    }
+
+    pub fn clear(&mut self) {
+        self.installs.retain(|_| false);
+        *self = Self {
+            installs: self.installs.clone(),
+            ..Self::default()
+        };
+    }
+
+    pub fn prefetch(&self, config: &Config, path: &str) {
+        let Some(language) = language_for_path(path) else {
+            return;
+        };
+        for server in config
+            .enabled()
+            .filter(|cfg| cfg.languages.iter().any(|id| id == language))
+        {
+            if !self.stopped.contains(&server.name) && server.source() == Source::Managed {
+                let _ = self.installs.prepare(&server.name, true);
+            }
+        }
+    }
+
+    fn launch(&self, workspace: &Workspace, cfg: &ServerConfig) -> Result<Launch> {
+        match cfg.source() {
+            Source::Disabled => bail!("language server {} is disabled", cfg.name),
+            Source::Command(path) => {
+                let path = if cfg.path.is_some() {
+                    workspace.path().join(path)
+                } else {
+                    path
+                };
+                Ok(Launch::direct(path))
+            }
+            Source::Managed => Ok(self
+                .installs
+                .prepare(&cfg.name, false)?
+                .ok_or(InstallError::Pending)?),
+        }
+    }
+
     fn log_sink(&mut self, name: &str) -> LogBuffer {
         Arc::clone(
             self.logs
@@ -410,8 +559,9 @@ impl Servers {
                         .unwrap_or_else(|| format!("language server {name} is in error state"))
                 );
             }
+            let launch = self.launch(workspace, server_config)?;
             let logs = self.log_sink(&name);
-            match Server::start(server_config, workspace.path(), Arc::clone(&logs)) {
+            match Server::start(server_config, &launch, workspace.path(), Arc::clone(&logs)) {
                 Ok(server) => {
                     self.last_error.remove(&name);
                     let pid = server.child.id();
@@ -467,8 +617,7 @@ impl Servers {
     /// Removes running servers whose configuration changed or was deleted.
     fn retain_configured(&mut self, config: &Config) {
         let configured: HashMap<&str, &ServerConfig> = config
-            .servers
-            .iter()
+            .enabled()
             .map(|server| (server.name.as_str(), server))
             .collect();
         let stale: Vec<String> = self
@@ -496,9 +645,13 @@ impl Servers {
         });
         self.logs
             .retain(|name, _| configured.contains_key(name.as_str()));
+        self.installs.retain(|name| {
+            configured
+                .get(name)
+                .is_some_and(|cfg| cfg.source() == Source::Managed)
+        });
         self.last_configs = config
-            .servers
-            .iter()
+            .enabled()
             .map(|cfg| (cfg.name.clone(), cfg.clone()))
             .collect();
     }
@@ -530,6 +683,14 @@ impl Servers {
                 result: Some(result),
                 error: None,
             },
+            Err(error) if error.downcast_ref::<InstallError>().is_some() => LspServerResult {
+                name,
+                result: None,
+                error: match error.downcast_ref::<InstallError>() {
+                    Some(InstallError::Pending) => None,
+                    _ => Some(format!("{error:#}")),
+                },
+            },
             Err(error) => {
                 if error.downcast_ref::<RpcError>().is_none() {
                     self.servers.remove(&name);
@@ -553,50 +714,51 @@ impl Servers {
         self.retain_configured(config);
         self.check_running_health();
         Ok(config
-            .servers
-            .iter()
+            .enabled()
             .map(|cfg| {
                 let log_count = self
                     .logs
                     .get(&cfg.name)
                     .and_then(|buf| buf.lock().ok())
                     .map_or(0, |guard| guard.len());
-                if let Some(server) = self.servers.get(&cfg.name) {
-                    LspServerInfo {
-                        name: cfg.name.clone(),
-                        command: cfg.command.clone(),
-                        languages: cfg.languages.clone(),
-                        features: cfg.features.clone(),
-                        state: LspServerState::Running,
-                        pid: Some(server.child.id()),
-                        last_error: None,
-                        progress: server.current_progress(),
-                        log_count,
-                    }
-                } else if let Some(err) = self.last_error.get(&cfg.name) {
-                    LspServerInfo {
-                        name: cfg.name.clone(),
-                        command: cfg.command.clone(),
-                        languages: cfg.languages.clone(),
-                        features: cfg.features.clone(),
-                        state: LspServerState::Error,
-                        pid: None,
-                        last_error: Some(err.clone()),
-                        progress: None,
-                        log_count,
-                    }
+                let install = self.installs.status(&cfg.name);
+                let install_progress = install.as_ref().and_then(|status| {
+                    let label = match status.stage {
+                        LspInstallStage::Downloading => "Downloading",
+                        LspInstallStage::Verifying => "Verifying",
+                        LspInstallStage::Extracting => "Extracting",
+                        _ => return None,
+                    };
+                    Some(format!("{label} {} {}", status.server, status.version))
+                });
+                let last_error = self
+                    .last_error
+                    .get(&cfg.name)
+                    .cloned()
+                    .or_else(|| install.and_then(|status| status.error));
+                let running = self.servers.get(&cfg.name);
+                let state = if running.is_some() {
+                    LspServerState::Running
+                } else if last_error.is_some() {
+                    LspServerState::Error
                 } else {
-                    LspServerInfo {
-                        name: cfg.name.clone(),
-                        command: cfg.command.clone(),
-                        languages: cfg.languages.clone(),
-                        features: cfg.features.clone(),
-                        state: LspServerState::Stopped,
-                        pid: None,
-                        last_error: None,
-                        progress: None,
-                        log_count,
-                    }
+                    LspServerState::Stopped
+                };
+                LspServerInfo {
+                    name: cfg.name.clone(),
+                    command: cfg
+                        .path
+                        .as_ref()
+                        .map_or_else(|| cfg.command.clone(), |path| path.display().to_string()),
+                    languages: cfg.languages.clone(),
+                    features: cfg.features.clone(),
+                    state,
+                    pid: running.map(|server| server.child.id()),
+                    last_error,
+                    progress: running
+                        .and_then(Server::current_progress)
+                        .or(install_progress),
+                    log_count,
                 }
             })
             .collect())
@@ -612,7 +774,7 @@ impl Servers {
         config.validate()?;
         self.retain_configured(config);
         ensure!(
-            config.servers.iter().any(|cfg| cfg.name == server_name),
+            config.enabled().any(|cfg| cfg.name == server_name),
             "unknown language server {server_name}"
         );
         self.check_running_health();
@@ -638,8 +800,7 @@ impl Servers {
         config.validate()?;
         self.retain_configured(config);
         let server_config = config
-            .servers
-            .iter()
+            .enabled()
             .find(|cfg| cfg.name == server_name)
             .with_context(|| format!("unknown language server {server_name}"))?
             .clone();
@@ -657,7 +818,7 @@ impl Servers {
             LspServerAction::Start => {
                 self.stopped.remove(server_name);
                 self.last_error.remove(server_name);
-                let _ = self.start_or_get(workspace, &server_config, true)?;
+                self.start_requested(workspace, &server_config)?;
             }
             LspServerAction::Restart => {
                 self.stopped.remove(server_name);
@@ -665,10 +826,22 @@ impl Servers {
                 if self.servers.contains_key(server_name) {
                     self.stop_running(server_name, Some("restarting language server"));
                 }
-                let _ = self.start_or_get(workspace, &server_config, true)?;
+                self.start_requested(workspace, &server_config)?;
             }
         }
         self.statuses(config)
+    }
+
+    fn start_requested(&mut self, workspace: &Workspace, cfg: &ServerConfig) -> Result<()> {
+        ensure!(
+            crate::trust::is_trusted(workspace.path()),
+            "workspace is not trusted"
+        );
+        if cfg.source() == Source::Managed {
+            self.installs.wait_for_install(&cfg.name)?;
+        }
+        self.start_or_get(workspace, cfg, true)?;
+        Ok(())
     }
 
     /// Returns tracked LSP document revisions and versions indexed by document URI.
@@ -738,7 +911,7 @@ impl Servers {
         }
         let uri = self.validate_doc_request(workspace, config, &path, &text)?;
         let mut results = Vec::new();
-        for server_config in &config.servers {
+        for server_config in config.enabled() {
             if !server_config.languages.contains(&language)
                 || !server_config.features.contains(&feature)
             {
@@ -785,7 +958,7 @@ impl Servers {
         let mut last_error = None;
         let mut matched_server = false;
 
-        for server_config in &config.servers {
+        for server_config in config.enabled() {
             if !server_config.languages.contains(&language)
                 || !server_config.features.contains(&LspFeature::Rename)
             {
@@ -913,7 +1086,7 @@ impl Servers {
         );
         let uri = self.validate_doc_request(workspace, config, &path, &text)?;
         let mut results = Vec::new();
-        for server_config in &config.servers {
+        for server_config in config.enabled() {
             if !server_config.languages.contains(&language)
                 || !server_config.features.contains(&LspFeature::Rename)
             {
@@ -959,7 +1132,7 @@ impl Servers {
         );
         let uri = self.validate_doc_request(workspace, config, &path, &text)?;
         let mut results = Vec::new();
-        for server_config in &config.servers {
+        for server_config in config.enabled() {
             if !server_config.languages.contains(&language)
                 || !server_config.features.contains(&LspFeature::CodeActions)
             {
@@ -999,8 +1172,7 @@ impl Servers {
         config.validate()?;
         self.retain_configured(config);
         let server_config = config
-            .servers
-            .iter()
+            .enabled()
             .find(|cfg| cfg.name == server_name && cfg.features.contains(&LspFeature::CodeActions))
             .with_context(|| {
                 format!("language server {server_name} does not support code actions")
@@ -1032,8 +1204,7 @@ impl Servers {
         config.validate()?;
         self.retain_configured(config);
         let server_config = config
-            .servers
-            .iter()
+            .enabled()
             .find(|cfg| cfg.name == server_name)
             .with_context(|| format!("language server {server_name} is not configured"))?
             .clone();
@@ -1134,7 +1305,7 @@ impl Servers {
         config.validate()?;
         self.retain_configured(config);
         let mut results = Vec::new();
-        for server_config in &config.servers {
+        for server_config in config.enabled() {
             if !server_config
                 .features
                 .contains(&LspFeature::WorkspaceSymbols)
@@ -1151,7 +1322,11 @@ impl Servers {
             }
             if language.is_none()
                 && !self.servers.contains_key(&server_config.name)
-                && !command_exists(&server_config.command)
+                && !match server_config.source() {
+                    Source::Command(command) => command_exists(&command),
+                    Source::Managed => install::cached(&server_config.name),
+                    Source::Disabled => false,
+                }
             {
                 continue;
             }
@@ -1167,12 +1342,13 @@ impl Servers {
 }
 
 impl Server {
-    fn start(config: &ServerConfig, root: &Path, logs: LogBuffer) -> Result<Self> {
+    fn start(config: &ServerConfig, launch: &Launch, root: &Path, logs: LogBuffer) -> Result<Self> {
         ensure!(
             !config.name.is_empty() && !config.command.is_empty(),
             "server name and command are required"
         );
-        let mut child = Command::new(&config.command)
+        let mut child = Command::new(&launch.program)
+            .args(&launch.args)
             .args(&config.args)
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -1724,13 +1900,12 @@ pub fn resolve_uris(workspace: &Workspace, uris: &[String]) -> Result<Vec<Option
         .collect())
 }
 
-fn command_exists(command: &str) -> bool {
-    let path = Path::new(command);
+fn command_exists(path: &Path) -> bool {
     if path.components().count() > 1 {
-        return path.is_file();
+        path.is_file()
+    } else {
+        path.to_str().and_then(install::find_on_path).is_some()
     }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(command).is_file()))
 }
 
 fn file_uri(path: &Path) -> Result<String> {

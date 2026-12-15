@@ -169,6 +169,7 @@ fn serve(
                 )?;
                 continue;
             };
+            let installs = session.lsp()?.installs();
             return crate::stream::run(
                 input,
                 output,
@@ -177,6 +178,7 @@ fn serve(
                     ptys: &state.ptys,
                     commands: &state.commands,
                     connection_id: session.connection_id,
+                    installs,
                 },
             );
         }
@@ -422,7 +424,7 @@ impl Session {
                 let root = self.workspace()?.path().to_owned();
                 crate::trust::set_choice(&root, choice)?;
                 if choice != outpost_protocol::TrustChoice::Trusted {
-                    *self.lsp()? = crate::lsp::Servers::default();
+                    self.lsp()?.clear();
                 }
                 workspace_trust_response(self.workspace()?)?
             }
@@ -670,7 +672,7 @@ impl Session {
             Request::LspWorkspaceDiagnostics => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 if !crate::trust::is_trusted(workspace.path()) {
-                    *self.lsp()? = crate::lsp::Servers::default();
+                    self.lsp()?.clear();
                     Response::LspWorkspaceDiagnostics {
                         reports: Vec::new(),
                     }
@@ -877,10 +879,18 @@ impl Session {
                 let (doc, info) = self.large.handle(workspace, &journals, doc, op)?;
                 Response::Large { doc, info }
             }
-            Request::BufferOpen { path } => buffers
-                .lock()
-                .map_err(|_| anyhow!("buffer state unavailable"))?
-                .open(self.workspace()?, &path)?,
+            Request::BufferOpen { path } => {
+                let workspace = self.workspace()?;
+                let response = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?
+                    .open(workspace, &path)?;
+                if crate::trust::is_trusted(workspace.path()) {
+                    let config = read_lsp_config(config)?;
+                    self.lsp()?.prefetch(&config, &path);
+                }
+                response
+            }
             Request::BufferDrafts => buffers
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?

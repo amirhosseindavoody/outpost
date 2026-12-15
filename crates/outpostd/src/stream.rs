@@ -46,6 +46,7 @@ pub struct Shared<'a> {
     pub ptys: &'a Mutex<Sessions>,
     pub commands: &'a Mutex<crate::commands::CommandQueue>,
     pub connection_id: u64,
+    pub installs: crate::lsp::WorkspaceInstalls,
 }
 
 impl Shared<'_> {
@@ -213,6 +214,7 @@ fn push(
     let root = shared.workspace.path();
     let root_text = root.to_str().context("workspace path must be UTF-8")?;
     let mut lsp_seen = crate::events::lsp_generation(root);
+    let mut installs_seen = BTreeMap::new();
     let mut roster_seen = roster(shared, root)?;
     let mut roster_generation = 0u64;
     loop {
@@ -257,6 +259,19 @@ fn push(
             lsp_seen = lsp;
             send(output, &event(StreamEvent::LspActivity { generation: lsp }))?;
         }
+
+        let installs = shared.installs.snapshot();
+        for (name, status) in &installs {
+            if installs_seen.get(name) != Some(status) {
+                send(
+                    output,
+                    &event(StreamEvent::LspInstall {
+                        status: status.clone(),
+                    }),
+                )?;
+            }
+        }
+        installs_seen = installs;
 
         let current = roster(shared, root)?;
         if current != roster_seen {

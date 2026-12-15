@@ -161,7 +161,7 @@ Windows, a blank value, `C`, `POSIX`, and a language with no catalog use English
 - You can develop on a remote host over SSH.
 - CLI automation includes `outpost open --wait`, `outpost run`, and `outpost show`, plus workspace commands, code tours, and a start dashboard. They also work in a terminal on an SSH or WSL host, where outpost puts `outpost` on PATH.
 - You can create, switch, and safely remove Git worktree workspaces from the project switcher.
-- The daemon runs the language servers tombi, ruff, and ty.
+- The daemon installs and runs language servers for Python, TOML, C and C++, Rust, JSON, and JSONC.
 - A new workspace stays restricted until you trust it.
 - Release scripts write checksums and install or remove the binaries.
 - The default theme is light.

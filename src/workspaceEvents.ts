@@ -21,7 +21,7 @@ export type WorkspaceEventListener = {
   error?: (failure: unknown) => void;
 };
 
-type Pushed = { lsp: number; ptys: number; commands: unknown[] };
+type Pushed = { lsp: number; lsp_installs?: unknown[]; ptys: number; commands: unknown[] };
 
 /** How long one wait lasts before the loop asks again. */
 const waitMs = 15000;
@@ -80,7 +80,7 @@ async function run() {
         await new Promise((resolve) => setTimeout(resolve, retryMs));
         continue;
       }
-      const lspChanged = pushed.lsp !== lspSeen;
+      const lspChanged = pushed.lsp !== lspSeen || Boolean(pushed.lsp_installs?.length);
       const ptysChanged = pushed.ptys !== ptysSeen;
       lspSeen = pushed.lsp;
       ptysSeen = pushed.ptys;
