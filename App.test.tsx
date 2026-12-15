@@ -162,9 +162,15 @@ test("browses folders and opens a daemon file", async () => {
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");
   expect(app.texts()).toContain("dev@lab");
+  expect(app.shows("id:entry-src/main.rs")).toBe(false);
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  // A tree: the opened folder's entries show below it, indented, and the root stays.
+  expect(app.shows("id:entry-README.md")).toBe(true);
+  expect(app.layout("id:entry-icon-src/main.rs")!.x).toBeGreaterThan(app.layout("id:entry-icon-src")!.x);
+  expect(app.layout("id:entry-src/main.rs")!.y).toBeGreaterThan(app.layout("id:entry-src")!.y);
+  expect(app.layout("id:entry-README.md")!.y).toBeGreaterThan(app.layout("id:entry-src/main.rs")!.y);
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
   await app.waitFor("id:file-breadcrumbs");
   expect(app.texts()).toContain("src");
@@ -174,12 +180,14 @@ test("browses folders and opens a daemon file", async () => {
   expect(app.spanStyle("id:breadcrumb-src >> text:src").color.startsWith(colors.muted)).toBe(true);
   expect(app.spanStyle("id:breadcrumb-current >> text:main.rs").color.startsWith(colors.foreground)).toBe(true);
   expect(app.value("id:file-view")).toBe("fn main() {}");
-  await app.press("id:parent-folder");
-  await app.waitFor("id:entry-README.md");
+  // Pressing an open folder closes it.
+  await app.press("id:entry-src");
+  await app.waitUntil(() => !app.shows("id:entry-src/main.rs"));
+  // A breadcrumb opens the tree down to its folder.
   await app.press("id:breadcrumb-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:parent-folder");
-  await app.waitFor("id:entry-README.md");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:explorer-collapse");
+  await app.waitUntil(() => !app.shows("id:entry-src/main.rs"));
   await app.press("id:entry-README.md");
   await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
   expect(app.value("id:file-view")).toBe("# Outpost");
@@ -253,10 +261,10 @@ test("keeps the previous file open if another file cannot be read", async () => 
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
-  await app.press("id:entry-binary");
+  await app.press("id:entry-src/binary");
   await app.waitFor("id:workspace-error");
   expect(app.texts()).toContain("binary files cannot be viewed");
   expect(app.value("id:file-view")).toBe("fn main() {}");
@@ -281,8 +289,8 @@ test("keeps PTYs in tabs and follows the selected shell directory", async () => 
   await app.waitFor("id:entry-src");
   await app.press("id:new-terminal");
   await app.waitFor("id:terminal-surface-1");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
   expect(app.texts()).toContain("src");
   await app.press("id:new-terminal");
@@ -293,7 +301,7 @@ test("keeps PTYs in tabs and follows the selected shell directory", async () => 
   await app.setViewport(900, 600);
   await app.waitUntil(() => dimensions.get("2") !== initial);
   await app.press("id:terminal-tab-1");
-  await app.waitFor("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
   expect(app.value("id:file-view")).toBe("fn main() {}");
   await app.press("id:close-terminal-1");
   await app.waitFor("id:entry-README.md");
@@ -322,7 +330,7 @@ test("uses OSC title and OSC 7 directory ahead of the tracked cwd", async () => 
   await app.press("id:new-terminal");
   await app.waitFor("id:terminal-tab-label-1");
   await app.waitUntil(() => app.texts().includes("build job"));
-  await app.waitFor("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
   expect(app.texts().some((text) => text.includes("\x1b]0;"))).toBe(false);
 });
 
@@ -1078,12 +1086,19 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   await app.type("id:explorer-filter", "SR");
   expect(app.shows("id:entry-src")).toBe(true);
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  expect(app.shows("id:entry-.git")).toBe(false);
-  expect(app.value("id:explorer-filter")).toBe("");
-  expect(app.shows("id:entry-icon-main.rs")).toBe(true);
+  await app.waitFor("id:entry-src/main.rs");
+  expect(app.shows("id:entry-src/.git")).toBe(false);
+  // The filter covers the whole tree and stays; an open matching folder shows all it holds.
+  expect(app.value("id:explorer-filter")).toBe("SR");
+  expect(app.shows("id:entry-icon-src/main.rs")).toBe(true);
   expect(fileIconAsset("main.rs", "file")).not.toBe(fileIconAsset("unknown.xyz", "file"));
-  expect(app.shows("id:entry-lib.rs")).toBe(true);
+  expect(app.shows("id:entry-src/lib.rs")).toBe(true);
+  // Files in listed folders are found by the filter too.
+  await app.press("id:clear-explorer-filter");
+  await app.type("id:explorer-filter", "lib");
+  await app.waitUntil(() => !app.shows("id:entry-src/main.rs"));
+  expect(app.shows("id:entry-src/lib.rs")).toBe(true);
+  expect(app.shows("id:entry-README.md")).toBe(false);
 });
 
 test("separates ignored files, previews a tab, and moves a cut entry", async () => {
@@ -1146,14 +1161,13 @@ test("separates ignored files, previews a tab, and moves a cut entry", async () 
 
   await app.press("id:explorer-cut");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
   await app.press("id:explorer-paste");
   await app.waitUntil(() => renamed.includes("README.md->src/README.md:false"));
 
   await app.press("id:open-command-palette");
   await app.press("id:palette-reveal-active-file");
   await app.waitFor("id:entry-NOTES.md");
-  expect(app.texts()).toContain("Workspace root");
 });
 
 test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, and stages/commits", async () => {
@@ -1242,8 +1256,8 @@ test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, a
 
   await app.waitFor("id:entry-src");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
   expect(app.value("id:file-view")).toBe(diskMain);
 
@@ -1637,9 +1651,9 @@ test("persists and restores open tabs, active file, and explorer folder across a
   await app.press("id:entry-README.md");
   await app.waitFor("id:file-view");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitUntil(() => app.value("id:file-view") === "fn main() {}");
   await app.press("id:editor-tab-README.md");
   await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
@@ -1654,12 +1668,12 @@ test("persists and restores open tabs, active file, and explorer folder across a
   });
 
   await app.reopen();
-  await app.waitFor("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
   await app.waitFor("id:editor-tab-README.md");
   await app.waitFor("id:editor-tab-src/main.rs");
   await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
-  expect(app.shows("id:entry-main.rs")).toBe(true);
-  expect(app.shows("id:folder-path")).toBe(true);
+  // The saved folder is open again in the tree.
+  expect(app.shows("id:entry-src/main.rs")).toBe(true);
 });
 
 test("supports editor tab pin, reorder, bulk close, dock splits, and persisted layout restore", async () => {
@@ -1981,17 +1995,16 @@ test("renders Markdown preview and split mode with Mermaid fallback and link rou
   // Non-Markdown files do not show preview controls.
   await app.waitFor("id:entry-src");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
   expect(app.shows("id:markdown-mode-preview")).toBe(false);
 
-  // Navigate to docs/guide.md in Explorer.
-  await app.press("id:parent-folder");
+  // Open docs/guide.md in the Explorer tree.
   await app.waitFor("id:entry-docs");
   await app.press("id:entry-docs");
-  await app.waitFor("id:entry-guide.md");
-  await app.press("id:entry-guide.md");
+  await app.waitFor("id:entry-docs/guide.md");
+  await app.press("id:entry-docs/guide.md");
   await app.waitFor("id:markdown-mode-preview");
 
   // Preview mode hides the source editor and renders nsh TextView + Mermaid source fallback.
@@ -2272,9 +2285,9 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
   expect(app.spanStyle("id:entry-README.md >> text:README.md").color.startsWith(colors.foreground)).toBe(true);
 
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  expect(app.spanStyle("id:entry-main.rs >> text:main.rs").color.startsWith(colors.git.modified)).toBe(true);
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  expect(app.spanStyle("id:entry-src/main.rs >> text:main.rs").color.startsWith(colors.git.modified)).toBe(true);
+  await app.press("id:entry-src/main.rs");
   await app.waitUntil(() => app.value("id:file-view") === "fn main() {}");
 
   await app.waitFor("id:status-cursor");
@@ -2287,9 +2300,9 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
   await app.waitFor("id:problems-panel");
 
   await app.press("id:toggle-sidebar");
-  await app.waitUntil(() => !app.shows("id:entry-main.rs"));
+  await app.waitUntil(() => !app.shows("id:entry-src/main.rs"));
   await app.press("id:toggle-sidebar");
-  await app.waitFor("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
 });
 
 test("supports hover, snippet completions with additional edits, and signature help", async () => {
@@ -3326,8 +3339,8 @@ test("supports in-buffer find, replace, query replace, search options, and termi
 
   await app.waitFor("id:entry-src");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
 
   // Open find bar via mod+f in editor focus.
@@ -3977,8 +3990,8 @@ test("runs editor caret and line commands from the palette", async () => {
   });
   await app.waitFor("id:entry-src");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
   await app.press("id:open-command-palette");
   await app.type("id:palette-query", "Transform to uppercase");
@@ -4013,8 +4026,8 @@ test("folds a block, toggles whitespace, and locks the view", async () => {
   });
   await app.waitFor("id:entry-src");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
   expect(app.accessibility("id:editor-whitespace")?.selected ?? false).toBe(false);
   await app.press("id:editor-whitespace");
@@ -4098,9 +4111,9 @@ test("records an editor macro and bookmarks a line", async () => {
   });
   await app.waitFor("id:entry-src");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
   await app.press("id:open-command-palette");
   await app.type("id:palette-query", "Toggle bookmark");
@@ -4287,9 +4300,9 @@ test("jumps from the Markdown contents list", async () => {
   await app.waitUntil(() => app.texts().includes("Ln 7, Col 1"));
   expect(app.texts()).toContain("Deep");
   await app.press("id:entry-src");
-  await app.waitFor("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
-  await app.press("id:entry-main.rs");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
   await app.waitUntil(() => !app.shows("id:markdown-contents"));
   await app.press("id:editor-tab-README.md");

@@ -61,7 +61,7 @@ export function Dashboard(props: {
     flexGrow: 1,
     flexBasis: 280,
     minWidth: 240,
-    backgroundColor: colors.elevated,
+    backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.lg,
@@ -72,6 +72,30 @@ export function Dashboard(props: {
     color: colors.muted,
     fontSize: fontSize.label,
     fontWeight: 600,
+    letterSpacing: 0.4,
+    marginBottom: space.tight,
+  };
+  const row = {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: space.base,
+    paddingHorizontal: space.base,
+    paddingVertical: space.cozy,
+    marginHorizontal: -space.base,
+    borderRadius: radius.base,
+    backgroundColor: "transparent",
+  };
+  const rowHover = { backgroundColor: colors.accent };
+  const kbd = {
+    color: colors.muted,
+    fontSize: fontSize.label,
+    fontFamily: "Geist Mono",
+    paddingHorizontal: space.cozy,
+    paddingVertical: space.hair,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.elevated,
   };
   const git = () => props.git;
   return (
@@ -79,7 +103,7 @@ export function Dashboard(props: {
     <Scroll style={{ flex: 1, minHeight: 0 }}>
       <View style={{ padding: space.wide, gap: space.section, maxWidth: 920 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
-          <Text style={{ color: colors.foreground, fontSize: fontSize.title, fontWeight: 600, flex: 1 }}>Dashboard</Text>
+          <Text style={{ color: colors.foreground, fontSize: fontSize.title, fontWeight: 600, letterSpacing: -0.2, flex: 1 }}>Dashboard</Text>
           <If when={props.closable}>
             <IconButton testID="dashboard-close" icon="x" label="Close dashboard" size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
           </If>
@@ -116,15 +140,11 @@ export function Dashboard(props: {
                     testID={"dashboard-recent-" + index()}
                     accessibilityLabel={"Open " + path()}
                     onPress={() => props.onOpenFile(path())}
-                    style={{
-                      alignItems: "flex-start",
-                      paddingHorizontal: space.base,
-                      paddingVertical: space.cozy,
-                      borderRadius: radius.base,
-                      backgroundColor: colors.accent,
-                    }}
+                    style={row}
+                    hoverStyle={rowHover}
                   >
                     <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{fileLabel(path())}</Text>
+                    <Text style={{ color: colors.subtle, fontSize: fontSize.label, flex: 1 }}>{path()}</Text>
                   </Button>
                 )}
               </Each>
@@ -193,18 +213,11 @@ export function Dashboard(props: {
                   testID={"dashboard-shortcut-" + item().id}
                   accessibilityLabel={item().label}
                   onPress={() => props.onShortcut(item().action)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: space.base,
-                    paddingHorizontal: space.base,
-                    paddingVertical: space.cozy,
-                    borderRadius: radius.base,
-                    backgroundColor: colors.accent,
-                  }}
+                  style={row}
+                  hoverStyle={rowHover}
                 >
                   <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{item().label}</Text>
-                  <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{item().keys}</Text>
+                  <Text style={kbd}>{item().keys}</Text>
                 </Button>
               )}
             </Each>
