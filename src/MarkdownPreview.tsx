@@ -1,4 +1,5 @@
-import { Clipboard, Scroll, Text, View, cleanup, openUrl, signal } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, cleanup, openUrl, signal } from "nsh";
+import { WorkspaceHost } from "outpost-native";
 import { Button, TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
 import type { FileLocation } from "./TerminalPane";
 import { colors, font, fontSize, radius, space } from "./theme";
@@ -135,49 +136,125 @@ export function toggleMarkdownTask(source: string, taskIndex: number, checked: b
   return source;
 }
 
-function renderCustomNode(node: TextViewCustomNode, monoSize: number, onCopyMermaid: (code: string) => void) {
-  if (node.name === "mermaid") {
-    const diagram = node.text ?? "";
-    return (
-      <View testID="mermaid-fallback" style={{
-        borderWidth: 1,
+type MermaidDiagram = { uri: string; width: number; height: number };
+
+const MERMAID_MIN_SCALE = 0.6;
+
+// Drawn diagrams by source, so an edit elsewhere in the file does not draw them again.
+const mermaidDiagrams = new Map<string, Promise<MermaidDiagram>>();
+
+function isDarkColor(color: string): boolean {
+  const hex = /^#([0-9a-f]{6})$/i.exec(color.trim());
+  if (!hex) return false;
+  const value = parseInt(hex[1]!, 16);
+  const [r, g, b] = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
+}
+
+function drawMermaid(source: string): Promise<MermaidDiagram> {
+  let drawn = mermaidDiagrams.get(source);
+  if (!drawn) {
+    const palette = JSON.stringify({
+      dark: isDarkColor(colors.background),
+      background: colors.background,
+      surface: colors.surface,
+      foreground: colors.foreground,
+      muted: colors.muted,
+      border: colors.border,
+      accent: colors.accent,
+    });
+    drawn = Promise.resolve()
+      .then(() => WorkspaceHost.renderMermaid(source, palette))
+      .then((json) => JSON.parse(json) as MermaidDiagram);
+    mermaidDiagrams.set(source, drawn);
+    if (mermaidDiagrams.size > 64) mermaidDiagrams.delete(mermaidDiagrams.keys().next().value!);
+  }
+  return drawn;
+}
+
+function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code: string) => void }) {
+  const drawn = signal<MermaidDiagram | null>(null);
+  const failure = signal<string | null>(null);
+  const showSource = signal(false);
+  const cardWidth = signal(0);
+  // Scale a wide diagram down to the card, to 60% at most; past that it scrolls.
+  const fitted = () => {
+    const diagram = drawn()!;
+    const room = cardWidth() - 2 * space.comfy - 2;
+    const scale = room > 0 ? Math.max(MERMAID_MIN_SCALE, Math.min(1, room / diagram.width)) : 1;
+    return { width: Math.round(diagram.width * scale), height: Math.round(diagram.height * scale) };
+  };
+  drawMermaid(props.diagram).then(
+    (diagram) => drawn.set(diagram),
+    (error) => failure.set(error instanceof Error ? error.message : String(error)),
+  );
+  const asSource = () => !drawn() || showSource();
+  const headerButton = { paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected };
+  return (
+    <View testID={drawn() ? "mermaid-card" : "mermaid-fallback"} onLayout={({ bounds }) => cardWidth.set(bounds.size.width)} style={{
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      backgroundColor: colors.surface,
+      overflow: "hidden",
+    }}>
+      <View style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingHorizontal: space.comfy,
+        paddingVertical: space.cozy,
+        backgroundColor: colors.accent,
+        borderBottomWidth: 1,
         borderColor: colors.border,
-        borderRadius: radius.md,
-        backgroundColor: colors.surface,
-        overflow: "hidden",
+        gap: space.base,
       }}>
-        <View style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingHorizontal: space.comfy,
-          paddingVertical: space.cozy,
-          backgroundColor: colors.accent,
-          borderBottomWidth: 1,
-          borderColor: colors.border,
-          gap: space.base,
-        }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
-            <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>Mermaid diagram</Text>
-            <Text style={{ color: colors.muted, fontSize: fontSize.label }}>Source fallback (native rendering unavailable)</Text>
-          </View>
-          <Button
-            testID="mermaid-copy"
-            onPress={() => onCopyMermaid(diagram)}
-            style={{ paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected }}
-          >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, flex: 1, minWidth: 0 }}>
+          <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>Mermaid diagram</Text>
+          {failure() ? (
+            <Text testID="mermaid-error" class="truncate" style={{ color: colors.muted, fontSize: fontSize.label, flex: 1, minWidth: 0 }}>
+              {"Showing source: " + failure()}
+            </Text>
+          ) : !drawn() ? (
+            <Text style={{ color: colors.muted, fontSize: fontSize.label }}>Drawing…</Text>
+          ) : null}
+        </View>
+        <View style={{ flexDirection: "row", gap: space.snug }}>
+          {drawn() ? (
+            <Button testID="mermaid-toggle-source" onPress={() => showSource.set(!showSource())} style={headerButton}>
+              <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>{showSource() ? "Diagram" : "Source"}</Text>
+            </Button>
+          ) : null}
+          <Button testID="mermaid-copy" onPress={() => props.onCopy(props.diagram)} style={headerButton}>
             <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Copy</Text>
           </Button>
         </View>
+      </View>
+      {asSource() ? (
         <Scroll horizontal contentStyle={{ padding: space.comfy }}>
           <View selectable>
-            <Text style={{ fontFamily: font.mono, fontSize: monoSize, lineHeight: Math.round(monoSize * 1.45), color: colors.codeText }}>
-              {diagram}
+            <Text testID="mermaid-source" style={{ fontFamily: font.mono, fontSize: props.monoSize, lineHeight: Math.round(props.monoSize * 1.45), color: colors.codeText }}>
+              {props.diagram}
             </Text>
           </View>
         </Scroll>
-      </View>
-    );
+      ) : (
+        <Scroll horizontal contentStyle={{ padding: space.comfy }}>
+          <Image
+            testID="mermaid-diagram"
+            src={drawn()!.uri}
+            accessibilityLabel="Mermaid diagram"
+            style={fitted()}
+          />
+        </Scroll>
+      )}
+    </View>
+  );
+}
+
+function renderCustomNode(node: TextViewCustomNode, monoSize: number, onCopyMermaid: (code: string) => void) {
+  if (node.name === "mermaid") {
+    return <MermaidBlock diagram={node.text ?? ""} monoSize={monoSize} onCopy={onCopyMermaid} />;
   }
 
   if (node.children?.length) {

@@ -5,6 +5,7 @@ import {
   createTerminalModeState,
   encodeMouseReport,
   parseTerminalLocation,
+  terminalMouseReports,
   terminalLocationAt,
 } from "./src/TerminalPane";
 import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
@@ -637,6 +638,14 @@ test("tracks TUI alternate screen, synchronized updates, and mouse reporting", a
   await app.press("id:terminal-mouse-mode-1");
   await app.waitUntil(() => app.texts().includes("Capture mouse"));
   expect(app.shows("id:terminal-mouse-overlay-1")).toBe(false);
+  // Selecting text on the alternate screen still keeps drags off the scrollbar.
+  expect(app.shows("id:terminal-scrollbar-guard-1")).toBe(true);
+  const reportsBefore = sentInputs.length;
+  await app.drag("id:terminal-scrollbar-guard-1", { y: -60 });
+  expect(sentInputs.length).toBe(reportsBefore);
+  await app.press("id:terminal-mouse-mode-1");
+  await app.waitFor("id:terminal-mouse-overlay-1");
+  expect(app.shows("id:terminal-scrollbar-guard-1")).toBe(false);
 
   // Verify ANSI mode parsing and mouse encoding variants (SGR, UTF-8, X10, wheel, RIS).
   const modeState = createTerminalModeState();
@@ -651,6 +660,41 @@ test("tracks TUI alternate screen, synchronized updates, and mouse reporting", a
   );
   applyTerminalModeSequence(modeState, "\x1bc");
   expect(modeState).toEqual(createTerminalModeState());
+});
+
+test("reports held middle and right buttons to a TUI", () => {
+  const codes = (result: { reports: Array<{ code: number; release: boolean; motion: boolean }> }) =>
+    result.reports.map((report) => `${report.code}${report.motion ? "~" : report.release ? "m" : "M"}`);
+  // Left: press, drag with button-event tracking, release.
+  let step = terminalMouseReports(1002, null, { kind: "down", button: 0 });
+  expect(codes(step)).toEqual(["0M"]);
+  step = terminalMouseReports(1002, step.held, { kind: "move", pressed: 0 });
+  expect(codes(step)).toEqual(["0~"]);
+  step = terminalMouseReports(1002, step.held, { kind: "up", button: 0 });
+  expect(codes(step)).toEqual(["0m"]);
+  expect(step.held).toBe(null);
+  // Middle has no press event: its first motion reports the press, then drags.
+  step = terminalMouseReports(1002, null, { kind: "move", pressed: 1 });
+  expect(codes(step)).toEqual(["1M", "1~"]);
+  step = terminalMouseReports(1002, step.held, { kind: "move", pressed: 1 });
+  expect(codes(step)).toEqual(["1~"]);
+  step = terminalMouseReports(1002, step.held, { kind: "up", button: 1 });
+  expect(codes(step)).toEqual(["1m"]);
+  // A middle click without motion reports press and release together.
+  expect(codes(terminalMouseReports(1000, null, { kind: "up", button: 1 }))).toEqual(["1M", "1m"]);
+  // Right goes down with its context menu event and stays held until release.
+  step = terminalMouseReports(1003, null, { kind: "down", button: 2 });
+  expect(codes(step)).toEqual(["2M"]);
+  step = terminalMouseReports(1003, step.held, { kind: "move", pressed: 2 });
+  expect(codes(step)).toEqual(["2~"]);
+  step = terminalMouseReports(1003, step.held, { kind: "up", button: 2 });
+  expect(codes(step)).toEqual(["2m"]);
+  // Any-event tracking reports motion with no button as code 3; plain clicks report no motion.
+  expect(codes(terminalMouseReports(1003, null, { kind: "move", pressed: null }))).toEqual(["3~"]);
+  expect(codes(terminalMouseReports(1000, null, { kind: "move", pressed: null }))).toEqual([]);
+  // A new press first releases a button still held; a primary release without a press is dropped.
+  expect(codes(terminalMouseReports(1000, 1, { kind: "down", button: 0 }))).toEqual(["1m", "0M"]);
+  expect(codes(terminalMouseReports(1000, null, { kind: "up", button: 0 }))).toEqual([]);
 });
 
 test("asks before replacing a running SSH daemon", async () => {
@@ -2210,7 +2254,7 @@ test("resolves Markdown preview links, paths, and task toggles", () => {
   expect(toggleMarkdownTask(toggled, 1, false)).toContain("1. [ ] second task");
 });
 
-test("renders Markdown preview and split mode with Mermaid fallback and link routing", async () => {
+test("renders Markdown preview and split mode with Mermaid diagrams and link routing", async () => {
   const stubs = modules();
   const guide = [
     "# Preview Guide",
@@ -2288,16 +2332,22 @@ test("renders Markdown preview and split mode with Mermaid fallback and link rou
   await app.press("id:entry-docs/guide.md");
   await app.waitFor("id:markdown-mode-preview");
 
-  // Preview mode hides the source editor and renders nsh TextView + Mermaid source fallback.
+  // Preview mode hides the source editor and draws the Mermaid block as an image.
   await app.press("id:markdown-mode-preview");
   await app.waitFor("id:markdown-preview");
   expect(app.shows("id:file-view")).toBe(false);
-  expect(app.shows("id:mermaid-fallback")).toBe(true);
+  await app.waitFor("id:mermaid-diagram");
+  expect(app.shows("id:mermaid-card")).toBe(true);
   expect(app.texts()).toContain("Preview Guide");
   expect(app.texts()).toContain("42");
   expect(app.texts()).toContain("Mermaid diagram");
-  expect(app.texts()).toContain("Source fallback (native rendering unavailable)");
-  expect(app.texts().some((text) => text.includes("A --> B"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("A --> B"))).toBe(false);
+  // Source shows the text in place of the drawing, and Diagram brings it back.
+  await app.press("id:mermaid-toggle-source");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("A --> B")));
+  expect(app.shows("id:mermaid-diagram")).toBe(false);
+  await app.press("id:mermaid-toggle-source");
+  await app.waitFor("id:mermaid-diagram");
 
   // Copy button copies Mermaid source.
   await app.press("id:mermaid-copy");
@@ -4553,6 +4603,39 @@ test("edits a large file page, saves it, and recovers a journal", async () => {
   expect(app.shows("id:file-page-journal")).toBe(true);
   await app.press("id:file-page-discard");
   await app.waitUntil(() => !app.shows("id:file-page-journal"));
+});
+
+test("shows a Mermaid block as source when it cannot be drawn", async () => {
+  const stubs = modules();
+  const markdown = ["# Flow", "", "```mermaid", "graph TD", "  A --> B", "```", ""].join("\n");
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: [{ name: "flow.md", kind: "file" }] }),
+        "WorkspaceHost.list": () => JSON.stringify([{ name: "flow.md", kind: "file" }]),
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({ path, text: markdown, revision: 0, dirty: false, conflict: false, exists: true }),
+        "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({ path, text: markdown, revision: 0, dirty: false, conflict: false, exists: true }),
+        "WorkspaceHost.renderMermaid": () => {
+          throw new Error("Unsupported diagram type");
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-flow.md");
+  await app.press("id:entry-flow.md");
+  await app.waitFor("id:markdown-mode-preview");
+  await app.press("id:markdown-mode-preview");
+  await app.waitFor("id:mermaid-error");
+  expect(app.shows("id:mermaid-fallback")).toBe(true);
+  expect(app.shows("id:mermaid-diagram")).toBe(false);
+  expect(app.shows("id:mermaid-toggle-source")).toBe(false);
+  expect(app.texts()).toContain("Showing source: Unsupported diagram type");
+  expect(app.texts().some((text) => text.includes("A --> B"))).toBe(true);
+  await app.press("id:mermaid-copy");
+  await app.waitUntil(() => app.clipboard() === "graph TD\n  A --> B");
 });
 
 test("jumps from the Markdown contents list", async () => {

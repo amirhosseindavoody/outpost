@@ -136,6 +136,56 @@ export function mouseModifierBits(modifiers: Pick<Modifiers, "shift" | "alt" | "
   return (modifiers.shift ? 4 : 0) | (modifiers.alt ? 8 : 0) | (modifiers.control ? 16 : 0);
 }
 
+/** A mouse change over a terminal that reports the mouse, by button code (0 left, 1 middle, 2 right). */
+export type TerminalMouseStep =
+  | { kind: "down"; button: number }
+  | { kind: "move"; pressed: number | null }
+  | { kind: "up"; button: number };
+
+export type TerminalMouseReport = { code: number; release: boolean; motion: boolean };
+
+/**
+ * The reports a mouse change sends in mouse mode `mode` (1000, 1002 or 1003),
+ * and the button held after it. nsh 0.9 hears a press only for the primary
+ * button (and the secondary through its context menu), so a middle button held
+ * down reports its press on its first motion, and a click no press announced
+ * reports press and release together on release.
+ */
+export function terminalMouseReports(
+  mode: number,
+  held: number | null,
+  step: TerminalMouseStep,
+): { reports: TerminalMouseReport[]; held: number | null } {
+  const reports: TerminalMouseReport[] = [];
+  if (step.kind === "down") {
+    if (held !== null && held !== step.button) reports.push({ code: held, release: true, motion: false });
+    if (held !== step.button) reports.push({ code: step.button, release: false, motion: false });
+    return { reports, held: step.button };
+  }
+  if (step.kind === "move") {
+    let next = held;
+    if (step.pressed !== null && held === null) {
+      reports.push({ code: step.pressed, release: false, motion: false });
+      next = step.pressed;
+    }
+    if (mode === 1003) reports.push({ code: next ?? 3, release: false, motion: true });
+    else if (mode === 1002 && next !== null) reports.push({ code: next, release: false, motion: true });
+    return { reports, held: next };
+  }
+  if (held === null) {
+    // A primary release without its press (it went down outside) reports nothing.
+    if (step.button === 0) return { reports, held };
+    reports.push({ code: step.button, release: false, motion: false });
+    reports.push({ code: step.button, release: true, motion: false });
+    return { reports, held };
+  }
+  reports.push({ code: held, release: true, motion: false });
+  return { reports, held: null };
+}
+
+/** How wide the gutter over the terminal's scrollbar is, which no drag may reach on the alternate screen. */
+export const TERMINAL_SCROLLBAR_GUARD = 14;
+
 export function encodeMouseReport(
   encoding: TerminalMouseEncoding,
   buttonCode: number,
@@ -880,6 +930,7 @@ function TerminalSession(props: {
   let sentStartup = false;
   let seenAction = 0;
   let pressedButton: number | null = null;
+  let lastRightRelease = 0;
   let lastMotionKey = "";
   let wheelCarry = 0;
 
@@ -1268,6 +1319,12 @@ function TerminalSession(props: {
     send(encodeMouseReport(modes.mouseEncoding, code, cell.col, cell.row, release));
   }
 
+  function applyMouse(step: TerminalMouseStep, pos: Point, modifiers: Modifiers) {
+    const { reports, held } = terminalMouseReports(modes.mouseMode, pressedButton, step);
+    pressedButton = held;
+    for (const report of reports) sendMouse(report.code, pos, modifiers, report.release, report.motion);
+  }
+
   function mouseButtonCode(button: MouseButton | null): number | null {
     if (button === "left") return 0;
     if (button === "middle") return 1;
@@ -1417,18 +1474,14 @@ function TerminalSession(props: {
               props.onActivate?.();
               terminal?.focus();
               if (modes.mouseMode && !event.modifiers.shift) {
-                pressedButton = 0;
-                sendMouse(0, event.position, event.modifiers, false);
+                applyMouse({ kind: "down", button: 0 }, event.position, event.modifiers);
                 return;
               }
               mouseDown = event.modifiers.control ? event.position : undefined;
             }}
             onPressUp={(event) => {
               if (modes.mouseMode && !event.modifiers.shift) {
-                if (pressedButton === 0) {
-                  sendMouse(0, event.position, event.modifiers, true);
-                  pressedButton = null;
-                }
+                if (pressedButton === 0) applyMouse({ kind: "up", button: 0 }, event.position, event.modifiers);
                 return;
               }
               const start = mouseDown;
@@ -1440,22 +1493,15 @@ function TerminalSession(props: {
             }}
             onMouseMove={(event) => {
               if (!modes.mouseMode || event.modifiers.shift) return;
-              if (modes.mouseMode === 1003) {
-                sendMouse(pressedButton ?? 3, event.position, event.modifiers, false, true);
-              } else if (modes.mouseMode === 1002 && pressedButton !== null) {
-                sendMouse(pressedButton, event.position, event.modifiers, false, true);
-              }
+              applyMouse({ kind: "move", pressed: mouseButtonCode(event.pressedButton) }, event.position, event.modifiers);
             }}
             onMouseUp={(event) => {
               const code = mouseButtonCode(event.button);
               if (modes.mouseMode && !event.modifiers.shift && code !== null) {
-                if (pressedButton !== null) {
-                  sendMouse(pressedButton, event.position, event.modifiers, true);
-                  pressedButton = null;
-                } else if (code === 1) {
-                  sendMouse(1, event.position, event.modifiers, false);
-                  sendMouse(1, event.position, event.modifiers, true);
-                }
+                // onPressUp already released the primary button.
+                if (code === 0 && pressedButton !== 0) return;
+                if (code === 2) lastRightRelease = Date.now();
+                applyMouse({ kind: "up", button: code }, event.position, event.modifiers);
                 return;
               }
               const start = mouseDown;
@@ -1466,14 +1512,23 @@ function TerminalSession(props: {
               }
             }}
             onContextMenu={(event) => {
-              if (modes.mouseMode && !event.modifiers.shift) {
-                sendMouse(2, event.position, event.modifiers, false);
-                sendMouse(2, event.position, event.modifiers, true);
-              }
+              if (!modes.mouseMode || event.modifiers.shift) return;
+              // Where the menu comes after the release (Windows), the release already reported the click.
+              if (Date.now() - lastRightRelease < 300) return;
+              applyMouse({ kind: "down", button: 2 }, event.position, event.modifiers);
             }}
             onWheel={handleWheelOverlay}
             style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
           />
+        </If>
+        <If when={altScreenActive() && mouseBypass()}>
+        <View
+          testID={"terminal-scrollbar-guard-" + props.id}
+          onPress={() => {}}
+          onPanStart={() => {}}
+          onWheel={handleWheelOverlay}
+          style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: TERMINAL_SCROLLBAR_GUARD }}
+        />
         </If>
       </View>
       <If when={findOpen()}>

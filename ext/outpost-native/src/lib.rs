@@ -12,6 +12,7 @@ mod config;
 mod connection;
 mod devcontainer;
 mod host;
+mod mermaid;
 mod stream;
 mod terminal;
 
