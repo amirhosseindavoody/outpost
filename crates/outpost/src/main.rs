@@ -1,11 +1,11 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use outpost::remote::{Preparation, prepare};
 use outpost::update::RemoteUpgrade;
 use outpost::{
     Client, DaemonStatusInfo, Target, remotes, restart_local_daemon, restart_ssh_daemon,
     stop_local_daemon, stop_ssh_daemon,
 };
-use outpost_protocol::ClientCommand;
+use outpost_protocol::{ClientCommand, window};
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::Command;
 use std::thread;
@@ -200,55 +200,26 @@ fn handle_daemon_command(subcommand: &str, args: &[String]) -> Result<()> {
 }
 
 fn open_in_window(args: &[String]) -> Result<()> {
-    let mut wait = false;
-    let mut location = None;
-    for arg in args {
-        if arg == "--wait" {
-            wait = true;
-        } else if location.is_none() {
-            location = Some(arg.as_str());
-        } else {
-            bail!("Usage: outpost open [--wait] <path[:line[:col]]>");
-        }
-    }
-    let Some(location) = location else {
-        bail!("Usage: outpost open [--wait] <path[:line[:col]]>");
-    };
-    let (path, line, column) = split_file_location(location);
-    let absolute = absolute_path(Path::new(&path))?;
+    let request = window::parse_open(args).map_err(|usage| anyhow!(usage))?;
+    let absolute = absolute_path(Path::new(&request.path))?;
     let path = absolute.to_str().context("path must be UTF-8")?.to_owned();
     let mut client = Client::connect_existing_local()?;
-    let id = client.post_client_command(
-        None,
-        ClientCommand::Open {
-            path,
-            line,
-            column,
-            wait,
-        },
-    )?;
-    if wait {
+    let id = client.post_client_command(None, request.command(path))?;
+    if request.wait {
         wait_until_claimed(&mut client, id)?;
     }
     Ok(())
 }
 
 fn run_in_window(args: &[String]) -> Result<()> {
-    let [action] = args else {
-        bail!("Usage: outpost run <action-id>");
-    };
+    let action = window::parse_run(args).map_err(|usage| anyhow!(usage))?;
     let mut client = Client::connect_existing_local()?;
-    client.post_client_command(
-        None,
-        ClientCommand::RunAction {
-            action: action.clone(),
-        },
-    )?;
+    client.post_client_command(None, ClientCommand::RunAction { action })?;
     Ok(())
 }
 
 fn show_in_window(args: &[String]) -> Result<()> {
-    let title = show_title(args)?;
+    let title = window::parse_show_title(args).map_err(|usage| anyhow!(usage))?;
     let mut text = String::new();
     io::stdin().read_to_string(&mut text)?;
     ensure!(
@@ -258,28 +229,6 @@ fn show_in_window(args: &[String]) -> Result<()> {
     let mut client = Client::connect_existing_local()?;
     client.post_client_command(None, ClientCommand::ShowBuffer { title, text })?;
     Ok(())
-}
-
-fn show_title(args: &[String]) -> Result<String> {
-    let mut title = "outpost".to_owned();
-    let mut index = 0;
-    while index < args.len() {
-        let arg = &args[index];
-        if arg == "--title" {
-            let value = args
-                .get(index + 1)
-                .context("Usage: outpost show [--title T]")?;
-            title = value.clone();
-            index += 2;
-        } else if let Some(value) = arg.strip_prefix("--title=") {
-            ensure!(!value.is_empty(), "Usage: outpost show [--title T]");
-            title = value.to_owned();
-            index += 1;
-        } else {
-            bail!("Usage: outpost show [--title T]");
-        }
-    }
-    Ok(title)
 }
 
 fn wait_until_claimed(client: &mut Client, id: u64) -> Result<()> {
@@ -295,26 +244,6 @@ fn wait_until_claimed(client: &mut Client, id: u64) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(200));
     }
-}
-
-fn split_file_location(arg: &str) -> (String, Option<u32>, Option<u32>) {
-    let Some((head, tail)) = arg.rsplit_once(':') else {
-        return (arg.to_owned(), None, None);
-    };
-    let Ok(tail_value) = tail.parse::<u32>() else {
-        return (arg.to_owned(), None, None);
-    };
-    if head.is_empty() || tail.is_empty() {
-        return (arg.to_owned(), None, None);
-    }
-    if let Some((path, line)) = head.rsplit_once(':')
-        && let Ok(line_value) = line.parse::<u32>()
-        && !path.is_empty()
-        && !line.is_empty()
-    {
-        return (path.to_owned(), Some(line_value), Some(tail_value));
-    }
-    (head.to_owned(), Some(tail_value), None)
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf> {
@@ -487,29 +416,4 @@ fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<
         .context("run Native Shell (add nsh 0.9 to PATH)")?;
     ensure!(status.success(), "Native Shell exited with {status}");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::split_file_location;
-
-    #[test]
-    fn splits_a_path_line_and_column() {
-        assert_eq!(
-            split_file_location("src/main.rs"),
-            ("src/main.rs".into(), None, None)
-        );
-        assert_eq!(
-            split_file_location("src/main.rs:12"),
-            ("src/main.rs".into(), Some(12), None)
-        );
-        assert_eq!(
-            split_file_location("src/main.rs:12:4"),
-            ("src/main.rs".into(), Some(12), Some(4))
-        );
-        assert_eq!(
-            split_file_location("src/main.rs:abc"),
-            ("src/main.rs:abc".into(), None, None)
-        );
-    }
 }

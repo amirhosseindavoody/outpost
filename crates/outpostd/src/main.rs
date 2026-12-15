@@ -3,6 +3,8 @@ mod buffer;
 #[cfg(unix)]
 mod checkpoint;
 #[cfg(unix)]
+mod cli;
+#[cfg(unix)]
 mod commands;
 #[cfg(unix)]
 mod events;
@@ -42,7 +44,13 @@ mod worktree;
 #[cfg(unix)]
 fn main() -> anyhow::Result<()> {
     use std::env;
-    match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    if let Some((subcommand, rest)) = args.split_first()
+        && let Some(result) = cli::run(subcommand, rest)
+    {
+        return result;
+    }
+    match args.as_slice() {
         [] => server::listen(),
         [flag] if flag == "--socket" => server::listen(),
         [flag] if flag == "--stdio" => server::stdio(),
@@ -55,7 +63,9 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         [flag] if flag == "--help" => {
-            println!("Usage: outpostd [--socket | --stdio | --version]");
+            println!(
+                "Usage: outpostd [--socket | --stdio | --version]\n       outpostd open [--wait] <path[:line[:col]]>\n       outpostd run <action-id>\n       outpostd show [--title T]"
+            );
             Ok(())
         }
         _ => anyhow::bail!("usage: outpostd [--socket | --stdio | --version]"),
