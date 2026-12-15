@@ -353,13 +353,12 @@ impl WorkspaceHost {
     /// Create an empty file, or a folder when `directory` is set.
     pub async fn explorer_create(path: String, directory: bool) -> Result<(), String> {
         blocking(move || {
-            with_client_request(
-                Request::ExplorerCreate { path, directory },
-                |response| match response {
+            with_client_request(Request::ExplorerCreate { path, directory }, |response| {
+                match response {
                     Response::Ok => Ok(()),
                     _ => Err("Unexpected create response".into()),
-                },
-            )
+                }
+            })
         })
         .await
         .map_err(|error| error.to_string())?
@@ -382,6 +381,18 @@ impl WorkspaceHost {
         blocking(move || {
             let payload = read_client_config_at(client_config_path().as_deref())?;
             serde_json::to_string(&payload).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Draw a Mermaid diagram as `{uri, width, height}`: a PNG data URI and its
+    /// size in points. `palette` is the window's colors as JSON.
+    pub async fn render_mermaid(source: String, palette: String) -> Result<String, String> {
+        blocking(move || {
+            let palette = serde_json::from_str(&palette).unwrap_or_default();
+            let diagram = crate::mermaid::render_guarded(&source, &palette)?;
+            serde_json::to_string(&diagram).map_err(|error| error.to_string())
         })
         .await
         .map_err(|error| error.to_string())?
