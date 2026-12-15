@@ -97,7 +97,7 @@
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2-13-4 16"/></svg>
             Managed language servers
           </h3>
-          <p>The daemon checks SHA256 and installs Ruff, ty, Tombi, clangd, rust-analyzer, and a JSON language server in its cache. See errors in Problems and enable Format on save.</p>
+          <p>Outpost installs Ruff, ty, and other servers into its cache and uses them for errors, hover, formatting, and import sorting.</p>
         </article>
         <article class="feature">
           <h3>
@@ -173,6 +173,48 @@
               <figcaption>Settings <span aria-hidden="true">↗</span></figcaption>
             </figure>
           </a>
+        </div>
+        <div class="gallery-group">
+          <h3>Language servers</h3>
+          <p>Outpost installs Ruff, ty, and other servers into its cache and uses them for errors, hover, formatting, and import sorting.</p>
+          <div class="gallery-grid">
+            <a class="gallery-link" href="screenshots/lsp-lint.png">
+              <figure>
+                <img src="screenshots/lsp-lint.png" width="1400" height="900" loading="lazy" alt="Ruff and ty squiggles in a Python file, with the Problems panel and error counts in the status bar">
+                <figcaption>Errors and Problems panel <span aria-hidden="true">↗</span></figcaption>
+              </figure>
+            </a>
+            <a class="gallery-link" href="screenshots/lsp-hover.png">
+              <figure>
+                <img src="screenshots/lsp-hover.png" width="1400" height="900" loading="lazy" alt="A hover tooltip on a type error shows the ty message, the function signature, and its docstring">
+                <figcaption>Hover <span aria-hidden="true">↗</span></figcaption>
+              </figure>
+            </a>
+            <a class="gallery-link" href="screenshots/lsp-format-before.png">
+              <figure>
+                <img src="screenshots/lsp-format-before.png" width="1400" height="900" loading="lazy" alt="A Python function before Format Document, with tight spacing and a long return line">
+                <figcaption>Before Format Document <span aria-hidden="true">↗</span></figcaption>
+              </figure>
+            </a>
+            <a class="gallery-link" href="screenshots/lsp-format-after.png">
+              <figure>
+                <img src="screenshots/lsp-format-after.png" width="1400" height="900" loading="lazy" alt="The same Python function after Format Document, with spaces around operators and the return split across lines">
+                <figcaption>After Format Document <span aria-hidden="true">↗</span></figcaption>
+              </figure>
+            </a>
+            <a class="gallery-link" href="screenshots/lsp-imports-before.png">
+              <figure>
+                <img src="screenshots/lsp-imports-before.png" width="1400" height="900" loading="lazy" alt="A Python file before Organize Imports, with import statements in mixed order">
+                <figcaption>Before Organize Imports <span aria-hidden="true">↗</span></figcaption>
+              </figure>
+            </a>
+            <a class="gallery-link" href="screenshots/lsp-imports-after.png">
+              <figure>
+                <img src="screenshots/lsp-imports-after.png" width="1400" height="900" loading="lazy" alt="The same Python file after Organize Imports, with standard imports grouped above from-imports">
+                <figcaption>After Organize Imports <span aria-hidden="true">↗</span></figcaption>
+              </figure>
+            </a>
+          </div>
         </div>
       </div>
     </section>
