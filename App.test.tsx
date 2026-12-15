@@ -158,6 +158,23 @@ function modules() {
   };
 }
 
+
+/** Opens the menu `opener` shows, reads whether `label` is checked, and closes it. */
+async function menuChecked(app: Awaited<ReturnType<typeof open>>, opener: string, label: string): Promise<boolean> {
+  await app.press(opener);
+  await app.waitUntil(() => (app.menu()?.length ?? 0) > 0);
+  const entry = app.menu()?.find((item) => item.label === label);
+  await app.closeMenu();
+  if (!entry) throw new Error(`no menu item ${label}`);
+  return entry.checked === true;
+}
+
+/** Chooses `label` in the menu `opener` shows. */
+async function chooseIn(app: Awaited<ReturnType<typeof open>>, opener: string, label: string) {
+  await app.press(opener);
+  await app.chooseMenuItem(label);
+}
+
 test("browses folders and opens a daemon file", async () => {
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");
@@ -706,7 +723,7 @@ test("checkpoints editor input, saves it, and reloads a clean external change", 
   await app.waitFor("text:Unsaved");
   await app.waitUntil(() => edits.length > 0);
   expect(edits[0]).toBe(0);
-  await app.press("id:save-file");
+  await chooseIn(app, "id:tab-actions", "Save");
   await app.waitFor("text:Saved");
   expect(disk).toBe(" updated# Outpost");
   disk = "Replaced by an external editor";
@@ -812,13 +829,13 @@ test("creates, recovers, promotes, and persists pathless untitled buffers", asyn
   await app.waitUntil(() => drafts.get("untitled:2")?.text === "scratch two");
 
   // Recover Untitled-1 from Drafts and promote it via Save -> workspace path.
-  await app.press("id:recovered-drafts");
+  await chooseIn(app, "id:tab-actions", "Recovered drafts");
   await app.waitFor("text:Untitled-1");
   await app.press("text:Untitled-1");
   await app.waitFor("id:editor-tab-untitled:1");
   await app.waitUntil(() => app.value("id:file-view") === "scratch one");
 
-  await app.press("id:save-file");
+  await chooseIn(app, "id:tab-actions", "Save");
   await app.waitFor("id:new-file-path");
   await app.clear("id:new-file-path");
   await app.type("id:new-file-path", "notes.txt");
@@ -924,7 +941,7 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   await app.waitFor("id:entry-README.md");
   await app.press("id:entry-README.md");
   await app.waitFor("id:file-view");
-  await app.press("id:lsp-problems");
+  await app.press("id:status-problems");
   await app.waitFor("text:1:1 Warning from fixture · fixture");
   await app.waitFor("text:1:1 Other file issue · rust");
   await app.waitFor("text:↳ project/README.md:1:1 related note");
@@ -963,7 +980,7 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   await app.waitFor("id:file-view");
 
   await app.type("id:file-view", "dirty ");
-  await app.press("id:save-file");
+  await chooseIn(app, "id:tab-actions", "Save");
   await app.waitUntil(() => savedRevision > 0);
   expect(savedText).toBe("# Formatted");
   await app.waitUntil(() => app.value("id:file-view") === "# Formatted");
@@ -1115,6 +1132,7 @@ test("separates ignored files, previews a tab, and moves a cut entry", async () 
   const app = await open("./App.tsx", {
     width: 1100,
     height: 760,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -1134,12 +1152,12 @@ test("separates ignored files, previews a tab, and moves a cut entry", async () 
   expect(listed()[0]).toBe("src");
   expect(app.shows("id:entry-.env")).toBe(false);
   expect(app.shows("id:entry-secret.txt")).toBe(false);
-  await app.press("id:explorer-sort");
+  await chooseIn(app, "id:explorer-view-options", "Sort folders first");
   expect(listed()[0]).toBe("NOTES.md");
-  await app.press("id:explorer-show-hidden");
+  await chooseIn(app, "id:explorer-view-options", "Show hidden files");
   await app.waitFor("id:entry-.env");
   expect(app.shows("id:entry-secret.txt")).toBe(false);
-  await app.press("id:explorer-show-ignored");
+  await chooseIn(app, "id:explorer-view-options", "Show ignored files");
   await app.waitFor("id:entry-secret.txt");
 
   await app.press("id:entry-README.md");
@@ -1147,11 +1165,11 @@ test("separates ignored files, previews a tab, and moves a cut entry", async () 
   await app.press("id:entry-NOTES.md");
   await app.waitFor("id:editor-preview-NOTES.md");
   expect(app.shows("id:editor-tab-README.md")).toBe(false);
-  await app.press("id:editor-pin-NOTES.md");
+  await chooseIn(app, "id:tab-actions", "Pin tab");
   await app.waitUntil(() => !app.shows("id:editor-preview-NOTES.md"));
   expect(app.shows("id:editor-tab-NOTES.md")).toBe(true);
 
-  await app.press("id:explorer-select-toggle");
+  await chooseIn(app, "id:explorer-view-options", "Select files");
   await app.press("id:select-entry-README.md");
   await app.press("id:explorer-cut");
   await app.waitFor("id:explorer-cut-status");
@@ -1489,6 +1507,7 @@ test("applies context-aware keybindings across global, editor, and terminal focu
   const app = await open("./App.tsx", {
     width: 1100,
     height: 750,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -1521,13 +1540,13 @@ test("applies context-aware keybindings across global, editor, and terminal focu
   // While focus is not on the editor, editor-only mod+k should NOT trigger toggleWrap.
   await app.type("id:explorer-filter", "r");
   await app.keyboard.press("mod+k");
-  expect(app.accessibility("id:editor-wrap")?.selected ?? false).toBe(false);
+  expect(await menuChecked(app, "id:tab-actions", "Word wrap")).toBe(false);
   await app.press("id:clear-explorer-filter");
 
   // Focusing the editor enables editor-scoped mod+k.
   await app.type("id:file-view", "");
   await app.keyboard.press("mod+k");
-  await app.waitUntil(() => app.accessibility("id:editor-wrap")?.selected === true);
+  expect(await menuChecked(app, "id:tab-actions", "Word wrap")).toBe(true);
 
   // Modify the file, then spawn/focus terminal where mod+s is unbound.
   await app.type("id:file-view", "edited");
@@ -1638,6 +1657,7 @@ test("walks the explorer tree with the arrow keys, creates entries, and badges G
   const app = await open("./App.tsx", {
     width: 1100,
     height: 700,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -1720,6 +1740,31 @@ test("walks the explorer tree with the arrow keys, creates entries, and badges G
   await app.waitUntil(() => !app.shows("id:entry-src/lib/util.rs"));
   await app.press("id:editor-tab-src/lib/util.rs");
   await app.waitFor("id:entry-src/lib/util.rs");
+
+  // Right-click a row: create inside a folder, copy a path, rename.
+  await app.rightClick("id:entry-src");
+  await app.waitUntil(() => (app.menu()?.length ?? 0) > 0);
+  expect(app.menu()!.map((item) => item.label)).toEqual([
+    "New file", "New folder", "Rename", "Cut", "Paste", "Copy path", "Copy relative path", "Delete",
+  ]);
+  expect(app.menu()!.find((item) => item.label === "Paste")?.disabled).toBe(true);
+  await app.chooseMenuItem("New folder");
+  await app.waitFor("id:explorer-create");
+  expect(app.texts()).toContain("New folder in src");
+  await app.press("id:explorer-create-cancel");
+  await app.rightClick("id:entry-README.md");
+  await app.chooseMenuItem("Copy relative path");
+  await app.waitUntil(() => app.clipboard() === "README.md");
+  await app.rightClick("id:entry-README.md");
+  await app.chooseMenuItem("Rename");
+  await app.waitFor("id:explorer-rename-input");
+  expect(app.value("id:explorer-rename-input")).toBe("README.md");
+  await app.press("id:explorer-rename-cancel");
+
+  // The header's view menu shows what is on with check marks.
+  expect(await menuChecked(app, "id:explorer-view-options", "Show hidden files")).toBe(false);
+  await chooseIn(app, "id:explorer-view-options", "Show hidden files");
+  expect(await menuChecked(app, "id:explorer-view-options", "Show hidden files")).toBe(true);
 });
 
 test("persists and restores open tabs, active file, and explorer folder across app restart", async () => {
@@ -1853,15 +1898,14 @@ test("supports editor tab pin, reorder, bulk close, dock splits, and persisted l
   await app.waitUntil(() => app.value("id:file-view") === "charlie");
 
   await app.press("id:editor-tab-b.txt");
-  await app.waitFor("id:editor-move-right-b.txt");
-  await app.press("id:editor-move-right-b.txt");
+  await chooseIn(app, "id:tab-actions", "Move tab right");
   await app.waitUntil(() => {
     const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"]?.editorLayout;
     return saved?.center ? JSON.stringify(collectNodePanels(saved.center)) === JSON.stringify(["a.txt", "c.txt", "b.txt"]) : false;
   });
 
   // Pinning b.txt moves it to the front and marks it pinned.
-  await app.press("id:editor-pin-b.txt");
+  await chooseIn(app, "id:tab-actions", "Pin tab");
   await app.waitFor("id:editor-tab-pin-b.txt");
   await app.waitUntil(() => {
     const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"];
@@ -1925,8 +1969,7 @@ test("supports editor tab pin, reorder, bulk close, dock splits, and persisted l
 
   await app.type("id:file-view-c.txt", "");
   await app.press("id:entry-d.txt");
-  await app.waitFor("id:editor-split-down-d.txt");
-  await app.press("id:editor-split-down-d.txt");
+  await chooseIn(app, "id:tab-actions", "Split down");
   await app.waitFor("id:editor-pane-d.txt");
   expect(app.layout("id:editor-pane-d.txt")!.y).toBeGreaterThan(app.layout("id:editor-pane-c.txt")!.y);
 
@@ -2210,11 +2253,11 @@ test("selects explorer entries, copies paths, renames, and confirms batch deleti
   await app.waitUntil(() => app.clipboard() === "a.txt\nb.txt\nc.txt");
 
   // Toggling Select exits multi-select and hides checkboxes again.
-  await app.press("label:Select");
+  await chooseIn(app, "id:explorer-view-options", "Select files");
   await app.waitUntil(() => !app.shows("id:select-entry-a.txt"));
 
   // Re-entering via Select toggle shows checkboxes and supports copy, rename, Shift+Down, and delete.
-  await app.press("label:Select");
+  await chooseIn(app, "id:explorer-view-options", "Select files");
   await app.waitFor("id:select-entry-a.txt");
   await app.press("id:select-entry-a.txt");
   await app.press("id:explorer-copy-path");
@@ -4109,6 +4152,7 @@ test("folds a block, toggles whitespace, and locks the view", async () => {
   const app = await open("./App.tsx", {
     width: 1100,
     height: 720,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -4126,9 +4170,9 @@ test("folds a block, toggles whitespace, and locks the view", async () => {
   await app.waitFor("id:entry-src/main.rs");
   await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
-  expect(app.accessibility("id:editor-whitespace")?.selected ?? false).toBe(false);
-  await app.press("id:editor-whitespace");
-  await app.waitUntil(() => app.accessibility("id:editor-whitespace")?.selected === true);
+  expect(await menuChecked(app, "id:tab-actions", "Show whitespace")).toBe(false);
+  await chooseIn(app, "id:tab-actions", "Show whitespace");
+  expect(await menuChecked(app, "id:tab-actions", "Show whitespace")).toBe(true);
   await app.press("id:open-command-palette");
   await app.type("id:palette-query", "Fold all");
   await app.press("id:palette-editor-fold-all");
@@ -4417,6 +4461,7 @@ test("keeps language tools off until the workspace is trusted", async () => {
   const app = await open("./App.tsx", {
     width: 1100,
     height: 720,
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -4432,13 +4477,19 @@ test("keeps language tools off until the workspace is trusted", async () => {
       },
     },
   });
-  await app.waitFor("id:workspace-trust");
-  expect(app.texts().some((text) => text.includes("restricted"))).toBe(true);
-  expect(app.texts().some((text) => text.includes("Detected venv"))).toBe(true);
+  // A restricted workspace shows a badge in the status bar, not a banner.
+  await app.waitFor("id:status-trust");
+  expect(app.shows("id:workspace-trust")).toBe(false);
+  await app.press("id:status-trust");
+  await app.waitUntil(() => (app.menu()?.length ?? 0) > 0);
+  const trustMenu = app.menu() ?? [];
+  expect(trustMenu.some((item) => item.label.includes("Project tools are off") && item.label.includes("Detected venv"))).toBe(true);
+  expect(trustMenu.find((item) => item.label === "Restrict workspace")?.checked).toBe(true);
+  await app.closeMenu();
   await new Promise((resolve) => setTimeout(resolve, 1200));
   expect(lspCalls).toBe(0);
-  await app.press("id:workspace-trust-trust");
-  await app.waitUntil(() => !app.shows("id:workspace-trust"));
+  await chooseIn(app, "id:status-trust", "Trust workspace");
+  await app.waitUntil(() => !app.shows("id:status-trust"));
   await app.waitFor("id:workspace-env");
   expect(app.texts()).toContain("venv");
   await app.waitUntil(() => lspCalls > 0);

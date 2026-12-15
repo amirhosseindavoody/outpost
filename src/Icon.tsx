@@ -55,6 +55,7 @@ import sparkles from "../assets/icons/sparkles.svg";
 import terminal from "../assets/icons/terminal.svg";
 import trash2 from "../assets/icons/trash-2.svg";
 import triangleAlert from "../assets/icons/triangle-alert.svg";
+import shieldAlert from "../assets/icons/shield-alert.svg";
 import upload from "../assets/icons/upload.svg";
 import wifiOff from "../assets/icons/wifi-off.svg";
 import wifi from "../assets/icons/wifi.svg";
@@ -113,6 +114,7 @@ export const ICONS = {
   terminal,
   "trash-2": trash2,
   "triangle-alert": triangleAlert,
+  "shield-alert": shieldAlert,
   upload,
   wifi,
   "wifi-off": wifiOff,
