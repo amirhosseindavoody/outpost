@@ -54,7 +54,7 @@ A new workspace stays restricted until you trust it. Restricted mode does not st
 
 ## Language servers
 
-The daemon manages Tombi for TOML, Ruff and ty for Python, clangd for C and C++, rust-analyzer for Rust, and a JSON language server for JSON and JSONC. It installs pinned releases in its own cache when a matching file opens in a trusted workspace. Daemon `lsp.servers` settings can disable a server, use a custom path, prefer the daemon's PATH, or configure arguments and feature routing. An empty list disables language servers. Run `outpost reload` or save in Settings to apply configuration changes. See [Building](building.md#language-servers) for configuration examples.
+The daemon manages Tombi for TOML, Ruff and ty for Python, clangd for C and C++, rust-analyzer for Rust, and a JSON language server for JSON and JSONC. It installs pinned releases in its own cache when a matching file opens in a trusted workspace. Each workspace root shares one process per server across connections. The daemon backs off after a crash and shows restart attempts and failures in the Language Servers panel. It shuts down the processes when the last connection to the root closes or the daemon stops. Daemon `lsp.servers` settings can disable a server, use a custom path, prefer the daemon's PATH, or configure arguments and feature routing. An empty list disables language servers. Run `outpost reload` or save in Settings to apply configuration changes. See [Building](building.md#language-servers) for configuration examples.
 
 ```json
 {

@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 32;
+pub const VERSION: u32 = 33;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -660,6 +660,7 @@ pub struct LspServerResult {
 pub enum LspServerState {
     Stopped,
     Running,
+    Restarting,
     Error,
 }
 

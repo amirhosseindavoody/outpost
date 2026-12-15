@@ -3507,7 +3507,7 @@ test("inspects language server status, views logs, and controls start/stop/resta
     command: string;
     languages: string[];
     features: string[];
-    state: "running" | "stopped" | "error";
+    state: "running" | "stopped" | "restarting" | "error";
     pid: number | null;
     last_error: string | null;
     progress: string | null;
@@ -3604,6 +3604,13 @@ test("inspects language server status, views logs, and controls start/stop/resta
   await app.press("id:lsp-server-logs-ruff");
   await app.waitUntil(() => app.texts().includes("[stderr/stderr] ruff failed: bad config"));
   expect(app.texts()).toContain("ruff exited with status 1");
+
+  servers[1].state = "restarting";
+  servers[1].progress = "Automatic restart 1 of 3";
+  await app.press("id:lsp-servers-refresh");
+  await app.waitUntil(() => app.texts().includes("Restarting"));
+  expect(app.texts()).toContain("Automatic restart 1 of 3");
+  expect(app.shows("id:lsp-server-stop-ruff")).toBe(true);
 
   // Stop ty -> state transitions to Stopped with Start button enabled, logs retained.
   await app.press("id:lsp-server-stop-ty");

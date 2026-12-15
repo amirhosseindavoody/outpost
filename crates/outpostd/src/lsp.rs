@@ -1,12 +1,15 @@
-//! Language server processes live on the workspace host and belong to a connection.
+//! Language server processes live on the daemon and are shared per workspace root.
 
 mod install;
+mod lifecycle;
 mod manifest;
 
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 pub use install::WorkspaceInstalls;
 use install::{InstallError, Launch, Source};
+use lifecycle::Restarts;
+pub use lifecycle::{Pool, WorkspaceServers};
 use outpost_protocol::{
     LspDiagnosticReport, LspFeature, LspInstallStage, LspLogEntry, LspPosition, LspServerAction,
     LspServerInfo, LspServerResult, LspServerState, Response,
@@ -17,6 +20,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -27,6 +31,8 @@ const FRAME_LIMIT: usize = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(3);
 const TIMEOUT_RANGE_MS: std::ops::RangeInclusive<u64> = 100..=120_000;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(400);
+const EXIT_TIMEOUT: Duration = Duration::from_millis(200);
+const IO_POLL: Duration = Duration::from_millis(25);
 const DOCUMENT_LIMIT: usize = 128;
 const RESULT_LIMIT: usize = 512 * 1024;
 const LOG_LIMIT: usize = 200;
@@ -266,8 +272,12 @@ fn language_for_path(path: &str) -> Option<&'static str> {
 
 #[derive(Default)]
 pub struct Servers {
+    root: PathBuf,
+    closing: Arc<AtomicBool>,
     installs: WorkspaceInstalls,
     servers: HashMap<String, Server>,
+    pending: HashSet<String>,
+    restarts: HashMap<String, Restarts>,
     stopped: HashSet<String>,
     last_error: HashMap<String, String>,
     logs: HashMap<String, LogBuffer>,
@@ -275,6 +285,7 @@ pub struct Servers {
 }
 
 struct Document {
+    language: String,
     revision: u64,
     text: String,
     lsp_version: i64,
@@ -282,6 +293,7 @@ struct Document {
 struct Server {
     config: ServerConfig,
     child: Child,
+    closing: Arc<AtomicBool>,
     input: SyncSender<Vec<u8>>,
     output: Receiver<Result<Value, String>>,
     next_id: u64,
@@ -315,9 +327,20 @@ impl std::fmt::Display for RpcError {
 
 impl std::error::Error for RpcError {}
 
+#[derive(Debug)]
+struct TransportError(String);
+
+impl std::fmt::Display for TransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TransportError {}
+
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Ok(None) = self.child.try_wait() {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
             let _ = self.child.kill();
         }
         let _ = self.child.wait();
@@ -413,61 +436,59 @@ fn progress_token_key(token: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Language servers shared by every connection that has the same workspace
-/// open. A workspace's servers live as long as at least one connection holds
-/// them, so two windows on one project start each server once.
-#[derive(Default)]
-pub struct Pool(Mutex<HashMap<PathBuf, std::sync::Weak<Mutex<Servers>>>>);
-
-impl Pool {
-    pub fn get(&self, root: &Path) -> Arc<Mutex<Servers>> {
-        let mut map = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        map.retain(|_, servers| servers.strong_count() > 0);
-        if let Some(servers) = map.get(root).and_then(std::sync::Weak::upgrade) {
-            return servers;
-        }
-        let servers = Arc::new(Mutex::new(Servers::default()));
-        map.insert(root.to_owned(), Arc::downgrade(&servers));
-        servers
-    }
-}
-
 impl Servers {
-    pub fn installs(&self) -> WorkspaceInstalls {
-        self.installs.clone()
-    }
-
     pub fn clear(&mut self) {
+        let changed = !self.servers.is_empty()
+            || !self.pending.is_empty()
+            || !self.restarts.is_empty()
+            || !self.last_error.is_empty()
+            || !self.stopped.is_empty();
         self.installs.retain(|_| false);
-        *self = Self {
-            installs: self.installs.clone(),
-            ..Self::default()
-        };
+        thread::scope(|scope| {
+            for (_, mut server) in self.servers.drain() {
+                scope.spawn(move || server.shutdown());
+            }
+        });
+        self.pending.clear();
+        self.restarts.clear();
+        self.stopped.clear();
+        self.last_error.clear();
+        self.logs.clear();
+        self.last_configs.clear();
+        if changed {
+            crate::events::lsp_activity(&self.root);
+        }
     }
 
-    pub fn prefetch(&self, config: &Config, path: &str) {
-        let Some(language) = language_for_path(path) else {
-            return;
-        };
-        for server in config
-            .enabled()
-            .filter(|cfg| cfg.languages.iter().any(|id| id == language))
-        {
-            if !self.stopped.contains(&server.name) && server.source() == Source::Managed {
-                let _ = self.installs.prepare(&server.name, true);
+    fn prefetch(&mut self, config: &Config, languages: &HashSet<&str>) {
+        self.retain_configured(config);
+        for server in config.enabled().filter(|cfg| {
+            cfg.languages
+                .iter()
+                .any(|id| languages.contains(id.as_str()))
+        }) {
+            let name = &server.name;
+            if self.stopped.contains(name)
+                || self.servers.contains_key(name)
+                || self.restarts.contains_key(name)
+            {
+                continue;
+            }
+            if server.source() == Source::Managed {
+                let _ = self.installs.prepare(name, true);
+            }
+            if !self.last_error.contains_key(name) {
+                self.pending.insert(name.clone());
             }
         }
     }
 
-    fn launch(&self, workspace: &Workspace, cfg: &ServerConfig) -> Result<Launch> {
+    fn launch(&self, cfg: &ServerConfig) -> Result<Launch> {
         match cfg.source() {
             Source::Disabled => bail!("language server {} is disabled", cfg.name),
             Source::Command(path) => {
                 let path = if cfg.path.is_some() {
-                    workspace.path().join(path)
+                    self.root.join(path)
                 } else {
                     path
                 };
@@ -492,96 +513,188 @@ impl Servers {
         let sink = self.log_sink(name);
         append_log(&sink, "lifecycle", "error", message.clone());
         self.last_error.insert(name.to_owned(), message);
+        crate::events::lsp_activity(&self.root);
+    }
+
+    fn schedule_restart(&mut self, name: &str, mut reason: String) {
+        let restart = self.restarts.entry(name.to_owned()).or_default();
+        let delay = restart.schedule(Instant::now());
+        if delay.is_none() {
+            reason.push_str("; automatic restart limit reached");
+            restart.documents.clear();
+        }
+        self.record_failure(name, reason);
+        if let Some(delay) = delay {
+            let logs = self.log_sink(name);
+            append_log(
+                &logs,
+                "lifecycle",
+                "info",
+                format!("restarting {name} in {} ms", delay.as_millis()),
+            );
+        }
+    }
+
+    fn fail_running(&mut self, name: &str, reason: String) {
+        if let Some(mut server) = self.servers.remove(name) {
+            self.restarts.entry(name.to_owned()).or_default().documents =
+                std::mem::take(&mut server.documents);
+            drop(server);
+            self.schedule_restart(name, reason);
+        }
     }
 
     fn check_running_health(&mut self) {
-        let mut crashed: Vec<(String, String)> = Vec::new();
-        for (name, server) in &mut self.servers {
-            if let Ok(Some(status)) = server.child.try_wait() {
-                crashed.push((
-                    name.clone(),
-                    format!("language server {name} exited ({status})"),
-                ));
+        let crashed: Vec<_> = self
+            .servers
+            .iter_mut()
+            .filter_map(|(name, server)| {
+                let reason = match server.child.try_wait() {
+                    Ok(Some(status)) => format!("language server {name} exited ({status})"),
+                    Ok(None) => format!("{:#}", server.drain().err()?),
+                    Err(error) => format!("could not check language server {name}: {error}"),
+                };
+                Some((name.clone(), reason))
+            })
+            .collect();
+        for (name, reason) in crashed {
+            self.fail_running(&name, reason);
+        }
+    }
+
+    fn stop_running(&mut self, name: &str, note: &str) {
+        if let Some(mut server) = self.servers.remove(name) {
+            server.shutdown();
+            append_log(&self.log_sink(name), "lifecycle", "info", note);
+        }
+        crate::events::lsp_activity(&self.root);
+    }
+
+    fn start(&mut self, cfg: &ServerConfig, launch: &Launch) -> Result<()> {
+        let name = &cfg.name;
+        let logs = self.log_sink(name);
+        let spawned = Server::spawn(cfg, launch, &self.root, &self.closing, Arc::clone(&logs));
+        let retry = spawned.is_ok() || self.restarts.contains_key(name);
+        let initialized = (|| {
+            let mut server = spawned?;
+            server.initialize(&self.root)?;
+            if let Some(restart) = self.restarts.get_mut(name) {
+                for (uri, doc) in &restart.documents {
+                    server.sync_document(uri, &doc.language, &doc.text, doc.revision)?;
+                }
+                restart.documents.clear();
+            }
+            Ok::<_, anyhow::Error>(server)
+        })();
+
+        match initialized {
+            Ok(server) => {
+                self.last_error.remove(name);
+                let pid = server.child.id();
+                append_log(
+                    &logs,
+                    "lifecycle",
+                    "info",
+                    format!("started {name} (pid {pid})"),
+                );
+                self.servers.insert(name.clone(), server);
+                crate::events::lsp_activity(&self.root);
+                Ok(())
+            }
+            Err(error) => {
+                let message = format!("{error:#}");
+                if retry && !self.closing.load(Ordering::Acquire) {
+                    self.schedule_restart(name, message);
+                } else {
+                    self.record_failure(name, message);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn has_work(&self) -> bool {
+        !self.pending.is_empty()
+            || !self.servers.is_empty()
+            || self.restarts.values().any(Restarts::scheduled)
+    }
+
+    fn maintain(&mut self, config: &Config) {
+        if self.last_configs.len() != config.enabled().count()
+            || config
+                .enabled()
+                .any(|cfg| self.last_configs.get(&cfg.name) != Some(cfg))
+        {
+            self.retain_configured(config);
+        }
+        self.check_running_health();
+        for cfg in config.enabled() {
+            let name = &cfg.name;
+            let due = self
+                .restarts
+                .get(name)
+                .is_some_and(|retry| retry.is_due(Instant::now()));
+            if !due && !self.pending.contains(name) {
                 continue;
             }
-            if let Err(error) = server.drain() {
-                crashed.push((name.clone(), format!("{error:#}")));
+            if self.closing.load(Ordering::Acquire) || !crate::trust::is_trusted(&self.root) {
+                return;
             }
-        }
-        for (name, reason) in crashed {
-            self.servers.remove(&name);
-            self.record_failure(&name, reason);
-        }
-    }
-
-    fn stop_running(&mut self, name: &str, log_note: Option<&str>) {
-        if let Some(mut server) = self.servers.remove(name) {
-            let _ = server.call_with_timeout("shutdown", Value::Null, SHUTDOWN_TIMEOUT);
-            let _ = server.notify("exit", Value::Null);
-            let deadline = Instant::now() + Duration::from_millis(200);
-            while Instant::now() < deadline {
-                if !matches!(server.child.try_wait(), Ok(None)) {
-                    break;
+            match self.launch(cfg) {
+                Ok(launch) => {
+                    self.pending.remove(name);
+                    if let Some(restart) = self.restarts.get_mut(name) {
+                        restart.begin(Instant::now());
+                    }
+                    let _ = self.start(cfg, &launch);
                 }
-                thread::sleep(Duration::from_millis(10));
-            }
-            drop(server);
-            if let Some(note) = log_note {
-                let sink = self.log_sink(name);
-                append_log(&sink, "lifecycle", "info", note);
+                Err(error) if matches!(error.downcast_ref(), Some(InstallError::Pending)) => {}
+                Err(error) => {
+                    self.pending.remove(name);
+                    self.restarts.remove(name);
+                    if self.installs.status(name).is_none() {
+                        self.record_failure(name, format!("{error:#}"));
+                    }
+                }
             }
         }
     }
 
-    fn start_or_get(
-        &mut self,
-        workspace: &Workspace,
-        server_config: &ServerConfig,
-        allow_auto_start: bool,
-    ) -> Result<&mut Server> {
-        let name = server_config.name.clone();
+    fn start_or_get(&mut self, cfg: &ServerConfig) -> Result<&mut Server> {
+        let name = &cfg.name;
         ensure!(
-            crate::trust::is_trusted(workspace.path()),
+            !self.closing.load(Ordering::Acquire),
+            "workspace is closing"
+        );
+        ensure!(
+            crate::trust::is_trusted(&self.root),
             "workspace is not trusted"
         );
         ensure!(
-            !self.stopped.contains(&name),
+            !self.stopped.contains(name),
             "language server {name} is stopped"
         );
         self.check_running_health();
-        if !self.servers.contains_key(&name) {
-            if !allow_auto_start && self.last_error.contains_key(&name) {
-                bail!(
-                    "{}",
-                    self.last_error
-                        .get(&name)
-                        .cloned()
-                        .unwrap_or_else(|| format!("language server {name} is in error state"))
-                );
+        if !self.servers.contains_key(name) {
+            if self.restarts.contains_key(name)
+                && let Some(reason) = self.last_error.get(name)
+            {
+                bail!("{reason}");
             }
-            let launch = self.launch(workspace, server_config)?;
-            let logs = self.log_sink(&name);
-            match Server::start(server_config, &launch, workspace.path(), Arc::clone(&logs)) {
-                Ok(server) => {
-                    self.last_error.remove(&name);
-                    let pid = server.child.id();
-                    append_log(
-                        &logs,
-                        "lifecycle",
-                        "info",
-                        format!("started {name} (pid {pid})"),
-                    );
-                    self.servers.insert(name.clone(), server);
-                }
+            let launch = match self.launch(cfg) {
+                Ok(launch) => launch,
                 Err(error) => {
-                    let message = format!("{error:#}");
-                    self.record_failure(&name, message.clone());
-                    bail!("{message}");
+                    if matches!(error.downcast_ref(), Some(InstallError::Pending)) {
+                        self.pending.insert(name.clone());
+                    }
+                    return Err(error);
                 }
-            }
+            };
+            self.pending.remove(name);
+            self.start(cfg, &launch)?;
         }
         self.servers
-            .get_mut(&name)
+            .get_mut(name)
             .context("language server not found")
     }
 
@@ -631,18 +744,21 @@ impl Servers {
             .map(|(name, _)| name.clone())
             .collect();
         for name in stale {
-            self.stop_running(&name, Some("reloading updated server configuration"));
+            self.stop_running(&name, "reloading updated server configuration");
         }
         self.stopped.retain(|name| {
             configured
                 .get(name.as_str())
                 .is_some_and(|cfg| self.last_configs.get(name) == Some(*cfg))
         });
-        self.last_error.retain(|name, _| {
+        let unchanged = |name: &String| {
             configured
                 .get(name.as_str())
                 .is_some_and(|cfg| self.last_configs.get(name) == Some(*cfg))
-        });
+        };
+        self.last_error.retain(|name, _| unchanged(name));
+        self.pending.retain(unchanged);
+        self.restarts.retain(|name, _| unchanged(name));
         self.logs
             .retain(|name, _| configured.contains_key(name.as_str()));
         self.installs.retain(|name| {
@@ -657,19 +773,13 @@ impl Servers {
     }
 
     /// Starts or reuses a configured language server and records errors on failure.
-    fn run_server_call<F>(
-        &mut self,
-        workspace: &Workspace,
-        server_config: &ServerConfig,
-        allow_restart_after_error: bool,
-        work: F,
-    ) -> LspServerResult
+    fn run_server_call<F>(&mut self, server_config: &ServerConfig, work: F) -> LspServerResult
     where
         F: FnOnce(&mut Server) -> Result<Value>,
     {
         let name = server_config.name.clone();
         let result = (|| -> Result<Value> {
-            let server = self.start_or_get(workspace, server_config, allow_restart_after_error)?;
+            let server = self.start_or_get(server_config)?;
             let value = work(server)?;
             ensure!(
                 serde_json::to_vec(&value)?.len() <= RESULT_LIMIT,
@@ -692,12 +802,9 @@ impl Servers {
                 },
             },
             Err(error) => {
-                if error.downcast_ref::<RpcError>().is_none() {
-                    self.servers.remove(&name);
-                }
                 let message = format!("{error:#}");
-                if !self.stopped.contains(&name) && error.downcast_ref::<RpcError>().is_none() {
-                    self.record_failure(&name, message.clone());
+                if error.downcast_ref::<TransportError>().is_some() {
+                    self.fail_running(&name, message.clone());
                 }
                 LspServerResult {
                     name,
@@ -737,8 +844,11 @@ impl Servers {
                     .cloned()
                     .or_else(|| install.and_then(|status| status.error));
                 let running = self.servers.get(&cfg.name);
+                let restart_progress = self.restarts.get(&cfg.name).and_then(Restarts::progress);
                 let state = if running.is_some() {
                     LspServerState::Running
+                } else if restart_progress.is_some() {
+                    LspServerState::Restarting
                 } else if last_error.is_some() {
                     LspServerState::Error
                 } else {
@@ -757,6 +867,7 @@ impl Servers {
                     last_error,
                     progress: running
                         .and_then(Server::current_progress)
+                        .or(restart_progress)
                         .or(install_progress),
                     log_count,
                 }
@@ -792,7 +903,6 @@ impl Servers {
     /// Starts, stops, or restarts an individual configured server and returns updated server statuses.
     pub fn control(
         &mut self,
-        workspace: &Workspace,
         config: &Config,
         server_name: &str,
         action: LspServerAction,
@@ -804,44 +914,30 @@ impl Servers {
             .find(|cfg| cfg.name == server_name)
             .with_context(|| format!("unknown language server {server_name}"))?
             .clone();
+        self.pending.remove(server_name);
+        self.restarts.remove(server_name);
+        self.last_error.remove(server_name);
         match action {
             LspServerAction::Stop => {
                 self.stopped.insert(server_name.to_owned());
-                self.last_error.remove(server_name);
-                if self.servers.contains_key(server_name) {
-                    self.stop_running(server_name, Some("stopped by user"));
-                } else {
-                    let sink = self.log_sink(server_name);
-                    append_log(&sink, "lifecycle", "info", "marked stopped");
-                }
+                self.stop_running(server_name, "stopped by user");
             }
-            LspServerAction::Start => {
+            LspServerAction::Start | LspServerAction::Restart => {
                 self.stopped.remove(server_name);
-                self.last_error.remove(server_name);
-                self.start_requested(workspace, &server_config)?;
-            }
-            LspServerAction::Restart => {
-                self.stopped.remove(server_name);
-                self.last_error.remove(server_name);
-                if self.servers.contains_key(server_name) {
-                    self.stop_running(server_name, Some("restarting language server"));
+                ensure!(
+                    crate::trust::is_trusted(&self.root),
+                    "workspace is not trusted"
+                );
+                if action == LspServerAction::Restart {
+                    self.stop_running(server_name, "restarting language server");
                 }
-                self.start_requested(workspace, &server_config)?;
+                if server_config.source() == Source::Managed {
+                    self.installs.wait_for_install(server_name, &self.closing)?;
+                }
+                self.start_or_get(&server_config)?;
             }
         }
         self.statuses(config)
-    }
-
-    fn start_requested(&mut self, workspace: &Workspace, cfg: &ServerConfig) -> Result<()> {
-        ensure!(
-            crate::trust::is_trusted(workspace.path()),
-            "workspace is not trusted"
-        );
-        if cfg.source() == Source::Managed {
-            self.installs.wait_for_install(&cfg.name)?;
-        }
-        self.start_or_get(workspace, cfg, true)?;
-        Ok(())
     }
 
     /// Returns tracked LSP document revisions and versions indexed by document URI.
@@ -924,15 +1020,10 @@ impl Servers {
             {
                 continue;
             }
-            results.push(self.run_server_call(
-                workspace,
-                server_config,
-                feature != LspFeature::Diagnostics,
-                |server| {
-                    server.sync_document(&uri, &language, &text, revision)?;
-                    server.feature(&uri, feature, position)
-                },
-            ));
+            results.push(self.run_server_call(server_config, |server| {
+                server.sync_document(&uri, &language, &text, revision)?;
+                server.feature(&uri, feature, position)
+            }));
         }
         Ok(Response::LspResult {
             revision,
@@ -969,7 +1060,7 @@ impl Servers {
                 last_error = Some(format!("language server {} is stopped", server_config.name));
                 continue;
             }
-            if let Err(error) = self.start_or_get(workspace, server_config, true) {
+            if let Err(error) = self.start_or_get(server_config) {
                 last_error = Some(format!("{error:#}"));
                 continue;
             }
@@ -979,8 +1070,11 @@ impl Servers {
                     .get_mut(&server_config.name)
                     .context("language server not found")?;
                 if let Err(err) = server.sync_document(&uri, &language, &text, revision) {
-                    self.servers.remove(&server_config.name);
-                    last_error = Some(format!("{err:#}"));
+                    let message = format!("{err:#}");
+                    if err.downcast_ref::<TransportError>().is_some() {
+                        self.fail_running(&server_config.name, message.clone());
+                    }
+                    last_error = Some(message);
                     continue;
                 }
                 if server.rename_prepare_disabled {
@@ -1033,8 +1127,11 @@ impl Servers {
                             last_error = Some(rpc.message.clone());
                         }
                     } else {
-                        self.servers.remove(&server_config.name);
-                        last_error = Some(format!("{error:#}"));
+                        let message = format!("{error:#}");
+                        if error.downcast_ref::<TransportError>().is_some() {
+                            self.fail_running(&server_config.name, message.clone());
+                        }
+                        last_error = Some(message);
                     }
                 }
             }
@@ -1092,19 +1189,17 @@ impl Servers {
             {
                 continue;
             }
-            results.push(
-                self.run_server_call(workspace, server_config, true, |server| {
-                    server.sync_document(&uri, &language, &text, revision)?;
-                    server.call(
-                        "textDocument/rename",
-                        json!({
-                            "textDocument": {"uri": uri},
-                            "position": {"line": position.line, "character": position.character},
-                            "newName": new_name,
-                        }),
-                    )
-                }),
-            );
+            results.push(self.run_server_call(server_config, |server| {
+                server.sync_document(&uri, &language, &text, revision)?;
+                server.call(
+                    "textDocument/rename",
+                    json!({
+                        "textDocument": {"uri": uri},
+                        "position": {"line": position.line, "character": position.character},
+                        "newName": new_name,
+                    }),
+                )
+            }));
         }
         Ok(Response::LspResult {
             revision,
@@ -1138,22 +1233,20 @@ impl Servers {
             {
                 continue;
             }
-            results.push(
-                self.run_server_call(workspace, server_config, true, |server| {
-                    server.sync_document(&uri, &language, &text, revision)?;
-                    server.call(
-                        "textDocument/codeAction",
-                        json!({
-                            "textDocument": {"uri": uri},
-                            "range": {
-                                "start": {"line": start.line, "character": start.character},
-                                "end": {"line": end.line, "character": end.character},
-                            },
-                            "context": {"diagnostics": diagnostics},
-                        }),
-                    )
-                }),
-            );
+            results.push(self.run_server_call(server_config, |server| {
+                server.sync_document(&uri, &language, &text, revision)?;
+                server.call(
+                    "textDocument/codeAction",
+                    json!({
+                        "textDocument": {"uri": uri},
+                        "range": {
+                            "start": {"line": start.line, "character": start.character},
+                            "end": {"line": end.line, "character": end.character},
+                        },
+                        "context": {"diagnostics": diagnostics},
+                    }),
+                )
+            }));
         }
         Ok(Response::LspResult {
             revision,
@@ -1164,7 +1257,6 @@ impl Servers {
     /// Resolves a deferred code action via `codeAction/resolve` on `server_name`.
     pub fn code_action_resolve(
         &mut self,
-        workspace: &Workspace,
         config: &Config,
         server_name: String,
         action: Value,
@@ -1177,7 +1269,7 @@ impl Servers {
             .with_context(|| {
                 format!("language server {server_name} does not support code actions")
             })?;
-        let res = self.run_server_call(workspace, server_config, true, |server| {
+        let res = self.run_server_call(server_config, |server| {
             server.call("codeAction/resolve", action)
         });
         if let Some(error) = res.error {
@@ -1208,7 +1300,7 @@ impl Servers {
             .find(|cfg| cfg.name == server_name)
             .with_context(|| format!("language server {server_name} is not configured"))?
             .clone();
-        let _ = self.start_or_get(workspace, &server_config, true)?;
+        let _ = self.start_or_get(&server_config)?;
 
         let mut applied_files = Vec::new();
         let mut buffer_updates = Vec::new();
@@ -1280,8 +1372,8 @@ impl Servers {
         let result = match call_outcome {
             Ok(val) => val,
             Err(error) => {
-                if error.downcast_ref::<RpcError>().is_none() {
-                    self.servers.remove(&server_name);
+                if error.downcast_ref::<TransportError>().is_some() {
+                    self.fail_running(&server_name, format!("{error:#}"));
                 }
                 return Err(error);
             }
@@ -1297,7 +1389,6 @@ impl Servers {
     /// Queries matching workspace-symbol servers across the open workspace.
     pub fn workspace_symbols(
         &mut self,
-        workspace: &Workspace,
         config: &Config,
         query: &str,
         language: Option<&str>,
@@ -1330,19 +1421,22 @@ impl Servers {
             {
                 continue;
             }
-            results.push(self.run_server_call(
-                workspace,
-                server_config,
-                language.is_some(),
-                |server| server.call("workspace/symbol", json!({"query": query})),
-            ));
+            results.push(self.run_server_call(server_config, |server| {
+                server.call("workspace/symbol", json!({"query": query}))
+            }));
         }
         Ok(Response::LspWorkspaceSymbolResults { servers: results })
     }
 }
 
 impl Server {
-    fn start(config: &ServerConfig, launch: &Launch, root: &Path, logs: LogBuffer) -> Result<Self> {
+    fn spawn(
+        config: &ServerConfig,
+        launch: &Launch,
+        root: &Path,
+        closing: &Arc<AtomicBool>,
+        logs: LogBuffer,
+    ) -> Result<Self> {
         ensure!(
             !config.name.is_empty() && !config.command.is_empty(),
             "server name and command are required"
@@ -1391,9 +1485,10 @@ impl Server {
                 }
             }
         });
-        let mut server = Self {
+        Ok(Self {
             config: config.clone(),
             child,
+            closing: Arc::clone(closing),
             input,
             output,
             next_id: 1,
@@ -1406,9 +1501,12 @@ impl Server {
             logs,
             progress: HashMap::new(),
             progress_order: Vec::new(),
-        };
+        })
+    }
+
+    fn initialize(&mut self, root: &Path) -> Result<()> {
         let uri = file_uri(root)?;
-        let result = server.call("initialize", json!({
+        let result = self.call("initialize", json!({
             "processId": std::process::id(), "rootUri": uri,
             "workspaceFolders": [{"uri": uri, "name": root.file_name().and_then(|s| s.to_str()).unwrap_or("workspace")}],
             "capabilities": {
@@ -1479,16 +1577,28 @@ impl Server {
         let sync = result
             .pointer("/capabilities/textDocumentSync")
             .unwrap_or(&Value::Null);
-        server.incremental = sync.as_u64().or_else(|| sync["change"].as_u64()) == Some(2);
-        server.pull_diagnostics = result
+        self.incremental = sync.as_u64().or_else(|| sync["change"].as_u64()) == Some(2);
+        self.pull_diagnostics = result
             .pointer("/capabilities/diagnosticProvider")
             .is_some_and(Value::is_object);
-        server.rename_prepare_disabled = result
+        self.rename_prepare_disabled = result
             .pointer("/capabilities/renameProvider/prepareProvider")
             .and_then(Value::as_bool)
             == Some(false);
-        server.notify("initialized", json!({}))?;
-        Ok(server)
+        self.notify("initialized", json!({}))
+    }
+
+    fn shutdown(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return;
+        }
+        let _ = self.call_internal("shutdown", Value::Null, None, SHUTDOWN_TIMEOUT);
+        let _ = self.notify("exit", Value::Null);
+        let deadline = Instant::now() + EXIT_TIMEOUT;
+        while Instant::now() < deadline && matches!(self.child.try_wait(), Ok(None)) {
+            thread::sleep(IO_POLL);
+        }
+        // Drop kills and reaps a child that failed to exit within the deadline.
     }
 
     fn send(&self, message: Value) -> Result<()> {
@@ -1499,9 +1609,21 @@ impl Server {
         );
         let mut framed = format!("Content-Length: {}\r\n\r\n", bytes.len()).into_bytes();
         framed.extend(bytes);
-        self.input
-            .try_send(framed)
-            .map_err(|_| anyhow::anyhow!("language server input is unavailable"))
+        let deadline = Instant::now() + Duration::from_millis(100);
+        loop {
+            match self.input.try_send(framed) {
+                Ok(()) => return Ok(()),
+                Err(mpsc::TrySendError::Full(data)) if Instant::now() < deadline => {
+                    framed = data;
+                    thread::sleep(IO_POLL);
+                }
+                Err(_) => {
+                    return Err(
+                        TransportError("language server input is unavailable".into()).into(),
+                    );
+                }
+            }
+        }
     }
     fn notify(&self, method: &str, params: Value) -> Result<()> {
         self.send(json!({"jsonrpc":"2.0", "method": method, "params": params}))
@@ -1515,15 +1637,6 @@ impl Server {
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         let timeout = self.config.timeout();
-        self.call_internal(method, params, None, timeout)
-    }
-
-    fn call_with_timeout(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Result<Value> {
         self.call_internal(method, params, None, timeout)
     }
 
@@ -1552,12 +1665,19 @@ impl Server {
         self.send(json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))?;
         let deadline = Instant::now() + timeout;
         loop {
+            ensure!(
+                method == "shutdown" || !self.closing.load(Ordering::Acquire),
+                "workspace is closing"
+            );
             let remaining = deadline.saturating_duration_since(Instant::now());
-            let message = self
-                .output
-                .recv_timeout(remaining)
-                .context("language server timed out or exited")?
-                .map_err(anyhow::Error::msg)?;
+            ensure!(!remaining.is_zero(), "language server timed out");
+            let message = match self.output.recv_timeout(remaining.min(IO_POLL)) {
+                Ok(message) => message.map_err(TransportError)?,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(TransportError("language server exited".into()).into());
+                }
+            };
             if message.get("id").and_then(Value::as_u64) == Some(id)
                 && message.get("method").is_none()
             {
@@ -1722,9 +1842,11 @@ impl Server {
     fn drain(&mut self) -> Result<()> {
         for _ in 0..128 {
             match self.output.try_recv() {
-                Ok(message) => self.dispatch(message.map_err(anyhow::Error::msg)?)?,
+                Ok(message) => self.dispatch(message.map_err(TransportError)?)?,
                 Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => bail!("language server exited"),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err(TransportError("language server exited".into()).into());
+                }
             }
         }
         Ok(())
@@ -1764,6 +1886,7 @@ impl Server {
             self.documents.insert(
                 uri.into(),
                 Document {
+                    language: language.to_owned(),
                     revision,
                     text: text.into(),
                     lsp_version: version,
@@ -1781,6 +1904,7 @@ impl Server {
             self.documents.insert(
                 uri.into(),
                 Document {
+                    language: language.to_owned(),
                     revision,
                     text: text.into(),
                     lsp_version: 1,
@@ -1986,23 +2110,5 @@ mod tests {
                     .unwrap_err();
             assert!(error.to_string().contains("timeout_ms"), "{error}");
         }
-    }
-
-    #[test]
-    fn pool_shares_servers_per_root_while_held() {
-        let pool = Pool::default();
-        let first = pool.get(Path::new("/a"));
-        let second = pool.get(Path::new("/a"));
-        let other = pool.get(Path::new("/b"));
-        assert!(Arc::ptr_eq(&first, &second));
-        assert!(!Arc::ptr_eq(&first, &other));
-        let weak = Arc::downgrade(&first);
-        drop(first);
-        drop(second);
-        assert!(
-            weak.upgrade().is_none(),
-            "servers stop once no connection holds them"
-        );
-        assert!(!Arc::ptr_eq(&pool.get(Path::new("/a")), &other));
     }
 }

@@ -120,7 +120,7 @@ export type LocationEntry = {
 export type WorkspaceProblemRelated = { uri: string; pathLabel: string; line: number; column: number; message: string };
 export type WorkspaceProblem = { path: string; item: EditorDiagnostic; related: WorkspaceProblemRelated[]; raw?: Diagnostic };
 export type ProblemsScope = "workspace" | "file";
-export type LspServerState = "stopped" | "running" | "error";
+export type LspServerState = "stopped" | "running" | "restarting" | "error";
 export type LspServerAction = "start" | "stop" | "restart";
 export type LspServerInfo = {
   name: string;
@@ -1762,6 +1762,8 @@ function serverStateColor(state: LspServerState): string {
   switch (state) {
     case "running":
       return colors.success;
+    case "restarting":
+      return colors.warning;
     case "error":
       return colors.destructive;
     default:
@@ -1773,6 +1775,8 @@ function serverStateLabel(state: LspServerState): string {
   switch (state) {
     case "running":
       return "Running";
+    case "restarting":
+      return "Restarting";
     case "error":
       return "Error";
     default:
@@ -1943,6 +1947,7 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                 {(srv) => {
                   const busy = () => tools.serverBusy() === srv().name;
                   const isSelected = () => activeServerName() === srv().name;
+                  const active = () => srv().state === "running" || srv().state === "restarting";
                   return (
                     <View
                       testID={"lsp-server-" + srv().name}
@@ -1978,12 +1983,12 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                         </Text>
                       </If>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, marginTop: 2 }}>
-                        <If when={srv().state !== "running"}>
+                        <If when={!active()}>
                           <Button testID={"lsp-server-start-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "start"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
                             <Text style={{ color: colors.primary, fontSize: fontSize.label }}>Start</Text>
                           </Button>
                         </If>
-                        <If when={srv().state === "running"}>
+                        <If when={active()}>
                           <Button testID={"lsp-server-restart-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "restart"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
                             <Text style={{ color: colors.primary, fontSize: fontSize.label }}>Restart</Text>
                           </Button>

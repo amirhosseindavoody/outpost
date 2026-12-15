@@ -11,7 +11,9 @@ use std::io::Read;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::time::Duration;
 use std::{env, thread};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -139,7 +141,11 @@ impl WorkspaceInstalls {
         }
     }
 
-    pub(super) fn wait_for_install(&self, name: &str) -> Result<(), InstallError> {
+    pub(super) fn wait_for_install(
+        &self,
+        name: &str,
+        closing: &AtomicBool,
+    ) -> Result<(), InstallError> {
         if self.prepare(name, true)?.is_some() {
             return Ok(());
         }
@@ -150,12 +156,16 @@ impl WorkspaceInstalls {
             .get(name)
             .cloned()
             .ok_or(InstallError::Pending)?;
-        let status = job
-            .changed
-            .wait_while(job.status.lock().unwrap(), |status| {
-                !matches!(status.stage, Stage::Ready | Stage::Failed)
-            })
-            .unwrap();
+        let mut status = job.status.lock().unwrap();
+        while !matches!(status.stage, Stage::Ready | Stage::Failed) {
+            if closing.load(Ordering::Acquire) {
+                return Err(InstallError::Failed("workspace is closing".into()));
+            }
+            (status, _) = job
+                .changed
+                .wait_timeout(status, Duration::from_millis(50))
+                .unwrap();
+        }
         match &status.error {
             Some(error) => Err(InstallError::Failed(error.clone())),
             None => Ok(()),
