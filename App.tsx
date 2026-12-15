@@ -497,14 +497,18 @@ function App() {
       recentFiles.set(saved.recentFiles?.length ? saved.recentFiles : recentFilesFromTabs(saved.tabs, saved.activeFile));
       // Open the saved tree, outermost first, so each folder loads below its parent.
       const reopen = [...(saved.expandedFolders ?? [])].sort((a, b) => a.split("/").length - b.split("/").length);
+      const listed: Record<string, Entry[]> = {};
       for (const path of reopen) {
         try {
-          await loadFolder(path);
-          expanded.set([...new Set([...expanded(), path])]);
+          listed[path] = JSON.parse(await WorkspaceHost.list(path));
         } catch {
           // Skip folders that no longer exist.
         }
       }
+      batch(() => {
+        tree.set({ ...tree(), ...listed });
+        expanded.set([...new Set([...expanded(), ...Object.keys(listed)])]);
+      });
       if (saved.folder) {
         try {
           await listFolder(saved.folder);
@@ -1390,15 +1394,18 @@ function App() {
   async function refreshExplorer() {
     const paths = ["", ...expanded()];
     const gone: string[] = [];
+    // List every folder first, then update the tree once: one render, not one per folder.
+    const listed: Record<string, Entry[]> = {};
     for (const path of paths) {
       try {
-        await loadFolder(path);
+        listed[path] = JSON.parse(await WorkspaceHost.list(path || "."));
       } catch (error) {
         if (!path) throw error;
         gone.push(path);
       }
     }
     batch(() => {
+      tree.set({ ...tree(), ...listed });
       if (gone.length) {
         const stale = (path: string) => gone.some((dead) => path === dead || path.startsWith(`${dead}/`));
         expanded.set(expanded().filter((path) => !stale(path)));
