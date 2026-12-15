@@ -1,6 +1,7 @@
-// The app as Windows runs it. Headless, these run as `platform: "windows"`;
-// CI also runs them on the Windows desktop host (`nsh test --target windows`)
-// and keeps the screenshots, since unsigned local builds cannot run there.
+// The workspace flows as Windows runs them: headless, as `platform: "windows"`, with
+// stand-ins for the daemon. The Windows UI workflow runs them on a Windows machine,
+// where the native module is its Windows build; windows-host.test.tsx covers the real
+// desktop host, which takes no stand-ins.
 import { expect, open, test } from "nsh/test";
 
 const SHOTS = "target/ui-screenshots";

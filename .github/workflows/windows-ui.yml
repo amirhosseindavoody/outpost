@@ -22,12 +22,16 @@ jobs:
           workspaces: ext/outpost-native
       - name: Install Native Shell
         run: cargo install nsh-cli --version 0.9.0 --locked
-      - name: Windows checks with screenshots
-        run: nsh test --target windows --junit target/windows-ui.xml ci/windows.test.tsx
-      - name: Whole app suite on the Windows host
-        id: suite
-        continue-on-error: true
-        run: nsh test --target windows --junit target/windows-app.xml App.test.tsx
+      # A real host takes no stand-ins for the native module: it starts the app with
+      # nothing to connect to and checks what Windows draws.
+      - name: The app on the Windows desktop host
+        run: |
+          New-Item -ItemType Directory -Force target/ui-screenshots | Out-Null
+          nsh test --target windows --junit target/windows-host.xml ci/windows-host.test.tsx
+      # The workspace flows, headless as Windows, with the Windows build of the native module.
+      - name: Workspace flows as Windows
+        if: always()
+        run: nsh test --junit target/windows-ui.xml ci/windows.test.tsx
       - name: Keep screenshots and reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -35,6 +39,6 @@ jobs:
           name: windows-ui
           path: |
             target/ui-screenshots/
+            target/windows-host.xml
             target/windows-ui.xml
-            target/windows-app.xml
           if-no-files-found: warn
