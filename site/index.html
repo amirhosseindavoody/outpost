@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <script>document.documentElement.classList.add("js")</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="outpost is a remote-first, open-source development environment with a desktop app and a headless daemon for local use or SSH.">
   <meta property="og:type" content="website">
@@ -41,9 +42,125 @@
           <a class="button button-secondary" href="https://github.com/amirhosseindavoody/outpost">View on GitHub <span aria-hidden="true">↗</span></a>
           <a class="releases-link" href="https://github.com/amirhosseindavoody/outpost/releases">Releases</a>
         </div>
-        <a class="editor-preview" href="screenshots/editor.png">
-          <img src="screenshots/editor.png" width="1400" height="900" fetchpriority="high" alt="Outpost editor with a project file tree, open tabs, breadcrumbs, and syntax colors in a Python file">
-        </a>
+        <div class="carousel" role="region" aria-roledescription="carousel" aria-label="Screenshots">
+          <div class="carousel-frame">
+            <div class="carousel-viewport">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="1 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/editor.png"><img src="screenshots/editor.png" width="1400" height="900" loading="eager" fetchpriority="high" alt="Outpost editor with a project file tree, open tabs, breadcrumbs, and syntax colors in a Python file"></a>
+                </div>
+                <p class="carousel-caption">The editor shows a file tree, open tabs, and Python code.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="2 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/explorer.png"><img src="screenshots/explorer.png" width="1400" height="900" loading="lazy" alt="A Markdown outline and a file tree with file type icons next to the open README"></a>
+                </div>
+                <p class="carousel-caption">Explorer shows a Markdown outline and a file tree.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="3 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/terminal.png"><img src="screenshots/terminal.png" width="1400" height="900" loading="lazy" alt="Two terminal panes below the editor, one running git status and the other listing files"></a>
+                </div>
+                <p class="carousel-caption">Terminal splits show git status and a file list.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="4 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/source-control.png"><img src="screenshots/source-control.png" width="1400" height="900" loading="lazy" alt="Staged and unstaged changes above a Git graph with commit, branch, and tag labels"></a>
+                </div>
+                <p class="carousel-caption">Source control shows changes and a Git graph.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="5 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/search.png"><img src="screenshots/search.png" width="1400" height="900" loading="lazy" alt="Search results for tide grouped by file, with the README open beside them"></a>
+                </div>
+                <p class="carousel-caption">Workspace search shows results for tide.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="6 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/palette.png"><img src="screenshots/palette.png" width="1400" height="900" loading="lazy" alt="The command palette lists Quick Open and search actions with their keyboard shortcuts"></a>
+                </div>
+                <p class="carousel-caption">The command palette shows actions and shortcuts.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="7 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/agents.png"><img src="screenshots/agents.png" width="1400" height="900" loading="lazy" alt="The Agents menu offers commands to start Codex, Claude, or Cursor Agent"></a>
+                </div>
+                <p class="carousel-caption">Agent sessions start Codex, Claude, or Cursor Agent.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="8 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/settings.png"><img src="screenshots/settings.png" width="1400" height="900" loading="lazy" alt="Local editor settings show font size, word wrap, and Format on save"></a>
+                </div>
+                <p class="carousel-caption">Settings show font size, word wrap, and Format on save.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="9 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/lsp-lint.png"><img src="screenshots/lsp-lint.png" width="1400" height="900" loading="lazy" alt="Ruff and ty squiggles in a Python file, with the Problems panel and error counts in the status bar"></a>
+                </div>
+                <p class="carousel-caption">The Problems panel shows Ruff and ty errors.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="10 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/lsp-hover.png"><img src="screenshots/lsp-hover.png" width="1400" height="900" loading="lazy" alt="A hover tooltip on a type error shows the ty message, the function signature, and its docstring"></a>
+                </div>
+                <p class="carousel-caption">Hover shows a type error, a signature, and a docstring.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="11 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/lsp-format-before.png"><img src="screenshots/lsp-format-before.png" width="1400" height="900" loading="lazy" alt="A Python function before Format Document, with missing spaces and an if statement on one line"></a>
+                </div>
+                <p class="carousel-caption">This view is before Format Document.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="12 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/lsp-format-after.png"><img src="screenshots/lsp-format-after.png" width="1400" height="900" loading="lazy" alt="The same function after Format Document, with spaces around operators and the if body on its own line"></a>
+                </div>
+                <p class="carousel-caption">This view is after Format Document.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="13 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/lsp-imports-before.png"><img src="screenshots/lsp-imports-before.png" width="1400" height="900" loading="lazy" alt="A Python file before Organize Imports, with import statements in mixed order"></a>
+                </div>
+                <p class="carousel-caption">This view is before Organize Imports.</p>
+              </div>
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="14 of 14">
+                <div class="carousel-media">
+                  <a href="screenshots/lsp-imports-after.png"><img src="screenshots/lsp-imports-after.png" width="1400" height="900" loading="lazy" alt="The same Python file after Organize Imports, with standard imports grouped above from-imports"></a>
+                </div>
+                <p class="carousel-caption">This view is after Organize Imports.</p>
+              </div>
+            </div>
+          </div>
+          <div class="carousel-controls">
+            <button type="button" class="carousel-prev" aria-label="Previous screenshot">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="carousel-toggle" aria-pressed="true" aria-label="Pause automatic play">
+              <svg class="icon-play" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M8.5 5.5v13l10-6.5z" fill="currentColor"/></svg>
+              <svg class="icon-pause" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M7 5h3.2v14H7zm6.8 0H17v14h-3.2z" fill="currentColor"/></svg>
+            </button>
+            <button type="button" class="carousel-next" aria-label="Next screenshot">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M9.5 5.5 16 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="carousel-dots" role="group" aria-label="Choose a screenshot">
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 1 of 14" aria-current="true"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 2 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 3 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 4 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 5 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 6 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 7 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 8 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 9 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 10 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 11 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 12 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 13 of 14"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 14 of 14"></button>
+            </div>
+          </div>
+          <div class="carousel-live visually-hidden" aria-live="polite" aria-atomic="true"></div>
+        </div>
       </div>
     </section>
 
@@ -127,98 +244,6 @@
       </p>
     </section>
 
-    <section class="section gallery-section" aria-labelledby="gallery-title">
-      <div class="container">
-        <h2 id="gallery-title">Screenshots</h2>
-        <div class="gallery-grid">
-          <a class="gallery-link" href="screenshots/explorer.png">
-            <figure>
-              <img src="screenshots/explorer.png" width="1400" height="900" loading="lazy" alt="A Markdown outline and a file tree with file type icons next to the open README">
-              <figcaption>Explorer <span aria-hidden="true">↗</span></figcaption>
-            </figure>
-          </a>
-          <a class="gallery-link" href="screenshots/terminal.png">
-            <figure>
-              <img src="screenshots/terminal.png" width="1400" height="900" loading="lazy" alt="Two terminal panes below the editor, one running git status and the other listing files">
-              <figcaption>Terminal splits <span aria-hidden="true">↗</span></figcaption>
-            </figure>
-          </a>
-          <a class="gallery-link" href="screenshots/source-control.png">
-            <figure>
-              <img src="screenshots/source-control.png" width="1400" height="900" loading="lazy" alt="Staged and unstaged changes above a Git graph with commit, branch, and tag labels">
-              <figcaption>Source control and Git graph <span aria-hidden="true">↗</span></figcaption>
-            </figure>
-          </a>
-          <a class="gallery-link" href="screenshots/search.png">
-            <figure>
-              <img src="screenshots/search.png" width="1400" height="900" loading="lazy" alt="Search results for tide grouped by file, with the README open beside them">
-              <figcaption>Workspace search <span aria-hidden="true">↗</span></figcaption>
-            </figure>
-          </a>
-          <a class="gallery-link" href="screenshots/palette.png">
-            <figure>
-              <img src="screenshots/palette.png" width="1400" height="900" loading="lazy" alt="The command palette lists Quick Open and search actions with their keyboard shortcuts">
-              <figcaption>Command palette <span aria-hidden="true">↗</span></figcaption>
-            </figure>
-          </a>
-          <a class="gallery-link" href="screenshots/agents.png">
-            <figure>
-              <img src="screenshots/agents.png" width="1400" height="900" loading="lazy" alt="The Agents menu offers commands to start Codex, Claude, or Cursor Agent">
-              <figcaption>Agent sessions <span aria-hidden="true">↗</span></figcaption>
-            </figure>
-          </a>
-          <a class="gallery-link" href="screenshots/settings.png">
-            <figure>
-              <img src="screenshots/settings.png" width="1400" height="900" loading="lazy" alt="Local editor settings show font size, word wrap, and Format on save">
-              <figcaption>Settings <span aria-hidden="true">↗</span></figcaption>
-            </figure>
-          </a>
-        </div>
-        <div class="gallery-group">
-          <h3>Language servers</h3>
-          <p>Outpost installs Ruff, ty, and other servers into its cache and uses them for errors, hover, formatting, and import sorting.</p>
-          <div class="gallery-grid">
-            <a class="gallery-link" href="screenshots/lsp-lint.png">
-              <figure>
-                <img src="screenshots/lsp-lint.png" width="1400" height="900" loading="lazy" alt="Ruff and ty squiggles in a Python file, with the Problems panel and error counts in the status bar">
-                <figcaption>Errors and Problems panel <span aria-hidden="true">↗</span></figcaption>
-              </figure>
-            </a>
-            <a class="gallery-link" href="screenshots/lsp-hover.png">
-              <figure>
-                <img src="screenshots/lsp-hover.png" width="1400" height="900" loading="lazy" alt="A hover tooltip on a type error shows the ty message, the function signature, and its docstring">
-                <figcaption>Hover <span aria-hidden="true">↗</span></figcaption>
-              </figure>
-            </a>
-            <a class="gallery-link" href="screenshots/lsp-format-before.png">
-              <figure>
-                <img src="screenshots/lsp-format-before.png" width="1400" height="900" loading="lazy" alt="A Python function before Format Document, with missing spaces and an if statement on one line">
-                <figcaption>Before Format Document <span aria-hidden="true">↗</span></figcaption>
-              </figure>
-            </a>
-            <a class="gallery-link" href="screenshots/lsp-format-after.png">
-              <figure>
-                <img src="screenshots/lsp-format-after.png" width="1400" height="900" loading="lazy" alt="The same function after Format Document, with spaces around operators and the if body on its own line">
-                <figcaption>After Format Document <span aria-hidden="true">↗</span></figcaption>
-              </figure>
-            </a>
-            <a class="gallery-link" href="screenshots/lsp-imports-before.png">
-              <figure>
-                <img src="screenshots/lsp-imports-before.png" width="1400" height="900" loading="lazy" alt="A Python file before Organize Imports, with import statements in mixed order">
-                <figcaption>Before Organize Imports <span aria-hidden="true">↗</span></figcaption>
-              </figure>
-            </a>
-            <a class="gallery-link" href="screenshots/lsp-imports-after.png">
-              <figure>
-                <img src="screenshots/lsp-imports-after.png" width="1400" height="900" loading="lazy" alt="The same Python file after Organize Imports, with standard imports grouped above from-imports">
-                <figcaption>After Organize Imports <span aria-hidden="true">↗</span></figcaption>
-              </figure>
-            </a>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section class="section container" id="install" aria-labelledby="install-title">
       <h2 id="install-title">Install</h2>
       <div class="install-steps">
@@ -274,5 +299,6 @@
       </ul>
     </div>
   </footer>
+  <script src="carousel.js" defer></script>
 </body>
 </html>
