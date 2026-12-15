@@ -2,6 +2,13 @@ import { signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
 import { isDisconnectError } from "./session";
 
+export type LspInstallStatus = {
+  server: string;
+  version: string;
+  stage: "downloading" | "verifying" | "extracting" | "ready" | "failed";
+  error?: string;
+};
+
 /**
  * Workspace events pushed by the daemon over the window's event stream:
  * language server activity, changes to the workspace PTY list, and client
@@ -11,6 +18,7 @@ import { isDisconnectError } from "./session";
 export type WorkspaceEventListener = {
   /** A language server published something, such as diagnostics. */
   lsp?: () => void;
+  lspInstalls?: (statuses: readonly LspInstallStatus[]) => void;
   /** A workspace PTY was started, closed, or exited. */
   ptys?: () => void;
   /** Client commands as `{"commands": [...]}`, the shape of `clientCommandPoll`. */
@@ -21,7 +29,7 @@ export type WorkspaceEventListener = {
   error?: (failure: unknown) => void;
 };
 
-type Pushed = { lsp: number; lsp_installs?: unknown[]; ptys: number; commands: unknown[] };
+type Pushed = { lsp: number; lsp_installs?: LspInstallStatus[]; ptys: number; commands: unknown[] };
 
 /** How long one wait lasts before the loop asks again. */
 const waitMs = 15000;
@@ -86,6 +94,7 @@ async function run() {
       ptysSeen = pushed.ptys;
       const commands = pushed.commands.length ? JSON.stringify({ commands: pushed.commands }) : null;
       for (const listener of [...listeners]) {
+        if (pushed.lsp_installs?.length) listener.lspInstalls?.(pushed.lsp_installs);
         if (lspChanged) listener.lsp?.();
         if (ptysChanged) listener.ptys?.();
         if (commands) listener.commands?.(commands);

@@ -16,6 +16,7 @@ import { createNavigationHistory } from "./src/navigation";
 import { formatEditorSearchStatus, previewReplacementText } from "./src/editorSearch";
 import { groupSearchMatches, parseGlobList } from "./src/SearchPanel";
 import { colors } from "./src/theme";
+import type { LspInstallStatus } from "./src/workspaceEvents";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
 
@@ -933,7 +934,7 @@ test("shows language diagnostics, filters them, and applies formatting", async (
     revision: serverRevisions.get(path) ?? 0,
     dirty: dirtyFiles.has(path),
     conflict: false,
-    exists: true,
+    exists: serverTexts.has(path),
   });
   const app = await open("./App.tsx", {
     width: 1050,
@@ -944,6 +945,7 @@ test("shows language diagnostics, filters them, and applies formatting", async (
         ...stubs["outpost-native"],
         "WorkspaceHost.bufferOpen": getSnapshot,
         "WorkspaceHost.bufferRefresh": getSnapshot,
+        "WorkspaceHost.bufferSetFormat": getSnapshot,
         "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
         "WorkspaceHost.clientConfigUpdate": (json: string) => {
           clientJson = json;
@@ -955,9 +957,9 @@ test("shows language diagnostics, filters them, and applies formatting", async (
             name: "fixture",
             error: null,
             result: feature === "formatting"
-              ? (path === "README.md" ? [{
+              ? (path.endsWith(".md") ? [{
                   range: { start: { line: 0, character: 0 }, end: { line: 0, character: (serverTexts.get(path) ?? "").length } },
-                  newText: "# Formatted",
+                  newText: path === "copy.md" ? "# Formatted copy" : "# Formatted",
                 }] : [])
               : (path === "README.md" ? [
                   { range, severity: 1, message: "Error from fixture" },
@@ -1001,6 +1003,10 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   await app.waitFor("text:1:1 Warning from fixture · fixture");
   await app.waitFor("text:1:1 Other file issue · rust");
   await app.waitFor("text:↳ project/README.md:1:1 related note");
+  expect(app.texts()).toContain("Errors 2 · Warnings 1");
+  await app.hover("text:# Outpost");
+  await app.waitFor("id:lsp-hover");
+  expect(app.texts().join(" ")).toContain("Warning from fixture · fixture");
 
   // Severity, scope, and text filters.
   await app.press("id:filter-problems");
@@ -1009,6 +1015,7 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   expect(app.texts()).not.toContain("1:1 Warning from fixture · fixture");
   await app.press("id:problems-scope");
   expect(app.texts()).not.toContain("1:1 Other file issue · rust");
+  expect(app.texts()).toContain("Errors 2 · Warnings 1");
   await app.press("id:problems-scope");
   await app.type("id:problems-filter", "Other");
   expect(app.texts()).toContain("1:1 Other file issue · rust");
@@ -1047,6 +1054,76 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   await app.waitFor("id:palette-format");
   await app.press("id:palette-format");
   await app.waitUntil(() => app.value("id:file-view") === "# Formatted");
+
+  await chooseIn(app, "id:tab-actions", "Save As…");
+  await app.clear("id:new-file-path");
+  await app.type("id:new-file-path", "copy.md");
+  await app.press("id:submit-file-path");
+  await app.waitUntil(() => savedText === "# Formatted copy" && app.value("id:file-view") === savedText);
+});
+
+test("formats UTF-16 ranges and colocated edits in one undo step with format on save off by default", async () => {
+  const path = "fixture.json";
+  const original = '{"🚀":  1,\n"b":2}';
+  const formatted = '{"🚀": 1,\n  "b": 2\n}';
+  const edit = (line: number, start: number, end: number, newText: string) => ({
+    range: { start: { line, character: start }, end: { line, character: end } }, newText,
+  });
+  let text = original;
+  let revision = 0;
+  let dirty = false;
+  let savedText: string | undefined;
+  let formatRequests = 0;
+  const snapshot = () => JSON.stringify({ path, text, revision, dirty, conflict: false, exists: true });
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", entries: [{ name: path, kind: "file" }] }),
+        "WorkspaceHost.bufferOpen": snapshot,
+        "WorkspaceHost.bufferRefresh": snapshot,
+        "WorkspaceHost.bufferEdit": (_path: string, expected: number, value: string) => {
+          expect(expected).toBe(revision);
+          text = value;
+          revision++;
+          dirty = true;
+          return snapshot();
+        },
+        "WorkspaceHost.bufferSave": () => {
+          savedText = text;
+          dirty = false;
+          return snapshot();
+        },
+        "WorkspaceHost.lspRequest": (_path: string, language: string, expected: number, feature: string) => {
+          if (feature !== "formatting") return JSON.stringify({ revision: expected, servers: [] });
+          expect(language).toBe("json");
+          formatRequests++;
+          return JSON.stringify({ revision: expected, servers: [{ name: "json", error: null, result: [
+            edit(1, 5, 5, "\r\n"),
+            edit(0, 6, 6, " "),
+            edit(1, 0, 0, " "),
+            edit(0, 6, 8, ""),
+            edit(1, 0, 0, " "),
+            edit(1, 4, 4, " "),
+          ] }] });
+        },
+      },
+    },
+  });
+  await app.press("id:entry-fixture.json");
+  await app.waitUntil(() => app.value("id:file-view") === original);
+  await app.press("id:open-command-palette");
+  await app.press("id:palette-format");
+  await app.waitUntil(() => text === formatted && app.value("id:file-view") === formatted);
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => app.value("id:file-view") === original);
+  await chooseIn(app, "id:tab-actions", "Save");
+  await app.waitUntil(() => savedText === original);
+  expect(formatRequests).toBe(1);
 });
 
 test("opens a fuzzy path and runs a project search from the command palette", async () => {
@@ -2637,7 +2714,7 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
   await app.waitFor("id:status-language");
   expect(app.texts()).toContain("Ln 1, Col 1");
   expect(app.texts()).toContain("Rust");
-  await app.waitUntil(() => app.texts().includes("1 problem"));
+  await app.waitUntil(() => app.texts().includes("Errors 0 · Warnings 1"));
 
   await app.press("id:status-problems");
   await app.waitFor("id:problems-panel");
@@ -2952,14 +3029,20 @@ test("supports references, implementations, document and workspace symbols, and 
           _language: string,
           revision: number,
           feature: string,
+          line?: number,
         ) => {
           if (feature === "definition") {
+            const local = { start: { line: 0, character: 7 }, end: { line: 0, character: 14 } };
             return JSON.stringify({
               revision,
               servers: [{
                 name: "ty",
                 error: null,
-                result: [{
+                result: path === "main.py" && line === 2 ? [{
+                  targetUri: "file:///home/dev/project/main.py",
+                  targetSelectionRange: local,
+                  targetRange: { start: { line: 0, character: 0 }, end: local.end },
+                }] : [{
                   uri: "file:///home/dev/project/helpers.py",
                   range: { start: { line: 3, character: 4 }, end: { line: 3, character: 8 } },
                 }],
@@ -3114,6 +3197,11 @@ test("supports references, implementations, document and workspace symbols, and 
   await app.type("id:file-view", "");
   await app.keyboard.press("mod+f12");
   await app.waitUntil(() => app.value("id:file-view") === mainText && app.texts().includes("Ln 3, Col 5"));
+
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Go to Definition");
+  await app.press("id:palette-definition");
+  await app.waitUntil(() => app.value("id:file-view") === mainText && app.texts().includes("Ln 1, Col 8"));
 });
 
 test("renames symbols and applies code actions with diff preview across open and closed files", async () => {
@@ -3250,6 +3338,14 @@ test("renames symbols and applies code actions with diff preview across open and
                 kind: "source.organizeImports",
                 command: { title: "Organize imports", command: "fake.organize", arguments: [mainUri] },
               },
+              {
+                title: "Insert quick fix",
+                kind: "quickfix",
+                edit: { changes: { [mainUri]: [{
+                  range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+                  newText: "# direct fix\n",
+                }] } },
+              },
             ],
           }],
         }),
@@ -3287,8 +3383,9 @@ test("renames symbols and applies code actions with diff preview across open and
           const id = `edit-${nextProposal++}`;
           const parsed = JSON.parse(editJson);
           const openMain = buffers.get("main.py")!;
-          if (parsed.__mode === "fix") {
-            const nextMain = "# fixed\n" + openMain.text;
+          if (parsed.__mode === "fix" || (parsed.changes?.[mainUri] && !parsed.changes?.[helpersUri])) {
+            const insertion = parsed.__mode === "fix" ? "# fixed\n" : parsed.changes[mainUri][0].newText;
+            const nextMain = insertion + openMain.text;
             proposals.set(id, {
               title: title ?? "Fix",
               openTarget: { path: "main.py", newText: nextMain },
@@ -3478,11 +3575,17 @@ test("renames symbols and applies code actions with diff preview across open and
   await app.waitUntil(() => !app.shows("id:lsp-workspace-edit-preview"));
   await app.waitUntil(() => app.value("id:file-view")!.startsWith("# fixed\n"));
 
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+.");
+  await app.press("text:Insert quick fix");
+  await app.press("id:lsp-edit-apply");
+  await app.waitUntil(() => app.value("id:file-view")!.startsWith("# direct fix\n# fixed\n"));
+
   // Command code action runs lspExecuteCommand and applies server-pushed buffer update directly.
   await app.type("id:file-view", "");
   await app.keyboard.press("mod+.");
   await app.waitFor("id:lsp-code-actions-menu");
-  await app.press("id:lsp-code-action-1");
+  await app.press("text:Organize imports command");
   await app.waitUntil(() => app.value("id:file-view")!.startsWith("# imports organized\n"));
 
   // Failed Apply keeps buffer content intact and surfaces the error inside preview until cancelled.
@@ -3609,6 +3712,7 @@ test("inspects language server status, views logs, and controls start/stop/resta
   servers[1].progress = "Automatic restart 1 of 3";
   await app.press("id:lsp-servers-refresh");
   await app.waitUntil(() => app.texts().includes("Restarting"));
+  expect(app.texts()).toContain("LSP: 1 restarting");
   expect(app.texts()).toContain("Automatic restart 1 of 3");
   expect(app.shows("id:lsp-server-stop-ruff")).toBe(true);
 
@@ -3625,6 +3729,53 @@ test("inspects language server status, views logs, and controls start/stop/resta
 
   await app.press("id:close-servers");
   await app.waitUntil(() => !app.shows("id:lsp-servers-panel"));
+});
+
+test("shows pushed language server install stages and failure details", async () => {
+  let install: LspInstallStatus | undefined;
+  let queued: LspInstallStatus | undefined;
+  const publish = (stage: LspInstallStatus["stage"], error?: string) => {
+    install = { server: "json", version: "0.1.0", stage, error };
+    queued = install;
+  };
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.lspServerStatus": () => JSON.stringify({
+          servers: [{
+            name: "json", command: "light-json-lsp", languages: ["json"], features: ["formatting"],
+            state: install?.stage === "failed" ? "error" : "stopped",
+            pid: null, install, log_count: 0,
+          }],
+        }),
+        "WorkspaceHost.workspaceEventsNext": async (lsp: number, ptys: number) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          const lsp_installs = queued ? [queued] : [];
+          queued = undefined;
+          return JSON.stringify({ lsp, ptys, commands: [], lsp_installs });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:status-lsp");
+  publish("downloading");
+  await app.waitFor("text:LSP: 1 installing");
+  await app.press("id:status-lsp");
+  await app.waitFor("text:Downloading 0.1.0");
+  publish("verifying");
+  await app.waitFor("text:Verifying 0.1.0");
+  publish("failed", "Fixture checksum mismatch");
+  await app.waitFor("text:LSP: 1 failed to install");
+  await app.waitFor("text:Could not install 0.1.0");
+  expect(app.texts()).toContain("Fixture checksum mismatch");
+  publish("extracting");
+  await app.waitFor("text:Extracting 0.1.0");
+  publish("ready");
+  await app.waitFor("text:Installed 0.1.0");
+  expect(app.texts()).not.toContain("Fixture checksum mismatch");
 });
 
 test("supports in-buffer find, replace, query replace, search options, and terminal Ctrl+F isolation", async () => {
@@ -3650,6 +3801,14 @@ test("supports in-buffer find, replace, query replace, search options, and termi
   let currentText = initialSource;
   let revision = 0;
   const ptyInputs: string[] = [];
+  const snapshot = (path: string) => JSON.stringify({
+    path,
+    text: path === "src/main.rs" ? currentText : "# Outpost",
+    revision,
+    dirty: path === "src/main.rs" && currentText !== initialSource,
+    conflict: false,
+    exists: true,
+  });
 
   const app = await open("./App.tsx", {
     width: 1100,
@@ -3663,14 +3822,8 @@ test("supports in-buffer find, replace, query replace, search options, and termi
           stateJson = json;
           return stateJson;
         },
-        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
-          path,
-          text: path === "src/main.rs" ? currentText : "# Outpost",
-          revision,
-          dirty: false,
-          conflict: false,
-          exists: true,
-        }),
+        "WorkspaceHost.bufferOpen": snapshot,
+        "WorkspaceHost.bufferRefresh": snapshot,
         "WorkspaceHost.bufferEdit": (path: string, rev: number, text: string) => {
           currentText = text;
           revision = rev + 1;

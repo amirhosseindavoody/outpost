@@ -842,7 +842,7 @@ impl Servers {
                     .last_error
                     .get(&cfg.name)
                     .cloned()
-                    .or_else(|| install.and_then(|status| status.error));
+                    .or_else(|| install.as_ref().and_then(|status| status.error.clone()));
                 let running = self.servers.get(&cfg.name);
                 let restart_progress = self.restarts.get(&cfg.name).and_then(Restarts::progress);
                 let state = if running.is_some() {
@@ -869,6 +869,7 @@ impl Servers {
                         .and_then(Server::current_progress)
                         .or(restart_progress)
                         .or(install_progress),
+                    install,
                     log_count,
                 }
             })

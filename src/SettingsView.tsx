@@ -663,7 +663,7 @@ export function SettingsView(props: {
                         onChange={(checked) => localWordWrap.set(checked)}
                       />
                     </SettingRow>
-                    <SettingRow label={t("settings.label.formatOnSave")} description="Run the language formatter automatically before saving.">
+                    <SettingRow label={t("settings.label.formatOnSave")} description={t("settings.description.formatOnSave")}>
                       <SettingSwitch
                         testID="settings-local-format-on-save"
                         label={t("settings.label.formatOnSave")}
@@ -965,7 +965,7 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label={t("settings.label.formatOnSave")} description="Override the Local format-on-save setting for this workspace.">
+                    <SettingRow label={t("settings.label.formatOnSave")} description={t("settings.description.workspaceFormatOnSave")}>
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => mode}>
                           {(mode) => (

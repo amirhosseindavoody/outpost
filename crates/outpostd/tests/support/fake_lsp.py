@@ -9,6 +9,14 @@ workspace = pathlib.Path.cwd()
 server = pathlib.Path(sys.argv[0]).name
 pid = os.getpid()
 documents = {}
+first_character = {
+    "start": {"line": 0, "character": 0},
+    "end": {"line": 0, "character": 1},
+}
+diagnostic = {
+    "message": "fake diagnostic λ", "range": first_character,
+    "severity": 2, "source": "fixture", "code": "F001", "data": {"fix": True},
+}
 
 
 def record(event, **data):
@@ -53,7 +61,10 @@ while (message := read()) is not None:
             sys.exit(41)
         if (workspace / "hang-on-initialize").exists():
             time.sleep(30)
-        send(frame(id=request_id, result={"capabilities": {"textDocumentSync": 1, "hoverProvider": True}}))
+        send(frame(id=request_id, result={"capabilities": {
+            "textDocumentSync": 1, "hoverProvider": True, "definitionProvider": True,
+            "documentFormattingProvider": True, "codeActionProvider": True,
+        }}))
     elif method == "initialized":
         record("initialized")
     elif method == "textDocument/didOpen":
@@ -61,13 +72,34 @@ while (message := read()) is not None:
         documents[doc["uri"]] = doc["text"]
         record("open", language=doc["languageId"], text=doc["text"])
         send(frame(method="textDocument/publishDiagnostics", params={
-            "uri": doc["uri"], "version": doc["version"], "diagnostics": [{"message": "fake diagnostic λ"}],
+            "uri": doc["uri"], "version": doc["version"], "diagnostics": [diagnostic],
         }))
     elif method == "textDocument/didChange":
         documents[params["textDocument"]["uri"]] = params["contentChanges"][0]["text"]
     elif method == "textDocument/hover":
         send(frame(id="fake-config", method="workspace/configuration", params={"items": [{"section": "fake"}]}),
              frame(id=request_id, result={"contents": documents[params["textDocument"]["uri"]]}))
+    elif method == "textDocument/formatting":
+        assert params["options"] == {"tabSize": 4, "insertSpaces": True}
+        uri = params["textDocument"]["uri"]
+        assert uri in documents
+        send(frame(id=request_id, result=[{"range": first_character, "newText": server}]))
+    elif method == "textDocument/definition":
+        uri = params["textDocument"]["uri"]
+        if params["position"]["character"] == 0:
+            result = {"uri": uri, "range": first_character}
+        else:
+            target = uri.rsplit("/", 1)[0] + "/helper%20%23.py"
+            result = [{"targetUri": target, "targetRange": first_character, "targetSelectionRange": first_character}]
+        send(frame(id=request_id, result=result))
+    elif method == "textDocument/codeAction":
+        assert params["range"] == first_character
+        assert params["context"]["diagnostics"] == [diagnostic]
+        uri = params["textDocument"]["uri"]
+        send(frame(id=request_id, result=[{
+            "title": "Fix F001", "kind": "quickfix", "isPreferred": True,
+            "edit": {"changes": {uri: [{"range": first_character, "newText": "V"}]}},
+        }]))
     elif request_id == "fake-config":
         assert message["result"] == [None]
         record("configuration")

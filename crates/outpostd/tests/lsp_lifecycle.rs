@@ -3,8 +3,8 @@
 mod support;
 
 use outpost_protocol::{
-    LspFeature, LspPosition, LspServerAction, LspServerInfo, LspServerState, Request, Response,
-    StreamEvent,
+    BufferRevision, LspFeature, LspPosition, LspServerAction, LspServerInfo, LspServerState,
+    Request, Response, StreamEvent,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -25,7 +25,7 @@ fn fake_daemon() -> Daemon {
         temp,
         json!({"lsp":{"servers":[
             {"name":"fake", "command":"python3", "args":[script], "languages":["python"],
-             "features":["hover", "diagnostics"], "timeout_ms":30_000}
+             "features":["hover", "diagnostics", "definition", "code_actions"], "timeout_ms":30_000}
         ]}}),
     )
 }
@@ -385,8 +385,107 @@ fn sigterm_cancels_an_inflight_initialize() {
 }
 
 #[test]
+fn diagnostics_drive_quick_fixes_and_definitions_resolve_workspace_locations() {
+    let daemon = fake_daemon();
+    let root = daemon.workspace();
+    let path = "file.py";
+    fs::write(root.join(path), "value = 1\n").unwrap();
+    fs::write(root.join("helper #.py"), "defined = 1\n").unwrap();
+    let mut client = open_trusted(&daemon, &root);
+    let revision = open_buffer(&mut client, path);
+    let position = |character| LspPosition { line: 0, character };
+    let request = |feature, at: Option<u32>| Request::LspRequest {
+        path: path.into(),
+        language: "python".into(),
+        revision,
+        feature,
+        position: at.map(position),
+    };
+    let diagnostic = until("a diagnostic for the open buffer", || {
+        let Response::LspResult {
+            revision: reply_revision,
+            servers,
+        } = client.request(request(LspFeature::Diagnostics, None))
+        else {
+            panic!("expected a diagnostic reply");
+        };
+        assert_eq!(reply_revision, revision);
+        servers[0].result.as_ref()?.as_array()?.first().cloned()
+    });
+    assert_eq!(diagnostic["severity"], 2);
+    assert_eq!(diagnostic["range"]["end"]["character"], 1);
+    assert_eq!(diagnostic["data"], json!({"fix": true}));
+    let Response::LspWorkspaceDiagnostics { reports } =
+        client.request(Request::LspWorkspaceDiagnostics)
+    else {
+        panic!("expected workspace diagnostics");
+    };
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].path, path);
+    assert_eq!(reports[0].revision, Some(revision));
+    assert_eq!(reports[0].items[0], diagnostic);
+
+    for (at, target, field) in [(0, path, "uri"), (1, "helper #.py", "targetUri")] {
+        let Response::LspResult { servers, .. } =
+            client.request(request(LspFeature::Definition, Some(at)))
+        else {
+            panic!("expected a definition reply");
+        };
+        let result = servers[0].result.as_ref().unwrap();
+        let location = result.get(0).unwrap_or(result);
+        let uri = location[field].as_str().unwrap().to_owned();
+        assert_eq!(
+            client.request(Request::LspResolve { uri }),
+            Response::LspResolved {
+                path: target.into(),
+            }
+        );
+    }
+
+    let Response::LspResult { servers, .. } = client.request(Request::LspCodeActions {
+        path: path.into(),
+        language: "python".into(),
+        revision,
+        start: position(0),
+        end: position(1),
+        diagnostics: vec![diagnostic],
+    }) else {
+        panic!("expected a code action reply");
+    };
+    let action = &servers[0].result.as_ref().unwrap()[0];
+    assert_eq!(action["kind"], "quickfix");
+    let known_revisions = vec![BufferRevision {
+        path: path.into(),
+        revision,
+    }];
+    let Response::LspWorkspaceEditPreviewed {
+        proposal_id, files, ..
+    } = client.request(Request::LspWorkspaceEditPreview {
+        title: Some("Fix F001".into()),
+        edit: action["edit"].clone(),
+        known_revisions: known_revisions.clone(),
+    })
+    else {
+        panic!("expected a preview for the fix");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, path);
+    let Response::LspWorkspaceEditApplied { buffers, .. } =
+        client.request(Request::LspWorkspaceEditApply {
+            proposal_id,
+            known_revisions,
+        })
+    else {
+        panic!("expected the fix to apply to the buffer");
+    };
+    assert_eq!(buffers.len(), 1);
+    assert_eq!(buffers[0].text, "Value = 1\n");
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "value = 1\n");
+}
+
+#[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn managed_servers_start_from_cache_for_c_cpp_rust_json_and_jsonc() {
+fn managed_servers_route_hover_and_formatting_from_the_cache() {
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path().join("cache/outpost/lsp");
     let clangd = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
@@ -394,10 +493,20 @@ fn managed_servers_start_from_cache_for_c_cpp_rust_json_and_jsonc() {
     } else {
         "clangd/23.1.0/clangd_23.1.0/bin/clangd"
     };
+    let triple = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "x86_64-unknown-linux-musl",
+        ("linux", "aarch64") => "aarch64-unknown-linux-musl",
+        ("macos", "x86_64") => "x86_64-apple-darwin",
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        _ => return,
+    };
     for executable in [
-        clangd,
-        "rust-analyzer/2026-12-14/rust-analyzer",
-        "json/0.1.0/light-json-lsp",
+        clangd.to_owned(),
+        "rust-analyzer/2026-12-14/rust-analyzer".into(),
+        "json/0.1.0/light-json-lsp".into(),
+        format!("ruff/0.17.7/ruff-{triple}/ruff"),
+        format!("ty/1.4.0/ty-{triple}/ty"),
+        format!("tombi/1.12.0/tombi-cli-1.12.0-{triple}/tombi"),
     ] {
         let path = cache.join(executable);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -407,25 +516,48 @@ fn managed_servers_start_from_cache_for_c_cpp_rust_json_and_jsonc() {
     let daemon = Daemon::start_with_config(temp, json!({}));
     let root = daemon.workspace();
     let mut client = open_trusted(&daemon, &root);
-    for (path, language, server) in [
-        ("file.c", "c", "clangd"),
-        ("file.C", "cpp", "clangd"),
-        ("file.rs", "rust", "rust-analyzer"),
-        ("file.json", "json", "json"),
-        ("file.jsonc", "jsonc", "json"),
+    for (path, language, navigation_server, formatter) in [
+        ("file.c", "c", "clangd", "clangd"),
+        ("file.C", "cpp", "clangd", "clangd"),
+        ("file.rs", "rust", "rust-analyzer", "rust-analyzer"),
+        ("file.json", "json", "json", "json"),
+        ("file.jsonc", "jsonc", "json", "json"),
+        ("file.py", "python", "ty", "ruff"),
+        ("file.toml", "toml", "tombi", "tombi"),
     ] {
         fs::write(root.join(path), path).unwrap();
         let revision = open_buffer(&mut client, path);
         until("matching managed server starts on buffer open", || {
-            status(&mut client, server).pid
+            status(&mut client, navigation_server).pid
         });
         let Response::LspResult { servers, .. } = hover(&mut client, path, language, revision)
         else {
             panic!("expected hover reply for {path}");
         };
         assert_eq!(servers.len(), 1, "{servers:?}");
-        assert_eq!(servers[0].name, server);
+        assert_eq!(servers[0].name, navigation_server);
         assert_eq!(servers[0].result, Some(json!({"contents":path})));
+        let Response::LspResult { servers, .. } = client.request(Request::LspRequest {
+            path: path.into(),
+            language: language.into(),
+            revision,
+            feature: LspFeature::Formatting,
+            position: None,
+        }) else {
+            panic!("expected formatting reply for {path}");
+        };
+        assert_eq!(servers.len(), 1, "{servers:?}");
+        assert_eq!(servers[0].name, formatter);
+        let edits = servers[0].result.as_ref().unwrap().as_array().unwrap();
+        assert_eq!(edits[0]["range"]["start"]["character"], 0);
+        assert_eq!(
+            edits[0]["newText"],
+            if formatter == "json" {
+                "light-json-lsp"
+            } else {
+                formatter
+            }
+        );
     }
-    assert_eq!(events(&root, "start").len(), 3);
+    assert_eq!(events(&root, "start").len(), 6);
 }

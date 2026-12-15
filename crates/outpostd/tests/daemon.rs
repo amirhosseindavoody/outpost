@@ -5080,6 +5080,7 @@ exit 7
         panic!("expected live installation status");
     };
     assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].install.as_ref(), Some(&downloading));
     assert_eq!(
         servers[0].progress.as_deref(),
         Some("Downloading json 0.1.0")
@@ -5099,6 +5100,10 @@ exit 7
         panic!("expected failed installation status");
     };
     assert_eq!(servers[0].state, LspServerState::Error);
+    assert_eq!(
+        servers[0].install.as_ref().unwrap().stage,
+        LspInstallStage::Failed
+    );
     assert_eq!(servers[0].last_error.as_deref(), Some(failed.as_str()));
 }
 

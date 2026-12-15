@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 33;
+pub const VERSION: u32 = 34;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -685,6 +685,8 @@ pub struct LspServerInfo {
     pub last_error: Option<String>,
     #[serde(default)]
     pub progress: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<LspInstallStatus>,
     pub log_count: usize,
 }
 
@@ -1707,6 +1709,12 @@ mod tests {
                     pid: Some(4321),
                     last_error: None,
                     progress: Some("Indexing workspace".into()),
+                    install: Some(LspInstallStatus {
+                        server: "ty".into(),
+                        version: "1.4.0".into(),
+                        stage: LspInstallStage::Ready,
+                        error: None,
+                    }),
                     log_count: 2,
                 }],
             },

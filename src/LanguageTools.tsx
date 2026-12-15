@@ -20,8 +20,9 @@ import { WorkspaceHost } from "outpost-native";
 import type { BufferRevision, FileEditorState, WorkspaceEditBufferUpdate } from "./FileEditor";
 import { isVirtualBufferPath } from "./clientCommands";
 import { isDisconnectError } from "./session";
-import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
+import { watchWorkspaceEvents, workspaceEventsAvailable, type LspInstallStatus } from "./workspaceEvents";
 import { Icon, IconButton } from "./Icon";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
 
@@ -50,6 +51,7 @@ type Diagnostic = {
   source?: string;
   severity?: number;
   code?: string | number;
+  tags?: number[];
   relatedInformation?: RelatedInfo[];
 };
 type TextEdit = { range?: Range; replace?: Range; insert?: Range; newText: string };
@@ -118,7 +120,7 @@ export type LocationEntry = {
   server: string;
 };
 export type WorkspaceProblemRelated = { uri: string; pathLabel: string; line: number; column: number; message: string };
-export type WorkspaceProblem = { path: string; item: EditorDiagnostic; related: WorkspaceProblemRelated[]; raw?: Diagnostic };
+export type WorkspaceProblem = { path: string; server: string; item: EditorDiagnostic; related: WorkspaceProblemRelated[]; raw: Diagnostic };
 export type ProblemsScope = "workspace" | "file";
 export type LspServerState = "stopped" | "running" | "restarting" | "error";
 export type LspServerAction = "start" | "stop" | "restart";
@@ -131,6 +133,7 @@ export type LspServerInfo = {
   pid: number | null;
   last_error?: string | null;
   progress?: string | null;
+  install?: LspInstallStatus;
   log_count: number;
 };
 export type LspLogEntry = {
@@ -383,9 +386,9 @@ function parseRelated(items: RelatedInfo[] | undefined): WorkspaceProblemRelated
   for (const rel of items.slice(0, 10)) {
     const uri = rel?.location?.uri;
     const locRange = range(rel?.location?.range);
-    if (!uri || !locRange || typeof rel.message !== "string") continue;
+    if (typeof uri !== "string" || !locRange || typeof rel.message !== "string") continue;
     const pathLabel = uri.startsWith("file://")
-      ? decodeURIComponent(uri.replace(/^file:\/\/(?:localhost)?/, "")).split("/").slice(-2).join("/")
+      ? displayUri(uri).split("/").slice(-2).join("/")
       : uri;
     parsed.push({
       uri,
@@ -399,7 +402,7 @@ function parseRelated(items: RelatedInfo[] | undefined): WorkspaceProblemRelated
 }
 
 function convertDiagnostic(raw: Diagnostic, fallbackSource: string): { item: EditorDiagnostic; related: WorkspaceProblemRelated[]; raw: Diagnostic } | undefined {
-  const location = range(raw.range);
+  const location = range(raw?.range);
   if (!location || typeof raw.message !== "string") return;
   const related = parseRelated(raw.relatedInformation);
   const item: EditorDiagnostic = {
@@ -408,6 +411,9 @@ function convertDiagnostic(raw: Diagnostic, fallbackSource: string): { item: Edi
     source: raw.source ?? fallbackSource,
     code: raw.code === undefined ? null : String(raw.code),
     severity: severities[(raw.severity ?? 1) - 1] ?? "error",
+    tags: Array.isArray(raw.tags)
+      ? raw.tags.flatMap((tag) => tag === 1 ? ["unnecessary"] : tag === 2 ? ["deprecated"] : [])
+      : undefined,
     relatedInformation: related.length
       ? related.map((entry) => ({
           location: {
@@ -432,13 +438,14 @@ export function createLanguageTools(
   const filterText = signal("");
   const serversOpen = signal(false);
   const serverStatuses = signal<LspServerInfo[]>([]);
+  const installStatuses = signal<LspInstallStatus[]>([]);
   const selectedServerName = signal<string | null>(null);
   const serverLogs = signal<Record<string, LspLogEntry[]>>({});
   const serverBusy = signal<string | null>(null);
   const locationsPanel = signal<{ title: string; items: LocationEntry[]; emptyText: string } | null>(null);
   const locationsFilter = signal("");
   const diagnostics = signal<{ path: string; revision: number; problems: WorkspaceProblem[]; errors: string[] } | null>(null);
-  const workspaceReports = signal<Array<{ path: string; revision: number | null; problems: WorkspaceProblem[] }>>([]);
+  const workspaceReports = signal<Array<{ path: string; server: string; revision: number | null; problems: WorkspaceProblem[] }>>([]);
   const hoverCard = signal<{ path: string; text: string; bounds: Bounds } | null>(null);
   const signatureHelp = signal<{
     path: string;
@@ -516,6 +523,12 @@ export function createLanguageTools(
     return options?.trusted ? options.trusted() : true;
   }
 
+  function isCurrent(path: string, revision: number) {
+    const file = editor.active();
+    return !disposed && editor.connected() && toolsAllowed() && file?.path === path && file.revision === revision
+      && !file.stale && file.value === file.text;
+  }
+
   async function call(path: string, feature: Feature, position?: EditorPosition) {
     if (!toolsAllowed()) return;
     if (isVirtualBufferPath(path)) return;
@@ -524,39 +537,30 @@ export function createLanguageTools(
     const file = await editor.synchronize(path);
     if (!file || disposed || editor.selected() !== path) return;
     const response: Reply = JSON.parse(await WorkspaceHost.lspRequest(path, id, file.revision, feature, position?.line ?? null, position?.column ?? null));
-    const current = editor.active();
-    if (!disposed && current?.path === path && current.revision === response.revision && current.value === file.value) return response;
+    if (response.revision === file.revision && isCurrent(path, file.revision)) return response;
   }
 
   function items(path: string): EditorDiagnostic[] {
-    const output = diagnostics();
-    const file = editor.active();
-    return output?.path === path && file?.revision === output.revision && file.value === file.text
-      ? output.problems.map((entry) => entry.item)
-      : [];
+    return allProblems(path).map((entry) => entry.item);
   }
 
-  function allProblems(): WorkspaceProblem[] {
-    const reports = workspaceReports();
-    const active = editor.selected();
-    if (scope() === "file") {
-      if (!active) return [];
-      const activeOutput = diagnostics();
-      if (activeOutput?.path === active) {
-        const file = editor.active();
-        if (file && file.revision === activeOutput.revision && file.value === file.text) {
-          return activeOutput.problems;
-        }
-      }
-      return reports.filter((report) => report.path === active).flatMap((report) => report.problems);
-    }
+  function allProblems(path?: string): WorkspaceProblem[] {
+    if (!editor.connected() || !toolsAllowed()) return [];
+    const files = new Map(editor.files().map((file) => [file.path, file]));
+    const active = diagnostics();
+    const fresh = active && (path === undefined || path === active.path) && isCurrent(active.path, active.revision) ? active : null;
+    const activeServers = new Set(fresh?.problems.map((problem) => problem.server));
+    const reports = workspaceReports().filter((report) => {
+      if (path !== undefined && path !== report.path) return false;
+      if (report.revision === null && report.path === fresh?.path && activeServers.has(report.server)) return false;
+      const file = files.get(report.path);
+      return !file || (!file.stale && file.value === file.text
+        && (report.revision === null ? !file.dirty : file.revision === report.revision));
+    });
     const merged = reports.flatMap((report) => report.problems);
-    if (active && !reports.some((report) => report.path === active)) {
-      const activeOutput = diagnostics();
-      const file = editor.active();
-      if (activeOutput?.path === active && file && file.revision === activeOutput.revision && file.value === file.text) {
-        merged.push(...activeOutput.problems);
-      }
+    if (fresh) {
+      const reported = new Set(reports.filter((report) => report.path === fresh.path).map((report) => report.server));
+      merged.push(...fresh.problems.filter((problem) => !reported.has(problem.server)));
     }
     return merged;
   }
@@ -574,7 +578,7 @@ export function createLanguageTools(
           if (!Array.isArray(server.result)) continue;
           for (const raw of (server.result as Diagnostic[]).slice(0, 200)) {
             const converted = convertDiagnostic(raw, server.name);
-            if (converted) list.push({ path: file.path, ...converted });
+            if (converted) list.push({ path: file.path, server: server.name, ...converted });
           }
         }
         const next = { path: file.path, revision: result.revision, problems: list, errors };
@@ -583,20 +587,16 @@ export function createLanguageTools(
     }
     const workspace: { reports: Array<{ path: string; server: string; revision: number | null; items: Diagnostic[] }> } =
       JSON.parse(await WorkspaceHost.lspWorkspaceDiagnostics());
-    if (disposed) return;
-    const nextReports = workspace.reports.flatMap((report) => {
-      const current = editor.files().find((entry) => entry.path === report.path);
-      if (current && (current.stale || current.value !== current.text || (report.revision !== null && current.revision !== report.revision))) {
-        return [];
-      }
-      const list = (Array.isArray(report.items) ? report.items : [])
+    if (disposed || !editor.connected() || !toolsAllowed()) return;
+    const nextReports = workspace.reports.map(({ path, server, revision, items }) => ({
+      path, server, revision,
+      problems: (Array.isArray(items) ? items : [])
         .slice(0, 200)
         .flatMap((raw) => {
-          const converted = convertDiagnostic(raw, report.server);
-          return converted ? [{ path: report.path, ...converted }] : [];
-        });
-      return [{ path: report.path, revision: report.revision, problems: list }];
-    });
+          const converted = convertDiagnostic(raw, server);
+          return converted ? [{ path, server, ...converted }] : [];
+        }),
+    }));
     if (JSON.stringify(workspaceReports()) !== JSON.stringify(nextReports)) {
       workspaceReports.set(nextReports);
     }
@@ -608,12 +608,11 @@ export function createLanguageTools(
   }
 
   async function refreshServers(includeLogs = serversOpen()) {
-    if (!editor.connected() || disposed) return;
+    if (!editor.connected() || disposed || !toolsAllowed()) return;
+    const before = installStatuses();
     const reply: { servers: LspServerInfo[] } = JSON.parse(await WorkspaceHost.lspServerStatus());
-    if (disposed) return;
-    if (JSON.stringify(serverStatuses()) !== JSON.stringify(reply.servers)) {
-      serverStatuses.set(reply.servers);
-    }
+    if (disposed || !editor.connected() || !toolsAllowed()) return;
+    updateServerStatuses(reply.servers, before);
     const currentSelected = selectedServerName();
     const targetName = currentSelected && reply.servers.some((entry) => entry.name === currentSelected)
       ? currentSelected
@@ -622,6 +621,17 @@ export function createLanguageTools(
     if (includeLogs && targetName) {
       await loadServerLogs(targetName);
     }
+  }
+
+  function updateServerStatuses(servers: LspServerInfo[], before: LspInstallStatus[]) {
+    // A pushed stage may arrive while the status request is in flight.
+    const snapshot = new Map(servers.flatMap((server) => server.install ? [[server.name, server.install] as const] : []));
+    for (const status of installStatuses()) {
+      if (!before.includes(status)) snapshot.set(status.server, status);
+    }
+    const installs = [...snapshot.values()];
+    if (JSON.stringify(installStatuses()) !== JSON.stringify(installs)) installStatuses.set(installs);
+    if (JSON.stringify(serverStatuses()) !== JSON.stringify(servers)) serverStatuses.set(servers);
   }
 
   async function loadServerLogs(serverName: string) {
@@ -658,15 +668,14 @@ export function createLanguageTools(
     serverBusy.set(serverName);
     selectedServerName.set(serverName);
     try {
+      const before = installStatuses();
       const reply: { servers: LspServerInfo[] } = JSON.parse(
         await WorkspaceHost.lspServerControl(serverName, action),
       );
-      if (disposed) return;
-      serverStatuses.set(reply.servers);
+      if (disposed || !editor.connected() || !toolsAllowed()) return;
+      updateServerStatuses(reply.servers, before);
       await loadServerLogs(serverName);
-      if (action === "stop" || action === "restart") {
-        void collect().catch(() => {});
-      }
+      scheduleRefresh();
     } catch (failure) {
       onError(failure);
       await refreshServers(true).catch(() => {});
@@ -743,7 +752,15 @@ export function createLanguageTools(
     poll(epoch);
   });
 
-  const stopEvents = watchWorkspaceEvents({ lsp: scheduleRefresh });
+  const stopEvents = watchWorkspaceEvents({
+    lsp: scheduleRefresh,
+    lspInstalls(statuses) {
+      if (!editor.connected() || !toolsAllowed()) return;
+      const merged = new Map(installStatuses().map((status) => [status.server, status]));
+      for (const status of statuses) merged.set(status.server, status);
+      installStatuses.set([...merged.values()]);
+    },
+  });
   cleanup(stopEvents);
 
   // The active file's diagnostics need a request once its text is in sync,
@@ -751,9 +768,18 @@ export function createLanguageTools(
   let activeKey = "";
   effect(() => {
     const file = editor.active();
-    const key = file ? `${file.path}\n${file.revision}\n${file.value === file.text}\n${file.stale}` : "";
-    const connected = editor.connected();
-    if (key === activeKey || !connected || !workspaceEventsAvailable()) return;
+    const enabled = editor.connected() && toolsAllowed();
+    if (!enabled) {
+      activeKey = "";
+      diagnostics.set(null);
+      workspaceReports.set([]);
+      installStatuses.set([]);
+      serverStatuses.set([]);
+      clearHover();
+      return;
+    }
+    const key = file ? `${file.path}\n${file.revision}\n${file.value === file.text}\n${file.stale}` : "no file";
+    if (key === activeKey) return;
     activeKey = key;
     scheduleRefresh();
   });
@@ -762,12 +788,21 @@ export function createLanguageTools(
 
   async function hover(path: string, event: EditorHoverEvent) {
     const sequence = ++tooltipSequence;
+    if (!toolsAllowed() || editor.selected() !== path) return;
+    const messages = event.diagnostics.map(({ message, source, code }) =>
+      [message, [source, code].filter(Boolean).join(" ")].filter(Boolean).join(" · "),
+    );
+    const present = (contents: string[]) => {
+      const text = [...messages, ...contents].join("\n\n").slice(0, 5000);
+      hoverCard.set(text ? { path, text, bounds: event.pageBounds } : null);
+    };
+    present([]);
     try {
       const reply = await call(path, "hover", event.position);
       if (sequence !== tooltipSequence || !reply) return;
       const contents = reply.servers.map(({ result }) => docText((result as { contents?: unknown } | null)?.contents)).filter(Boolean);
-      if (contents.length) hoverCard.set({ path, text: contents.join("\n\n").slice(0, 5000), bounds: event.pageBounds });
-    } catch { /* A newer edit or hover supersedes this request. */ }
+      if (contents.length) present(contents);
+    } catch { /* Diagnostic messages are already visible. */ }
   }
 
   function clearSignatureHelp() {
@@ -1037,14 +1072,16 @@ export function createLanguageTools(
       const reply = await call(path, "definition", event.position);
       if (!reply) return;
       const items = await collectLocations(reply.servers);
-      if (editor.active()?.path !== path || editor.active()?.revision !== reply.revision) return;
+      if (!isCurrent(path, reply.revision)) return;
       const workspaceItems = items.filter((item) => item.path !== null);
       if (event.trigger === "hover") {
         if (workspaceItems.length) editor.refs.get(path)?.presentDefinitionLink(event.id, event.range);
         return;
       }
       if (!workspaceItems.length) {
-        if (items.length) onError(new Error("Definition target is outside the open workspace"));
+        const serverError = reply.servers.find((server) => server.error)?.error;
+        if (items.length) onError(new Error(t("lsp.definitionOutside")));
+        else if (serverError) onError(new Error(serverError));
         return;
       }
       if (workspaceItems.length === 1) {
@@ -1053,7 +1090,7 @@ export function createLanguageTools(
         return;
       }
       locationsFilter.set("");
-      locationsPanel.set({ title: "Definitions", items, emptyText: "No definitions found" });
+      locationsPanel.set({ title: t("lsp.definitions"), items, emptyText: t("lsp.noDefinitions") });
     } catch (failure) {
       if (event.trigger !== "hover") onError(failure);
     }
@@ -1352,25 +1389,10 @@ export function createLanguageTools(
   }
 
   function diagnosticsForRange(path: string, span: EditorRange): Diagnostic[] {
-    const rawItems: Diagnostic[] = [];
-    const seen = new Set<string>();
-    const addProblems = (list: WorkspaceProblem[]) => {
-      for (const entry of list) {
-        if (entry.path !== path || !entry.raw) continue;
-        if (!diagnosticOverlapsRange(entry.raw.range, span)) continue;
-        const key = `${entry.raw.range.start.line}:${entry.raw.range.start.character}:${entry.raw.message}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          rawItems.push(entry.raw);
-        }
-      }
-    };
-    const activeOut = diagnostics();
-    if (activeOut?.path === path) addProblems(activeOut.problems);
-    for (const report of workspaceReports()) {
-      if (report.path === path) addProblems(report.problems);
-    }
-    return rawItems;
+    return allProblems(path)
+      .filter(({ raw }) => diagnosticOverlapsRange(raw.range, span))
+      .slice(0, 200)
+      .map(({ raw }) => raw);
   }
 
   async function requestCodeActionsAt(
@@ -1380,17 +1402,19 @@ export function createLanguageTools(
     rangeOverride?: EditorRange,
   ) {
     try {
+      if (!toolsAllowed()) return;
       const target = await resolveActiveCursor(pathOverride, positionOverride);
-      if (!target) return;
+      if (!target || isVirtualBufferPath(target.path)) return;
       const lang = fileLanguage(target.path);
       if (!lang) {
-        onError(new Error("Code actions are unavailable for this file type"));
+        onError(new Error(t("lsp.codeActionsUnavailable")));
         return;
       }
       const span: EditorRange = rangeOverride ?? { start: target.position, end: target.position };
       const file = await editor.synchronize(target.path);
       if (!file || disposed) return;
       const snapshotRevisions = await editor.knownRevisions();
+      if (!isCurrent(target.path, file.revision)) return;
       const matching = diagnosticsForRange(target.path, span);
       const reply: Reply = JSON.parse(
         await WorkspaceHost.lspCodeActions(
@@ -1404,7 +1428,7 @@ export function createLanguageTools(
           JSON.stringify(matching),
         ),
       );
-      if (disposed || editor.active()?.path !== target.path || editor.active()?.revision !== file.revision) return;
+      if (reply.revision !== file.revision || !isCurrent(target.path, file.revision)) return;
       const actions: StoredCodeAction[] = [];
       for (const server of reply.servers) {
         if (!Array.isArray(server.result)) continue;
@@ -1490,6 +1514,7 @@ export function createLanguageTools(
     if (!menu || !item || item.disabledReason || menu.busy) return;
     codeActionsMenu.set(null);
     try {
+      if (!isCurrent(menu.path, menu.revision)) throw new Error(t("lsp.staleCodeAction"));
       let resolved = item.raw;
       if (!resolved.edit && !resolved.command) {
         const resolvedReply: { server: string; action: LspCodeAction } = JSON.parse(
@@ -1497,6 +1522,7 @@ export function createLanguageTools(
         );
         resolved = resolvedReply.action;
       }
+      if (!isCurrent(menu.path, menu.revision)) throw new Error(t("lsp.staleCodeAction"));
       const followUp = parseFollowUpCommand(item.server, resolved);
       if (resolved.edit && typeof resolved.edit === "object") {
         await openPreview(item.title, resolved.edit, menu.snapshotRevisions, followUp);
@@ -1512,7 +1538,7 @@ export function createLanguageTools(
         refocusEditor(menu.path);
         return;
       }
-      onError(new Error("Selected code action has no edit or command"));
+      onError(new Error(t("lsp.codeActionNoChange")));
     } catch (failure) {
       onError(failure);
     }
@@ -1609,6 +1635,7 @@ export function createLanguageTools(
     workspaceReports,
     serversOpen,
     serverStatuses,
+    installStatuses,
     selectedServerName,
     serverLogs,
     serverBusy,
@@ -1772,16 +1799,7 @@ function serverStateColor(state: LspServerState): string {
 }
 
 function serverStateLabel(state: LspServerState): string {
-  switch (state) {
-    case "running":
-      return "Running";
-    case "restarting":
-      return "Restarting";
-    case "error":
-      return "Error";
-    default:
-      return "Stopped";
-  }
+  return t(`lsp.state.${state}`);
 }
 export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageTools>; editor: FileEditorState }) {
   const { tools, editor } = props;
@@ -1797,7 +1815,9 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
   };
   const rows = () => {
     const q = tools.filterText().trim().toLowerCase();
-    return tools.allProblems().filter(({ path, item, related }) => {
+    const pathFilter = tools.scope() === "file" ? editor.selected() : undefined;
+    if (pathFilter === null) return [];
+    return tools.allProblems(pathFilter).filter(({ path, item, related }) => {
       if (tools.errorsOnly() && item.severity !== "error") return false;
       if (!q) return true;
       return (
@@ -1893,13 +1913,13 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
             <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.tight, paddingBottom: space.tight, borderBottomWidth: 1, borderColor: colors.border }}>
               <Icon name="sparkles" size={layout.iconXs} color={colors.primary} />
               <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.label, flex: 1, marginLeft: space.snug }}>
-                Code Actions
+                {t("lsp.codeActions")}
               </Text>
-              <IconButton testID="close-code-actions" icon="x" label="Close code actions" size={layout.controlXs} iconSize={layout.iconXs} onPress={tools.cancelCodeActions} />
+              <IconButton testID="close-code-actions" icon="x" label={t("lsp.closeCodeActions")} size={layout.controlXs} iconSize={layout.iconXs} onPress={tools.cancelCodeActions} />
             </View>
             <If when={!tools.codeActionsMenu()!.actions.length}>
               <Text testID="lsp-code-actions-empty" style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>
-                No code actions available
+                {t("lsp.noCodeActions")}
               </Text>
             </If>
             <Scroll style={{ maxHeight: 185, minHeight: 0 }}>
@@ -1916,7 +1936,7 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                       {action().title}
                     </Text>
                     <If when={action().isPreferred}>
-                      <Text style={{ color: colors.primary, fontSize: fontSize.label, fontWeight: 600 }}>Preferred</Text>
+                      <Text style={{ color: colors.primary, fontSize: fontSize.label, fontWeight: 600 }}>{t("lsp.preferredAction")}</Text>
                     </If>
                     <If when={action().kind}>
                       <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{action().kind}</Text>
@@ -1933,21 +1953,27 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
           <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.base, borderBottomWidth: 1, borderColor: colors.border }}>
             <Icon name="server" size={layout.iconXs} color={colors.primary} />
             <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm, flex: 1 }}>
-              Language Servers ({tools.serverStatuses().length})
+              {t("lsp.servers", { count: tools.serverStatuses().length })}
             </Text>
-            <IconButton testID="lsp-servers-refresh" icon="refresh-cw" label="Refresh server status" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void tools.refreshServers(true).catch(tools.onError); }} />
-            <IconButton testID="close-servers" icon="x" label="Close language servers" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.serversOpen.set(false)} />
+            <IconButton testID="lsp-servers-refresh" icon="refresh-cw" label={t("lsp.refreshServers")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void tools.refreshServers(true).catch(tools.onError); }} />
+            <IconButton testID="close-servers" icon="x" label={t("lsp.closeServers")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.serversOpen.set(false)} />
           </View>
           <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
             <Scroll style={{ width: 320, minHeight: 0, borderRightWidth: 1, borderColor: colors.border }}>
               <If when={!tools.serverStatuses().length}>
-                <Text style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>No language servers configured</Text>
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>{t("lsp.noServers")}</Text>
               </If>
               <Each of={tools.serverStatuses()} key={(srv) => srv.name}>
                 {(srv) => {
                   const busy = () => tools.serverBusy() === srv().name;
                   const isSelected = () => activeServerName() === srv().name;
                   const active = () => srv().state === "running" || srv().state === "restarting";
+                  const install = () => tools.installStatuses().find((status) => status.server === srv().name);
+                  const progress = () => {
+                    const status = install();
+                    return !status || status.stage === "ready" || status.stage === "failed" ? srv().progress : null;
+                  };
+                  const lastError = () => install()?.error ?? srv().last_error;
                   return (
                     <View
                       testID={"lsp-server-" + srv().name}
@@ -1972,32 +1998,37 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                       <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
                         {srv().command} · {srv().languages.join(", ")}
                       </Text>
-                      <If when={srv().progress}>
-                        <Text class="truncate" style={{ color: colors.primary, fontSize: fontSize.label }}>
-                          {srv().progress}
+                      <If when={install()}>
+                        <Text testID={"lsp-install-" + srv().name} style={{ color: install()?.stage === "failed" ? colors.destructive : colors.primary, fontSize: fontSize.label }}>
+                          {t(`lsp.install.${install()!.stage}`, { version: install()!.version })}
                         </Text>
                       </If>
-                      <If when={srv().last_error}>
-                        <Text class="truncate" style={{ color: colors.destructive, fontSize: fontSize.label }}>
-                          {srv().last_error}
+                      <If when={progress()}>
+                        <Text class="truncate" style={{ color: colors.primary, fontSize: fontSize.label }}>
+                          {progress()}
+                        </Text>
+                      </If>
+                      <If when={lastError()}>
+                        <Text style={{ color: colors.destructive, fontSize: fontSize.label }}>
+                          {lastError()}
                         </Text>
                       </If>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, marginTop: 2 }}>
                         <If when={!active()}>
                           <Button testID={"lsp-server-start-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "start"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
-                            <Text style={{ color: colors.primary, fontSize: fontSize.label }}>Start</Text>
+                            <Text style={{ color: colors.primary, fontSize: fontSize.label }}>{t("lsp.startServer")}</Text>
                           </Button>
                         </If>
                         <If when={active()}>
                           <Button testID={"lsp-server-restart-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "restart"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
-                            <Text style={{ color: colors.primary, fontSize: fontSize.label }}>Restart</Text>
+                            <Text style={{ color: colors.primary, fontSize: fontSize.label }}>{t("lsp.restartServer")}</Text>
                           </Button>
                           <Button testID={"lsp-server-stop-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "stop"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
-                            <Text style={{ color: colors.destructive, fontSize: fontSize.label }}>Stop</Text>
+                            <Text style={{ color: colors.destructive, fontSize: fontSize.label }}>{t("lsp.stopServer")}</Text>
                           </Button>
                         </If>
                         <Button testID={"lsp-server-logs-" + srv().name} onPress={() => tools.selectServer(srv().name)} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm }}>
-                          <Text style={linkStyle}>Logs ({srv().log_count})</Text>
+                          <Text style={linkStyle}>{t("lsp.logCount", { count: srv().log_count })}</Text>
                         </Button>
                       </View>
                     </View>
@@ -2008,17 +2039,17 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
             <View testID="lsp-logs-view" style={{ flex: 1, minWidth: 0, minHeight: 0, padding: space.cozy, gap: space.tight }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
                 <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, flex: 1 }}>
-                  {activeServerName() ? `Logs: ${activeServerName()}` : "Server logs"}
+                  {activeServerName() ? t("lsp.logsFor", { server: activeServerName()! }) : t("lsp.logs")}
                 </Text>
                 <If when={activeServerName()}>
                   <Button testID="lsp-logs-refresh" onPress={() => { const name = activeServerName(); if (name) void tools.loadServerLogs(name).catch(tools.onError); }}>
-                    <Text style={linkStyle}>Refresh</Text>
+                    <Text style={linkStyle}>{t("lsp.refreshLogs")}</Text>
                   </Button>
                 </If>
               </View>
               <Scroll style={{ flex: 1, minHeight: 0, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border, padding: space.cozy }}>
                 <If when={!activeLogs().length}>
-                  <Text style={{ color: colors.muted, fontFamily: font.mono, fontSize: fontSize.label }}>No log output recorded</Text>
+                  <Text style={{ color: colors.muted, fontFamily: font.mono, fontSize: fontSize.label }}>{t("lsp.noLogs")}</Text>
                 </If>
                 <Each of={activeLogs()} key={(entry) => `${entry.timestamp_secs}:${entry.source}:${entry.level}:${entry.message}`}>
                   {(entry) => (
@@ -2036,28 +2067,28 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
         <View testID="problems-panel" style={{ maxHeight: 195, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
           <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.base }}>
             <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm }}>
-              Problems{rows().length ? ` (${rows().length})` : ""}
+              {t("lsp.problems", { count: rows().length })}
             </Text>
             <Input
               testID="problems-filter"
               value={tools.filterText()}
-              placeholder="Filter problems…"
+              placeholder={t("lsp.filterProblems")}
               autoCorrect={false}
               autoCapitalize="none"
               onChange={({ value }) => tools.filterText.set(value)}
               style={{ flex: 1, minWidth: 100, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.base, paddingVertical: space.tight, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}
             />
             <Button testID="problems-scope" onPress={() => tools.scope.set(tools.scope() === "workspace" ? "file" : "workspace")}>
-              <Text style={linkStyle}>{tools.scope() === "workspace" ? "All files" : "Current file"}</Text>
+              <Text style={linkStyle}>{t(tools.scope() === "workspace" ? "lsp.allFiles" : "lsp.currentFile")}</Text>
             </Button>
             <Button testID="filter-problems" onPress={() => tools.errorsOnly.set(!tools.errorsOnly())}>
-              <Text style={linkStyle}>{tools.errorsOnly() ? "Errors only" : "All severities"}</Text>
+              <Text style={linkStyle}>{t(tools.errorsOnly() ? "lsp.errorsOnly" : "lsp.allSeverities")}</Text>
             </Button>
-            <IconButton testID="close-problems" icon="x" label="Close problems" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.problems.set(false)} />
+            <IconButton testID="close-problems" icon="x" label={t("lsp.closeProblems")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.problems.set(false)} />
           </View>
           <Scroll style={{ minHeight: 0 }}>
             <If when={!rows().length && !errors().length}>
-              <Text style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>No problems reported</Text>
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>{t("lsp.noProblems")}</Text>
             </If>
             <Each of={errors()}>{(error) => <Text style={{ color: colors.destructive, fontSize: fontSize.sm, padding: space.snug }}>{error()}</Text>}</Each>
             <Each of={rows()}>
@@ -2096,13 +2127,13 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
             <Input
               testID="locations-filter"
               value={tools.locationsFilter()}
-              placeholder="Filter locations…"
+              placeholder={t("lsp.filterLocations")}
               autoCorrect={false}
               autoCapitalize="none"
               onChange={({ value }) => tools.locationsFilter.set(value)}
               style={{ flex: 1, minWidth: 100, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.base, paddingVertical: space.tight, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}
             />
-            <IconButton testID="close-locations" icon="x" label="Close locations" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.locationsPanel.set(null)} />
+            <IconButton testID="close-locations" icon="x" label={t("lsp.closeLocations")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.locationsPanel.set(null)} />
           </View>
           <Scroll style={{ minHeight: 0 }}>
             <If when={!locationRows().length}>
@@ -2132,7 +2163,7 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                     {entry().displayPath}:{entry().line}:{entry().column}
                   </Text>
                   <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
-                    {entry().server}{entry().path ? "" : " (outside workspace)"}
+                    {entry().path ? entry().server : t("lsp.locationOutside", { server: entry().server })}
                   </Text>
                 </Button>
               )}

@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":33}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":34}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `lsp_workspace_edit_preview` | optional `title`, `edit`, optional `known_revisions` | `lsp_workspace_edit_previewed` with `proposal_id`, `title`, and `files` |
 | `lsp_workspace_edit_apply` | `proposal_id`, optional `known_revisions` | `lsp_workspace_edit_applied` with `proposal_id`, `applied_files`, and `buffers` |
 | `lsp_workspace_edit_cancel` | `proposal_id` | `ok` |
-| `lsp_server_status` | | `lsp_server_statuses` with per-server `servers` (`state` is `stopped`, `running`, `restarting`, or `error`, with `log_count` and optional `pid`, `last_error`, and `progress`) |
+| `lsp_server_status` | | `lsp_server_statuses` with per-server `servers` (`state` is `stopped`, `running`, `restarting`, or `error`, with `log_count` and optional `pid`, `last_error`, `progress`, and `install`). The `install` snapshot has the same fields as the `lsp_install` event's `status`. |
 | `lsp_server_logs` | `server`, optional `tail` | `lsp_server_log_entries` with `server` and bounded `entries` |
 | `lsp_server_control` | `server`, `action` (`start`, `stop`, or `restart`) | `lsp_server_statuses` with per-server `servers` |
 | `terminal_spawn` | `rows`, `cols` | `terminal_spawned` with `id` and `shell` |
