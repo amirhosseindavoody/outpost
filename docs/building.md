@@ -77,6 +77,27 @@ cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path w
 .\windows\target\x86_64-pc-windows-msvc\release\outpost.exe ssh user@host:/path/to/project
 ```
 
+### Build the Windows client on Linux
+
+`scripts/build-windows.sh` builds the same `outpost.exe` on Linux. It runs `nsh build`, then cross-compiles `windows/` with [cargo-xwin](https://github.com/rust-cross/cargo-xwin). On first use cargo-xwin downloads the MSVC CRT and the Windows SDK into `~/.cache/cargo-xwin`, and you accept Microsoft's license for them.
+
+You need:
+
+- Native Shell 0.9.0 (`cargo install nsh-cli --version 0.9.0 --locked`, which needs Rust 1.97 or newer)
+- `cargo install cargo-xwin --locked`
+- `rustup target add x86_64-pc-windows-msvc`
+- `clang-cl`, `lld-link` and `llvm-lib` on PATH, and libclang for bindgen. Set `LIBCLANG_PATH` to its folder if it is not in a standard place.
+
+Without root, pixi can provide the LLVM tools: `pixi add clang lld llvm-tools libclang` in a folder of its own, then put that environment's `bin` on PATH and set `LIBCLANG_PATH` to its `lib`.
+
+```sh
+./scripts/build-windows.sh
+```
+
+The script prints the path of `windows/target/x86_64-pc-windows-msvc/release/outpost.exe`. Copy it to Windows and run it there.
+
+The client embeds the app bundle's assets (icons and fonts). `windows/build.rs` reads them from `.nsh/out/windows-portable-bundle/assets`, and the client unpacks them once per build into `%LOCALAPPDATA%\outpost\assets\<hash>`.
+
 ## Release archive
 
 `scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When the Rust target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` is installed, the script also builds static musl binaries for that target. It does not need `musl-gcc` for that build. The aarch64 build links with `ld.lld` and the musl C library shipped with Rust. It does not build the desktop app. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.
@@ -116,7 +137,24 @@ A SHA256 file proves that a download is complete, not who built it: anyone who c
 2. Publish the public key in this repository and build it into `outpost`, so `outpost update` can check a signature without trusting the download server.
 3. Sign each release file in the `publish` job of `release.yml` and publish the signatures next to the `.sha256` files.
 4. Make `outpost update` download the signature and refuse a file whose signature does not match the built-in key.
-5. For Windows, sign `outpost.exe` with an Authenticode code-signing certificate so SmartScreen shows a known publisher. That certificate is bought from a certificate authority.
+5. For Windows, sign `outpost.exe` with an Authenticode code-signing certificate so SmartScreen shows a known publisher and Smart App Control runs it. Smart App Control blocks an unsigned `outpost.exe` that Windows has no reputation for, which is every new build. See [Sign the Windows client](#sign-the-windows-client).
+
+### Sign the Windows client
+
+`scripts/sign-windows.sh` signs `outpost.exe` on Linux with [Jsign](https://github.com/ebourg/jsign) and Azure Artifact Signing (formerly Trusted Signing). A self-signed certificate does not satisfy Smart App Control; the certificate must come from a trusted CA, which Artifact Signing provides.
+
+1. Create an Artifact Signing account and a public-trust certificate profile in Azure. Microsoft validates your identity first. As of 2026 individual developers must be in the United States or Canada; organizations can apply from more regions.
+2. Give the identity that signs the "Certificate Profile Signer" role on the profile.
+3. Sign a local build:
+
+```sh
+export OUTPOST_SIGN_ENDPOINT=weu.codesigning.azure.net  # your account's region
+export OUTPOST_SIGN_ACCOUNT=<account> OUTPOST_SIGN_PROFILE=<profile>
+az login
+./scripts/build-windows.sh && ./scripts/sign-windows.sh
+```
+
+For releases, set the repository variables `OUTPOST_SIGN_ENDPOINT`, `OUTPOST_SIGN_ACCOUNT` and `OUTPOST_SIGN_PROFILE`, and the secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` for a service principal with that role. The `publish` job then signs `outpost.exe` before it zips it. Without `OUTPOST_SIGN_ACCOUNT` the step is skipped.
 
 GitHub's artifact attestations (`actions/attest-build-provenance`) are a lighter first step: they record which workflow built a file, and `gh attestation verify` checks it, but `outpost update` would still need a check of its own.
 

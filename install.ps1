@@ -94,6 +94,8 @@
         try {
             Copy-Item -Force -Path $exe -Destination (Join-Path $dir 'outpost.exe')
             Copy-Item -Force -Path (Join-Path $unpacked 'VERSION') -Destination (Join-Path $dir 'VERSION') -ErrorAction SilentlyContinue
+            # The Linux daemon the client installs on SSH hosts (zips from 0.6.1 on).
+            Copy-Item -Force -Path (Join-Path $unpacked 'outpostd') -Destination (Join-Path $dir 'outpostd') -ErrorAction SilentlyContinue
         } catch {
             Fail "could not write to $dir. If outpost is running, close it and try again. ($($_.Exception.Message))"
         }

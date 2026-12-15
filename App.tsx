@@ -97,7 +97,11 @@ import { serializeDockLayout, syncEditorLayout, type PersistedEditorLayout } fro
 import type { SavedTerminalScrollback } from "./src/terminalScroll";
 import {
   defaultExplorerView,
+  explorerTreeRows,
+  folderAncestors,
   normalizeExplorerView,
+  parentFolder,
+  remapMovedPath,
   visibleExplorerEntries,
   type ExplorerEntry,
 } from "./src/explorerOps";
@@ -155,6 +159,11 @@ import {
 } from "./src/panelSize";
 
 type Entry = ExplorerEntry;
+/** Explorer tree: indent per level, and the width of the disclosure chevron. */
+const TREE_INDENT = 12;
+const TREE_CHEVRON = 12;
+/** Panel resize handles: a hairline that takes the accent color while hovered or dragged. */
+const RESIZE_HANDLE_CLASS = "bg-border group-hover:bg-primary group-active:bg-primary";
 type Workspace = { root: string; host: string | null; entries: Entry[] };
 type RemoteUpgrade = { host: string; pid: number; version: string };
 
@@ -211,8 +220,14 @@ function App() {
     lspTotalCount: 0,
     lspErrorCount: 0,
   });
+  /** The explorer's current folder: where new files and pasted items go. */
   const folder = signal("");
+  /** The entries of `folder()`. */
   const entries = signal<Entry[]>([]);
+  /** Every folder the explorer tree has listed, by path ("" is the root). */
+  const tree = signal<Record<string, Entry[]>>({});
+  /** The folders open in the explorer tree. */
+  const expanded = signal<string[]>([]);
   const explorerFilter = signal("");
   const explorerSelectMode = signal(false);
   const explorerSelection = signal<string[]>([]);
@@ -355,7 +370,7 @@ function App() {
 
   const editor = createFileEditor(reportError, (path) => {
     const parent = path.split("/").slice(0, -1).join("/");
-    if (folder() === parent) void listFolder(parent).catch(reportError);
+    if (tree()[parent]) void refreshFolder(parent).catch(reportError);
     if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
     if (path === ".outpost/commands.json" || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
   }, (path) => clientCommands.finishWait(path));
@@ -651,6 +666,8 @@ function App() {
       if (!isReconnect) {
         entries.set(opened.entries);
         folder.set("");
+        tree.set({ "": opened.entries });
+        expanded.set([]);
         explorerFilter.set("");
         gitStatus.set(null);
         gitHistory.resetForWorkspace();
@@ -672,7 +689,7 @@ function App() {
     void loadRemoteConfigs();
     if (isReconnect) {
       try {
-        await listFolder(folder());
+        await refreshExplorer();
       } catch {
         try {
           await listFolder("");
@@ -1318,15 +1335,35 @@ function App() {
     return run(() => listFolder(path));
   }
 
+  /** Lists one folder into the tree cache, without changing the current folder. */
+  async function loadFolder(path: string): Promise<Entry[]> {
+    const listed: Entry[] = JSON.parse(await WorkspaceHost.list(path || "."));
+    tree.set({ ...tree(), [path]: listed });
+    return listed;
+  }
+
+  /** Lists `path` again if the tree shows it. */
+  async function refreshFolder(path: string) {
+    const listed = await loadFolder(path);
+    if (path === folder()) entries.set(listed);
+  }
+
+  /** Makes `path` the current folder and opens it, and its parents, in the tree. */
   async function listFolder(path: string) {
     const request = ++navigation;
     const changedFolder = path !== folder();
-    const listed: Entry[] = JSON.parse(await WorkspaceHost.list(path || "."));
+    const ancestors = folderAncestors(path);
+    for (const ancestor of ancestors) {
+      if (!tree()[ancestor]) await loadFolder(ancestor);
+    }
+    const listed = await loadFolder(path);
     if (request === navigation) batch(() => {
       entries.set(listed);
       folder.set(path);
+      const open = new Set(expanded());
+      for (const ancestor of [...ancestors, path]) if (ancestor) open.add(ancestor);
+      expanded.set([...open]);
       if (changedFolder) {
-        explorerFilter.set("");
         explorerSelectMode.set(false);
         explorerSelection.set([]);
         selectionAnchor = "";
@@ -1336,14 +1373,67 @@ function App() {
     });
   }
 
-  const visibleEntries = () => visibleExplorerEntries(entries(), {
+  /** Lists the root and every open folder again; drops open folders that are gone. */
+  async function refreshExplorer() {
+    const paths = ["", ...expanded()];
+    const gone: string[] = [];
+    for (const path of paths) {
+      try {
+        await loadFolder(path);
+      } catch (error) {
+        if (!path) throw error;
+        gone.push(path);
+      }
+    }
+    batch(() => {
+      if (gone.length) {
+        const stale = (path: string) => gone.some((dead) => path === dead || path.startsWith(`${dead}/`));
+        expanded.set(expanded().filter((path) => !stale(path)));
+        tree.set(Object.fromEntries(Object.entries(tree()).filter(([path]) => !stale(path))));
+        if (stale(folder())) folder.set("");
+      }
+      entries.set(tree()[folder()] ?? []);
+    });
+  }
+
+  /** Sets the current folder to one the tree has listed, without listing it again. */
+  function setCurrentFolder(path: string) {
+    if (path === folder() || !tree()[path]) return;
+    batch(() => {
+      folder.set(path);
+      entries.set(tree()[path]);
+    });
+  }
+
+  /** Opens a closed folder in the tree, or closes an open one. */
+  async function toggleFolder(path: string) {
+    if (expanded().includes(path)) {
+      batch(() => {
+        expanded.set(expanded().filter((open) => open !== path));
+        if (folder() === path || folder().startsWith(`${path}/`)) setCurrentFolder(parentFolder(path));
+      });
+      return;
+    }
+    await listFolder(path);
+  }
+
+  function collapseExplorer() {
+    batch(() => {
+      expanded.set([]);
+      setCurrentFolder("");
+    });
+  }
+
+  const explorerOptions = () => ({
     patterns: effective().hiddenPatterns,
-    query: explorerFilter(),
+    query: "",
     showHidden: showHidden(),
     showIgnored: showIgnored(),
     foldersFirst: foldersFirst(),
-  }, isHiddenEntry);
-  const unhiddenEntries = () => visibleExplorerEntries(entries(), {
+  });
+
+  const treeRows = () => explorerTreeRows(tree(), expanded(), explorerFilter(), explorerOptions(), isHiddenEntry);
+  const unhiddenEntries = () => visibleExplorerEntries(tree()[""] ?? [], {
     patterns: effective().hiddenPatterns,
     query: "",
     showHidden: showHidden(),
@@ -1373,7 +1463,7 @@ function App() {
   }
 
   function selectExplorerRange(path: string) {
-    const paths = visibleEntries().map((entry) => folder() ? `${folder()}/${entry.name}` : entry.name);
+    const paths = treeRows().map((row) => row.path);
     const target = paths.indexOf(path);
     if (target < 0) return;
     const anchor = selectionAnchor ? paths.indexOf(selectionAnchor) : -1;
@@ -1389,7 +1479,7 @@ function App() {
   }
 
   function extendExplorerSelection(direction: number) {
-    const paths = visibleEntries().map((entry) => folder() ? `${folder()}/${entry.name}` : entry.name);
+    const paths = treeRows().map((row) => row.path);
     const anchor = paths.indexOf(selectionAnchor);
     const cursor = paths.indexOf(selectionCursor);
     if (anchor < 0 || cursor < 0) return;
@@ -1413,7 +1503,8 @@ function App() {
       reportError(new Error("Enter a valid file or folder name"));
       return;
     }
-    const to = folder() ? `${folder()}/${name}` : name;
+    const parent = parentFolder(from);
+    const to = parent ? `${parent}/${name}` : name;
     if (to === from) {
       renaming.set(false);
       return;
@@ -1421,9 +1512,11 @@ function App() {
     await run(async () => {
       await WorkspaceHost.explorerRename(from, to, false);
       editor.moveTree(from, to);
+      // Keep a renamed folder open under its new name.
+      expanded.set(expanded().map((path) => remapMovedPath(path, from, to) ?? path));
       explorerSelection.set([]);
       renaming.set(false);
-      await listFolder(folder());
+      await refreshExplorer();
     });
   }
 
@@ -1448,7 +1541,7 @@ function App() {
           for (const file of affected) editor.close(file);
         }
       } finally {
-        await listFolder(folder());
+        await refreshExplorer();
       }
     });
   }
@@ -1500,7 +1593,7 @@ function App() {
       }
       cutPaths.set([]);
       explorerSelection.set([]);
-      await listFolder(folder());
+      await refreshExplorer();
     });
   }
 
@@ -1508,8 +1601,7 @@ function App() {
     const path = editor.selected();
     if (!path || path.startsWith("untitled:")) return;
     switchSidebar("explorer");
-    const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-    await listFolder(parent);
+    await listFolder(parentFolder(path));
     explorerSelection.set([path]);
     selectionAnchor = path;
     selectionCursor = path;
@@ -1532,10 +1624,9 @@ function App() {
       "enter": () => {
         const path = explorerSelection()[0] || selectionAnchor;
         if (!path) return;
-        const name = path.split("/").pop() ?? "";
-        const entry = entries().find((item) => item.name === name);
+        const entry = treeRows().find((row) => row.path === path)?.entry;
         if (!entry || entry.kind === "other") return;
-        if (entry.kind === "directory") void navigate(path);
+        if (entry.kind === "directory") void run(() => toggleFolder(path));
         else void openFile(path);
       },
     }, { when: "notEditing", overFocused: true }));
@@ -1952,7 +2043,7 @@ function App() {
       await WorkspaceHost.gitRevert(entry.path);
       const syncPaths = entry.original_path ? [entry.path, entry.original_path] : [entry.path];
       await editor.syncExternal(syncPaths);
-      await listFolder(folder());
+      await refreshExplorer();
       await loadGitStatus();
     });
   }
@@ -1970,7 +2061,7 @@ function App() {
     await runGit(async () => {
       await WorkspaceHost.gitRemoveUntracked(entry.path);
       await editor.syncExternal([entry.path]);
-      await listFolder(folder());
+      await refreshExplorer();
       await loadGitStatus();
     });
   }
@@ -1991,7 +2082,7 @@ function App() {
       serverNotice.set(summary || "Pulled changes");
       const openPaths = editor.files().map((file) => file.path);
       if (openPaths.length) await editor.syncExternal(openPaths);
-      await listFolder(folder());
+      await refreshExplorer();
       await loadGitStatus();
     });
   }
@@ -2080,7 +2171,7 @@ function App() {
         void terminalActions?.splitDown();
         break;
       case "refreshExplorer":
-        if (workspace()) void navigate(folder());
+        if (workspace()) void run(() => refreshExplorer());
         break;
       case "gitRefresh":
         if (workspace()) void runGit(loadGitStatus);
@@ -2527,7 +2618,7 @@ function App() {
     { id: "terminal-send", label: "Send terminal selection", detail: "Terminal", icon: "terminal", run: () => terminalActions?.sendSelection() },
     { id: "terminal-follow", label: "Toggle terminal output follow", detail: "Terminal", icon: "chevrons-up-down", run: () => terminalActions?.toggleFollow() },
     { id: "terminal-restart", label: "Restart terminal", detail: "Terminal", icon: "rotate-ccw", run: () => terminalActions?.restartFocused() },
-    { id: "refresh", label: "Refresh explorer", detail: "Explorer", icon: "refresh-cw", shortcut: shortcut("refreshExplorer"), run: () => navigate(folder()) },
+    { id: "refresh", label: "Refresh explorer", detail: "Explorer", icon: "refresh-cw", shortcut: shortcut("refreshExplorer"), run: () => run(() => refreshExplorer()) },
     { id: "explorer-cut", label: "Cut explorer selection", detail: "Explorer", icon: "arrow-left-right", run: cutExplorerSelection },
     { id: "explorer-paste", label: "Paste explorer cut", detail: "Explorer", icon: "save", run: () => { void pasteCutEntries(); } },
     { id: "reveal-active-file", label: "Reveal active file", detail: "Explorer", icon: "folder-open", run: () => { void revealActiveFile(); } },
@@ -3164,7 +3255,7 @@ function App() {
           <ResizablePanelGroup
             axis="horizontal"
             handleAccessibilityLabel="Resize sidebar"
-            handleStyle={{ width: 8, backgroundColor: colors.border }}
+            handleClass={RESIZE_HANDLE_CLASS}
             style={{ flex: 1, minWidth: 0, minHeight: 0 }}
           >
             <ResizablePanel
@@ -3241,13 +3332,11 @@ function App() {
                     iconSize={layout.iconSm}
                     onPress={toggleExplorerSelectMode}
                   />
-                  <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => navigate(folder())} />
+                  <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void run(() => refreshExplorer()); }} />
+                  <IconButton testID="explorer-collapse" icon="chevrons-down-up" label="Collapse folders" disabled={!expanded().length} size={layout.controlXs} iconSize={layout.iconSm} onPress={collapseExplorer} />
                 </View>
               </View>
               <View style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
-                <Text testID="folder-path" class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label }}>
-                  {folder() || "Workspace root"}
-                </Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
                   <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
                     value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
@@ -3322,17 +3411,12 @@ function App() {
                 </View>
               </If>
               <Scroll style={{ flex: 1, minHeight: 0 }}>
-                <View style={{ paddingHorizontal: space.cozy, paddingVertical: space.snug, gap: 1 }}>
-                  <If when={folder()}>
-                    <Button testID="parent-folder" accessibilityLabel="Parent folder" onPress={() => navigate(folder().split("/").slice(0, -1).join("/"))}
-                      disabled={busy()} style={{ height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.snug, borderRadius: radius.base }} hoverStyle={{ backgroundColor: colors.accent }}>
-                      <Icon name="arrow-up" size={layout.iconXs} color={colors.primary} />
-                      <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Parent folder</Text>
-                    </Button>
-                  </If>
-                  <Each of={visibleEntries()} key={(entry) => entry.name}>
-                    {(entry) => {
-                      const path = () => folder() ? folder() + "/" + entry().name : entry().name;
+                <View testID="explorer-tree" role="tree" style={{ paddingHorizontal: space.snug, paddingVertical: space.snug }}>
+                  <Each of={treeRows()} key={(row) => row.path}>
+                    {(row) => {
+                      const entry = () => row().entry;
+                      const path = () => row().path;
+                      const depth = () => row().depth;
                       const isFolder = () => entry().kind === "directory";
                       const gitMatch = () => gitEntryStatus(gitStatus()?.entries ?? [], path(), isFolder());
                       const nameColor = () => {
@@ -3347,7 +3431,7 @@ function App() {
                         <View style={{ flexDirection: "row", alignItems: "center", height: layout.treeRowHeight, opacity: cutPaths().includes(path()) ? 0.45 : 1 }}>
                           <If when={multiSelecting()}>
                             <View
-                              testID={"select-entry-" + entry().name}
+                              testID={"select-entry-" + path()}
                               role="checkbox"
                               focusable
                               accessibilityLabel={"Select " + entry().name}
@@ -3376,11 +3460,13 @@ function App() {
                             </View>
                           </If>
                           <View
-                            testID={"entry-" + entry().name}
-                            role="button"
+                            testID={"entry-" + path()}
+                            role="treeitem"
+                            accessibilityLabel={entry().name}
+                            accessibilityLevel={depth() + 1}
                             focusable={!busy() && entry().kind !== "other"}
                             disabled={busy() || entry().kind === "other"}
-                            accessibilityState={{ selected: isRowHighlighted() }}
+                            accessibilityState={{ selected: isRowHighlighted(), expanded: isFolder() ? row().open : undefined }}
                             onPress={(event) => {
                               if (event.modifiers.control || event.modifiers.platform) {
                                 toggleExplorerSelection(path());
@@ -3395,22 +3481,36 @@ function App() {
                               const now = Date.now();
                               const double = lastEntryPress.path === path() && now - lastEntryPress.time < 1000;
                               lastEntryPress = { path: path(), time: now };
-                              if (isFolder()) void navigate(path());
-                              else void openFile(path(), undefined, !double);
+                              if (isFolder()) {
+                                void run(() => toggleFolder(path()));
+                              } else {
+                                setCurrentFolder(parentFolder(path()));
+                                void openFile(path(), undefined, !double);
+                              }
                             }}
-                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.snug, borderRadius: radius.base }}
+                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + depth() * TREE_INDENT, paddingRight: space.snug, borderRadius: radius.base }}
                             hoverStyle={{ backgroundColor: colors.accent }}
                             selectedStyle={{ backgroundColor: colors.selected }}
                           >
-                            <FileIcon testID={"entry-icon-" + entry().name} name={entry().name} kind={entry().kind} size={layout.icon} />
-                            <Text class="truncate" style={{ flex: 1, color: nameColor(), fontSize: fontSize.base }}>{entry().name}</Text>
+                            <Each of={Array.from({ length: depth() }, (_, level) => level)} key={(level) => String(level)}>
+                              {(level) => (
+                                <View style={{ position: "absolute", top: 0, bottom: 0, left: space.snug + level() * TREE_INDENT + TREE_CHEVRON / 2, width: 1, backgroundColor: colors.border }} />
+                              )}
+                            </Each>
+                            <View style={{ width: TREE_CHEVRON, alignItems: "center", justifyContent: "center" }}>
+                              <If when={isFolder()}>
+                                <Icon name={row().open ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.subtle} />
+                              </If>
+                            </View>
+                            <FileIcon testID={"entry-icon-" + path()} name={entry().name} kind={entry().kind} open={row().open} size={layout.icon} />
+                            <Text class="truncate" style={{ flex: 1, marginLeft: space.tight, color: nameColor(), fontSize: fontSize.base }}>{entry().name}</Text>
                           </View>
                         </View>
                       );
                     }}
                   </Each>
-                  <If when={!visibleEntries().length}>
-                    <Text style={{ color: colors.muted, padding: space.base, fontSize: fontSize.base }}>
+                  <If when={!treeRows().length}>
+                    <Text testID="explorer-empty" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.base }}>
                       {unhiddenEntries().length ? "No matching files or folders" : "This folder is empty"}
                     </Text>
                   </If>
@@ -3564,7 +3664,7 @@ function App() {
               <ResizablePanelGroup
                 axis="vertical"
                 handleAccessibilityLabel="Resize terminal"
-                handleStyle={{ height: 8, backgroundColor: colors.border }}
+                handleClass={RESIZE_HANDLE_CLASS}
                 style={{ flex: 1, minWidth: 0, minHeight: 0 }}
               >
                 <ResizablePanel>
@@ -3609,7 +3709,7 @@ function App() {
                     onFocusChange={(focused) => editorFocused.set(focused)}
                     onToolsReady={(actions) => { editorToolActions = actions; }}
                     onWorkspaceFilesMutated={() => {
-                      if (workspace()) void listFolder(folder()).catch(reportError);
+                      if (workspace()) void refreshExplorer().catch(reportError);
                       if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
                     }}
                     onOpenPalette={(mode) => showPalette(mode)}
@@ -3725,7 +3825,7 @@ function App() {
                   onUpdate={(next) => searchReplacePreview.set(next)}
                   onApplied={(_appliedFiles, buffers) => {
                     editor.applyBufferUpdates(buffers);
-                    if (workspace()) void listFolder(folder()).catch(reportError);
+                    if (workspace()) void refreshExplorer().catch(reportError);
                     if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
                   }}
                 />

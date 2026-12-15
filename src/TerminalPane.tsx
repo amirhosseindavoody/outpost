@@ -1,4 +1,4 @@
-import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, signal } from "nsh";
+import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, platform, signal } from "nsh";
 import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
 import { Button, Input, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
@@ -63,6 +63,10 @@ const scrollbackLines = 4000;
 const syncTimeoutMs = 150;
 const maxSyncBufferChars = 256 * 1024;
 const buttonStyle = { paddingHorizontal: space.base, paddingVertical: space.cozy, borderRadius: radius.base };
+/** Space between the panel edge and the first terminal cell, so column 1 is not clipped. Mouse positions subtract it. */
+const terminalInset = { x: space.base, y: space.snug };
+/** Windows terminals paste with Ctrl+V; elsewhere Ctrl+V stays the shell's literal-next key. */
+const pasteKeys = platform.os === "windows" ? ["ctrl+shift+v", "ctrl+v"] : ["ctrl+shift+v"];
 const buttonText = { color: colors.primary, fontSize: fontSize.sm };
 
 export function createTerminalModeState(): TerminalModeState {
@@ -906,7 +910,8 @@ function TerminalSession(props: {
 
   effect(() => {
     if (!props.focused || !inputFocused()) return;
-    return keymap.bind("ctrl+shift+v", () => { void paste(); }, { when: "always", overFocused: true });
+    const unbind = pasteKeys.map((keys) => keymap.bind(keys, () => { void paste(); }, { when: "always", overFocused: true }));
+    return () => unbind.forEach((dispose) => dispose());
   });
 
   effect(() => {
@@ -1238,6 +1243,8 @@ function TerminalSession(props: {
   }
 
   function cellAt(x: number, y: number): { col: number; row: number } | undefined {
+    x -= terminalInset.x;
+    y -= terminalInset.y;
     if (x < 0 || y < 0 || frame.height <= 0 || y >= frame.height) return;
     const { rowHeight, cellWidth } = cellMetrics();
     const row = Math.floor((y - Math.max(0, frame.height - size.rows * rowHeight)) / rowHeight);
@@ -1367,7 +1374,7 @@ function TerminalSession(props: {
               void openAt(event.position.x, event.position.y).catch(props.onError);
             }
           }}
-          style={{ flex: 1, minHeight: 0 }}>
+          style={{ flex: 1, minHeight: 0, paddingLeft: terminalInset.x, paddingTop: terminalInset.y }}>
           <Terminal
             testID={"terminal-surface-" + props.id}
             ref={(ref) => {

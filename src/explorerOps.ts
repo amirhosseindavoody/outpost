@@ -45,6 +45,82 @@ export function remapMovedPath(path: string, from: string, to: string): string |
   return null;
 }
 
+/** One row of the explorer tree. */
+export type ExplorerTreeRow = {
+  entry: ExplorerEntry;
+  /** Workspace-relative path. */
+  path: string;
+  /** Nesting level; root entries are 0. */
+  depth: number;
+  /** A folder whose entries show below it. */
+  open: boolean;
+};
+
+/** The folders that contain `path`, outermost first, starting with the root (""). */
+export function folderAncestors(path: string): string[] {
+  if (!path) return [];
+  const parts = path.split("/");
+  return parts.slice(0, -1).reduce<string[]>((all, _part, index) => [...all, parts.slice(0, index + 1).join("/")], [""]);
+}
+
+export function parentFolder(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? "" : path.slice(0, slash);
+}
+
+/**
+ * Flattens the listed folders (`tree`, keyed by path, "" for the root) into
+ * rows: an open folder's entries follow it. With a query, every listed folder
+ * is searched, and a folder shows when its name or something inside it matches.
+ */
+export function explorerTreeRows(
+  tree: Record<string, ExplorerEntry[]>,
+  expanded: string[],
+  query: string,
+  options: ExplorerViewOptions & { patterns: string[] },
+  hiddenByPattern: (name: string, patterns: string[]) => boolean,
+): ExplorerTreeRow[] {
+  const open = new Set(expanded);
+  const needle = query.trim().toLowerCase();
+  const rows: ExplorerTreeRow[] = [];
+  // `filter` is false inside an open folder whose own name matches: it shows all it holds.
+  const walk = (dir: string, depth: number, filter: boolean): boolean => {
+    const children = tree[dir];
+    if (!children) return false;
+    let shown = false;
+    for (const entry of visibleExplorerEntries(children, { ...options, query: "" }, hiddenByPattern)) {
+      const path = dir ? `${dir}/${entry.name}` : entry.name;
+      const matches = !filter || entry.name.toLowerCase().includes(needle);
+      if (entry.kind !== "directory") {
+        if (matches) {
+          rows.push({ entry, path, depth, open: false });
+          shown = true;
+        }
+        continue;
+      }
+      const at = rows.length;
+      const row: ExplorerTreeRow = { entry, path, depth, open: open.has(path) };
+      rows.push(row);
+      let inner = false;
+      if (!filter) {
+        if (row.open) walk(path, depth + 1, false);
+      } else if (matches && row.open) {
+        walk(path, depth + 1, false);
+      } else if (tree[path]) {
+        inner = walk(path, depth + 1, true);
+        row.open = inner;
+      } else {
+        row.open = false;
+      }
+      if (matches || inner) shown = true;
+      else rows.splice(at, rows.length - at);
+    }
+    return shown;
+  };
+  walk("", 0, needle !== "");
+  return rows;
+}
+
 export function visibleExplorerEntries(
   entries: ExplorerEntry[],
   options: ExplorerViewOptions & { patterns: string[]; query: string },
