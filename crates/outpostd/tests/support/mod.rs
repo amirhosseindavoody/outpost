@@ -47,7 +47,21 @@ impl Daemon {
             .unwrap();
             fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let process = Self::command(temp.path()).arg("--socket").spawn().unwrap();
+        let command = Self::command(temp.path());
+        Self::launch(temp, command)
+    }
+
+    /// Only for ignored live tests. Leave HOME and the real download tools in use.
+    pub fn start_live(config: serde_json::Value) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("config.json"), config.to_string()).unwrap();
+        let mut command = Self::command(temp.path());
+        command.env_remove("XDG_CACHE_HOME");
+        Self::launch(temp, command)
+    }
+
+    fn launch(temp: TempDir, mut command: Command) -> Self {
+        let process = command.arg("--socket").spawn().unwrap();
         let daemon = Self { temp, process };
         let deadline = Instant::now() + Duration::from_secs(5);
         while UnixStream::connect(daemon.socket()).is_err() {

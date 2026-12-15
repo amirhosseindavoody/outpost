@@ -503,6 +503,7 @@ fn managed_servers_route_hover_and_formatting_from_the_cache() {
     for executable in [
         clangd.to_owned(),
         "rust-analyzer/2026-12-14/rust-analyzer".into(),
+        "rust-analyzer/2026-12-14-gnu/rust-analyzer".into(),
         "json/0.1.0/light-json-lsp".into(),
         format!("ruff/0.17.7/ruff-{triple}/ruff"),
         format!("ty/1.4.0/ty-{triple}/ty"),

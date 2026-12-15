@@ -51,6 +51,14 @@ You can find and replace text, use multiple cursors, fold lines, edit large file
 
 ![Editor with tabs, splits, and breadcrumbs](docs/screenshots/editor.png)
 
+### Managed language servers
+
+1. Trust the workspace. Open a file. The daemon installs the servers for that file type. It uses Ruff and ty for Python and Tombi for TOML. It uses clangd for C and C++, rust-analyzer for Rust, and light-json-lsp for JSON and JSONC.
+2. Find the servers in `~/.cache/outpost/lsp` on the daemon host. If the daemon uses `XDG_CACHE_HOME`, look in `$XDG_CACHE_HOME/outpost/lsp`.
+3. To change a server, open **Settings**. Select **Daemon** and click **Edit JSON**. In `lsp.servers`, set `"enabled": false` to turn a server off. Set `"path": "/path/to/server"` to use your own copy. Set `"preferPath": true` to try the daemon's `PATH` first. Include each server you want to keep. Click **Save**. [See a sample configuration](docs/building.md#language-servers).
+4. Open **Settings**. Select **Local**. Under **Editor**, turn on **Format on save**. Click **Save**.
+5. Open the command palette. Run **Toggle Problems**. Select an error or a warning to go to its line in the editor.
+
 ### Explorer
 
 Explorer shows file icons, Git colors, and Markdown contents.
@@ -161,7 +169,6 @@ Windows, a blank value, `C`, `POSIX`, and a language with no catalog use English
 - You can develop on a remote host over SSH.
 - CLI automation includes `outpost open --wait`, `outpost run`, and `outpost show`, plus workspace commands, code tours, and a start dashboard. They also work in a terminal on an SSH or WSL host, where outpost puts `outpost` on PATH.
 - You can create, switch, and safely remove Git worktree workspaces from the project switcher.
-- The daemon installs and runs language servers for Python, TOML, C and C++, Rust, JSON, and JSONC.
 - A new workspace stays restricted until you trust it.
 - Release scripts write checksums and install or remove the binaries.
 - The default theme is light.

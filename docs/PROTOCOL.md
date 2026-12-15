@@ -60,20 +60,20 @@ The client sends one request at a time and receives one reply before it sends th
 | `buffer_set_format` | `path`, `revision`, optional `encoding`, `bom`, `eol` | `buffer` |
 | `buffer_refresh` | `path`, `action`, optional `revision` | `buffer` |
 | `buffer_drafts` | | `buffer_drafts` with `paths` |
-| `lsp_request` | `path`, `language`, `revision`, `feature`, optional `position` | `lsp_result` with `revision` and per-server `servers` |
-| `lsp_workspace_diagnostics` | | `lsp_workspace_diagnostics` with `reports` (workspace-relative `path`, `server`, optional `revision`, and `items`) |
+| `lsp_request` | `path`, `language`, `revision`, `feature`, `position` when required | `lsp_result` with `revision` and `servers`. Each server has `name` and a `result` or `error`. |
+| `lsp_workspace_diagnostics` | | `lsp_workspace_diagnostics` with `reports`. Each report has a workspace-relative `path`, `server`, `items`, and an optional synchronized document `revision`. |
 | `lsp_resolve` | `uri` | `lsp_resolved` with a workspace-relative `path` |
 | `lsp_resolve_many` | `uris` | `lsp_resolved_many` with optional workspace-relative `paths` |
 | `lsp_workspace_symbols` | `query`, optional `language` | `lsp_workspace_symbol_results` with per-server `servers` |
 | `lsp_prepare_rename` | `path`, `language`, `revision`, `position` | `lsp_prepare_rename_result` with `can_rename`, optional `range`, optional `placeholder`, `fallback`, optional `error` |
 | `lsp_rename` | `path`, `language`, `revision`, `position`, `new_name` | `lsp_result` with `revision` and per-server `servers` |
-| `lsp_code_actions` | `path`, `language`, `revision`, `start`, `end`, `diagnostics` | `lsp_result` with `revision` and per-server `servers` |
+| `lsp_code_actions` | `path`, `language`, `revision`, `start`, `end`, optional `diagnostics` | `lsp_result` with `revision` and per-server `servers` |
 | `lsp_code_action_resolve` | `server`, `action` | `lsp_code_action_resolved` with `server` and `action` |
 | `lsp_execute_command` | `server`, `command`, `arguments`, optional `known_revisions` | `lsp_command_executed` with `result`, `applied_files`, and `buffers` |
 | `lsp_workspace_edit_preview` | optional `title`, `edit`, optional `known_revisions` | `lsp_workspace_edit_previewed` with `proposal_id`, `title`, and `files` |
 | `lsp_workspace_edit_apply` | `proposal_id`, optional `known_revisions` | `lsp_workspace_edit_applied` with `proposal_id`, `applied_files`, and `buffers` |
 | `lsp_workspace_edit_cancel` | `proposal_id` | `ok` |
-| `lsp_server_status` | | `lsp_server_statuses` with per-server `servers` (`state` is `stopped`, `running`, `restarting`, or `error`, with `log_count` and optional `pid`, `last_error`, `progress`, and `install`). The `install` snapshot has the same fields as the `lsp_install` event's `status`. |
+| `lsp_server_status` | | `lsp_server_statuses` with `servers`. Each entry has `name`, `command`, `languages`, `features`, `state`, `log_count`, and optional `pid`, `last_error`, `progress`, and `install`. States are `stopped`, `running`, `restarting`, and `error`. The `install` snapshot uses the `lsp_install` event's `status` fields. |
 | `lsp_server_logs` | `server`, optional `tail` | `lsp_server_log_entries` with `server` and bounded `entries` |
 | `lsp_server_control` | `server`, `action` (`start`, `stop`, or `restart`) | `lsp_server_statuses` with per-server `servers` |
 | `terminal_spawn` | `rows`, `cols` | `terminal_spawned` with `id` and `shell` |
@@ -119,7 +119,7 @@ Clients that share a workspace share buffers. An edit replaces the stored text a
 
 Both conflict choices require the current revision. The daemon checkpoints dirty drafts and pathless untitled buffers (`untitled:<id>`) separately in its private XDG state directory. To save an untitled buffer, promote it to a workspace path first.
 
-Language requests use the daemon buffer at the requested revision. Supported features are `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, `workspace_symbols`, `rename`, `code_actions`, and `formatting`. Positions are zero-based UTF-16 `line` and `character`. The client uses a separate connection for language operations so server delays leave other panes responsive. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error. A request waits 3 seconds for a server unless the server's `timeout_ms` (100 through 120000) says otherwise.
+Language requests use the daemon buffer at the requested revision. `lsp_request` supports `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, and `formatting`. Hover, completion, signature help, definitions, references, and implementations require a position. Positions are zero-based with `character` measured in UTF-16 code units. `lsp_code_actions` can include diagnostics from the selected range. Formatting returns LSP text edits. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error. The client uses a separate connection for language operations. A request waits 3 seconds for a server unless the server's `timeout_ms` (100 through 120000) says otherwise.
 
 Opening a matching buffer in a trusted workspace starts the configured servers, using the daemon's cache by default. Connections to the same canonical root share one instance of each server. After an unexpected exit, the daemon reports `restarting` with the failure in `last_error` and the pending attempt in `progress`. It retries after 250 ms, 500 ms, and 1 second, with up to three automatic attempts in a rolling 60-second window. It resends synchronized documents once the server initializes. After exhausting the budget, the server reports `error` and can be started again manually. The daemon retains bounded stderr, `logMessage`, and lifecycle logs. A manual stop cancels pending retries. When the last connection to a root closes or the daemon stops, it sends LSP `shutdown` and `exit`, then kills and reaps children that miss the deadline.
 
@@ -150,7 +150,7 @@ Each `stream_event` has an `event` object whose `kind` is one of these:
 | `pty_error` | `id`, `message` | An attach or an input for that PTY failed, for example because the PTY closed or the offset is past the end. The PTY is detached. |
 | `ptys_changed` | `generation` | The set of workspace PTYs or their running state changed. The client reloads `pty_list`. The first event has generation 0. |
 | `lsp_activity` | `generation` | A language server of this workspace sent a message or changed lifecycle state. The client refreshes diagnostics and server status. |
-| `lsp_install` | `status` with `server`, `version`, `stage`, and optional `error` | The current stage of a managed install requested by this workspace. Stages are `downloading`, `verifying`, `extracting`, `ready`, and `failed`. The client refreshes diagnostics and server status. |
+| `lsp_install` | `status` with `server`, `version`, `stage`, and optional `error` | The latest stage of a managed install requested by this workspace. Stages are `downloading`, `verifying`, `extracting`, `ready`, and `failed`. A cache hit can start a server without an install event. The client refreshes diagnostics and server status. |
 | `client_commands` | `commands` | Client commands that this stream claimed, in the same shape as `client_command_poll`. |
 | `error` | `message` | The daemon could not use a client frame, for example a request type that is not a stream frame. The stream stays open. |
 

@@ -262,7 +262,19 @@ fn rust_analyzer(target: Target) -> Release {
             )
         };
     }
+    // The choice depends on the host loader, even for a static outpostd.
+    let linux_x64_gnu = matches!(target, Target::LinuxX64)
+        && !std::path::Path::new("/lib/ld-musl-x86_64.so.1").is_file();
     let (asset, executable) = match target {
+        Target::LinuxX64 if linux_x64_gnu => (
+            asset!(
+                "x86_64-unknown-linux-gnu",
+                ".gz",
+                Archive::Gzip,
+                "44c2436c03cc11c5d937bcb6724f7af28ee82912bc8dfd40d93d552b4f683584"
+            ),
+            "rust-analyzer",
+        ),
         Target::LinuxX64 => (
             asset!(
                 "x86_64-unknown-linux-musl",
@@ -310,7 +322,12 @@ fn rust_analyzer(target: Target) -> Release {
         ),
     };
     Release {
-        version: "2026-12-14",
+        // Give the two Linux x86-64 builds separate cache entries.
+        version: if linux_x64_gnu {
+            "2026-12-14-gnu"
+        } else {
+            "2026-12-14"
+        },
         asset,
         executable,
         script: None,
