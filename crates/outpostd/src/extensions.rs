@@ -746,6 +746,21 @@ mod tests {
         fs::set_permissions(path, permissions).unwrap();
     }
 
+    /// Runs a script the test just wrote. When another test thread forks meanwhile, its
+    /// child holds the script open for writing until it execs, and running the script
+    /// fails with ETXTBSY ("Text file busy"): try again then.
+    fn run_fresh_exe<T>(mut run: impl FnMut() -> Result<T>) -> Result<T> {
+        for _ in 0..50 {
+            match run() {
+                Err(error) if format!("{error:#}").contains("os error 26") => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                other => return other,
+            }
+        }
+        run()
+    }
+
     fn user_manifest(id: &str) -> String {
         format!(
             r#"{{
@@ -1061,12 +1076,14 @@ mod tests {
         assert_eq!(ran.stderr, "err");
 
         write_exe(&root.join("tool.sh"), "#!/bin/sh\nprintf '%s' \"$PWD\"\n");
-        let cwd = run_argv(
-            &root,
-            &["./tool.sh".into()],
-            Duration::from_secs(2),
-            OUTPUT_LIMIT,
-        )
+        let cwd = run_fresh_exe(|| {
+            run_argv(
+                &root,
+                &["./tool.sh".into()],
+                Duration::from_secs(2),
+                OUTPUT_LIMIT,
+            )
+        })
         .unwrap();
         assert_eq!(cwd.stdout, root.to_str().unwrap());
         let escaped = run_argv(
