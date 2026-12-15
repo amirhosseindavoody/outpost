@@ -4542,9 +4542,9 @@ test("resizes the shared sidebar and the terminal dock", async () => {
   await app.waitUntil(() => (app.layout("id:terminal-dock")?.height ?? 0) >= dockBefore + 20);
 });
 
-test("edits a large file page, saves it, and recovers a journal", async () => {
+test("opens a large file as a window: go to line, find, edit, save and recover", async () => {
+  const large = fakeLargeFile(40_000);
   const stubs = modules();
-  let saved = "";
   const app = await open("./App.tsx", {
     width: 1100,
     height: 720,
@@ -4553,68 +4553,76 @@ test("edits a large file page, saves it, and recovers a journal", async () => {
         ...stubs["outpost-native"],
         "WorkspaceHost.open": () => {
           const opened = JSON.parse(stubs["outpost-native"]["WorkspaceHost.open"]());
-          opened.entries.push({ name: "big.bin", kind: "file" });
+          opened.entries.push({ name: "big.log", kind: "file" });
           return JSON.stringify(opened);
         },
         "WorkspaceHost.openTarget": () => {
           const opened = JSON.parse(stubs["outpost-native"]["WorkspaceHost.open"]());
-          opened.entries.push({ name: "big.bin", kind: "file" });
+          opened.entries.push({ name: "big.log", kind: "file" });
           return JSON.stringify(opened);
         },
         "WorkspaceHost.list": (path: string) => {
           const listed = JSON.parse(stubs["outpost-native"]["WorkspaceHost.list"](path));
-          if (path === "") listed.push({ name: "big.bin", kind: "file" });
+          if (path === "") listed.push({ name: "big.log", kind: "file" });
           return JSON.stringify(listed);
         },
         "WorkspaceHost.bufferOpen": (path: string) => {
-          if (path === "big.bin") throw new Error("file is larger than 1 MiB");
+          if (path === "big.log") throw new Error("file is larger than 1 MiB");
           return stubs["outpost-native"]["WorkspaceHost.bufferOpen"](path);
         },
-        "WorkspaceHost.filePage": (path: string, offset: number) => JSON.stringify({
-          type: "file_page",
-          path,
-          offset,
-          next_offset: offset + 4,
-          eof: offset > 0,
-          text: offset === 0 ? "PAGE" : "TAIL",
-          size: 20,
-          mtime_secs: 5,
-          mtime_nanos: 0,
-          journal: offset === 0 ? { offset: 0, end: 4, text: "FIXED", size: 20, mtime_secs: 5, mtime_nanos: 0 } : null,
-        }),
-        "WorkspaceHost.filePageSave": (_path: string, _offset: number, _end: number, _size: number, _secs: number, _nanos: number, text: string) => {
-          saved = text;
-          return JSON.stringify({
-            type: "file_page", path: "big.bin", offset: 0, next_offset: 4, eof: false, text, size: 20, mtime_secs: 6, mtime_nanos: 0,
-          });
-        },
-        "WorkspaceHost.filePageRecover": (path: string) => JSON.stringify({
-          type: "file_page", path, offset: 0, next_offset: 4, eof: false, text: "FIXED", size: 20, mtime_secs: 7, mtime_nanos: 0,
-        }),
-        "WorkspaceHost.filePageDiscard": () => "{}",
+        "WorkspaceHost.large": large.handle,
       },
     },
   });
-  await app.waitFor("id:entry-big.bin");
-  await app.press("id:entry-big.bin");
-  await app.waitFor("id:file-page-view");
-  expect(app.value("id:file-page-view")).toBe("PAGE");
-  expect(app.texts().some((text) => text.includes("big.bin") && text.includes("byte 0"))).toBe(true);
-  expect(app.shows("id:file-page-journal")).toBe(true);
-  await app.press("id:file-page-recover");
-  await app.waitUntil(() => app.value("id:file-page-view") === "FIXED");
-  expect(app.shows("id:file-page-journal")).toBe(false);
-  await app.type("id:file-page-view", "!");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("Unsaved")));
-  await app.press("id:file-page-save");
-  await app.waitUntil(() => saved === "!FIXED");
-  await app.press("id:file-page-next");
-  await app.waitUntil(() => app.value("id:file-page-view") === "TAIL");
-  await app.press("id:file-page-prev");
-  await app.waitUntil(() => app.value("id:file-page-view") === "PAGE");
-  expect(app.shows("id:file-page-journal")).toBe(true);
-  await app.press("id:file-page-discard");
-  await app.waitUntil(() => !app.shows("id:file-page-journal"));
+  await app.waitFor("id:entry-big.log");
+  await app.press("id:entry-big.log");
+  await app.waitFor("id:large-file-view");
+  const first = () => app.value("id:large-file-view") ?? "";
+  await app.waitUntil(() => first().startsWith("line 00000\n"));
+  // One chunk is loaded, not the whole file.
+  expect(first().length).toBeLessThan(270_000);
+  expect(first().endsWith("\n")).toBe(true);
+  expect(app.shows("id:large-file-recovery")).toBe(true);
+  // Lines are counted in steps, in the background.
+  await app.waitUntil(() => app.texts().some((text) => text.includes("40,001 lines")), { timeout: 5000 });
+
+  // Unsaved edits of an earlier session come back.
+  await app.press("id:large-file-recover");
+  await app.waitUntil(() => first().startsWith("LINE 00000\n"));
+  expect(app.shows("id:large-file-recovery")).toBe(false);
+
+  // Go to a line past the loaded window.
+  await app.type("id:large-file-line", "30000");
+  await app.submit("id:large-file-line");
+  await app.waitUntil(() => first().includes("line 29999\n") && !first().includes("line 00000\n"));
+  const window = first();
+  expect(window.length).toBeLessThanOrEqual(1024 * 1024);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Line ") && text.includes("of 430 KB")));
+
+  // Find goes past the window, then wraps to the start.
+  await app.type("id:large-file-find", "line 39998");
+  await app.submit("id:large-file-find");
+  await app.waitUntil(() => first().includes("line 39998\n"));
+  await app.press("id:large-file-find-next");
+  await app.waitUntil(() => app.texts().includes("Wrapped to the start"));
+
+  // An edit goes to the daemon as the smallest replacement, and Save writes it.
+  const before = large.calls.filter((op) => op.kind === "edit").length;
+  await app.type("id:large-file-view", "!");
+  await app.waitUntil(() => large.calls.filter((op) => op.kind === "edit").length > before, { timeout: 3000 });
+  const edit = large.calls.filter((op) => op.kind === "edit").at(-1)!;
+  // Typing over the selected match replaces just it.
+  expect(edit.text).toBe("!");
+  expect(edit.offset).toBe(39998 * 11);
+  expect(edit.end).toBe(39998 * 11 + 10);
+  expect(app.texts().some((text) => text.includes("unsaved"))).toBe(true);
+  await app.press("id:large-file-save");
+  await app.waitUntil(() => large.saved().includes("!"));
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("unsaved")));
+
+  await app.press("id:large-file-close");
+  await app.waitUntil(() => !app.shows("id:large-file-view"));
+  expect(large.calls.at(-1)!.kind).toBe("close");
 });
 
 test("shows a Mermaid block as source when it cannot be drawn", async () => {
@@ -5625,3 +5633,81 @@ test("streams terminal output, client commands and agent changes over the event 
   await app.waitUntil(() => closedStreams.includes("1"));
   expect(polled).toEqual([]);
 });
+
+/** A stand-in for the daemon's large-file document: ASCII text, so bytes are characters. */
+function fakeLargeFile(lines: number) {
+  let doc = "";
+  for (let line = 0; line < lines; line++) doc += `line ${String(line).padStart(5, "0")}\n`;
+  let saved = doc;
+  let dirty = false;
+  let recoverable = 1;
+  let indexed = 0;
+  const calls: { kind: string; offset?: number; end?: number; text?: string }[] = [];
+  const info = (extra: Record<string, unknown> = {}) => ({
+    path: "big.log",
+    size: doc.length,
+    dirty,
+    recoverable,
+    indexed,
+    ...(indexed >= doc.length ? { lines: doc.split("\n").length } : {}),
+    ...extra,
+  });
+  const reply = (extra: Record<string, unknown> = {}) => JSON.stringify({ type: "large", doc: 1, info: info(extra) });
+  const handle = (_doc: number, opJson: string) => {
+    const op = JSON.parse(opJson);
+    calls.push(op);
+    switch (op.kind) {
+      case "open":
+      case "close":
+        return reply();
+      case "read": {
+        if (op.backward) {
+          let start = Math.max(0, op.offset - op.limit);
+          const newline = doc.indexOf("\n", start);
+          if (start > 0 && newline >= 0 && newline + 1 < op.offset) start = newline + 1;
+          return reply({ text: { offset: start, end: op.offset, text: doc.slice(start, op.offset) } });
+        }
+        let end = Math.min(doc.length, op.offset + op.limit);
+        if (end < doc.length) end = doc.lastIndexOf("\n", end - 1) + 1;
+        return reply({ text: { offset: op.offset, end, text: doc.slice(op.offset, end) } });
+      }
+      case "edit":
+        doc = doc.slice(0, op.offset) + op.text + doc.slice(op.end);
+        dirty = true;
+        indexed = Math.min(indexed, op.offset);
+        return reply();
+      case "index":
+        indexed = Math.min(doc.length, indexed + 100_000);
+        return reply();
+      case "line_of":
+        return reply({ line: doc.slice(0, op.offset).split("\n").length - 1 });
+      case "line_start": {
+        let at = 0;
+        for (let line = 0; line < op.line; line++) {
+          at = doc.indexOf("\n", at) + 1;
+          if (at === 0) return reply();
+        }
+        return reply({ offset: at });
+      }
+      case "search": {
+        const found = doc.indexOf(op.query, op.from);
+        return reply(found >= 0 ? { offset: found } : {});
+      }
+      case "save":
+        saved = doc;
+        dirty = false;
+        return reply();
+      case "recover":
+        doc = "LINE" + doc.slice(4);
+        recoverable = 0;
+        dirty = true;
+        indexed = 0;
+        return reply();
+      case "discard":
+        recoverable = 0;
+        return reply();
+    }
+    throw new Error(`unknown op ${op.kind}`);
+  };
+  return { handle, calls, saved: () => saved };
+}

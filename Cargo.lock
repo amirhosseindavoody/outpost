@@ -363,6 +363,7 @@ dependencies = [
  "cap-std",
  "globset",
  "ignore",
+ "memchr",
  "outpost-protocol",
  "portable-pty",
  "regex",

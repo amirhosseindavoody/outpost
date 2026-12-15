@@ -542,87 +542,17 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
-    /// Read one window from a workspace file. The window is at most 64 KiB.
-    pub async fn file_page(path: String, offset: u64, limit: u32) -> Result<String, String> {
+    /// One step on a large file: `op` is a `LargeOp` as JSON. Returns the `large` response.
+    pub async fn large(doc: u64, op: String) -> Result<String, String> {
+        let op: outpost_protocol::LargeOp =
+            serde_json::from_str(&op).map_err(|error| error.to_string())?;
         blocking(move || {
-            with_client_request(
-                Request::FilePage {
-                    path,
-                    offset,
-                    limit,
-                },
-                |response| match response {
-                    Response::FilePage { .. } => {
-                        serde_json::to_string(&response).map_err(|error| error.to_string())
-                    }
-                    _ => Err("Unexpected file page response".into()),
-                },
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Splice an edited page back into a large file.
-    pub async fn file_page_save(
-        path: String,
-        offset: u64,
-        end: u64,
-        size: u64,
-        mtime_secs: i64,
-        mtime_nanos: u32,
-        text: String,
-    ) -> Result<String, String> {
-        blocking(move || {
-            with_client_request(
-                Request::FilePageSave {
-                    path,
-                    offset,
-                    end,
-                    size,
-                    mtime_secs,
-                    mtime_nanos,
-                    text,
-                },
-                |response| match response {
-                    Response::FilePage { .. } => {
-                        serde_json::to_string(&response).map_err(|error| error.to_string())
-                    }
-                    _ => Err("Unexpected file page response".into()),
-                },
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Apply a journaled page edit.
-    pub async fn file_page_recover(path: String) -> Result<String, String> {
-        blocking(move || {
-            with_client_request(
-                Request::FilePageRecover { path },
-                |response| match response {
-                    Response::FilePage { .. } => {
-                        serde_json::to_string(&response).map_err(|error| error.to_string())
-                    }
-                    _ => Err("Unexpected file page response".into()),
-                },
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Drop a journaled page edit.
-    pub async fn file_page_discard(path: String) -> Result<String, String> {
-        blocking(move || {
-            with_client_request(
-                Request::FilePageDiscard { path },
-                |response| match response {
-                    Response::Ok => Ok("{}".to_owned()),
-                    _ => Err("Unexpected file page response".into()),
-                },
-            )
+            with_client_request(Request::Large { doc, op }, |response| match response {
+                Response::Large { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected large file response".into()),
+            })
         })
         .await
         .map_err(|error| error.to_string())?

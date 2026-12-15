@@ -1318,7 +1318,7 @@ function App() {
   function insertAgentAnswer() {
     const answer = agents.answer();
     const path = editor.selected();
-    if (!answer.trim() || !path || editor.filePage()?.path === path) return;
+    if (!answer.trim() || !path || editor.large()?.path === path) return;
     const file = editor.files().find((item) => item.path === path);
     if (!file || file.readOnly || editor.viewReadOnly(path)) return;
     const selection = editor.selections(path).at(-1) ?? null;
@@ -3986,7 +3986,7 @@ function App() {
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientCommands.waitPaths}
                     extensionDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(extensions(), flattenColorTokens(colors)))}
-                    dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.filePage()}
+                    dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     dashboard={
                       <Dashboard
                         name={activeWorkspaceName()}

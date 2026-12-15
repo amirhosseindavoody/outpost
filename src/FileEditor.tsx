@@ -24,6 +24,7 @@ import {
   type PersistedSearchOptions,
 } from "./editorSearch";
 import { remapMovedPath } from "./explorerOps";
+import { LargeFileView, openLargeFile, type LargeFile } from "./LargeFile";
 import {
   bookmarkDecorations,
   nextBookmark,
@@ -124,64 +125,6 @@ export type WorkspaceEditBufferUpdate = {
   lossy?: boolean;
 };
 type CloseAction = "save" | "discard" | "keep";
-type PageJournal = {
-  offset: number;
-  end: number;
-  text: string;
-  size: number;
-  mtimeSecs: number;
-  mtimeNanos: number;
-};
-type FilePageView = {
-  path: string;
-  offset: number;
-  nextOffset: number;
-  eof: boolean;
-  text: string;
-  back: number[];
-  size: number;
-  mtimeSecs: number;
-  mtimeNanos: number;
-  rangeEnd: number;
-  baseText: string;
-  dirty: boolean;
-  journal: PageJournal | null;
-};
-
-function parsePageJournal(value: unknown): PageJournal | null {
-  if (!value || typeof value !== "object") return null;
-  const raw = value as { offset?: unknown; end?: unknown; text?: unknown; size?: unknown; mtime_secs?: unknown; mtime_nanos?: unknown };
-  if (typeof raw.text !== "string" || typeof raw.offset !== "number" || typeof raw.end !== "number") return null;
-  return {
-    offset: raw.offset,
-    end: raw.end,
-    text: raw.text,
-    size: typeof raw.size === "number" ? raw.size : 0,
-    mtimeSecs: typeof raw.mtime_secs === "number" ? raw.mtime_secs : 0,
-    mtimeNanos: typeof raw.mtime_nanos === "number" ? raw.mtime_nanos : 0,
-  };
-}
-
-function pageFromRaw(raw: { path?: unknown; offset?: unknown; next_offset?: unknown; eof?: unknown; text?: unknown; size?: unknown; mtime_secs?: unknown; mtime_nanos?: unknown; journal?: unknown }, path: string, back: number[]): FilePageView {
-  const offset = typeof raw.offset === "number" ? raw.offset : 0;
-  const nextOffset = typeof raw.next_offset === "number" ? raw.next_offset : offset;
-  const text = typeof raw.text === "string" ? raw.text : "";
-  return {
-    path: typeof raw.path === "string" ? raw.path : path,
-    offset,
-    nextOffset,
-    eof: raw.eof === true,
-    text,
-    back,
-    size: typeof raw.size === "number" ? raw.size : 0,
-    mtimeSecs: typeof raw.mtime_secs === "number" ? raw.mtime_secs : 0,
-    mtimeNanos: typeof raw.mtime_nanos === "number" ? raw.mtime_nanos : 0,
-    rangeEnd: nextOffset,
-    baseText: text,
-    dirty: false,
-    journal: parsePageJournal(raw.journal),
-  };
-}
 const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
 const iconBtn = { paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base };
 const accent = { color: colors.primary, fontSize: fontSize.sm };
@@ -220,7 +163,7 @@ export function createFileEditor(
   const bookmarks = signal<Record<string, number[]>>({});
   const macro = signal<EditorCommand[]>([]);
   const recording = signal(false);
-  const filePage = signal<FilePageView | null>(null);
+  const large = signal<LargeFile | null>(null);
   let playingMacro = false;
   const dockLayout = signal<DockAreaLayout | null>(null);
   const closing = signal<string | null>(null);
@@ -484,44 +427,16 @@ export function createFileEditor(
     }, 30);
   }
 
-  async function showFilePage(path: string, offset: number, back: number[]) {
-    const raw = JSON.parse(await WorkspaceHost.filePage(path, offset, 65536));
-    filePage.set(pageFromRaw(raw, path, back));
+  /** Opens `path` as a large file in place of the one open now. */
+  async function openLarge(path: string) {
+    await closeLarge();
+    large.set(await openLargeFile(path, onError));
   }
 
-  function editFilePage(value: string) {
-    const page = filePage();
-    if (!page || value === page.text) return;
-    filePage.set({ ...page, text: value, dirty: value !== page.baseText });
-  }
-
-  async function saveFilePage() {
-    const page = filePage();
-    if (!page || !page.dirty) return;
-    const raw = JSON.parse(await WorkspaceHost.filePageSave(
-      page.path,
-      page.offset,
-      page.rangeEnd,
-      page.size,
-      page.mtimeSecs,
-      page.mtimeNanos,
-      page.text,
-    ));
-    filePage.set(pageFromRaw(raw, page.path, page.back));
-  }
-
-  async function recoverFilePage() {
-    const page = filePage();
-    if (!page) return;
-    const raw = JSON.parse(await WorkspaceHost.filePageRecover(page.path));
-    filePage.set(pageFromRaw(raw, page.path, page.back));
-  }
-
-  async function discardFilePageJournal() {
-    const page = filePage();
-    if (!page) return;
-    await WorkspaceHost.filePageDiscard(page.path);
-    filePage.set({ ...page, journal: null });
+  async function closeLarge() {
+    const file = large();
+    large.set(null);
+    await file?.close();
   }
 
   function promotePreview(path: string | null) {
@@ -539,7 +454,7 @@ export function createFileEditor(
       } catch (failure) {
         const message = failure instanceof Error ? failure.message : String(failure);
         if (message.includes("larger than 1 MiB")) {
-          await showFilePage(path, 0, []);
+          await openLarge(path);
           return;
         }
         throw failure;
@@ -848,8 +763,8 @@ export function createFileEditor(
   }
 
   function save(path?: string) {
-    const page = filePage();
-    if (page && (path === undefined || path === page.path)) return saveFilePage();
+    const file = large();
+    if (file && (path === undefined || path === file.path)) return file.save();
     const target = path ?? selected();
     return target ? enqueue(target, () => saveNow(target)) : Promise.resolve();
   }
@@ -1225,7 +1140,7 @@ export function createFileEditor(
     cursors.set({});
     nav.clear();
     applyPersistedExtras(undefined);
-    filePage.set(null);
+    void closeLarge();
     for (const path of closed) onClosed?.(path);
   }
 
@@ -1480,7 +1395,7 @@ export function createFileEditor(
   return {
     active, files, selected, select, open, showVirtual, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
     nav, cursors, recordCursor, recordSelections, selections, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format, runCommand,
-    bookmarks, recording, macro, filePage, showFilePage, editFilePage, recoverFilePage, discardFilePageJournal, toggleBookmarkAtCaret, jumpBookmark, startMacro, stopMacro, playMacro, persistedExtras, applyPersistedExtras,
+    bookmarks, recording, macro, large, openLarge, closeLarge, toggleBookmarkAtCaret, jumpBookmark, startMacro, stopMacro, playMacro, persistedExtras, applyPersistedExtras,
     showWhitespaces, indentGuides, activeLineHighlight, rulersFor, viewReadOnly, foldCount, savedFolds, rememberFolds,
     toggleWhitespace, toggleIndentGuides, toggleActiveLine, toggleRuler, toggleViewReadOnly, setViewDefaults,
     persistedViews, applyPersistedViews,
@@ -2033,39 +1948,14 @@ export function FileEditor(props: {
           );
         })()}
       </If>
-      <If when={editor.filePage()}>
-        <View testID="file-page" style={{ flex: 1, minHeight: 0 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
-            <Text testID="file-page-status" style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1 }}>
-              {editor.filePage()!.path} at byte {editor.filePage()!.offset}.{editor.filePage()!.dirty ? " Unsaved." : ""}
-            </Text>
-            <Button testID="file-page-save" accessibilityLabel="Save page" disabled={!editor.filePage()!.dirty} onPress={() => perform(editor.save())} style={button}><Text style={accent}>Save</Text></Button>
-            <Button testID="file-page-prev" accessibilityLabel="Previous page" disabled={editor.filePage()!.back.length === 0} onPress={() => {
-              const page = editor.filePage();
-              if (!page || page.back.length === 0) return;
-              const back = page.back.slice(0, -1);
-              const offset = page.back[page.back.length - 1] ?? 0;
-              void editor.showFilePage(page.path, offset, back).catch(props.onError);
-            }} style={button}><Text style={accent}>Previous</Text></Button>
-            <Button testID="file-page-next" accessibilityLabel="Next page" disabled={editor.filePage()!.eof} onPress={() => {
-              const page = editor.filePage();
-              if (!page || page.eof) return;
-              void editor.showFilePage(page.path, page.nextOffset, [...page.back, page.offset]).catch(props.onError);
-            }} style={button}><Text style={accent}>Next</Text></Button>
-            <IconButton testID="file-page-close" icon="x" label="Close page" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => editor.filePage.set(null)} />
-          </View>
-          <If when={editor.filePage()!.journal}>
-            <View testID="file-page-journal" style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.warningBg }}>
-              <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>A page edit can be recovered.</Text>
-              <Button testID="file-page-recover" accessibilityLabel="Recover page" onPress={() => perform(editor.recoverFilePage())} style={button}><Text style={accent}>Recover</Text></Button>
-              <Button testID="file-page-discard" accessibilityLabel="Discard recovered page" onPress={() => perform(editor.discardFilePageJournal())} style={button}><Text style={accent}>Discard</Text></Button>
-            </View>
-          </If>
-          <Editor testID="file-page-view" value={editor.filePage()!.text} language={editor.languageHint(editor.filePage()!.path)} fontFamily={font.mono} fontSize={editorFontSize()} lineHeight={editorLineHeight()} onChange={({ value }) => editor.editFilePage(value)} style={{ flex: 1, minHeight: 0 }} />
-        </View>
-      </If>
-      <If when={!editor.filePage() && !props.dashboardOpen?.() && editor.files().length > 0 && editor.dockLayout()} else={
-        <If when={!editor.filePage() && (editor.files().length === 0 || props.dashboardOpen?.()) && props.dashboard}>
+      {() => {
+        const file = editor.large();
+        return file
+          ? <LargeFileView file={file} language={editor.languageHint(file.path)} fontSize={editorFontSize()} lineHeight={editorLineHeight()} onClose={() => perform(editor.closeLarge())} onError={props.onError} />
+          : null;
+      }}
+      <If when={!editor.large() && !props.dashboardOpen?.() && editor.files().length > 0 && editor.dockLayout()} else={
+        <If when={!editor.large() && (editor.files().length === 0 || props.dashboardOpen?.()) && props.dashboard}>
           <View style={{ flex: 1, minHeight: 0 }}>{props.dashboard}</View>
         </If>
       }>

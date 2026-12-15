@@ -1,4 +1,4 @@
-# Protocol v30
+# Protocol v31
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule; see [Event stream](#event-stream). The first request must be `{"type":"hello","version":30}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule; see [Event stream](#event-stream). The first request must be `{"type":"hello","version":31}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -52,10 +52,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `git_worktree_add` | `path`, `branch`, `create_branch`, optional `base` | `git_worktrees` |
 | `git_worktree_remove` | `path` | `git_worktrees` |
 | `buffer_open` | `path` | `buffer` with `path`, `text`, `revision`, `dirty`, `conflict`, `exists`, `encoding`, `bom`, `eol`, `read_only`, and `lossy` |
-| `file_page` | `path`, `offset`, `limit` | `file_page` with `path`, `offset`, `next_offset`, `eof`, `text`, `size`, `mtime_secs`, `mtime_nanos`, and optional `journal`. The text is at most 64 KiB. `journal` holds a pending page edit. |
-| `file_page_save` | `path`, `offset`, `end`, `size`, `mtime_secs`, `mtime_nanos`, `text` | `file_page`. The daemon writes the new text into the old byte range when the file size and modification time still match. |
-| `file_page_recover` | `path` | `file_page`. The daemon applies the journaled page edit, or drops the journal when that edit is already on disk. |
-| `file_page_discard` | `path` | `ok`. The daemon deletes the journaled page edit. |
+| `large` | `doc` (0 to open) and `op`: an object with `kind` | `large` with `doc` and `info`. A large file stays on disk; the daemon keeps edits in memory as byte-range replacements and appends each to a journal in `$XDG_STATE_HOME/outpost/large` before it applies it. `kind` is one of: `open` (`path`; refuses a file with a NUL byte in its first 64 KiB), `read` (`offset`, `limit` of at most 1 MiB, optional `backward`; ends at a line end, or `backward` starts at a line start, unless a line is longer than `limit`; `info.text` has `offset`, `end`, `text`, and `lossy` when the bytes are not UTF-8), `edit` (`offset`, `end`, `text` of at most 4 MiB), `save` (writes the document through a temporary file when the file's size and modification time are unchanged, then deletes the journal), `recover` and `discard` (the journal an earlier connection left), `index` (counts lines through the next 64 MiB), `line_of` (`offset`; `info.line` once counted that far), `line_start` (`line`; `info.offset`), `search` (`query`, `from`, optional `ignore_case` for ASCII; looks through the next 64 MiB: `info.offset` where it is, or `info.next` to go on from), and `close`. `info` has `path`, `size`, `dirty`, `read_only`, `recoverable` (journaled edits that fit the file), `stale_journal` (a journal for a file that changed since), `indexed` (bytes counted), and `lines` once all are counted. A connection may have 16 open; they close with it. |
 | `buffer_edit` | `path`, `revision`, `text` | `buffer` |
 | `buffer_patch` | `path`, `revision`, `start`, `end`, `text`, `digest` | `buffer_patched`: `buffer` without `text` |
 | `buffer_save` | `path`, `revision` | `buffer` |
