@@ -336,6 +336,21 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Create an empty file, or a folder when `directory` is set.
+    pub async fn explorer_create(path: String, directory: bool) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(
+                Request::ExplorerCreate { path, directory },
+                |response| match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected create response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Read a workspace-relative UTF-8 file.
     pub async fn read(path: String) -> Result<String, String> {
         blocking(move || {

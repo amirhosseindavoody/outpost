@@ -8,7 +8,7 @@ pub mod base64;
 pub mod local;
 pub mod patch;
 
-pub const VERSION: u32 = 28;
+pub const VERSION: u32 = 29;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -54,6 +54,12 @@ pub enum Request {
     },
     ExplorerDelete {
         path: String,
+    },
+    /// Creates an empty file, or a folder when `directory` is set.
+    ExplorerCreate {
+        path: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        directory: bool,
     },
     DaemonStatus,
     DaemonConfig,

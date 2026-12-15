@@ -1834,6 +1834,7 @@ export function FileEditor(props: {
         <IconButton testID="new-untitled" icon="file-plus" label="New untitled" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.newUntitled())} />
         <IconButton testID="new-file" icon="file-pen" label="New file" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("new")} />
         <IconButton testID="recovered-drafts" icon="history" label="Drafts" tooltip="Recovered drafts" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(showDrafts())} />
+        <View style={{ width: 1, height: 16, marginHorizontal: space.snug, backgroundColor: colors.border }} />
         <Button
           testID="lsp-problems"
           accessibilityLabel="Problems"
@@ -1855,6 +1856,7 @@ export function FileEditor(props: {
         </Button>
         <IconButton testID="lsp-servers" icon="server" label="Language servers" tooltip="Language servers" selected={tools.serversOpen()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void tools.toggleServers(); }} />
         <If when={editor.active()}>
+          <View style={{ width: 1, height: 16, marginHorizontal: space.snug, backgroundColor: colors.border }} />
           <IconButton testID="editor-find" icon="search" label="Find in file" tooltip="Find in file (Ctrl+F)" selected={editor.findOpen()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void editor.openFind("find"); }} />
           <IconButton testID="save-file" icon="save" label="Save" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.save())} />
           <IconButton testID="save-file-as" icon="copy" label="Save As" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("save-as")} />

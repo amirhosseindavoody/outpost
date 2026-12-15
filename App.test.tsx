@@ -1627,6 +1627,101 @@ test("reconnects automatically with backoff after daemon drop and reconciles uns
   expect(savedEdits.some((entry) => entry.revision === 10 && entry.text === "local # Outpost")).toBe(true);
 });
 
+test("walks the explorer tree with the arrow keys, creates entries, and badges Git changes", async () => {
+  const stubs = modules();
+  const listing: Record<string, Array<{ name: string; kind: string }>> = {
+    ".": [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }],
+    src: [{ name: "lib", kind: "directory" }, { name: "main.rs", kind: "file" }],
+    "src/lib": [{ name: "parse.rs", kind: "file" }],
+  };
+  const created: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: listing["."] }),
+        "WorkspaceHost.list": (path: string) => JSON.stringify(listing[path || "."] ?? []),
+        "WorkspaceHost.gitStatus": () => JSON.stringify({
+          repo: true,
+          branch: "main",
+          entries: [
+            { path: "src/main.rs", staged: " ", unstaged: "M", original_path: null },
+            { path: "src/lib/parse.rs", staged: "?", unstaged: "?", original_path: null },
+          ],
+        }),
+        "WorkspaceHost.explorerCreate": (path: string, directory: boolean) => {
+          created.push(`${path}:${directory}`);
+          const at = path.lastIndexOf("/");
+          const parent = at < 0 ? "." : path.slice(0, at);
+          listing[parent] = [...(listing[parent] ?? []), { name: path.slice(at + 1), kind: directory ? "directory" : "file" }];
+          if (directory) listing[path] = [];
+        },
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({ path, text: "", revision: 0, dirty: false, conflict: false, exists: true }),
+        "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({ path, text: "", revision: 0, dirty: false, conflict: false, exists: true }),
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+
+  // Git: a changed folder shows a dot, a changed file its status letter.
+  await app.waitFor("id:entry-git-src");
+  expect(app.shows("id:entry-git-README.md")).toBe(false);
+
+  // Down selects the first row; Right opens a folder, then steps into it.
+  await app.keyboard.press("down");
+  await app.waitUntil(() => app.accessibility("id:entry-src")?.selected === true);
+  await app.keyboard.press("right");
+  await app.waitFor("id:entry-src/lib");
+  await app.keyboard.press("right");
+  await app.waitUntil(() => app.accessibility("id:entry-src/lib")?.selected === true);
+  await app.keyboard.press("right");
+  await app.waitFor("id:entry-src/lib/parse.rs");
+  expect(app.texts()).toContain("U");
+  await app.keyboard.press("down");
+  await app.waitUntil(() => app.accessibility("id:entry-src/lib/parse.rs")?.selected === true);
+  // Left steps out to the parent, then closes it.
+  await app.keyboard.press("left");
+  await app.waitUntil(() => app.accessibility("id:entry-src/lib")?.selected === true);
+  await app.keyboard.press("left");
+  await app.waitUntil(() => !app.shows("id:entry-src/lib/parse.rs"));
+  await app.keyboard.press("down");
+  await app.waitUntil(() => app.accessibility("id:entry-src/main.rs")?.selected === true);
+  expect(app.texts()).toContain("M");
+  await app.keyboard.press("up");
+  await app.waitUntil(() => app.accessibility("id:entry-src/lib")?.selected === true);
+
+  // New file goes into the selected folder and opens.
+  await app.press("id:explorer-new-file");
+  await app.waitFor("id:explorer-create");
+  expect(app.texts()).toContain("New file in src/lib");
+  await app.type("id:explorer-create-input", "util.rs");
+  await app.press("id:explorer-create-save");
+  await app.waitFor("id:entry-src/lib/util.rs");
+  await app.waitFor("id:editor-tab-src/lib/util.rs");
+  expect(created).toEqual(["src/lib/util.rs:false"]);
+  expect(app.shows("id:explorer-create")).toBe(false);
+
+  // New folder, nested, goes next to the selected file.
+  await app.press("id:explorer-new-folder");
+  await app.waitFor("id:explorer-create");
+  expect(app.texts()).toContain("New folder in src/lib");
+  await app.type("id:explorer-create-input", "../escape");
+  await app.press("id:explorer-create-save");
+  expect(created.length).toBe(1);
+  await app.press("id:explorer-create-cancel");
+  await app.waitUntil(() => !app.shows("id:explorer-create"));
+
+  // Switching to a tab opens the tree down to its file.
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:editor-tab-README.md");
+  await app.press("id:explorer-collapse");
+  await app.waitUntil(() => !app.shows("id:entry-src/lib/util.rs"));
+  await app.press("id:editor-tab-src/lib/util.rs");
+  await app.waitFor("id:entry-src/lib/util.rs");
+});
+
 test("persists and restores open tabs, active file, and explorer folder across app restart", async () => {
   const stubs = modules();
   let stateJson = "{}";
@@ -1662,6 +1757,8 @@ test("persists and restores open tabs, active file, and explorer folder across a
     const parsed = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"];
     return parsed?.activeFile === "README.md"
       && parsed?.folder === "src"
+      && Array.isArray(parsed?.expandedFolders)
+      && parsed.expandedFolders.includes("src")
       && Array.isArray(parsed?.tabs)
       && parsed.tabs.includes("README.md")
       && parsed.tabs.includes("src/main.rs");

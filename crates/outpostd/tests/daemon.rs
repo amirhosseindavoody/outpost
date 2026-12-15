@@ -3711,6 +3711,68 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
 }
 
 #[test]
+fn explorer_create_makes_files_and_folders_inside_the_workspace() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::write(root.join("taken.txt"), "keep").unwrap();
+    let outside = daemon.temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, root.join("link")).unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    // A file, with the folders above it.
+    assert_eq!(
+        client.request(Request::ExplorerCreate {
+            path: "src/deep/new.rs".into(),
+            directory: false,
+        }),
+        Response::Ok
+    );
+    assert_eq!(fs::read_to_string(root.join("src/deep/new.rs")).unwrap(), "");
+    // A folder.
+    assert_eq!(
+        client.request(Request::ExplorerCreate {
+            path: "docs/notes".into(),
+            directory: true,
+        }),
+        Response::Ok
+    );
+    assert!(root.join("docs/notes").is_dir());
+    // An existing entry stays as it is.
+    assert!(matches!(
+        client.request(Request::ExplorerCreate {
+            path: "taken.txt".into(),
+            directory: false,
+        }),
+        Response::Error { .. }
+    ));
+    assert_eq!(fs::read_to_string(root.join("taken.txt")).unwrap(), "keep");
+    assert!(matches!(
+        client.request(Request::ExplorerCreate {
+            path: "docs/notes".into(),
+            directory: true,
+        }),
+        Response::Error { .. }
+    ));
+    // Nothing is created outside the workspace.
+    for path in ["../escape.txt", "/tmp/outpost-create-escape.txt", "link/escape.txt"] {
+        assert!(
+            matches!(
+                client.request(Request::ExplorerCreate {
+                    path: path.into(),
+                    directory: false,
+                }),
+                Response::Error { .. }
+            ),
+            "{path}"
+        );
+    }
+    assert!(!daemon.temp.path().join("escape.txt").exists());
+    assert!(!outside.join("escape.txt").exists());
+}
+
+#[test]
 fn list_marks_gitignored_entries() {
     let daemon = Daemon::start(None);
     let root = daemon.workspace();

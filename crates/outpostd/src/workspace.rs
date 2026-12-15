@@ -702,6 +702,24 @@ impl Workspace {
         Ok(())
     }
 
+    /// Creates an empty file or folder at `path`, and any missing folders above it.
+    /// Fails when `path` already exists.
+    pub fn create_entry(&self, path: &str, directory: bool) -> Result<()> {
+        let path = self.relative_entry(path)?;
+        self.ensure_parent_dirs(&path)?;
+        let (parent, name) = self.entry_parent(&path)?;
+        if directory {
+            parent
+                .create_dir(&name)
+                .with_context(|| format!("create folder {path}"))?;
+        } else {
+            parent
+                .open_with(&name, OpenOptions::new().write(true).create_new(true))
+                .with_context(|| format!("create file {path}"))?;
+        }
+        Ok(())
+    }
+
     pub fn remove_file(&self, path: &str) -> Result<()> {
         let path = file_path(path)?;
         ensure!(
