@@ -27,7 +27,6 @@ struct ServerState {
     ptys: Mutex<crate::pty::Sessions>,
     searches: crate::search::SearchRegistry,
     memory: Arc<crate::memory::MemoryMonitor>,
-    pages: crate::page::PageJournal,
     lsp: crate::lsp::Pool,
 }
 
@@ -91,7 +90,6 @@ pub fn listen() -> Result<()> {
         ptys: Mutex::new(crate::pty::Sessions::new()),
         searches: crate::search::SearchRegistry::default(),
         memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
-        pages: crate::page::PageJournal::open()?,
         lsp: crate::lsp::Pool::default(),
     });
     for connection in listener.incoming() {
@@ -208,6 +206,7 @@ struct Session {
     next_id: u32,
     lsp: Option<Arc<Mutex<crate::lsp::Servers>>>,
     proposals: crate::workspace_edit::Proposals,
+    large: crate::large::LargeDocs,
 }
 
 fn read_lsp_config(config: &Mutex<ConfigState>) -> Result<crate::lsp::Config> {
@@ -256,31 +255,6 @@ fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<R
         environment_path: report.path.as_ref().map(|path| path.display().to_string()),
         applied: choice == outpost_protocol::TrustChoice::Trusted && report.applicable,
     })
-}
-
-fn page_response(
-    path: String,
-    page: crate::workspace::FilePage,
-    journal: Option<crate::page::PageRecord>,
-) -> Response {
-    Response::FilePage {
-        path,
-        offset: page.offset,
-        next_offset: page.next_offset,
-        eof: page.eof,
-        text: page.text,
-        size: page.size,
-        mtime_secs: page.mtime_secs,
-        mtime_nanos: page.mtime_nanos,
-        journal: journal.map(|record| outpost_protocol::PageJournalEntry {
-            offset: record.offset,
-            end: record.end,
-            text: record.text,
-            size: record.size,
-            mtime_secs: record.mtime_secs,
-            mtime_nanos: record.mtime_nanos,
-        }),
-    }
 }
 
 fn terminal_environment(workspace: &crate::workspace::Workspace) -> Result<Vec<(String, String)>> {
@@ -897,52 +871,11 @@ impl Session {
                         .control(workspace, &lsp_config, &server, action)?,
                 }
             }
-            Request::FilePage {
-                path,
-                offset,
-                limit,
-            } => {
-                let workspace = self.workspace()?;
-                let page = workspace.read_page(&path, offset, limit)?;
-                let journal = state.pages.latest(workspace.path(), &path)?;
-                page_response(path, page, journal)
-            }
-            Request::FilePageSave {
-                path,
-                offset,
-                end,
-                size,
-                mtime_secs,
-                mtime_nanos,
-                text,
-            } => {
-                let workspace = self.workspace()?;
-                let page = crate::page::save_page(
-                    workspace,
-                    &state.pages,
-                    &path,
-                    &crate::page::PageEdit {
-                        offset,
-                        end,
-                        text,
-                        size,
-                        mtime_secs,
-                        mtime_nanos,
-                    },
-                )?;
-                let journal = state.pages.latest(workspace.path(), &path)?;
-                page_response(path, page, journal)
-            }
-            Request::FilePageRecover { path } => {
-                let workspace = self.workspace()?;
-                let page = crate::page::recover_page(workspace, &state.pages, &path)?;
-                let journal = state.pages.latest(workspace.path(), &path)?;
-                page_response(path, page, journal)
-            }
-            Request::FilePageDiscard { path } => {
-                let workspace = self.workspace()?;
-                crate::page::discard_page(&state.pages, workspace.path(), &path)?;
-                Response::Ok
+            Request::Large { doc, op } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let journals = crate::large::journal_dir()?;
+                let (doc, info) = self.large.handle(workspace, &journals, doc, op)?;
+                Response::Large { doc, info }
             }
             Request::BufferOpen { path } => buffers
                 .lock()
