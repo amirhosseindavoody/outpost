@@ -41,6 +41,12 @@ if [ -z "$daemon" ]; then
   fi
 fi
 if [ -z "$daemon" ] || [ ! -f "$daemon" ]; then
+  # A Windows client found on its own (package.sh after a local build) is
+  # optional: skip it. One named in OUTPOST_WINDOWS_EXE (a release) is not.
+  if [ -z "${OUTPOST_WINDOWS_EXE:-}" ]; then
+    echo "No x86_64 musl outpostd to ship with $exe. Skip the Windows zip." >&2
+    exit 0
+  fi
   echo "No x86_64 musl outpostd to ship. Set OUTPOST_WINDOWS_DAEMON, or build the musl archive first." >&2
   exit 1
 fi

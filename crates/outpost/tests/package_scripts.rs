@@ -281,10 +281,13 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
     fs::create_dir_all(&root).unwrap();
     let exe = root.join("outpost.exe");
     fs::write(&exe, b"MZ-fake-client").unwrap();
+    let daemon = root.join("outpostd");
+    fs::write(&daemon, b"\x7fELF-fake-daemon").unwrap();
     let dist = root.join("dist");
     let output = Command::new("sh")
         .arg(repo_root().join("scripts/package-windows.sh"))
         .env("OUTPOST_WINDOWS_EXE", &exe)
+        .env("OUTPOST_WINDOWS_DAEMON", &daemon)
         .env("OUTPOST_PACKAGE_DIST", &dist)
         .output()
         .unwrap();
@@ -309,6 +312,8 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
         .unwrap();
     let names = String::from_utf8(names.stdout).unwrap();
     assert!(names.contains("outpost.exe"), "{names}");
+    // The client installs this daemon on the Linux host it connects to.
+    assert!(names.lines().any(|name| name == "outpostd"), "{names}");
     assert!(names.contains("VERSION"), "{names}");
     let version = Command::new("python3")
         .args([
