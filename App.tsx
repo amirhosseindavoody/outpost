@@ -220,13 +220,25 @@ function App() {
   const editorStatus = signal<EditorStatusInfo>({
     cursor: null,
     language: null,
-    problemsCount: 0,
     errorCount: 0,
     warningCount: 0,
     lspRunningCount: 0,
-    lspTotalCount: 0,
+    lspInstallingCount: 0,
+    lspInstallErrorCount: 0,
+    lspRestartingCount: 0,
     lspErrorCount: 0,
   });
+  const problemSummary = () => t("status.problemCounts", { errors: editorStatus().errorCount, warnings: editorStatus().warningCount });
+  const lspSummary = () => {
+    const { lspErrorCount, lspInstallingCount, lspInstallErrorCount, lspRestartingCount, lspRunningCount } = editorStatus();
+    const activity = [
+      lspInstallErrorCount && t("status.lspInstallFailed", { count: lspInstallErrorCount }),
+      lspErrorCount && t("status.lspError", { count: lspErrorCount }),
+      lspRestartingCount && t("status.lspRestarting", { count: lspRestartingCount }),
+      lspInstallingCount && t("status.lspInstalling", { count: lspInstallingCount }),
+    ].filter(Boolean);
+    return activity.join(" · ") || (lspRunningCount ? t("status.lspRunning", { count: lspRunningCount }) : t("status.lsp"));
+  };
   /** The explorer's current folder: where new files and pasted items go. */
   const folder = signal("");
   /** The entries of `folder()`. */
@@ -343,6 +355,7 @@ function App() {
         toggleServers: () => void;
         restartLanguageServers: () => Promise<void>;
         showSignatureHelp: () => Promise<void>;
+        goToDefinition: () => Promise<void>;
         findReferences: () => Promise<void>;
         findImplementations: () => Promise<void>;
         documentSymbols: (path?: string) => Promise<SymbolPaletteItem[]>;
@@ -402,7 +415,7 @@ function App() {
   });
   effect(() => {
     const settings = effective();
-    editor.setFormatOnSave(settings.formatOnSave);
+    editor.setFormatOnSave(settings.formatOnSave && (!workspaceTrust() || workspaceTrust()?.choice === "trusted"));
     editor.setSavePolicy({
       autoSave: settings.autoSave,
       trimTrailingWhitespace: settings.trimTrailingWhitespace,
@@ -2775,7 +2788,7 @@ function App() {
     { id: "save", label: "Save file", detail: "File", icon: "save", shortcut: shortcut("save"), run: () => editor.save() },
     { id: "save-all", label: "Save all files", detail: "File", icon: "save", shortcut: shortcut("saveAll"), run: editor.saveAll },
     { id: "new-untitled", label: "New untitled file", detail: "File", icon: "file-plus", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
-    { id: "format", label: "Format document", detail: "Editor", icon: "sparkles", shortcut: shortcut("format"), run: () => editor.format() },
+    { id: "format", label: "Format Document", detail: "Editor", icon: "sparkles", shortcut: shortcut("format"), run: () => editor.format() },
     ...editorActions.map((action) => ({
       id: action.id,
       label: action.label,
@@ -2824,6 +2837,7 @@ function App() {
     { id: "code-actions", label: "Show code actions", detail: "Editor", icon: "sparkles", shortcut: "Ctrl+.", run: () => editorToolActions?.showCodeActions() },
     { id: "signature-help", label: "Show signature help", detail: "Editor", icon: "info", shortcut: shortcut("signatureHelp"), run: () => editorToolActions?.showSignatureHelp() },
     { id: "references", label: "Find references", detail: "Navigation", icon: "search", shortcut: shortcut("references"), run: () => editorToolActions?.findReferences() },
+    { id: "definition", label: "Go to Definition", detail: "Navigation", icon: "code", shortcut: "F12", run: () => editorToolActions?.goToDefinition() },
     { id: "implementation", label: "Go to implementation", detail: "Navigation", icon: "code", shortcut: shortcut("implementation"), run: () => editorToolActions?.findImplementations() },
     { id: "document-symbols", label: "Go to symbol in editor", detail: "Navigation", icon: "code", shortcut: shortcut("documentSymbols"), run: () => showPalette("documentSymbols") },
     { id: "workspace-symbols", label: "Go to symbol in workspace", detail: "Navigation", icon: "search", shortcut: shortcut("workspaceSymbols"), run: () => showPalette("workspaceSymbols") },
@@ -4231,15 +4245,8 @@ function App() {
             </If>
             <Button
               testID="status-problems"
-              accessibilityLabel={t("status.problemsLabel")}
+              accessibilityLabel={t("status.problemsAccessible", { counts: problemSummary() })}
               onPress={() => editorToolActions?.toggleProblems()}
-              tooltip={
-                <Tooltip placement="top" offset={4} style={styles.tooltip}>
-                  <Text style={{ ...styles.tooltipText, ...rtlLabel }}>
-                    {t("status.problemsTooltip", { errors: editorStatus().errorCount, warnings: editorStatus().warningCount })}
-                  </Text>
-                </Tooltip>
-              }
               hoverStyle={{ backgroundColor: colors.accent }}
               style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
             >
@@ -4248,8 +4255,8 @@ function App() {
                 size={layout.iconXs}
                 color={editorStatus().errorCount > 0 ? colors.destructive : editorStatus().warningCount > 0 ? colors.warning : colors.muted}
               />
-              <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
-                {t("status.problems", { count: editorStatus().problemsCount })}
+              <Text testID="status-problem-counts" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+                {problemSummary()}
               </Text>
             </Button>
             <Button
@@ -4262,14 +4269,12 @@ function App() {
               <Icon
                 name="server"
                 size={layout.iconXs}
-                color={editorStatus().lspErrorCount > 0 ? colors.destructive : editorStatus().lspRunningCount > 0 ? colors.success : colors.muted}
+                color={editorStatus().lspErrorCount || editorStatus().lspInstallErrorCount ? colors.destructive
+                  : editorStatus().lspInstallingCount || editorStatus().lspRestartingCount ? colors.warning
+                  : editorStatus().lspRunningCount ? colors.success : colors.muted}
               />
-              <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
-                {editorStatus().lspErrorCount > 0
-                  ? t("status.lspError", { count: editorStatus().lspErrorCount })
-                  : editorStatus().lspRunningCount > 0
-                    ? t("status.lspRunning", { count: editorStatus().lspRunningCount })
-                    : t("status.lsp")}
+              <Text testID="status-lsp-summary" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+                {lspSummary()}
               </Text>
             </Button>
           </View>

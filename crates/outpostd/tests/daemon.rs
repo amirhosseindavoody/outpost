@@ -5018,3 +5018,158 @@ fn buffer_patches_send_only_the_changed_span() {
         Response::Error { .. }
     ));
 }
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn managed_lsp_prefetches_on_open_and_reports_install_failure() {
+    use outpost_protocol::{LspInstallStage, StreamEvent};
+
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let curl = bin.join("curl");
+    fs::write(
+        &curl,
+        r#"#!/bin/sh
+marker="${0%/*}/../finish-download"
+while [ -d "${0%/*}" ] && [ ! -f "$marker" ]; do
+  sleep 0.05
+done
+echo 'fake download error' >&2
+exit 7
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+    let daemon = Daemon::start_with_config(
+        temp,
+        serde_json::json!({
+            "lsp": {"servers": [{"name": "json"}, {"name": "ty", "enabled": false}]}
+        }),
+    );
+    let workspace = daemon.workspace();
+    fs::write(workspace.join("test.json"), "{}").unwrap();
+    fs::write(workspace.join("test.py"), "pass").unwrap();
+    let mut stream = daemon.stdio();
+    stream.subscribe(&workspace);
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let open = |client: &mut StdioDaemon, path: &str| {
+        assert!(matches!(
+            client.request(Request::BufferOpen { path: path.into() }),
+            Response::Buffer { .. }
+        ));
+    };
+    open(&mut client, "test.json");
+    assert!(stream.event(Duration::from_millis(100)).is_none());
+
+    client.trust();
+    open(&mut client, "test.py");
+    assert!(stream.event(Duration::from_millis(100)).is_none());
+    open(&mut client, "test.json");
+    let downloading = stream
+        .event_where(Duration::from_secs(2), |event| match event {
+            StreamEvent::LspInstall { status } if status.stage == LspInstallStage::Downloading => {
+                Some(status)
+            }
+            _ => None,
+        })
+        .expect("download begins when a trusted JSON buffer opens");
+    assert_eq!(downloading.server, "json");
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerStatus) else {
+        panic!("expected live installation status");
+    };
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].install.as_ref(), Some(&downloading));
+    assert_eq!(
+        servers[0].progress.as_deref(),
+        Some("Downloading json 0.1.0")
+    );
+
+    fs::write(daemon.temp.path().join("finish-download"), "").unwrap();
+    let failed = stream
+        .event_where(Duration::from_secs(3), |event| match event {
+            StreamEvent::LspInstall { status } if status.stage == LspInstallStage::Failed => {
+                status.error
+            }
+            _ => None,
+        })
+        .expect("failed install is pushed");
+    assert!(failed.contains("fake download error"), "{failed}");
+    let Response::LspServerStatuses { servers } = client.request(Request::LspServerStatus) else {
+        panic!("expected failed installation status");
+    };
+    assert_eq!(servers[0].state, LspServerState::Error);
+    assert_eq!(
+        servers[0].install.as_ref().unwrap().stage,
+        LspInstallStage::Failed
+    );
+    assert_eq!(servers[0].last_error.as_deref(), Some(failed.as_str()));
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn managed_lsp_starts_the_cached_executable() {
+    let temp = tempfile::tempdir().unwrap();
+    let install = temp.path().join("cache/outpost/lsp/json/0.1.0");
+    fs::create_dir_all(&install).unwrap();
+    let binary = install.join("light-json-lsp");
+    fs::write(
+        &binary,
+        r#"#!/usr/bin/env python3
+import json, sys
+while True:
+    header = sys.stdin.buffer.readline()
+    if not header:
+        break
+    length = int(header.split(b':', 1)[1])
+    assert sys.stdin.buffer.readline() == b'\r\n'
+    request = json.loads(sys.stdin.buffer.read(length))
+    if 'id' not in request:
+        continue
+    replies = {
+        'initialize': {'capabilities': {'textDocumentSync': 1, 'hoverProvider': True}},
+        'textDocument/hover': {'contents': 'cached fake server'},
+    }
+    payload = json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': replies.get(request['method'])}).encode()
+    sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(payload) + payload)
+    sys.stdout.buffer.flush()
+"#,
+    ).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let daemon = Daemon::start_with_config(
+        temp,
+        serde_json::json!({
+            "lsp": {"servers": [{"name": "json"}]}
+        }),
+    );
+    let workspace = daemon.workspace();
+    fs::write(workspace.join("test.json"), "{}").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    client.trust();
+    let Response::Buffer { revision, .. } = client.request(Request::BufferOpen {
+        path: "test.json".into(),
+    }) else {
+        panic!("expected JSON buffer");
+    };
+    let Response::LspResult { servers, .. } = client.request(Request::LspRequest {
+        path: "test.json".into(),
+        language: "json".into(),
+        revision,
+        feature: LspFeature::Hover,
+        position: Some(LspPosition {
+            line: 0,
+            character: 0,
+        }),
+    }) else {
+        panic!("expected managed server reply");
+    };
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].name, "json");
+    assert_eq!(servers[0].error, None);
+    assert_eq!(
+        servers[0].result,
+        Some(serde_json::json!({ "contents": "cached fake server" }))
+    );
+}

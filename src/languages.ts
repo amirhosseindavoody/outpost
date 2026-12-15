@@ -68,6 +68,11 @@ const EXTENSION_ALIASES: Record<string, string> = {
   sh: "shellscript",
   cs: "csharp",
   cpp: "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  h: "cpp",
+  hh: "cpp",
+  hxx: "cpp",
   hpp: "cpp",
 };
 
@@ -211,6 +216,7 @@ export function languageIdForHint(hint: string): string | null {
   const representative = REPRESENTATIVE_IDS[hint];
   if (representative) return representative;
   const base = basename(hint);
+  if (base.endsWith(".C")) return "cpp";
   const ext = base.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase();
   if (!ext) return null;
   return EXTENSION_ALIASES[ext] ?? ext;

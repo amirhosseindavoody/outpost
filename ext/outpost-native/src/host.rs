@@ -1283,7 +1283,7 @@ impl WorkspaceHost {
 
     /// Wait up to `timeout_ms` for language server activity, a change to the
     /// workspace PTY list, or client commands after `commands_after`.
-    /// Returns `{lsp, ptys, commands}`; pass `lsp` and `ptys` back as seen.
+    /// Returns `{lsp, lsp_installs, ptys, commands}`. Pass `lsp` and `ptys` back as seen.
     pub async fn workspace_events_next(
         lsp_seen: u64,
         ptys_seen: u64,

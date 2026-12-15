@@ -62,10 +62,30 @@ On Linux, `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` override `~/.config` and `~/.
 
 ## Language servers
 
-Language servers run on the daemon host. You can also configure commands, arguments, and routing in **Settings → Daemon** or `lsp.servers` in `config.json`. See [DESIGN.md](DESIGN.md#language-servers) for details.
+The daemon installs pinned language servers when a matching file opens in a trusted workspace. Its cache is `$XDG_CACHE_HOME/outpost/lsp/<name>/<version>/` or `~/.cache/outpost/lsp/<name>/<version>/`. The Windows manifest uses `%LOCALAPPDATA%` as the cache root. The Windows desktop client connects to a Unix daemon. The daemon host needs `curl`, `tar`, `gzip`, and `unzip` for managed installs. Managed clangd on Linux ARM64 also needs xz support in `tar` and downloads the upstream LLVM toolchain archive to extract clangd and its headers.
 
-1. Install `tombi` (TOML), `ruff`, and `ty` (Python) on the daemon host `PATH`.
-2. Run `outpost reload` to apply your changes.
+On Linux x86-64, rust-analyzer uses its musl build if the host has `/lib/ld-musl-x86_64.so.1`. Otherwise, it uses the GNU build, which needs glibc 2.28 or later. Rust formatting also needs `rustfmt` on the daemon host.
+
+In daemon `config.json`, each `lsp.servers` entry can set `enabled`, `path`, and `preferPath`. A disabled entry takes precedence over the other settings. An explicit path wins over PATH lookup. A relative path is resolved from the workspace root. With `preferPath`, a missing executable on the daemon's PATH falls back to the managed release. Omit these fields for the managed default. Existing custom `command` values still work. An explicit list replaces the default list. Built-in entries can omit everything except `name`.
+
+```json
+{
+  "lsp": {
+    "servers": [
+      {"name": "tombi"},
+      {"name": "ruff", "preferPath": true},
+      {"name": "ty", "enabled": false},
+      {"name": "clangd", "path": "/opt/llvm/bin/clangd"},
+      {"name": "rust-analyzer"},
+      {"name": "json"}
+    ]
+  }
+}
+```
+
+Run `outpost reload` to apply file changes. The existing Language Servers panel reports install progress and failures.
+
+JSON and JSONC use standalone [light-json-lsp](https://github.com/libkakashi/light-json-lsp) on Linux and macOS. The Windows manifest falls back to the bundled VS Code JSON language server from `@t1ckbase/vscode-langservers-extracted`. It places both the pinned package and a pinned Node executable in the same cache entry.
 
 ## Portable Windows client
 

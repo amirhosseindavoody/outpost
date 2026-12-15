@@ -30,7 +30,7 @@ import {
   type ConfigPayload,
   type KeybindingContext,
   type KeybindingRule,
-  type LspServerConfig,
+  type LspServerEntry,
   type LspUiEntry,
 } from "./settings";
 
@@ -213,7 +213,7 @@ export function SettingsView(props: {
   const daemonArgs = signal("");
   const daemonAgents = signal("");
   const lspEntries = signal<LspUiEntry[]>([]);
-  const customServers = signal<LspServerConfig[]>([]);
+  const customServers = signal<LspServerEntry[]>([]);
 
   // Workspace settings state
   const workspaceWordWrap = signal<"inherit" | "on" | "off">("inherit");
@@ -663,7 +663,7 @@ export function SettingsView(props: {
                         onChange={(checked) => localWordWrap.set(checked)}
                       />
                     </SettingRow>
-                    <SettingRow label={t("settings.label.formatOnSave")} description="Run the language formatter automatically before saving.">
+                    <SettingRow label={t("settings.label.formatOnSave")} description={t("settings.description.formatOnSave")}>
                       <SettingSwitch
                         testID="settings-local-format-on-save"
                         label={t("settings.label.formatOnSave")}
@@ -940,7 +940,7 @@ export function SettingsView(props: {
                   </Each>
                   <If when={customServers().length > 0}>
                     <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                      Custom configured servers preserved: {customServers().map((server) => server.name).join(", ")}
+                      Additional configured servers preserved: {customServers().map((server) => server.name).join(", ")}
                     </Text>
                   </If>
                 </View>
@@ -965,7 +965,7 @@ export function SettingsView(props: {
                         </Each>
                       </View>
                     </SettingRow>
-                    <SettingRow label={t("settings.label.formatOnSave")} description="Override the Local format-on-save setting for this workspace.">
+                    <SettingRow label={t("settings.label.formatOnSave")} description={t("settings.description.workspaceFormatOnSave")}>
                       <View style={{ flexDirection: "row", gap: space.snug }}>
                         <Each of={["inherit", "on", "off"] as Array<"inherit" | "on" | "off">} key={(mode) => mode}>
                           {(mode) => (

@@ -1,9 +1,10 @@
 import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal, type JSX } from "nsh";
 import type { Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
+import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { t } from "./i18n";
+import { isDisconnectError } from "./session";
 import { isVirtualBufferPath, virtualBufferPath } from "./clientCommands";
 import type { FileLocation } from "./TerminalPane";
 import type { SymbolPaletteItem } from "./CommandPalette";
@@ -125,6 +126,8 @@ export type WorkspaceEditBufferUpdate = {
   lossy?: boolean;
 };
 type CloseAction = "save" | "discard" | "keep";
+type LspPosition = { line: number; character: number };
+type FormatEdit = { range?: { start?: LspPosition; end?: LspPosition }; newText: string };
 const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
 const iconBtn = { paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base };
 const accent = { color: colors.primary, fontSize: fontSize.sm };
@@ -584,71 +587,116 @@ export function createFileEditor(
     scheduleAutoSave(path);
   }
 
-  function applyFormattingEdits(
-    source: string,
-    edits: Array<{ range?: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }>,
-  ) {
-    const lines = source.split("\n");
-    function offset(position: { line: number; character: number }) {
-      if (position.line < 0 || position.line >= lines.length || position.character < 0 || position.character > lines[position.line].length) {
-        throw new Error("Formatter returned an invalid range");
-      }
-      let result = position.character;
-      for (let index = 0; index < position.line; index++) result += lines[index].length + 1;
-      return result;
+  function applyFormattingEdits(source: string, edits: FormatEdit[]) {
+    const starts = [0];
+    for (let index = source.indexOf("\n"); index !== -1; index = source.indexOf("\n", index + 1)) {
+      starts.push(index + 1);
     }
-    const ordered = edits
+    function offset(position?: LspPosition) {
+      if (!position || !Number.isInteger(position.line) || !Number.isInteger(position.character)) {
+        throw new Error(t("lsp.invalidFormatEdit"));
+      }
+      const { line, character } = position;
+      const start = starts[line];
+      const end = line + 1 < starts.length ? starts[line + 1]! - 1 : source.length;
+      if (start === undefined || character < 0 || character > end - start) {
+        throw new Error(t("lsp.invalidFormatEdit"));
+      }
+      const at = start + character;
+      const before = source.charCodeAt(at - 1);
+      const after = source.charCodeAt(at);
+      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+        throw new Error(t("lsp.invalidFormatEdit"));
+      }
+      return at;
+    }
+    const sorted = edits
       .map((entry) => {
-        if (!entry.range) throw new Error("Formatter returned an edit without a range");
+        const start = entry?.range?.start;
+        const end = entry?.range?.end;
+        if (!start || !end || typeof entry.newText !== "string") throw new Error(t("lsp.invalidFormatEdit"));
         return {
-          start: offset(entry.range.start),
-          end: offset(entry.range.end),
-          text: entry.newText,
+          start: offset(start),
+          end: offset(end),
+          text: entry.newText.replace(/\r\n?/g, "\n"),
           range: {
-            start: { line: entry.range.start.line, column: entry.range.start.character },
-            end: { line: entry.range.end.line, column: entry.range.end.character },
+            start: { line: start.line, column: start.character },
+            end: { line: end.line, column: end.character },
           },
         };
       })
-      .sort((a, b) => b.start - a.start);
-    let value = source;
-    let previous = value.length;
-    for (const entry of ordered) {
-      if (entry.start > entry.end || entry.end > previous || typeof entry.text !== "string") {
-        throw new Error("Formatter returned overlapping or invalid edits");
+      .sort((a, b) => a.start - b.start);
+    const groups: typeof sorted = [];
+    for (const entry of sorted) {
+      const previous = groups[groups.length - 1];
+      if (entry.end < entry.start || (previous && entry.start < previous.end)) {
+        throw new Error(t("lsp.invalidFormatEdit"));
       }
-      value = value.slice(0, entry.start) + entry.text + value.slice(entry.end);
-      previous = entry.start;
+      // LSP allows inserts at the same position in array order, with an
+      // optional replacement last. nsh expects one edit per start.
+      if (previous && previous.start === entry.start) {
+        previous.text += entry.text;
+        previous.end = entry.end;
+        previous.range.end = entry.range.end;
+      } else {
+        groups.push(entry);
+      }
     }
-    return { value, ordered };
+    const chunks: string[] = [];
+    const editorEdits: EditorEdit[] = [];
+    let cursor = 0;
+    for (const { start, end, range, text } of groups) {
+      chunks.push(source.slice(cursor, start), text);
+      editorEdits.push({ range, text });
+      cursor = end;
+    }
+    chunks.push(source.slice(cursor));
+    return { value: chunks.join(""), editorEdits };
+  }
+
+  async function requestFormatting(file: Snapshot, optional: boolean) {
+    const id = language(file.path, languageContext());
+    if (!id) {
+      if (optional) return;
+      throw new Error(t("lsp.noFormatter"));
+    }
+    try {
+      const response: { revision: number; servers: Array<{ result: unknown; error: string | null }> } = JSON.parse(
+        await WorkspaceHost.lspRequest(file.path, id, file.revision, "formatting", null, null),
+      );
+      if (response.revision !== file.revision) throw new Error(t("lsp.formatChanged"));
+      const formatter = response.servers.find((server) => Array.isArray(server.result));
+      if (formatter) return applyFormattingEdits(file.text, formatter.result as FormatEdit[]);
+      const issue = response.servers.find((server) => server.error)?.error;
+      if (issue) throw new Error(issue);
+      if (!optional && !response.servers.length) throw new Error(t("lsp.noFormatter"));
+    } catch (failure) {
+      if (!optional || isDisconnectError(failure)) throw failure;
+      onError(failure);
+    }
   }
 
   async function formatNow(path: string, optional: boolean) {
     const file = find(path);
-    const id = language(path, languageContext());
-    if (!file || !id) return;
+    if (!file || isUntitledPath(path)) return;
+    if (file.readOnly || viewReadOnly(path)) {
+      if (optional) return;
+      throw new Error(t("lsp.formatReadOnly"));
+    }
     if (file.stale || file.value !== file.text) {
       if (optional) return;
-      throw new Error("Resolve the newer daemon version before formatting");
+      throw new Error(t("lsp.formatConflict"));
     }
-    const response: { revision: number; servers: Array<{ result: unknown; error: string | null }> } = JSON.parse(
-      await WorkspaceHost.lspRequest(path, id, file.revision, "formatting", null, null),
-    );
-    const formatter = response.servers.find((server) => Array.isArray(server.result));
-    if (!formatter) {
-      if (optional && !response.servers.some((server) => server.error)) return;
-      throw new Error(response.servers.find((server) => server.error)?.error ?? "No formatter configured for this file");
-    }
+    const changes = await requestFormatting(file, optional);
     const current = find(path);
-    if (!current || current.revision !== response.revision || current.value !== file.value) {
-      throw new Error("File changed during formatting");
+    if (!current || current.stale || current.readOnly || viewReadOnly(path)
+      || current.revision !== file.revision || current.value !== file.value) {
+      throw new Error(t("lsp.formatChanged"));
     }
-    const { value, ordered } = applyFormattingEdits(
-      file.value,
-      formatter.result as Array<{ range?: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }>,
-    );
+    if (!changes) return;
+    const { value, editorEdits } = changes;
     if (value !== file.value) {
-      refs.get(path)?.edit(ordered.map(({ range, text }) => ({ range, text })));
+      refs.get(path)?.edit(editorEdits);
       edit(path, value);
       clearTimeout(timers.get(path));
       timers.delete(path);
@@ -807,15 +855,21 @@ export function createFileEditor(
     if (!syncedSource) return;
     const target = parseSnapshot(await WorkspaceHost.bufferOpen(path));
     if (target.exists || target.text.length || find(target.path)) throw new Error("Save As requires a new file path");
-    const editSnapshot = parseSnapshot(await WorkspaceHost.bufferEdit(target.path, target.revision, syncedSource.value));
-    const formatted = parseSnapshot(await WorkspaceHost.bufferSetFormat(
-      editSnapshot.path,
-      editSnapshot.revision,
+    let draft = parseSnapshot(await WorkspaceHost.bufferEdit(target.path, target.revision, syncedSource.value));
+    if (formatOnSave) {
+      const changes = await requestFormatting(draft, true);
+      if (changes && changes.value !== draft.text) {
+        draft = parseSnapshot(await WorkspaceHost.bufferEdit(draft.path, draft.revision, changes.value));
+      }
+    }
+    const withEncoding = parseSnapshot(await WorkspaceHost.bufferSetFormat(
+      draft.path,
+      draft.revision,
       syncedSource.encoding,
       syncedSource.bom,
       syncedSource.eol,
     ));
-    const saved = parseSnapshot(await WorkspaceHost.bufferSave(formatted.path, formatted.revision));
+    const saved = parseSnapshot(await WorkspaceHost.bufferSave(withEncoding.path, withEncoding.revision));
     if (isUntitledPath(syncedSource.path)) {
       if (syncedSource.dirty || syncedSource.text.length > 0) {
         await WorkspaceHost.bufferRefresh(syncedSource.path, "reload", syncedSource.revision);
@@ -1439,11 +1493,12 @@ type ConflictCompareState = {
 export type EditorStatusInfo = {
   cursor: { line: number; column: number } | null;
   language: string | null;
-  problemsCount: number;
   errorCount: number;
   warningCount: number;
   lspRunningCount: number;
-  lspTotalCount: number;
+  lspInstallingCount: number;
+  lspInstallErrorCount: number;
+  lspRestartingCount: number;
   lspErrorCount: number;
 };
 
@@ -1469,6 +1524,7 @@ export function FileEditor(props: {
     toggleServers: () => void;
     restartLanguageServers: () => Promise<void>;
     showSignatureHelp: () => Promise<void>;
+    goToDefinition: () => Promise<void>;
     findReferences: () => Promise<void>;
     findImplementations: () => Promise<void>;
     documentSymbols: (path?: string) => Promise<SymbolPaletteItem[]>;
@@ -1498,6 +1554,7 @@ export function FileEditor(props: {
     toggleServers: () => { void tools.toggleServers(); },
     restartLanguageServers: () => tools.restartLanguageServers(),
     showSignatureHelp: () => tools.triggerSignatureHelp(),
+    goToDefinition: () => tools.goToDefinitionAt(),
     findReferences: () => tools.findLocations("references"),
     findImplementations: () => tools.findLocations("implementation"),
     documentSymbols: (path?: string) => tools.documentSymbols(path),
@@ -1541,38 +1598,24 @@ export function FileEditor(props: {
     const active = editor.active();
     const all = tools.allProblems();
     const servers = tools.serverStatuses();
+    const installs = tools.installStatuses();
     let errorCount = 0;
     let warningCount = 0;
     for (const entry of all) {
       if (entry.item.severity === "error") errorCount++;
       else if (entry.item.severity === "warning") warningCount++;
     }
-    const lspRunningCount = servers.filter((srv) => srv.state === "running").length;
-    const lspErrorCount = servers.filter((srv) => srv.state === "error").length;
-    const lspTotalCount = servers.length;
-    if (!active) {
-      props.onStatusChange?.({
-        cursor: null,
-        language: null,
-        problemsCount: all.length,
-        errorCount,
-        warningCount,
-        lspRunningCount,
-        lspTotalCount,
-        lspErrorCount,
-      });
-      return;
-    }
-    const cursor = editor.cursors()[active.path] ?? { line: 1, column: 1 };
+    const installFailures = new Set(installs.filter((status) => status.stage === "failed").map((status) => status.server));
     props.onStatusChange?.({
-      cursor,
-      language: languageLabel(active.path, editor.languageContext()),
-      problemsCount: all.length,
+      cursor: active ? editor.cursors()[active.path] ?? { line: 1, column: 1 } : null,
+      language: active ? languageLabel(active.path, editor.languageContext()) : null,
       errorCount,
       warningCount,
-      lspRunningCount,
-      lspTotalCount,
-      lspErrorCount,
+      lspRunningCount: servers.filter((srv) => srv.state === "running").length,
+      lspInstallingCount: installs.filter((status) => status.stage !== "ready" && status.stage !== "failed").length,
+      lspInstallErrorCount: installFailures.size,
+      lspRestartingCount: servers.filter((srv) => srv.state === "restarting").length,
+      lspErrorCount: servers.filter((srv) => srv.state === "error" && !installFailures.has(srv.name)).length,
     });
   });
 
@@ -1748,12 +1791,12 @@ export function FileEditor(props: {
       { label: "Replace in File...", onSelect: () => { void editor.openFind("replace"); } },
       { label: "Query Replace...", onSelect: () => { void editor.openFind("queryReplace"); } },
       { type: "separator" },
-      { label: "Go to Definition", onSelect: () => { void tools.goToDefinitionAt(path, position); } },
+      { label: t("command.goToDefinition"), onSelect: () => { void tools.goToDefinitionAt(path, position); } },
       { label: "Find References", onSelect: () => { void tools.findLocations("references", path, position); } },
       { label: "Go to Implementation", onSelect: () => { void tools.findLocations("implementation", path, position); } },
       { type: "separator" },
       { label: "Rename Symbol...", onSelect: () => { void tools.startRename(path, position); } },
-      { label: "Code Actions...", onSelect: () => { void tools.requestCodeActionsAt(path, position, { origin: at, size: { width: 1, height: 1 } }); } },
+      { label: t("lsp.codeActionsMenu"), onSelect: () => { void tools.requestCodeActionsAt(path, position, { origin: at, size: { width: 1, height: 1 } }); } },
       { type: "separator" },
       { label: "Go to Symbol in Editor...", onSelect: () => props.onOpenPalette?.("documentSymbols") },
       { label: "Go to Symbol in Workspace...", onSelect: () => props.onOpenPalette?.("workspaceSymbols") },
@@ -2165,7 +2208,7 @@ export function FileEditor(props: {
                       </View>
                     </If>
                     <If when={!isUntitledPath(panel.id) && !isVirtualBufferPath(panel.id)}>
-                      <IconButton testID={isSelected() ? "lsp-format" : "lsp-format-" + panel.id} icon="sparkles" label="Format document" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format(panel.id))} />
+                      <IconButton testID={isSelected() ? "lsp-format" : "lsp-format-" + panel.id} icon="sparkles" label={t("command.formatDocument")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format(panel.id))} />
                     </If>
                   </View>
                   <View style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>

@@ -14,7 +14,7 @@ use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Instant;
 use std::{env, thread};
 
@@ -22,6 +22,7 @@ struct ServerState {
     started_at: Instant,
     active_sessions: AtomicUsize,
     next_connection: AtomicU64,
+    shutdown: Once,
     socket_path: PathBuf,
     commands: Mutex<crate::commands::CommandQueue>,
     ptys: Mutex<crate::pty::Sessions>,
@@ -31,6 +32,14 @@ struct ServerState {
 }
 
 impl ServerState {
+    fn shutdown(&self) {
+        self.shutdown.call_once(|| {
+            self.lsp.shutdown();
+            let _ = fs::remove_file(&self.socket_path);
+            self.memory.write_summary();
+        });
+    }
+
     fn ptys(&self) -> Result<std::sync::MutexGuard<'_, crate::pty::Sessions>> {
         self.ptys
             .lock()
@@ -79,12 +88,17 @@ pub fn listen() -> Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
+    let mut signals = signal_hook::iterator::Signals::new([
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGTERM,
+    ])?;
     let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     let state = Arc::new(ServerState {
         started_at: Instant::now(),
         active_sessions: AtomicUsize::new(0),
         next_connection: AtomicU64::new(1),
+        shutdown: Once::new(),
         socket_path: path,
         commands: Mutex::new(crate::commands::CommandQueue::new()),
         ptys: Mutex::new(crate::pty::Sessions::new()),
@@ -92,8 +106,21 @@ pub fn listen() -> Result<()> {
         memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
         lsp: crate::lsp::Pool::default(),
     });
+    let signal_state = Arc::clone(&state);
+    thread::spawn(move || {
+        if signals.forever().next().is_some() {
+            signal_state.shutdown();
+            std::process::exit(0);
+        }
+    });
     for connection in listener.incoming() {
-        let stream = connection?;
+        let stream = match connection {
+            Ok(stream) => stream,
+            Err(error) => {
+                state.shutdown();
+                return Err(error.into());
+            }
+        };
         let config = Arc::clone(&config);
         let buffers = Arc::clone(&buffers);
         let state = Arc::clone(&state);
@@ -130,7 +157,7 @@ pub fn stdio() -> Result<()> {
 fn serve(
     mut input: impl Read,
     mut output: impl Write + Send,
-    config: &Mutex<ConfigState>,
+    config: &Arc<Mutex<ConfigState>>,
     buffers: &Mutex<Buffers>,
     state: &ServerState,
 ) -> Result<()> {
@@ -169,6 +196,7 @@ fn serve(
                 )?;
                 continue;
             };
+            let installs = session.workspace_servers()?.installs();
             return crate::stream::run(
                 input,
                 output,
@@ -177,6 +205,7 @@ fn serve(
                     ptys: &state.ptys,
                     commands: &state.commands,
                     connection_id: session.connection_id,
+                    installs,
                 },
             );
         }
@@ -187,13 +216,13 @@ fn serve(
                 message: format!("{error:#}"),
             },
         };
-        write_frame(&mut output, &response)?;
         if stop && matches!(response, Response::Ok) {
-            output.flush()?;
-            let _ = fs::remove_file(&state.socket_path);
-            state.memory.write_summary();
+            let _ = write_frame(&mut output, &response);
+            let _ = output.flush();
+            state.shutdown();
             std::process::exit(0);
         }
+        write_frame(&mut output, &response)?;
     }
     Ok(())
 }
@@ -204,7 +233,7 @@ struct Session {
     workspace: Option<Workspace>,
     shells: HashMap<u32, Shell>,
     next_id: u32,
-    lsp: Option<Arc<Mutex<crate::lsp::Servers>>>,
+    lsp: Option<crate::lsp::WorkspaceServers>,
     proposals: crate::workspace_edit::Proposals,
     large: crate::large::LargeDocs,
 }
@@ -272,12 +301,12 @@ impl Session {
 
     /// The language servers this connection's workspace shares with every
     /// other connection that has the same workspace open.
+    fn workspace_servers(&self) -> Result<&crate::lsp::WorkspaceServers> {
+        self.lsp.as_ref().context("open a workspace first")
+    }
+
     fn lsp(&self) -> Result<std::sync::MutexGuard<'_, crate::lsp::Servers>> {
-        self.lsp
-            .as_ref()
-            .context("open a workspace first")?
-            .lock()
-            .map_err(|_| anyhow!("language server state unavailable"))
+        self.workspace_servers()?.lock()
     }
 
     fn shell(&mut self, id: u32) -> Result<&mut Shell> {
@@ -289,7 +318,7 @@ impl Session {
     fn request(
         &mut self,
         request: Request,
-        config: &Mutex<ConfigState>,
+        config: &Arc<Mutex<ConfigState>>,
         buffers: &Mutex<Buffers>,
         state: &ServerState,
     ) -> Result<Response> {
@@ -306,7 +335,7 @@ impl Session {
                     .to_str()
                     .context("workspace path must be UTF-8")?
                     .to_owned();
-                self.lsp = Some(state.lsp.get(workspace.path()));
+                self.lsp = Some(state.lsp.open(workspace.path(), config)?);
                 self.workspace = Some(workspace);
                 Response::Opened { root }
             }
@@ -422,7 +451,7 @@ impl Session {
                 let root = self.workspace()?.path().to_owned();
                 crate::trust::set_choice(&root, choice)?;
                 if choice != outpost_protocol::TrustChoice::Trusted {
-                    *self.lsp()? = crate::lsp::Servers::default();
+                    self.lsp()?.clear();
                 }
                 workspace_trust_response(self.workspace()?)?
             }
@@ -670,7 +699,7 @@ impl Session {
             Request::LspWorkspaceDiagnostics => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 if !crate::trust::is_trusted(workspace.path()) {
-                    *self.lsp()? = crate::lsp::Servers::default();
+                    self.lsp()?.clear();
                     Response::LspWorkspaceDiagnostics {
                         reports: Vec::new(),
                     }
@@ -685,14 +714,9 @@ impl Session {
                 paths: crate::lsp::resolve_uris(self.workspace()?, &uris)?,
             },
             Request::LspWorkspaceSymbols { query, language } => {
-                let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
-                self.lsp()?.workspace_symbols(
-                    workspace,
-                    &lsp_config,
-                    &query,
-                    language.as_deref(),
-                )?
+                self.lsp()?
+                    .workspace_symbols(&lsp_config, &query, language.as_deref())?
             }
             Request::LspRequest {
                 path,
@@ -779,10 +803,9 @@ impl Session {
                 )?
             }
             Request::LspCodeActionResolve { server, action } => {
-                let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
                 self.lsp()?
-                    .code_action_resolve(workspace, &lsp_config, server, action)?
+                    .code_action_resolve(&lsp_config, server, action)?
             }
             Request::LspExecuteCommand {
                 server,
@@ -863,12 +886,9 @@ impl Session {
                 }
             }
             Request::LspServerControl { server, action } => {
-                let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let lsp_config = read_lsp_config(config)?;
                 Response::LspServerStatuses {
-                    servers: self
-                        .lsp()?
-                        .control(workspace, &lsp_config, &server, action)?,
+                    servers: self.lsp()?.control(&lsp_config, &server, action)?,
                 }
             }
             Request::Large { doc, op } => {
@@ -877,10 +897,17 @@ impl Session {
                 let (doc, info) = self.large.handle(workspace, &journals, doc, op)?;
                 Response::Large { doc, info }
             }
-            Request::BufferOpen { path } => buffers
-                .lock()
-                .map_err(|_| anyhow!("buffer state unavailable"))?
-                .open(self.workspace()?, &path)?,
+            Request::BufferOpen { path } => {
+                let workspace = self.workspace()?;
+                let response = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?
+                    .open(workspace, &path)?;
+                if crate::trust::is_trusted(workspace.path()) {
+                    self.workspace_servers()?.prefetch(&path);
+                }
+                response
+            }
             Request::BufferDrafts => buffers
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?

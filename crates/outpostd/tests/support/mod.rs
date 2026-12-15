@@ -8,6 +8,7 @@ use outpost_protocol::{
 };
 use std::fs;
 use std::io::{self, BufReader};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -35,7 +36,32 @@ impl Daemon {
 
     pub fn start_with_config(temp: TempDir, config: serde_json::Value) -> Self {
         fs::write(temp.path().join("config.json"), config.to_string()).unwrap();
-        let process = Self::command(temp.path()).arg("--socket").spawn().unwrap();
+        let bin = temp.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let curl = bin.join("curl");
+        if !curl.exists() {
+            fs::write(
+                &curl,
+                "#!/bin/sh\necho 'downloads are disabled in daemon tests' >&2\nexit 1\n",
+            )
+            .unwrap();
+            fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let command = Self::command(temp.path());
+        Self::launch(temp, command)
+    }
+
+    /// Only for ignored live tests. Leave HOME and the real download tools in use.
+    pub fn start_live(config: serde_json::Value) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("config.json"), config.to_string()).unwrap();
+        let mut command = Self::command(temp.path());
+        command.env_remove("XDG_CACHE_HOME");
+        Self::launch(temp, command)
+    }
+
+    fn launch(temp: TempDir, mut command: Command) -> Self {
+        let process = command.arg("--socket").spawn().unwrap();
         let daemon = Self { temp, process };
         let deadline = Instant::now() + Duration::from_secs(5);
         while UnixStream::connect(daemon.socket()).is_err() {
@@ -47,7 +73,14 @@ impl Daemon {
 
     pub fn command(temp: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_outpostd"));
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(temp.join("bin")).chain(std::env::split_paths(&path)),
+        )
+        .unwrap();
         command
+            .env("PATH", path)
+            .env("XDG_CACHE_HOME", temp.join("cache"))
             .env("OUTPOST_RUNTIME_DIR", temp.join("run"))
             .env("XDG_STATE_HOME", temp.join("state"))
             .env("OUTPOST_CONFIG", temp.join("config.json"))

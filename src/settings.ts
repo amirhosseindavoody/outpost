@@ -23,6 +23,13 @@ export type LspServerConfig = {
   timeout_ms?: number;
 };
 
+export type LspServerEntry = Pick<LspServerConfig, "name"> &
+  Partial<Omit<LspServerConfig, "name">> & {
+    enabled?: boolean;
+    path?: string;
+    preferPath?: boolean;
+  };
+
 export type BuiltInLspName = "tombi" | "ruff" | "ty";
 
 export type LspUiEntry = {
@@ -35,6 +42,9 @@ export type LspUiEntry = {
   features: string[];
   /** Kept from the daemon config; the form has no field for it. */
   timeoutMs?: number;
+  path?: string;
+  preferPath?: boolean;
+  hasEnabledSetting?: boolean;
 };
 
 export type EffectiveSettings = {
@@ -436,12 +446,12 @@ export function parseOptionalFontSize(text: string, label: string): number | und
 
 export function parseLspUi(daemonObj: Record<string, unknown>): {
   builtIn: LspUiEntry[];
-  custom: LspServerConfig[];
+  custom: LspServerEntry[];
 } {
   const lspObj = isPlainObject(daemonObj.lsp) ? daemonObj.lsp : {};
   const configured = Array.isArray(lspObj.servers)
-    ? lspObj.servers.filter((item): item is LspServerConfig =>
-      isPlainObject(item) && typeof item.name === "string" && typeof item.command === "string")
+    ? lspObj.servers.filter((item): item is LspServerEntry =>
+      isPlainObject(item) && typeof item.name === "string")
     : null;
   const builtIn = BUILT_IN_LSP_ORDER.map(({ name, label }) => {
     const fallback = DEFAULT_LSP_SERVERS[name];
@@ -460,7 +470,7 @@ export function parseLspUi(daemonObj: Record<string, unknown>): {
     return {
       name,
       label,
-      enabled: Boolean(match),
+      enabled: Boolean(match) && match?.enabled !== false,
       command: match?.command ?? fallback.command,
       argsText: formatArgs(Array.isArray(match?.args) ? match.args : fallback.args),
       languages: Array.isArray(match?.languages) && match.languages.length
@@ -470,6 +480,9 @@ export function parseLspUi(daemonObj: Record<string, unknown>): {
         ? match.features.filter((feature): feature is string => typeof feature === "string")
         : [...fallback.features],
       ...(typeof match?.timeout_ms === "number" ? { timeoutMs: match.timeout_ms } : {}),
+      ...(typeof match?.path === "string" ? { path: match.path } : {}),
+      ...(typeof match?.preferPath === "boolean" ? { preferPath: match.preferPath } : {}),
+      ...(typeof match?.enabled === "boolean" ? { hasEnabledSetting: true } : {}),
     };
   });
   const custom = (configured ?? []).filter(
@@ -481,11 +494,11 @@ export function parseLspUi(daemonObj: Record<string, unknown>): {
 export function applyLspUi(
   daemonObj: Record<string, unknown>,
   builtIn: LspUiEntry[],
-  custom: LspServerConfig[],
+  custom: LspServerEntry[],
 ): void {
-  const nextServers: LspServerConfig[] = [];
+  const nextServers: LspServerEntry[] = [];
   for (const entry of builtIn) {
-    if (!entry.enabled) continue;
+    if (!entry.enabled && !entry.hasEnabledSetting && entry.path === undefined && entry.preferPath === undefined) continue;
     const command = entry.command.trim();
     if (!command) {
       throw new Error(`Command for ${entry.name} language server cannot be empty`);
@@ -497,6 +510,9 @@ export function applyLspUi(
       languages: entry.languages,
       features: entry.features,
       ...(entry.timeoutMs === undefined ? {} : { timeout_ms: entry.timeoutMs }),
+      ...(entry.hasEnabledSetting || !entry.enabled ? { enabled: entry.enabled } : {}),
+      ...(entry.path === undefined ? {} : { path: entry.path }),
+      ...(entry.preferPath === undefined ? {} : { preferPath: entry.preferPath }),
     });
   }
   for (const extra of custom) {
@@ -516,6 +532,8 @@ export function applyLspUi(
     return;
   }
   const lspObj = isPlainObject(daemonObj.lsp) ? { ...daemonObj.lsp } : {};
+  // These managed servers use daemon defaults and have no fields in this form.
+  if (!hasExplicitLsp) nextServers.push({ name: "clangd" }, { name: "rust-analyzer" }, { name: "json" });
   lspObj.servers = nextServers;
   daemonObj.lsp = lspObj;
 }
