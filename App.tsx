@@ -1,6 +1,6 @@
 import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { Menu, Window } from "nsh/desktop";
 import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
 import { createClientCommandRunner } from "./src/clientCommandRunner";
 import { createAgentSessions } from "./src/agentSessions";
@@ -1559,10 +1559,10 @@ function App() {
     return row.entry.kind === "directory" ? path : parentFolder(path);
   }
 
-  function startCreating(directory: boolean) {
+  function startCreating(directory: boolean, parent = creationFolder()) {
     renaming.set(false);
     createName.set("");
-    creating.set({ directory, parent: creationFolder() });
+    creating.set({ directory, parent });
   }
 
   async function createExplorerEntry() {
@@ -1621,8 +1621,7 @@ function App() {
     });
   }
 
-  async function deleteExplorerSelection() {
-    const paths = explorerSelection().slice();
+  async function deleteExplorerSelection(paths: string[] = explorerSelection().slice()) {
     if (!paths.length) return;
     const result = await AlertDialog.show({
       title: t("dialog.deleteEntries", { count: paths.length }),
@@ -1647,25 +1646,25 @@ function App() {
     });
   }
 
-  function cutExplorerSelection() {
-    const paths = explorerSelection().slice();
+  function cutExplorerSelection(paths: string[] = explorerSelection().slice()) {
     if (!paths.length) return;
     cutPaths.set(paths);
     renaming.set(false);
   }
 
-  async function pasteCutEntries() {
+  async function pasteCutEntries(target = folder()) {
     const items = cutPaths();
     if (!items.length) return;
     let overwriteAll = false;
     let skipAll = false;
     await run(async () => {
+      const present = tree()[target] ?? await loadFolder(target);
       for (const from of items) {
         const name = from.split("/").pop() ?? "";
         if (!name || name === "." || name === "..") continue;
-        const to = folder() ? `${folder()}/${name}` : name;
+        const to = target ? `${target}/${name}` : name;
         if (to === from || to.startsWith(`${from}/`)) continue;
-        const exists = entries().some((entry) => entry.name === name);
+        const exists = present.some((entry) => entry.name === name);
         let overwrite = overwriteAll;
         if (exists && !overwriteAll && !skipAll) {
           const result = await AlertDialog.show({
@@ -1734,9 +1733,64 @@ function App() {
     });
   });
 
-  function copyExplorerPaths(absolute: boolean) {
+  function startRenaming(path: string) {
+    creating.set(null);
+    explorerSelection.set([path]);
+    renameName.set(path.split("/").pop() ?? "");
+    renaming.set(true);
+  }
+
+  /** The explorer header's menu: what the tree shows and how it is ordered. */
+  function openExplorerViewMenu() {
+    void Menu.popup([
+      { label: "Show hidden files", checked: showHidden(), onSelect: () => showHidden.set(!showHidden()) },
+      { label: "Show ignored files", checked: showIgnored(), onSelect: () => showIgnored.set(!showIgnored()) },
+      { label: "Sort folders first", checked: foldersFirst(), onSelect: () => foldersFirst.set(!foldersFirst()) },
+      { type: "separator" },
+      { label: "Select files", checked: multiSelecting(), onSelect: toggleExplorerSelectMode },
+    ]).catch(reportError);
+  }
+
+  /** A tree row's menu. It acts on the selection when the row is in it, else on the row. */
+  function openEntryMenu(path: string, at?: { x: number; y: number }) {
+    const row = treeRows().find((item) => item.path === path);
+    if (!row || busy()) return;
+    const isDirectory = row.entry.kind === "directory";
+    const targets = explorerSelection().includes(path) ? explorerSelection().slice() : [path];
+    const here = isDirectory ? path : parentFolder(path);
+    selectionAnchor = path;
+    selectionCursor = path;
+    void Menu.popup([
+      { label: "New file", onSelect: () => startCreating(false, here) },
+      { label: "New folder", onSelect: () => startCreating(true, here) },
+      { type: "separator" },
+      { label: "Rename", disabled: targets.length !== 1, onSelect: () => startRenaming(path) },
+      { label: "Cut", onSelect: () => cutExplorerSelection(targets) },
+      { label: "Paste", disabled: !cutPaths().length, onSelect: () => { void pasteCutEntries(here); } },
+      { type: "separator" },
+      { label: "Copy path", onSelect: () => copyExplorerPaths(true, targets) },
+      { label: "Copy relative path", onSelect: () => copyExplorerPaths(false, targets) },
+      { type: "separator" },
+      { label: targets.length > 1 ? `Delete ${targets.length} items` : "Delete", onSelect: () => { void deleteExplorerSelection(targets); } },
+    ], at).catch(reportError);
+  }
+
+  function openTrustMenu() {
+    const trust = workspaceTrust();
+    if (!trust) return;
+    const detected = trust.environment !== "none" ? ` Detected ${trust.environment}.` : "";
+    const choose = (choice: "trusted" | "restricted" | "blocked") => { void setWorkspaceTrust(choice).catch(reportError); };
+    void Menu.popup([
+      { label: (trust.choice === "blocked" ? "Terminals and project tools are off." : "Project tools are off.") + detected, disabled: true },
+      { type: "separator" },
+      { label: "Trust workspace", onSelect: () => choose("trusted") },
+      { label: "Restrict workspace", checked: trust.choice === "restricted", onSelect: () => choose("restricted") },
+      { label: "Block workspace", checked: trust.choice === "blocked", onSelect: () => choose("blocked") },
+    ]).catch(reportError);
+  }
+
+  function copyExplorerPaths(absolute: boolean, paths: string[] = explorerSelection()) {
     const root = workspace()?.root;
-    const paths = explorerSelection();
     if (!root || !paths.length) return;
     void Clipboard.writeText(paths.map((path) => absolute ? `${root.replace(/\/$/, "")}/${path}` : path).join("\n")).catch(reportError);
   }
@@ -3422,51 +3476,12 @@ function App() {
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
                   <IconButton testID="explorer-new-file" icon="file-plus" label="New file" size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(false)} />
                   <IconButton testID="explorer-new-folder" icon="folder-plus" label="New folder" size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(true)} />
-                  <IconButton
-                    testID="explorer-show-hidden"
-                    icon="eye"
-                    label="Show hidden files"
-                    tooltip="Show hidden files"
-                    selected={showHidden()}
-                    size={layout.controlXs}
-                    iconSize={layout.iconSm}
-                    onPress={() => showHidden.set(!showHidden())}
-                  />
-                  <IconButton
-                    testID="explorer-show-ignored"
-                    icon="filter"
-                    label="Show ignored files"
-                    tooltip="Show ignored files"
-                    selected={showIgnored()}
-                    size={layout.controlXs}
-                    iconSize={layout.iconSm}
-                    onPress={() => showIgnored.set(!showIgnored())}
-                  />
-                  <IconButton
-                    testID="explorer-sort"
-                    icon="arrow-down"
-                    label="Sort folders first"
-                    tooltip={foldersFirst() ? "Sort by name" : "Sort folders first"}
-                    selected={foldersFirst()}
-                    size={layout.controlXs}
-                    iconSize={layout.iconSm}
-                    onPress={() => foldersFirst.set(!foldersFirst())}
-                  />
                   <If when={cutPaths().length > 0}>
                     <IconButton testID="explorer-paste" icon="save" label="Paste" tooltip="Paste cut items" size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void pasteCutEntries(); }} />
                   </If>
-                  <IconButton
-                    testID="explorer-select-toggle"
-                    icon="list-checks"
-                    label="Select"
-                    tooltip={multiSelecting() ? "Done selecting" : "Select entries"}
-                    selected={multiSelecting()}
-                    size={layout.controlXs}
-                    iconSize={layout.iconSm}
-                    onPress={toggleExplorerSelectMode}
-                  />
                   <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void run(() => refreshExplorer()); }} />
                   <IconButton testID="explorer-collapse" icon="chevrons-down-up" label="Collapse folders" disabled={!expanded().length} size={layout.controlXs} iconSize={layout.iconSm} onPress={collapseExplorer} />
+                  <IconButton testID="explorer-view-options" icon="sliders-horizontal" label="View options" tooltip="View options" selected={multiSelecting()} size={layout.controlXs} iconSize={layout.iconSm} onPress={openExplorerViewMenu} />
                 </View>
               </View>
               <View style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
@@ -3492,7 +3507,7 @@ function App() {
                     <IconButton testID="explorer-cut" icon="arrow-left-right" label="Cut" size={layout.controlXs} iconSize={layout.iconXs} onPress={cutExplorerSelection} />
                     <IconButton testID="explorer-copy-path" icon="copy" label="Copy path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(true)} />
                     <IconButton testID="explorer-copy-relative" icon="file-text" label="Copy relative path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(false)} />
-                    <IconButton testID="explorer-rename" icon="pencil" label="Rename" disabled={explorerSelection().length !== 1} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { renameName.set(explorerSelection()[0].split("/").pop() ?? ""); renaming.set(true); }} />
+                    <IconButton testID="explorer-rename" icon="pencil" label="Rename" disabled={explorerSelection().length !== 1} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => startRenaming(explorerSelection()[0])} />
                     <IconButton testID="explorer-delete" icon="trash-2" label="Delete" color={colors.destructive} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void deleteExplorerSelection(); }} />
                   </View>
                 </View>
@@ -3616,6 +3631,7 @@ function App() {
                           <View
                             testID={"entry-" + path()}
                             role="treeitem"
+                            onContextMenu={(event) => openEntryMenu(path(), event.pagePosition)}
                             accessibilityLabel={entry().name}
                             accessibilityLevel={depth() + 1}
                             focusable={!busy() && entry().kind !== "other"}
@@ -3832,7 +3848,7 @@ function App() {
               >
                 <ResizablePanel>
           <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            <If when={workspaceTrust() && workspaceTrust()!.choice !== "trusted"}>
+            <If when={workspaceTrust()?.choice === "blocked"}>
               <View testID="workspace-trust" style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.cozy, backgroundColor: colors.warningBg, borderBottomWidth: 1, borderColor: colors.border }}>
                 <Text testID="workspace-trust-status" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
                   {workspaceTrust()!.choice === "blocked"
@@ -4107,6 +4123,19 @@ function App() {
                 <Text style={{ color: colors.primary, fontSize: fontSize.label, ...rtlLabel }}>
                   {connectionState() === "stopped" ? t("status.startServer") : t("status.reconnectNow")}
                 </Text>
+              </Button>
+            </If>
+            <If when={workspaceTrust() && workspaceTrust()!.choice !== "trusted"}>
+              <Button
+                testID="status-trust"
+                accessibilityLabel={workspaceTrust()!.choice === "blocked" ? "Workspace blocked" : "Workspace restricted"}
+                hasPopup
+                onPress={openTrustMenu}
+                hoverStyle={{ backgroundColor: colors.accent }}
+                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm, backgroundColor: colors.warningBg }}
+              >
+                <Icon name="shield-alert" size={layout.iconXs} color={colors.warning} />
+                <Text style={{ color: colors.warning, fontSize: fontSize.sm }}>{workspaceTrust()!.choice === "blocked" ? "Blocked" : "Restricted"}</Text>
               </Button>
             </If>
             <Button
