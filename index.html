@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="outpost is a remote-first, open-source development environment with a desktop app and a headless daemon for local use or SSH.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="outpost — Remote-first development environment">
+  <meta property="og:description" content="An open-source development environment with a desktop app and a headless daemon for local use or SSH.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/screenshots/editor.png">
+  <meta property="og:image:alt" content="The outpost editor with a file tree, open tabs, and Python code.">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/">
+  <title>outpost — Remote-first development environment</title>
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <a class="skip-link" href="#content">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top"><img src="favicon.svg" width="30" height="30" alt="">outpost</a>
+      <nav aria-label="Main navigation">
+        <ul class="nav-links">
+          <li><a href="#features">Features</a></li>
+          <li><a href="#install">Install</a></li>
+          <li><a href="#docs">Docs</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub <span aria-hidden="true">↗</span></a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="content" tabindex="-1">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container">
+        <h1 id="hero-title">outpost</h1>
+        <p class="pitch">A remote-first, open-source development environment with a desktop app and a headless daemon for local use or SSH.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="#install">Install</a>
+          <a class="button button-secondary" href="https://github.com/amirhosseindavoody/outpost">View on GitHub <span aria-hidden="true">↗</span></a>
+          <a class="releases-link" href="https://github.com/amirhosseindavoody/outpost/releases">Releases</a>
+        </div>
+        <a class="editor-preview" href="screenshots/editor.png">
+          <img src="screenshots/editor.png" width="1400" height="900" fetchpriority="high" alt="Outpost editor with a project file tree, open tabs, breadcrumbs, and syntax colors in a Python file">
+        </a>
+      </div>
+    </section>
+
+    <section class="section container" id="features" aria-labelledby="features-title">
+      <h2 id="features-title">Features</h2>
+      <div class="feature-grid">
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4m-4-12 2 2-2 2m5 0h3"/></svg>
+            Remote workspaces
+          </h3>
+          <p>Work over SSH or use outpost from a WSL terminal. Reopen a local workspace in its dev container.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-7 0v11M7 13h3m-3 3h3"/></svg>
+            Editor
+          </h3>
+          <p>Edit large files in tabs and splits. Find and replace text, use multiple cursors, and fold lines.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+            Terminal
+          </h3>
+          <p>The daemon manages terminal tabs and splits. Terminal sessions stay active when the client disconnects.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="7" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="7" r="2"/><path d="M7 7v10m10-8c0 5-10 3-10 8"/></svg>
+            Source control
+          </h3>
+          <p>Review diffs and the Git graph. Stage or revert a hunk, or resolve merge conflicts.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4m-2 0h4m-5 9v1m6-1v1M3 12v3m18-3v3"/></svg>
+            Agents
+          </h3>
+          <p>Start Codex, Claude, or Cursor Agent on the daemon host. Sessions stay active when the client disconnects.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 3h6m-3-3v6"/></svg>
+            Extensions
+          </h3>
+          <p>Use <code>extension.json</code> to add commands to the palette and mark text in the editor with highlighters.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2-13-4 16"/></svg>
+            Managed language servers
+          </h3>
+          <p>The daemon checks SHA256 and installs Ruff, ty, Tombi, clangd, rust-analyzer, and a JSON language server in its cache. See errors in Problems and enable Format on save.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg>
+            Themes and languages
+          </h3>
+          <p>Use the default light theme or add your own, and choose English, German, or Persian for the UI. Set <code>files.associations</code> or run Change Language Mode.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V5h7l2 2h9v10h-3M3 10h6l2 2h7v8H3z"/></svg>
+            Worktrees
+          </h3>
+          <p>Create, switch, and remove Git worktree workspaces from the project switcher.</p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 9-11h-6z"/></svg>
+            CLI automation
+          </h3>
+          <p>Open a file and wait with <code>outpost open --wait</code>. Use <code>outpost run</code> for palette actions and <code>outpost show</code> to display text.</p>
+        </article>
+      </div>
+      <p class="trust-note">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4 3 7 7 10 4-3 7-6 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span><strong>Workspace trust.</strong> A new workspace stays restricted until you trust it.</span>
+      </p>
+    </section>
+
+    <section class="section gallery-section" aria-labelledby="gallery-title">
+      <div class="container">
+        <h2 id="gallery-title">Screenshots</h2>
+        <div class="gallery-grid">
+          <a class="gallery-link" href="screenshots/explorer.png">
+            <figure>
+              <img src="screenshots/explorer.png" width="1400" height="900" loading="lazy" alt="A Markdown outline and a file tree with file type icons next to the open README">
+              <figcaption>Explorer <span aria-hidden="true">↗</span></figcaption>
+            </figure>
+          </a>
+          <a class="gallery-link" href="screenshots/terminal.png">
+            <figure>
+              <img src="screenshots/terminal.png" width="1400" height="900" loading="lazy" alt="Two terminal panes below the editor, one running git status and the other listing files">
+              <figcaption>Terminal splits <span aria-hidden="true">↗</span></figcaption>
+            </figure>
+          </a>
+          <a class="gallery-link" href="screenshots/source-control.png">
+            <figure>
+              <img src="screenshots/source-control.png" width="1400" height="900" loading="lazy" alt="Staged and unstaged changes above a Git graph with commit, branch, and tag labels">
+              <figcaption>Source control and Git graph <span aria-hidden="true">↗</span></figcaption>
+            </figure>
+          </a>
+          <a class="gallery-link" href="screenshots/search.png">
+            <figure>
+              <img src="screenshots/search.png" width="1400" height="900" loading="lazy" alt="Search results for tide grouped by file, with the README open beside them">
+              <figcaption>Workspace search <span aria-hidden="true">↗</span></figcaption>
+            </figure>
+          </a>
+          <a class="gallery-link" href="screenshots/palette.png">
+            <figure>
+              <img src="screenshots/palette.png" width="1400" height="900" loading="lazy" alt="The command palette lists Quick Open and search actions with their keyboard shortcuts">
+              <figcaption>Command palette <span aria-hidden="true">↗</span></figcaption>
+            </figure>
+          </a>
+          <a class="gallery-link" href="screenshots/agents.png">
+            <figure>
+              <img src="screenshots/agents.png" width="1400" height="900" loading="lazy" alt="The Agents menu offers commands to start Codex, Claude, or Cursor Agent">
+              <figcaption>Agent sessions <span aria-hidden="true">↗</span></figcaption>
+            </figure>
+          </a>
+          <a class="gallery-link" href="screenshots/settings.png">
+            <figure>
+              <img src="screenshots/settings.png" width="1400" height="900" loading="lazy" alt="Local editor settings show font size, word wrap, and Format on save">
+              <figcaption>Settings <span aria-hidden="true">↗</span></figcaption>
+            </figure>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section container" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">Install</h2>
+      <div class="install-steps">
+        <div>
+          <h3>Linux (x86_64)</h3>
+          <p>Install the CLI and daemon. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/building.md">Build the desktop app from source.</a></p>
+          <pre><code>curl -fsSL https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.sh | sh</code></pre>
+        </div>
+        <div>
+          <h3>Windows PowerShell (x86_64)</h3>
+          <p>Install the desktop app. It connects to a Linux daemon over SSH.</p>
+          <pre><code>irm https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.ps1 | iex</code></pre>
+        </div>
+      </div>
+      <p class="install-note">Each installer verifies the release archive against its SHA256 checksum. Run <code>outpost update</code> to update. There is no macOS release.</p>
+      <div class="run">
+        <h3>Run</h3>
+        <div class="run-grid">
+          <div>
+            <p>Open a local project.</p>
+            <pre><code>outpost /path/to/project</code></pre>
+          </div>
+          <div>
+            <p>Open a project over SSH.</p>
+            <pre><code>outpost ssh user@host:/path</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section docs-section" id="docs" aria-labelledby="docs-title">
+      <div class="container docs-inner">
+        <h2 id="docs-title">Docs</h2>
+        <ul class="docs-links">
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/README.md">README <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/building.md">Build from source <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/ROADMAP.md">Roadmap <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/DESIGN.md">Design <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/PROTOCOL.md">Protocol <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/releases">Releases <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/LICENSE">MIT License <span aria-hidden="true">↗</span></a></li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="brand" href="#top"><img src="favicon.svg" width="30" height="30" alt="">outpost</a>
+      <ul class="footer-links">
+        <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+        <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/LICENSE">MIT License</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>
