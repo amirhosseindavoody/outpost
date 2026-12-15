@@ -786,6 +786,7 @@ impl Session {
                 start,
                 end,
                 diagnostics,
+                only,
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
@@ -800,6 +801,7 @@ impl Session {
                     start,
                     end,
                     diagnostics,
+                    only,
                 )?
             }
             Request::LspCodeActionResolve { server, action } => {

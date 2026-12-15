@@ -17,7 +17,7 @@ import {
   type EditorSelection,
 } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
-import type { BufferRevision, FileEditorState, WorkspaceEditBufferUpdate } from "./FileEditor";
+import { isUntitledPath, type BufferRevision, type FileEditorState, type WorkspaceEditBufferUpdate } from "./FileEditor";
 import { isVirtualBufferPath } from "./clientCommands";
 import { isDisconnectError } from "./session";
 import { watchWorkspaceEvents, workspaceEventsAvailable, type LspInstallStatus } from "./workspaceEvents";
@@ -237,6 +237,28 @@ function offsetToPos(text: string, offset: number): EditorPosition {
     else high = mid - 1;
   }
   return { line: low, column: clamped - starts[low]! };
+}
+
+function replaceChangedLines(before: string, after: string): EditorEdit {
+  const oldLines = before.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const newLines = after.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  let first = 0;
+  let start = 0;
+  while (first < oldLines.length && oldLines[first] === newLines[first]) {
+    start += oldLines[first]!.length;
+    first++;
+  }
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  let end = before.length;
+  while (oldEnd > first && newEnd > first && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    end -= oldLines[--oldEnd]!.length;
+    newEnd--;
+  }
+  return {
+    range: { start: offsetToPos(before, start), end: offsetToPos(before, end) },
+    text: newLines.slice(first, newEnd).join(""),
+  };
 }
 
 function wordAtPosition(text: string, pos: EditorPosition): string {
@@ -1235,6 +1257,17 @@ export function createLanguageTools(
     }, 20);
   }
 
+  async function previewWorkspaceEdit(title: string, edit: unknown, knownRevisions: BufferRevision[]) {
+    const reply: {
+      proposal_id: string;
+      title: string;
+      files: WorkspaceEditFilePreview[];
+    } = JSON.parse(
+      await WorkspaceHost.lspWorkspaceEditPreview(title, JSON.stringify(edit), JSON.stringify(knownRevisions)),
+    );
+    return reply;
+  }
+
   async function openPreview(
     title: string,
     edit: unknown,
@@ -1245,13 +1278,7 @@ export function createLanguageTools(
     if (previous && !previous.consumed) {
       void WorkspaceHost.lspWorkspaceEditCancel(previous.proposalId).catch(() => {});
     }
-    const reply: {
-      proposal_id: string;
-      title: string;
-      files: WorkspaceEditFilePreview[];
-    } = JSON.parse(
-      await WorkspaceHost.lspWorkspaceEditPreview(title, JSON.stringify(edit), JSON.stringify(knownRevisions)),
-    );
+    const reply = await previewWorkspaceEdit(title, edit, knownRevisions);
     if (!reply.files.length) {
       void WorkspaceHost.lspWorkspaceEditCancel(reply.proposal_id).catch(() => {});
       onError(new Error("No file changes were produced for this operation"));
@@ -1395,6 +1422,20 @@ export function createLanguageTools(
       .map(({ raw }) => raw);
   }
 
+  async function queryCodeActions(
+    path: string, lang: string, revision: number, span: EditorRange, diagnostics: Diagnostic[], only: string[] | null = null,
+  ): Promise<Reply> {
+    return JSON.parse(await WorkspaceHost.lspCodeActions(
+      path, lang, revision, span.start.line, span.start.column, span.end.line, span.end.column,
+      JSON.stringify(diagnostics), only,
+    ));
+  }
+
+  async function resolveCodeAction(server: string, action: LspCodeAction): Promise<LspCodeAction | null> {
+    const reply = JSON.parse(await WorkspaceHost.lspCodeActionResolve(server, JSON.stringify(action)));
+    return reply.action;
+  }
+
   async function requestCodeActionsAt(
     pathOverride?: string,
     positionOverride?: EditorPosition,
@@ -1416,18 +1457,7 @@ export function createLanguageTools(
       const snapshotRevisions = await editor.knownRevisions();
       if (!isCurrent(target.path, file.revision)) return;
       const matching = diagnosticsForRange(target.path, span);
-      const reply: Reply = JSON.parse(
-        await WorkspaceHost.lspCodeActions(
-          target.path,
-          lang,
-          file.revision,
-          span.start.line,
-          span.start.column,
-          span.end.line,
-          span.end.column,
-          JSON.stringify(matching),
-        ),
-      );
+      const reply = await queryCodeActions(target.path, lang, file.revision, span, matching);
       if (reply.revision !== file.revision || !isCurrent(target.path, file.revision)) return;
       const actions: StoredCodeAction[] = [];
       for (const server of reply.servers) {
@@ -1517,10 +1547,7 @@ export function createLanguageTools(
       if (!isCurrent(menu.path, menu.revision)) throw new Error(t("lsp.staleCodeAction"));
       let resolved = item.raw;
       if (!resolved.edit && !resolved.command) {
-        const resolvedReply: { server: string; action: LspCodeAction } = JSON.parse(
-          await WorkspaceHost.lspCodeActionResolve(item.server, JSON.stringify(resolved)),
-        );
-        resolved = resolvedReply.action;
+        resolved = await resolveCodeAction(item.server, resolved) ?? {};
       }
       if (!isCurrent(menu.path, menu.revision)) throw new Error(t("lsp.staleCodeAction"));
       const followUp = parseFollowUpCommand(item.server, resolved);
@@ -1542,6 +1569,56 @@ export function createLanguageTools(
     } catch (failure) {
       onError(failure);
     }
+  }
+
+  async function organizeImports() {
+    const path = editor.selected();
+    const noAction = () => t("lsp.noOrganizeImports");
+    if (!path || editor.large() || isUntitledPath(path) || isVirtualBufferPath(path) || !toolsAllowed()) return noAction();
+    const lang = fileLanguage(path);
+    if (!lang) return noAction();
+    const file = await editor.synchronize(path);
+    if (!file) return;
+    const isCurrentDocument = () => !editor.large() && isCurrent(path, file.revision);
+    if (!isCurrentDocument()) return;
+    if (file.readOnly || editor.viewReadOnly(path)) throw new Error(t("lsp.formatReadOnly"));
+
+    const kind = "source.organizeImports";
+    // Source actions operate on the entire document regardless of the range.
+    const start = { line: 0, column: 0 };
+    const reply = await queryCodeActions(path, lang, file.revision, { start, end: start }, [], [kind]);
+    if (reply.revision !== file.revision || !isCurrentDocument()) return;
+    for (const server of reply.servers) {
+      if (!Array.isArray(server.result)) continue;
+      for (const action of server.result as Array<LspCodeAction | null>) {
+        if (action?.disabled || typeof action?.kind !== "string"
+          || !(action.kind === kind || action.kind.startsWith(kind + "."))) continue;
+        if (!action.edit && action.command && action.data === undefined) continue;
+        const resolved = action.edit ? action : await resolveCodeAction(server.name, action);
+        if (!isCurrentDocument()) return;
+        if (!resolved?.edit || resolved.disabled) continue;
+        const preview = await previewWorkspaceEdit(t("command.organizeImports"), resolved.edit, [{ path, revision: file.revision }]);
+        void WorkspaceHost.lspWorkspaceEditCancel(preview.proposal_id).catch(() => {});
+        if (!isCurrentDocument()) return;
+        if (!preview.files.length) continue;
+        const [change] = preview.files;
+        if (preview.files.length !== 1 || change?.kind !== "edit" || change.path !== path || !change.open_buffer) {
+          throw new Error(t("lsp.organizeImportsOtherFiles"));
+        }
+        if (change.old_text !== file.text) throw new Error(t("lsp.staleCodeAction"));
+        const value = change.new_text.replace(/\r\n?/g, "\n");
+        if (value === file.text) continue;
+        await editor.applyDocumentEdit(file, value, replaceChangedLines(file.text, value));
+        refocusEditor(path);
+        return;
+      }
+    }
+    if (reply.servers.every((server) => server.error)) {
+      const issue = reply.servers[0]?.error;
+      if (issue) throw new Error(issue);
+    }
+    refocusEditor(path);
+    return noAction();
   }
 
   async function applyEditPreview() {
@@ -1619,6 +1696,7 @@ export function createLanguageTools(
     codeActions,
     requestCodeActionsAt,
     triggerCodeActions,
+    organizeImports,
     selectCodeAction,
     cancelCodeActions,
     codeActionsMenu,

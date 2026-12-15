@@ -108,6 +108,90 @@ fn signal(pid: u32, flag: &str) -> bool {
 }
 
 #[test]
+fn organize_imports_filters_and_resolves_source_action() {
+    let daemon = fake_daemon();
+    let root = daemon.workspace();
+    let path = "imports.py";
+    let original = "import sys\nimport os\n\nprint(os, sys)\n";
+    let sorted = "import os\nimport sys\n\nprint(os, sys)\n";
+    fs::write(root.join(path), original).unwrap();
+    let mut client = open_trusted(&daemon, &root);
+    let revision = open_buffer(&mut client, path);
+    let request = |revision| {
+        let start = LspPosition {
+            line: 0,
+            character: 0,
+        };
+        Request::LspCodeActions {
+            path: path.into(),
+            language: "python".into(),
+            revision,
+            start,
+            end: start,
+            diagnostics: vec![],
+            only: vec!["source.organizeImports".into()],
+        }
+    };
+    let Response::LspResult { servers, .. } = client.request(request(revision)) else {
+        panic!("expected code actions");
+    };
+    let [server] = servers.as_slice() else {
+        panic!("expected one server: {servers:?}");
+    };
+    assert_eq!(server.error, None);
+    let actions = server.result.as_ref().unwrap().as_array().unwrap();
+    assert_eq!(actions.len(), 1);
+    let action = &actions[0];
+    assert_eq!(action["kind"], "source.organizeImports");
+    assert!(action.get("edit").is_none());
+
+    let Response::LspCodeActionResolved { action, .. } =
+        client.request(Request::LspCodeActionResolve {
+            server: server.name.clone(),
+            action: action.clone(),
+        })
+    else {
+        panic!("expected resolved organize imports action");
+    };
+    let Response::LspWorkspaceEditPreviewed {
+        files, proposal_id, ..
+    } = client.request(Request::LspWorkspaceEditPreview {
+        title: None,
+        edit: action["edit"].clone(),
+        known_revisions: vec![BufferRevision {
+            path: path.into(),
+            revision,
+        }],
+    })
+    else {
+        panic!("expected organize imports edit preview");
+    };
+    let [file] = files.as_slice() else {
+        panic!("expected one file: {files:?}");
+    };
+    assert_eq!(file.path, path);
+    assert!(file.open_buffer);
+    assert_eq!(file.old_text, original);
+    assert_eq!(file.new_text, sorted);
+    assert_eq!(
+        client.request(Request::LspWorkspaceEditCancel { proposal_id }),
+        Response::Ok
+    );
+    let Response::Buffer { revision, .. } = client.request(Request::BufferEdit {
+        path: path.into(),
+        revision,
+        text: file.new_text.clone(),
+    }) else {
+        panic!("expected edited buffer");
+    };
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), original);
+    let Response::LspResult { servers, .. } = client.request(request(revision)) else {
+        panic!("expected code actions after editing");
+    };
+    assert_eq!(servers[0].result, Some(json!([])));
+}
+
+#[test]
 fn buffers_start_one_server_per_canonical_root_and_last_close_shuts_it_down() {
     let daemon = fake_daemon();
     let root = daemon.workspace();
@@ -449,6 +533,7 @@ fn diagnostics_drive_quick_fixes_and_definitions_resolve_workspace_locations() {
         start: position(0),
         end: position(1),
         diagnostics: vec![diagnostic],
+        only: vec![],
     }) else {
         panic!("expected a code action reply");
     };

@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use outpost_protocol::{
-    BufferRevision, LspFeature, LspInstallStage, LspServerInfo, LspServerState, Request, Response,
+    BufferRevision, LspFeature, LspInstallStage, LspPosition, LspServerInfo, LspServerState,
+    Request, Response,
 };
 use serde_json::{Value, json};
 use support::{Daemon, StdioDaemon};
@@ -170,16 +171,32 @@ fn assert_format(
     let uri = format!("file://{}", root.join(path).display())
         .replace('%', "%25")
         .replace(' ', "%20");
+    assert_workspace_edit(
+        client,
+        path,
+        revision,
+        json!({"changes": {uri: edits}}),
+        expected,
+    );
+}
+
+fn assert_workspace_edit(
+    client: &mut StdioDaemon,
+    path: &str,
+    revision: u64,
+    edit: Value,
+    expected: &str,
+) {
     let reply = client.request(Request::LspWorkspaceEditPreview {
         title: None,
-        edit: json!({"changes": {uri: edits}}),
+        edit,
         known_revisions: vec![BufferRevision {
             path: path.into(),
             revision,
         }],
     });
     let Response::LspWorkspaceEditPreviewed { files, .. } = reply else {
-        panic!("expected formatted preview for {path}: {reply:?}");
+        panic!("expected edit preview for {path}: {reply:?}");
     };
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, path);
@@ -188,11 +205,17 @@ fn assert_format(
 
 #[test]
 #[ignore = "downloads Ruff into the real daemon cache"]
-fn ruff_diagnostics_and_formatting() {
+fn ruff_diagnostics_formatting_and_organize_imports() {
     let (_daemon, root, mut client) = start("ruff");
     let syntax = open(&mut client, &root, "bad.py", "import os\nx = = 1\n");
     let lint = open(&mut client, &root, "unused.py", "import os\n");
     let messy = open(&mut client, &root, "messy.py", "x=[1,2]\n");
+    let imports = open(
+        &mut client,
+        &root,
+        "imports.py",
+        "import sys\nimport os\n\nprint(os, sys)\n",
+    );
     wait_for_server(&mut client, "ruff");
     assert_diagnostic(&mut client, "ruff", "bad.py", "python", syntax, |item| {
         item["severity"] == 1 && item["range"]["start"]["line"] == 1
@@ -208,6 +231,60 @@ fn ruff_diagnostics_and_formatting() {
         "python",
         messy,
         "x = [1, 2]\n",
+    );
+    let start = LspPosition {
+        line: 0,
+        character: 0,
+    };
+    let reply = client.request(Request::LspCodeActions {
+        path: "imports.py".into(),
+        language: "python".into(),
+        revision: imports,
+        start,
+        end: start,
+        diagnostics: vec![],
+        only: vec!["source.organizeImports".into()],
+    });
+    let Response::LspResult { servers, .. } = reply else {
+        panic!("expected Ruff code actions: {reply:?}");
+    };
+    let [ruff] = servers.as_slice() else {
+        panic!("expected Ruff: {servers:?}");
+    };
+    assert_eq!(ruff.name, "ruff");
+    assert_eq!(ruff.error, None);
+    let mut action = ruff
+        .result
+        .as_ref()
+        .and_then(Value::as_array)
+        .and_then(|actions| {
+            actions.iter().find(|action| {
+                action["kind"].as_str().is_some_and(|kind| {
+                    kind == "source.organizeImports" || kind.starts_with("source.organizeImports.")
+                })
+            })
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("expected Ruff organize imports action: {ruff:?}"));
+    if action["edit"].is_null() {
+        let reply = client.request(Request::LspCodeActionResolve {
+            server: "ruff".into(),
+            action,
+        });
+        let Response::LspCodeActionResolved {
+            action: resolved, ..
+        } = reply
+        else {
+            panic!("expected resolved Ruff action: {reply:?}");
+        };
+        action = resolved;
+    }
+    assert_workspace_edit(
+        &mut client,
+        "imports.py",
+        imports,
+        action["edit"].clone(),
+        "import os\nimport sys\n\nprint(os, sys)\n",
     );
 }
 

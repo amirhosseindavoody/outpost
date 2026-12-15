@@ -60,6 +60,26 @@ You can find and replace text, use multiple cursors, fold lines, edit large file
 3. To change a server, open **Settings**. Select **Daemon** and click **Edit JSON**. In `lsp.servers`, set `"enabled": false` to turn a server off. Set `"path": "/path/to/server"` to use your own copy. Set `"preferPath": true` to try the daemon's `PATH` first. Include each server you want to keep. Click **Save**. [See a sample configuration](docs/building.md#language-servers).
 4. Open **Settings**. Select **Local**. Under **Editor**, turn on **Format on save**. Click **Save**.
 5. Open the command palette. Run **Toggle Problems**. Select an error or a warning to go to its line in the editor.
+6. Open a Python file. Run **Organize Imports** from the command palette to sort its imports with Ruff.
+Ruff and ty mark errors in the editor. The Problems panel lists them, and the status bar counts them.
+
+![Ruff and ty errors with the Problems panel](docs/screenshots/lsp-lint.png)
+
+Put the pointer on a name to see its type, its docs, and its errors.
+
+![Hover tooltip from ty](docs/screenshots/lsp-hover.png)
+
+**Format Document** formats the file with Ruff.
+
+| Before | After |
+|---|---|
+| ![Python file before Format Document](docs/screenshots/lsp-format-before.png) | ![Python file after Format Document](docs/screenshots/lsp-format-after.png) |
+
+**Organize Imports** sorts the imports with Ruff.
+
+| Before | After |
+|---|---|
+| ![Imports before Organize Imports](docs/screenshots/lsp-imports-before.png) | ![Imports after Organize Imports](docs/screenshots/lsp-imports-after.png) |
 
 ### Explorer
 

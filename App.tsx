@@ -285,6 +285,12 @@ function App() {
   const searchFocusSeq = signal(0);
   const searchWithReplace = signal(false);
   const error = signal("");
+  const organizeImportsStatus = signal("");
+  effect(() => {
+    if (!organizeImportsStatus()) return;
+    const timer = setTimeout(() => organizeImportsStatus.set(""), 4000);
+    return () => clearTimeout(timer);
+  });
   const busy = signal(false);
   const devcontainerDetection = signal<{ found: boolean; name: string; configPath: string } | null>(null);
   const devcontainerLink = signal<{ hostRoot: string; name: string } | null>(null);
@@ -362,6 +368,7 @@ function App() {
         workspaceSymbols: (query: string) => Promise<SymbolPaletteItem[]>;
         renameSymbol: () => Promise<void>;
         showCodeActions: () => Promise<void>;
+        organizeImports: () => Promise<string | undefined>;
       }
     | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
@@ -2789,6 +2796,11 @@ function App() {
     { id: "save-all", label: "Save all files", detail: "File", icon: "save", shortcut: shortcut("saveAll"), run: editor.saveAll },
     { id: "new-untitled", label: "New untitled file", detail: "File", icon: "file-plus", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
     { id: "format", label: "Format Document", detail: "Editor", icon: "sparkles", shortcut: shortcut("format"), run: () => editor.format() },
+    { id: "organize-imports", label: "Organize Imports", detail: "Editor", icon: "sparkles", run: async () => {
+      organizeImportsStatus.set("");
+      const message = await editorToolActions?.organizeImports();
+      if (message) organizeImportsStatus.set(message);
+    } },
     ...editorActions.map((action) => ({
       id: action.id,
       label: action.label,
@@ -4190,6 +4202,11 @@ function App() {
               </If>
               <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm, ...rtlLabel }}>{connectionLabel()}</Text>
             </View>
+            <If when={organizeImportsStatus()}>
+              <Text testID="status-organize-imports" accessibilityLiveRegion="polite" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+                {organizeImportsStatus()}
+              </Text>
+            </If>
             <If when={devcontainerStatusLabel({
               kind: devcontainerWorkspaceKind(workspace()?.host, workspace() !== null),
               configFound: devcontainerDetection()?.found === true,

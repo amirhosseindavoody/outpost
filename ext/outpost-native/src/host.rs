@@ -738,7 +738,7 @@ impl WorkspaceHost {
         .await
     }
 
-    /// Ask matching language servers for code actions at a range and diagnostics JSON array.
+    /// Ask matching language servers for code actions with diagnostics and an optional kind filter.
     #[allow(clippy::too_many_arguments)]
     pub async fn lsp_code_actions(
         path: String,
@@ -749,6 +749,7 @@ impl WorkspaceHost {
         end_line: u32,
         end_character: u32,
         diagnostics_json: String,
+        only: Option<Vec<String>>,
     ) -> Result<String, String> {
         let diagnostics: Vec<serde_json::Value> =
             serde_json::from_str(&diagnostics_json).map_err(|error| error.to_string())?;
@@ -767,6 +768,7 @@ impl WorkspaceHost {
                     character: end_character,
                 },
                 diagnostics,
+                only: only.unwrap_or_default(),
             },
         )
         .await

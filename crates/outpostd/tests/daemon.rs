@@ -1627,6 +1627,7 @@ while True:
             "range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 9}},
             "message": "use hello"
         })],
+        only: vec![],
     }) else {
         panic!("code actions expected");
     };

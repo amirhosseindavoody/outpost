@@ -1208,7 +1208,7 @@ impl Servers {
         })
     }
 
-    /// Requests code actions for a range and diagnostics across servers configured for `LspFeature::CodeActions`.
+    /// Requests code actions for a range across servers configured for `LspFeature::CodeActions`.
     #[allow(clippy::too_many_arguments)]
     pub fn code_actions(
         &mut self,
@@ -1221,12 +1221,17 @@ impl Servers {
         start: LspPosition,
         end: LspPosition,
         diagnostics: Vec<Value>,
+        only: Vec<String>,
     ) -> Result<Response> {
         ensure!(
             diagnostics.len() <= 200,
             "too many diagnostics in code action request"
         );
         let uri = self.validate_doc_request(workspace, config, &path, &text)?;
+        let mut context = json!({"diagnostics": diagnostics});
+        if !only.is_empty() {
+            context["only"] = json!(only);
+        }
         let mut results = Vec::new();
         for server_config in config.enabled() {
             if !server_config.languages.contains(&language)
@@ -1244,7 +1249,7 @@ impl Servers {
                             "start": {"line": start.line, "character": start.character},
                             "end": {"line": end.line, "character": end.character},
                         },
-                        "context": {"diagnostics": diagnostics},
+                        "context": context,
                     }),
                 )
             }));
