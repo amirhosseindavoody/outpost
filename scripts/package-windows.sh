@@ -26,13 +26,33 @@ mkdir -p "$dist"
 name="outpost-$version-x86_64-pc-windows-msvc"
 zip=$dist/$name.zip
 
-python3 - "$exe" "$zip" "$version" <<'PY'
+# The client installs a Linux outpostd on the SSH host, and looks for it next
+# to outpost.exe. Ship the static musl build: it runs on any x86_64 Linux.
+daemon=${OUTPOST_WINDOWS_DAEMON:-}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [ -z "$daemon" ]; then
+  musl=$dist/outpost-$version-x86_64-unknown-linux-musl.tar.gz
+  if [ -f "$musl" ]; then
+    tar -xzf "$musl" -C "$tmp" "outpost-$version-x86_64-unknown-linux-musl/outpostd"
+    daemon=$tmp/outpost-$version-x86_64-unknown-linux-musl/outpostd
+  elif [ -f "$root/target/x86_64-unknown-linux-musl/release/outpostd" ]; then
+    daemon=$root/target/x86_64-unknown-linux-musl/release/outpostd
+  fi
+fi
+if [ -z "$daemon" ] || [ ! -f "$daemon" ]; then
+  echo "No x86_64 musl outpostd to ship. Set OUTPOST_WINDOWS_DAEMON, or build the musl archive first." >&2
+  exit 1
+fi
+
+python3 - "$exe" "$daemon" "$zip" "$version" <<'PY'
 import sys
 import zipfile
 
-exe, zip_path, version = sys.argv[1:]
+exe, daemon, zip_path, version = sys.argv[1:]
 with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
     archive.write(exe, "outpost.exe")
+    archive.write(daemon, "outpostd")
     archive.writestr("VERSION", version + "\n")
 PY
 

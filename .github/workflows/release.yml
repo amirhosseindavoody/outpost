@@ -130,6 +130,22 @@ jobs:
         with:
           name: windows-exe
           path: windows-exe
+      # Signs outpost.exe when the repository has an Artifact Signing account
+      # set up (see docs/building.md); without it the release stays unsigned.
+      - name: Sign the Windows client
+        if: ${{ vars.OUTPOST_SIGN_ACCOUNT != '' }}
+        env:
+          OUTPOST_SIGN_ENDPOINT: ${{ vars.OUTPOST_SIGN_ENDPOINT }}
+          OUTPOST_SIGN_ACCOUNT: ${{ vars.OUTPOST_SIGN_ACCOUNT }}
+          OUTPOST_SIGN_PROFILE: ${{ vars.OUTPOST_SIGN_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          JSIGN_VERSION: "7.6"
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jsign.jar" \
+            "https://github.com/ebourg/jsign/releases/download/$JSIGN_VERSION/jsign-$JSIGN_VERSION.jar"
+          JSIGN_JAR="$RUNNER_TEMP/jsign.jar" sh scripts/sign-windows.sh windows-exe/outpost.exe
       - name: Zip the Windows client
         env:
           OUTPOST_PACKAGE_DIST: ${{ github.workspace }}/dist
