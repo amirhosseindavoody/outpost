@@ -635,6 +635,18 @@ test("tracks TUI alternate screen, synchronized updates, and mouse reporting", a
   await app.rightClick("id:terminal-mouse-overlay-1");
   await app.waitUntil(() => sentInputs.some((chunk) => chunk.includes("\x1b[<0;")) && sentInputs.some((chunk) => chunk.includes("\x1b[<2;")));
 
+  // A left drag reports one press and one release (motion needs a real host; the
+  // XTEST check in the PR covers it).
+  sentInputs.length = 0;
+  await app.drag("id:terminal-mouse-overlay-1", { x: 60 });
+  await app.wait(200);
+  const reports = sentInputs.join("").match(/\x1b\[<\d+;\d+;\d+[Mm]/g) ?? [];
+  const kinds = reports.map((report) => report.replace(/^\x1b\[<(\d+);\d+;\d+([Mm])$/, "$1$2"));
+  expect(kinds[0]).toBe("0M");
+  expect(kinds.at(-1)).toBe("0m");
+  expect(kinds.filter((kind) => kind === "0M").length).toBe(1);
+  expect(kinds.filter((kind) => kind === "0m").length).toBe(1);
+
   await app.press("id:terminal-mouse-mode-1");
   await app.waitUntil(() => app.texts().includes("Capture mouse"));
   expect(app.shows("id:terminal-mouse-overlay-1")).toBe(false);

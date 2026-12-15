@@ -183,6 +183,9 @@ export function terminalMouseReports(
   return { reports, held: null };
 }
 
+/** How long a primary release waits for drag motion that shows the button is still down. */
+const PRIMARY_RELEASE_DELAY_MS = 80;
+
 /** How wide the gutter over the terminal's scrollbar is, which no drag may reach on the alternate screen. */
 export const TERMINAL_SCROLLBAR_GUARD = 14;
 
@@ -931,6 +934,18 @@ function TerminalSession(props: {
   let seenAction = 0;
   let pressedButton: number | null = null;
   let lastRightRelease = 0;
+  // nsh ends the primary press when a drag starts, with the button still down,
+  // so its release waits: motion with the button down cancels it, and the
+  // button's real release (onMouseUp) sends it at once.
+  let primaryRelease: { timer: ReturnType<typeof setTimeout>; send: () => void } | undefined;
+
+  // Where the primary press went down, so a drag's end can report its release there plus the drag.
+  let primaryPress: { position: Point; modifiers: Modifiers } | undefined;
+
+  function cancelPrimaryRelease() {
+    if (primaryRelease) clearTimeout(primaryRelease.timer);
+    primaryRelease = undefined;
+  }
   let lastMotionKey = "";
   let wheelCarry = 0;
 
@@ -1293,12 +1308,15 @@ function TerminalSession(props: {
     return { rowHeight, cellWidth: Math.max(1, cellWidth) };
   }
 
-  function cellAt(x: number, y: number): { col: number; row: number } | undefined {
+  /** The cell under a point, or, with `clamp`, the nearest one: a drag past the edge reports the edge, as xterm does. */
+  function cellAt(x: number, y: number, clamp = false): { col: number; row: number } | undefined {
     x -= terminalInset.x;
     y -= terminalInset.y;
-    if (x < 0 || y < 0 || frame.height <= 0 || y >= frame.height) return;
+    if (frame.height <= 0 || size.rows <= 0) return;
+    if (!clamp && (x < 0 || y < 0 || y >= frame.height)) return;
     const { rowHeight, cellWidth } = cellMetrics();
-    const row = Math.floor((y - Math.max(0, frame.height - size.rows * rowHeight)) / rowHeight);
+    let row = Math.floor((y - Math.max(0, frame.height - size.rows * rowHeight)) / rowHeight);
+    if (clamp) row = Math.max(0, Math.min(size.rows - 1, row));
     if (row < 0 || row >= size.rows) return;
     const col = Math.max(0, Math.min(size.cols - 1, Math.floor(x / cellWidth)));
     return { col: col + 1, row: row + 1 };
@@ -1306,7 +1324,8 @@ function TerminalSession(props: {
 
   function sendMouse(button: number, pos: Point, modifiers: Modifiers, release = false, motion = false) {
     if (!modes.mouseMode) return;
-    const cell = cellAt(pos.x, pos.y);
+    // A press needs a cell under it; a drag's motion and release report the nearest one.
+    const cell = cellAt(pos.x, pos.y, release || motion);
     if (!cell) return;
     const code = button + (motion ? 32 : 0) + mouseModifierBits(modifiers);
     if (motion) {
@@ -1474,6 +1493,7 @@ function TerminalSession(props: {
               props.onActivate?.();
               terminal?.focus();
               if (modes.mouseMode && !event.modifiers.shift) {
+                primaryPress = { position: event.position, modifiers: event.modifiers };
                 applyMouse({ kind: "down", button: 0 }, event.position, event.modifiers);
                 return;
               }
@@ -1481,7 +1501,14 @@ function TerminalSession(props: {
             }}
             onPressUp={(event) => {
               if (modes.mouseMode && !event.modifiers.shift) {
-                if (pressedButton === 0) applyMouse({ kind: "up", button: 0 }, event.position, event.modifiers);
+                if (pressedButton === 0) {
+                  cancelPrimaryRelease();
+                  const send = () => {
+                    primaryRelease = undefined;
+                    if (pressedButton === 0) applyMouse({ kind: "up", button: 0 }, event.position, event.modifiers);
+                  };
+                  primaryRelease = { timer: setTimeout(send, PRIMARY_RELEASE_DELAY_MS), send };
+                }
                 return;
               }
               const start = mouseDown;
@@ -1493,12 +1520,15 @@ function TerminalSession(props: {
             }}
             onMouseMove={(event) => {
               if (!modes.mouseMode || event.modifiers.shift) return;
-              applyMouse({ kind: "move", pressed: mouseButtonCode(event.pressedButton) }, event.position, event.modifiers);
+              const pressed = mouseButtonCode(event.pressedButton);
+              if (pressed === 0) cancelPrimaryRelease();
+              applyMouse({ kind: "move", pressed }, event.position, event.modifiers);
             }}
             onMouseUp={(event) => {
               const code = mouseButtonCode(event.button);
               if (modes.mouseMode && !event.modifiers.shift && code !== null) {
                 // onPressUp already released the primary button.
+                if (code === 0) cancelPrimaryRelease();
                 if (code === 0 && pressedButton !== 0) return;
                 if (code === 2) lastRightRelease = Date.now();
                 applyMouse({ kind: "up", button: code }, event.position, event.modifiers);
@@ -1516,6 +1546,16 @@ function TerminalSession(props: {
               // Where the menu comes after the release (Windows), the release already reported the click.
               if (Date.now() - lastRightRelease < 300) return;
               applyMouse({ kind: "down", button: 2 }, event.position, event.modifiers);
+            }}
+            onPanStart={() => {}}
+            onPanEnd={(event) => {
+              // Some hosts end a primary drag with no mouse-up: release it here. A release
+              // already sent makes this a no-op.
+              cancelPrimaryRelease();
+              const press = primaryPress;
+              if (!modes.mouseMode || !press || pressedButton !== 0) return;
+              const at = { x: press.position.x + event.translation.x, y: press.position.y + event.translation.y };
+              applyMouse({ kind: "up", button: 0 }, at, press.modifiers);
             }}
             onWheel={handleWheelOverlay}
             style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
