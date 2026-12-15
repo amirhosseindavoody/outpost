@@ -97,7 +97,7 @@
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2-13-4 16"/></svg>
             Managed language servers
           </h3>
-          <p>Outpost installs Ruff, ty, and other servers into its cache and uses them for errors, hover, formatting, and import sorting.</p>
+          <p>The daemon checks SHA256 and installs Ruff, ty, Tombi, clangd, rust-analyzer, and a JSON language server in its cache. See errors in Problems, hover for types, and format or sort imports from the palette.</p>
         </article>
         <article class="feature">
           <h3>
@@ -192,13 +192,13 @@
             </a>
             <a class="gallery-link" href="screenshots/lsp-format-before.png">
               <figure>
-                <img src="screenshots/lsp-format-before.png" width="1400" height="900" loading="lazy" alt="A Python function before Format Document, with tight spacing and a long return line">
+                <img src="screenshots/lsp-format-before.png" width="1400" height="900" loading="lazy" alt="A Python function before Format Document, with missing spaces and an if statement on one line">
                 <figcaption>Before Format Document <span aria-hidden="true">↗</span></figcaption>
               </figure>
             </a>
             <a class="gallery-link" href="screenshots/lsp-format-after.png">
               <figure>
-                <img src="screenshots/lsp-format-after.png" width="1400" height="900" loading="lazy" alt="The same Python function after Format Document, with spaces around operators and the return split across lines">
+                <img src="screenshots/lsp-format-after.png" width="1400" height="900" loading="lazy" alt="The same function after Format Document, with spaces around operators and the if body on its own line">
                 <figcaption>After Format Document <span aria-hidden="true">↗</span></figcaption>
               </figure>
             </a>
