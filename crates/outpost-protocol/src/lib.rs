@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 29;
+pub const VERSION: u32 = 30;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -43,6 +43,11 @@ pub enum Request {
     },
     List {
         path: String,
+    },
+    /// Lists several folders in one round trip. A folder that cannot be
+    /// listed carries its error instead of failing the whole request.
+    ListMany {
+        paths: Vec<String>,
     },
     Read {
         path: String,
@@ -702,6 +707,16 @@ pub struct Entry {
     pub ignored: bool,
 }
 
+/// One folder of a `list_many` reply: its entries, or why it could not be listed.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listing {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<Entry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchMatch {
     pub path: String,
@@ -920,6 +935,9 @@ pub enum Response {
     },
     Listed {
         entries: Vec<Entry>,
+    },
+    ListedMany {
+        listings: Vec<Listing>,
     },
     File {
         text: String,

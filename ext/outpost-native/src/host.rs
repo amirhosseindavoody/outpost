@@ -302,6 +302,20 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// List several folders in one request, as `[{path, entries?, error?}]`.
+    pub async fn list_many(paths: Vec<String>) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::ListMany { paths }, |response| match response {
+                Response::ListedMany { listings } => {
+                    serde_json::to_string(&listings).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected directory response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Rename a workspace entry. `overwrite` replaces an existing file.
     pub async fn explorer_rename(from: String, to: String, overwrite: bool) -> Result<(), String> {
         blocking(move || {

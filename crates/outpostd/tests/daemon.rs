@@ -3828,6 +3828,55 @@ fn explorer_rename_and_delete_respect_workspace_and_drafts() {
 }
 
 #[test]
+fn list_many_lists_each_folder_and_reports_the_ones_it_cannot() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::create_dir_all(root.join("src/deep")).unwrap();
+    fs::write(root.join("src/main.rs"), "").unwrap();
+    fs::write(root.join("src/deep/a.rs"), "").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+
+    let Response::ListedMany { listings } = client.request(Request::ListMany {
+        paths: vec![
+            ".".into(),
+            "src".into(),
+            "src/deep".into(),
+            "gone".into(),
+            "../outside".into(),
+        ],
+    }) else {
+        panic!("expected listed_many");
+    };
+    let paths: Vec<&str> = listings.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(paths, [".", "src", "src/deep", "gone", "../outside"]);
+    let names = |index: usize| -> Vec<String> {
+        let mut names: Vec<String> = listings[index]
+            .entries
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+        names.sort();
+        names
+    };
+    assert!(names(0).contains(&"src".to_string()));
+    assert_eq!(names(1), ["deep", "main.rs"]);
+    assert_eq!(names(2), ["a.rs"]);
+    // A missing folder and a path outside the workspace fail on their own.
+    for index in [3, 4] {
+        assert!(listings[index].entries.is_none());
+        assert!(listings[index].error.is_some());
+    }
+    // The connection stays usable.
+    let Response::Listed { entries } = client.request(Request::List { path: "src".into() }) else {
+        panic!("expected listed");
+    };
+    assert_eq!(entries.len(), 2);
+}
+
+#[test]
 fn explorer_create_makes_files_and_folders_inside_the_workspace() {
     let daemon = Daemon::start(None);
     let root = daemon.workspace();

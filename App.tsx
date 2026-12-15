@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View, type PanEvent } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
 import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
@@ -161,6 +161,7 @@ import {
 type Entry = ExplorerEntry;
 /** Explorer tree: indent per level, and the width of the disclosure chevron. */
 const TREE_INDENT = 12;
+const EXPLORER_FILTER_DELAY_MS = 150;
 const TREE_CHEVRON = 12;
 /** Panel resize handles: a hairline that takes the accent color while hovered or dragged. */
 /** The letter a changed file shows at the end of its Explorer row. */
@@ -235,6 +236,9 @@ function App() {
   /** The folders open in the explorer tree. */
   const expanded = signal<string[]>([]);
   const explorerFilter = signal("");
+  // The filter the tree applies: it follows the input once typing pauses.
+  const appliedExplorerFilter = signal("");
+  let explorerFilterTimer: ReturnType<typeof setTimeout> | undefined;
   const explorerSelectMode = signal(false);
   const explorerSelection = signal<string[]>([]);
   const multiSelecting = () => explorerSelectMode() || explorerSelection().length > 0;
@@ -248,6 +252,10 @@ function App() {
   const foldersFirst = signal(true);
   const markdownContents = signal(true);
   const cutPaths = signal<string[]>([]);
+  // Tree drag and drop: the entries being dragged and the folder they would land in.
+  const draggedPaths = signal<string[]>([]);
+  const dropFolder = signal<string | null>(null);
+  let dragGrab = { path: "", offsetY: 0 };
   let lastEntryPress = { path: "", time: 0 };
   const gitStatus = signal<GitStatusSnapshot | null>(null);
   const recentFiles = signal<string[]>([]);
@@ -497,14 +505,8 @@ function App() {
       recentFiles.set(saved.recentFiles?.length ? saved.recentFiles : recentFilesFromTabs(saved.tabs, saved.activeFile));
       // Open the saved tree, outermost first, so each folder loads below its parent.
       const reopen = [...(saved.expandedFolders ?? [])].sort((a, b) => a.split("/").length - b.split("/").length);
-      const listed: Record<string, Entry[]> = {};
-      for (const path of reopen) {
-        try {
-          listed[path] = JSON.parse(await WorkspaceHost.list(path));
-        } catch {
-          // Skip folders that no longer exist.
-        }
-      }
+      // Folders that no longer exist are skipped.
+      const { listed } = await listFolders(reopen);
       batch(() => {
         tree.set({ ...tree(), ...listed });
         expanded.set([...new Set([...expanded(), ...Object.keys(listed)])]);
@@ -693,7 +695,7 @@ function App() {
         folder.set("");
         tree.set({ "": opened.entries });
         expanded.set([]);
-        explorerFilter.set("");
+        setExplorerFilter("");
         gitStatus.set(null);
         gitHistory.resetForWorkspace();
         diffTabs.set([]);
@@ -1391,19 +1393,43 @@ function App() {
   }
 
   /** Lists the root and every open folder again; drops open folders that are gone. */
-  async function refreshExplorer() {
-    const paths = ["", ...expanded()];
-    const gone: string[] = [];
-    // List every folder first, then update the tree once: one render, not one per folder.
+  /**
+   * Lists folders in one daemon round trip. A host without the batched request
+   * lists them one at a time. Folders that cannot be listed land in `failed`.
+   */
+  async function listFolders(paths: string[]): Promise<{ listed: Record<string, Entry[]>; failed: Record<string, unknown> }> {
     const listed: Record<string, Entry[]> = {};
+    const failed: Record<string, unknown> = {};
+    if (!paths.length) return { listed, failed };
+    let listings: { path: string; entries?: Entry[]; error?: string }[] | undefined;
+    try {
+      listings = JSON.parse(await WorkspaceHost.listMany(paths.map((path) => path || ".")));
+    } catch {
+      listings = undefined;
+    }
+    if (listings && listings.length === paths.length) {
+      listings.forEach((listing, index) => {
+        const path = paths[index]!;
+        if (listing.entries) listed[path] = listing.entries;
+        else failed[path] = new Error(listing.error ?? "Cannot list folder");
+      });
+      return { listed, failed };
+    }
     for (const path of paths) {
       try {
         listed[path] = JSON.parse(await WorkspaceHost.list(path || "."));
       } catch (error) {
-        if (!path) throw error;
-        gone.push(path);
+        failed[path] = error;
       }
     }
+    return { listed, failed };
+  }
+
+  async function refreshExplorer() {
+    // List every folder first, then update the tree once: one render, not one per folder.
+    const { listed, failed } = await listFolders(["", ...expanded()]);
+    if ("" in failed) throw failed[""];
+    const gone = Object.keys(failed);
     batch(() => {
       tree.set({ ...tree(), ...listed });
       if (gone.length) {
@@ -1452,7 +1478,7 @@ function App() {
     foldersFirst: foldersFirst(),
   });
 
-  const treeRows = () => explorerTreeRows(tree(), expanded(), explorerFilter(), explorerOptions(), isHiddenEntry);
+  const treeRows = () => explorerTreeRows(tree(), expanded(), appliedExplorerFilter(), explorerOptions(), isHiddenEntry);
   const unhiddenEntries = () => visibleExplorerEntries(tree()[""] ?? [], {
     patterns: effective().hiddenPatterns,
     query: "",
@@ -1655,6 +1681,12 @@ function App() {
   async function pasteCutEntries(target = folder()) {
     const items = cutPaths();
     if (!items.length) return;
+    await moveEntries(items, target);
+    cutPaths.set([]);
+  }
+
+  /** Moves entries into `target`, asking before it replaces one there. */
+  async function moveEntries(items: string[], target: string) {
     let overwriteAll = false;
     let skipAll = false;
     await run(async () => {
@@ -1690,11 +1722,66 @@ function App() {
         }
         await WorkspaceHost.explorerRename(from, to, overwrite);
         editor.moveTree(from, to);
+        expanded.set(expanded().map((path) => remapMovedPath(path, from, to) ?? path));
       }
-      cutPaths.set([]);
       explorerSelection.set([]);
+      // Show where the entries went.
+      if (target && !expanded().includes(target)) expanded.set([...expanded(), target]);
       await refreshExplorer();
     });
+  }
+
+  /** The folder a drop on tree row `index` lands in: the folder itself, a file's folder, or the root below the last row. */
+  function dropFolderAt(index: number): string {
+    const row = treeRows()[index];
+    if (!row) return "";
+    return row.entry.kind === "directory" ? row.path : parentFolder(row.path);
+  }
+
+  function startEntryDrag(path: string) {
+    if (busy() || renaming() || creating()) return;
+    draggedPaths.set(explorerSelection().includes(path) ? explorerSelection().slice() : [path]);
+    dropFolder.set(null);
+  }
+
+  function hoverEntryDrag(path: string) {
+    if (!draggedPaths().length) return;
+    dropFolder.set(dropFolderAt(treeRows().findIndex((row) => row.path === path)));
+  }
+
+  /** Drops what was dragged from row `path` on the row the pointer is over now. */
+  async function endEntryDrag(path: string, event: PanEvent) {
+    const items = draggedPaths();
+    draggedPaths.set([]);
+    dropFolder.set(null);
+    if (!items.length || event.cancelled) return;
+    const start = treeRows().findIndex((row) => row.path === path);
+    if (start < 0) return;
+    const grab = dragGrab.path === path ? dragGrab.offsetY : layout.treeRowHeight / 2;
+    const target = dropFolderAt(start + Math.floor((grab + event.translation.y) / layout.treeRowHeight));
+    const moving = items.filter((from) => parentFolder(from) !== target && target !== from && !target.startsWith(`${from}/`));
+    if (!moving.length) return;
+    await moveEntries(moving, target);
+  }
+
+  function setExplorerFilter(value: string) {
+    explorerFilter.set(value);
+    if (explorerFilterTimer) clearTimeout(explorerFilterTimer);
+    explorerFilterTimer = undefined;
+    if (!value) {
+      appliedExplorerFilter.set("");
+      return;
+    }
+    explorerFilterTimer = setTimeout(() => {
+      explorerFilterTimer = undefined;
+      appliedExplorerFilter.set(explorerFilter());
+    }, EXPLORER_FILTER_DELAY_MS);
+  }
+
+  function cancelRenaming() {
+    renaming.set(false);
+    // Renaming selected the row; outside select mode, put it back.
+    if (!explorerSelectMode()) explorerSelection.set([]);
   }
 
   async function revealActiveFile() {
@@ -1743,11 +1830,11 @@ function App() {
   /** The explorer header's menu: what the tree shows and how it is ordered. */
   function openExplorerViewMenu() {
     void Menu.popup([
-      { label: "Show hidden files", checked: showHidden(), onSelect: () => showHidden.set(!showHidden()) },
-      { label: "Show ignored files", checked: showIgnored(), onSelect: () => showIgnored.set(!showIgnored()) },
-      { label: "Sort folders first", checked: foldersFirst(), onSelect: () => foldersFirst.set(!foldersFirst()) },
+      { label: t("menu.showHidden"), checked: showHidden(), onSelect: () => showHidden.set(!showHidden()) },
+      { label: t("menu.showIgnored"), checked: showIgnored(), onSelect: () => showIgnored.set(!showIgnored()) },
+      { label: t("menu.foldersFirst"), checked: foldersFirst(), onSelect: () => foldersFirst.set(!foldersFirst()) },
       { type: "separator" },
-      { label: "Select files", checked: multiSelecting(), onSelect: toggleExplorerSelectMode },
+      { label: t("menu.selectFiles"), checked: multiSelecting(), onSelect: toggleExplorerSelectMode },
     ]).catch(reportError);
   }
 
@@ -1761,31 +1848,31 @@ function App() {
     selectionAnchor = path;
     selectionCursor = path;
     void Menu.popup([
-      { label: "New file", onSelect: () => startCreating(false, here) },
-      { label: "New folder", onSelect: () => startCreating(true, here) },
+      { label: t("menu.newFile"), onSelect: () => startCreating(false, here) },
+      { label: t("menu.newFolder"), onSelect: () => startCreating(true, here) },
       { type: "separator" },
-      { label: "Rename", disabled: targets.length !== 1, onSelect: () => startRenaming(path) },
-      { label: "Cut", onSelect: () => cutExplorerSelection(targets) },
-      { label: "Paste", disabled: !cutPaths().length, onSelect: () => { void pasteCutEntries(here); } },
+      { label: t("menu.rename"), disabled: targets.length !== 1, onSelect: () => startRenaming(path) },
+      { label: t("menu.cut"), onSelect: () => cutExplorerSelection(targets) },
+      { label: t("menu.paste"), disabled: !cutPaths().length, onSelect: () => { void pasteCutEntries(here); } },
       { type: "separator" },
-      { label: "Copy path", onSelect: () => copyExplorerPaths(true, targets) },
-      { label: "Copy relative path", onSelect: () => copyExplorerPaths(false, targets) },
+      { label: t("menu.copyPath"), onSelect: () => copyExplorerPaths(true, targets) },
+      { label: t("menu.copyRelativePath"), onSelect: () => copyExplorerPaths(false, targets) },
       { type: "separator" },
-      { label: targets.length > 1 ? `Delete ${targets.length} items` : "Delete", onSelect: () => { void deleteExplorerSelection(targets); } },
+      { label: targets.length > 1 ? t("menu.deleteItems", { count: targets.length }) : t("menu.delete"), onSelect: () => { void deleteExplorerSelection(targets); } },
     ], at).catch(reportError);
   }
 
   function openTrustMenu() {
     const trust = workspaceTrust();
     if (!trust) return;
-    const detected = trust.environment !== "none" ? ` Detected ${trust.environment}.` : "";
+    const detected = trust.environment !== "none" ? t("trust.detected", { environment: trust.environment }) : "";
     const choose = (choice: "trusted" | "restricted" | "blocked") => { void setWorkspaceTrust(choice).catch(reportError); };
     void Menu.popup([
-      { label: (trust.choice === "blocked" ? "Terminals and project tools are off." : "Project tools are off.") + detected, disabled: true },
+      { label: t(trust.choice === "blocked" ? "trust.terminalsOff" : "trust.toolsOff") + detected, disabled: true },
       { type: "separator" },
-      { label: "Trust workspace", onSelect: () => choose("trusted") },
-      { label: "Restrict workspace", checked: trust.choice === "restricted", onSelect: () => choose("restricted") },
-      { label: "Block workspace", checked: trust.choice === "blocked", onSelect: () => choose("blocked") },
+      { label: t("trust.trust"), onSelect: () => choose("trusted") },
+      { label: t("trust.restrict"), checked: trust.choice === "restricted", onSelect: () => choose("restricted") },
+      { label: t("trust.block"), checked: trust.choice === "blocked", onSelect: () => choose("blocked") },
     ]).catch(reportError);
   }
 
@@ -3481,17 +3568,17 @@ function App() {
                   </If>
                   <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void run(() => refreshExplorer()); }} />
                   <IconButton testID="explorer-collapse" icon="chevrons-down-up" label="Collapse folders" disabled={!expanded().length} size={layout.controlXs} iconSize={layout.iconSm} onPress={collapseExplorer} />
-                  <IconButton testID="explorer-view-options" icon="sliders-horizontal" label="View options" tooltip="View options" selected={multiSelecting()} size={layout.controlXs} iconSize={layout.iconSm} onPress={openExplorerViewMenu} />
+                  <IconButton testID="explorer-view-options" icon="sliders-horizontal" label={t("menu.viewOptions")} tooltip={t("menu.viewOptions")} selected={multiSelecting()} size={layout.controlXs} iconSize={layout.iconSm} onPress={openExplorerViewMenu} />
                 </View>
               </View>
               <View style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
                   <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
                     value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
-                    onChange={({ value }) => explorerFilter.set(value)}
+                    onChange={({ value }) => setExplorerFilter(value)}
                     style={[styles.compactInput, { flex: 1, height: 26 }]} />
                   <If when={explorerFilter()}>
-                    <IconButton testID="clear-explorer-filter" icon="x" label="Clear filter" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => explorerFilter.set("")} />
+                    <IconButton testID="clear-explorer-filter" icon="x" label="Clear filter" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => setExplorerFilter("")} />
                   </If>
                 </View>
                 <If when={cutPaths().length > 0}>
@@ -3514,10 +3601,10 @@ function App() {
               </If>
               <If when={renaming()}>
                 <View style={{ width: 232, maxWidth: "100%", padding: space.cozy, gap: space.snug }}>
-                  <Input testID="explorer-rename-input" value={renameName()} onChange={({ value }) => renameName.set(value)} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
+                  <Input testID="explorer-rename-input" value={renameName()} onChange={({ value }) => renameName.set(value)} onSubmit={() => { void renameExplorerEntry(); }} onKeyDown={(event) => { if (event.key === "Escape") cancelRenaming(); }} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
                   <View style={{ flexDirection: "row", gap: space.cozy }}>
-                    <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Save</Text></Button>
-                    <Button testID="explorer-rename-cancel" onPress={() => renaming.set(false)} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text></Button>
+                    <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{t("menu.save")}</Text></Button>
+                    <Button testID="explorer-rename-cancel" onPress={cancelRenaming} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("dialog.cancel")}</Text></Button>
                   </View>
                 </View>
               </If>
@@ -3580,7 +3667,7 @@ function App() {
                 </View>
               </If>
               <Scroll style={{ flex: 1, minHeight: 0 }}>
-                <View testID="explorer-tree" role="tree" style={{ paddingHorizontal: space.snug, paddingVertical: space.snug }}>
+                <View testID="explorer-tree" role="tree" style={{ paddingHorizontal: space.snug, paddingVertical: space.snug, borderRadius: radius.base, ...(dropFolder() === "" ? { backgroundColor: colors.accent } : {}) }}>
                   <Each of={treeRows()} key={(row) => row.path}>
                     {(row) => {
                       const entry = () => row().entry;
@@ -3632,6 +3719,10 @@ function App() {
                             testID={"entry-" + path()}
                             role="treeitem"
                             onContextMenu={(event) => openEntryMenu(path(), event.pagePosition)}
+                            onPressDown={(event) => { dragGrab = { path: path(), offsetY: event.position.y }; }}
+                            onPanStart={() => startEntryDrag(path())}
+                            onPanEnd={(event) => { void endEntryDrag(path(), event).catch(reportError); }}
+                            onMouseMove={() => hoverEntryDrag(path())}
                             accessibilityLabel={entry().name}
                             accessibilityLevel={depth() + 1}
                             focusable={!busy() && entry().kind !== "other"}
@@ -3658,7 +3749,7 @@ function App() {
                                 void openFile(path(), undefined, !double);
                               }
                             }}
-                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + depth() * TREE_INDENT, paddingRight: space.snug, borderRadius: radius.base }}
+                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + depth() * TREE_INDENT, paddingRight: space.snug, borderRadius: radius.base, ...(dropFolder() !== null && dropFolder() === path() ? { backgroundColor: colors.selected, borderWidth: 1, borderColor: colors.primary } : {}) }}
                             hoverStyle={{ backgroundColor: colors.accent }}
                             selectedStyle={{ backgroundColor: colors.selected }}
                           >
@@ -4128,14 +4219,14 @@ function App() {
             <If when={workspaceTrust() && workspaceTrust()!.choice !== "trusted"}>
               <Button
                 testID="status-trust"
-                accessibilityLabel={workspaceTrust()!.choice === "blocked" ? "Workspace blocked" : "Workspace restricted"}
+                accessibilityLabel={t(workspaceTrust()!.choice === "blocked" ? "trust.blockedLabel" : "trust.restrictedLabel")}
                 hasPopup
                 onPress={openTrustMenu}
                 hoverStyle={{ backgroundColor: colors.accent }}
                 style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm, backgroundColor: colors.warningBg }}
               >
                 <Icon name="shield-alert" size={layout.iconXs} color={colors.warning} />
-                <Text style={{ color: colors.warning, fontSize: fontSize.sm }}>{workspaceTrust()!.choice === "blocked" ? "Blocked" : "Restricted"}</Text>
+                <Text style={{ color: colors.warning, fontSize: fontSize.sm }}>{t(workspaceTrust()!.choice === "blocked" ? "trust.blocked" : "trust.restricted")}</Text>
               </Button>
             </If>
             <Button

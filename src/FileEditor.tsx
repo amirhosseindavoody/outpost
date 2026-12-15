@@ -3,6 +3,7 @@ import type { Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
+import { t } from "./i18n";
 import { isVirtualBufferPath, virtualBufferPath } from "./clientCommands";
 import type { FileLocation } from "./TerminalPane";
 import type { SymbolPaletteItem } from "./CommandPalette";
@@ -1805,15 +1806,15 @@ export function FileEditor(props: {
   function openMoreMenu(path: string) {
     if (editor.selected() !== path) editor.select(path);
     void Menu.popup([
-      { label: "Save", onSelect: () => perform(editor.save()) },
-      { label: "Save As...", onSelect: () => showForm("save-as") },
+      { label: t("menu.save"), onSelect: () => perform(editor.save()) },
+      { label: t("menu.saveAs"), onSelect: () => showForm("save-as") },
       { type: "separator" },
-      { label: "Word wrap", checked: editor.wrap(), onSelect: () => perform(editor.toggleWrap()) },
-      { label: "Show whitespace", checked: editor.showWhitespaces(), onSelect: () => editor.toggleWhitespace() },
+      { label: t("menu.wordWrap"), checked: editor.wrap(), onSelect: () => perform(editor.toggleWrap()) },
+      { label: t("menu.showWhitespace"), checked: editor.showWhitespaces(), onSelect: () => editor.toggleWhitespace() },
       { type: "separator" },
-      { label: "New untitled file", onSelect: () => perform(editor.newUntitled()) },
-      { label: "Open file by path...", onSelect: () => showForm("new") },
-      { label: "Recovered drafts", onSelect: () => perform(showDrafts()) },
+      { label: t("command.newUntitledFile"), onSelect: () => perform(editor.newUntitled()) },
+      { label: t("menu.openByPath"), onSelect: () => showForm("new") },
+      { label: t("menu.recoveredDrafts"), onSelect: () => perform(showDrafts()) },
       { type: "separator" },
       ...tabMenuItems(path),
     ]).catch(props.onError);

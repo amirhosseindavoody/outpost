@@ -4,7 +4,7 @@ use crate::{
     workspace::Workspace,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use outpost_protocol::{Request, Response, VERSION, local, read_frame, write_frame};
+use outpost_protocol::{Listing, Request, Response, VERSION, local, read_frame, write_frame};
 use rustix::fs::{FlockOperation, OFlags};
 use std::collections::HashMap;
 use std::fs;
@@ -339,6 +339,26 @@ impl Session {
             Request::List { path } => Response::Listed {
                 entries: self.workspace()?.list(&path)?,
             },
+            Request::ListMany { paths } => {
+                let workspace = self.workspace()?;
+                Response::ListedMany {
+                    listings: paths
+                        .into_iter()
+                        .map(|path| match workspace.list(&path) {
+                            Ok(entries) => Listing {
+                                path,
+                                entries: Some(entries),
+                                error: None,
+                            },
+                            Err(error) => Listing {
+                                path,
+                                entries: None,
+                                error: Some(format!("{error:#}")),
+                            },
+                        })
+                        .collect(),
+                }
+            }
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },

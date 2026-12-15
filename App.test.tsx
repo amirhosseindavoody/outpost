@@ -1085,6 +1085,7 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   expect(fileIconAsset("app.tsx", "file")).not.toBe(fileIconAsset("unknown.xyz", "file"));
 
   await app.type("id:explorer-filter", "read");
+  await app.wait(200);
   expect(app.shows("id:entry-README.md")).toBe(true);
   expect(app.shows("id:entry-Cargo.toml")).toBe(false);
   expect(app.shows("id:entry-src")).toBe(false);
@@ -1095,12 +1096,14 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   expect(app.shows("id:entry-Cargo.toml")).toBe(false);
 
   await app.type("id:explorer-filter", "zzz");
+  await app.wait(200);
   await app.waitFor("text:No matching files or folders");
 
   await app.press("id:clear-explorer-filter");
   await app.waitFor("id:entry-src");
 
   await app.type("id:explorer-filter", "SR");
+  await app.wait(200);
   expect(app.shows("id:entry-src")).toBe(true);
   await app.press("id:entry-src");
   await app.waitFor("id:entry-src/main.rs");
@@ -1113,6 +1116,7 @@ test("hides .git, filters explorer live, and renders file type glyphs", async ()
   // Files in listed folders are found by the filter too.
   await app.press("id:clear-explorer-filter");
   await app.type("id:explorer-filter", "lib");
+  await app.wait(200);
   await app.waitUntil(() => !app.shows("id:entry-src/main.rs"));
   expect(app.shows("id:entry-src/lib.rs")).toBe(true);
   expect(app.shows("id:entry-README.md")).toBe(false);
@@ -1539,6 +1543,7 @@ test("applies context-aware keybindings across global, editor, and terminal focu
 
   // While focus is not on the editor, editor-only mod+k should NOT trigger toggleWrap.
   await app.type("id:explorer-filter", "r");
+  await app.wait(200);
   await app.keyboard.press("mod+k");
   expect(await menuChecked(app, "id:tab-actions", "Word wrap")).toBe(false);
   await app.press("id:clear-explorer-filter");
@@ -1644,6 +1649,142 @@ test("reconnects automatically with backoff after daemon drop and reconciles uns
   expect(openCalls).toBe(4);
   expect(app.value("id:file-view")).toBe("local # Outpost");
   expect(savedEdits.some((entry) => entry.revision === 10 && entry.text === "local # Outpost")).toBe(true);
+});
+
+test("drags tree entries into folders, lists the tree in one request, and filters after typing pauses", async () => {
+  const stubs = modules();
+  const listing: Record<string, Array<{ name: string; kind: string }>> = {
+    ".": [{ name: "docs", kind: "directory" }, { name: "src", kind: "directory" }, { name: "README.md", kind: "file" }],
+    docs: [{ name: "guide.md", kind: "file" }],
+    src: [{ name: "main.rs", kind: "file" }],
+  };
+  const batches: string[][] = [];
+  const singles: string[] = [];
+  const moves: string[] = [];
+  const move = (from: string, to: string) => {
+    const split = (path: string) => {
+      const at = path.lastIndexOf("/");
+      return at < 0 ? [".", path] : [path.slice(0, at), path.slice(at + 1)];
+    };
+    const [fromParent, name] = split(from);
+    const [toParent, newName] = split(to);
+    const entry = listing[fromParent]!.find((item) => item.name === name)!;
+    listing[fromParent] = listing[fromParent]!.filter((item) => item.name !== name);
+    listing[toParent] = [...(listing[toParent] ?? []), { ...entry, name: newName! }];
+    for (const key of Object.keys(listing)) {
+      if (key === from || key.startsWith(from + "/")) {
+        listing[to + key.slice(from.length)] = listing[key]!;
+        delete listing[key];
+      }
+    }
+  };
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: listing["."] }),
+        "WorkspaceHost.list": (path: string) => {
+          singles.push(path);
+          return JSON.stringify(listing[path || "."] ?? []);
+        },
+        "WorkspaceHost.listMany": (paths: string[]) => {
+          batches.push(paths);
+          return JSON.stringify(paths.map((path) => listing[path]
+            ? { path, entries: listing[path] }
+            : { path, error: "No such folder" }));
+        },
+        "WorkspaceHost.explorerRename": (from: string, to: string, overwrite: boolean) => {
+          moves.push(`${from}->${to}:${overwrite}`);
+          move(from, to);
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+
+  // Open both folders, then refresh: one listing request for the whole tree.
+  await app.press("id:entry-docs");
+  await app.waitFor("id:entry-docs/guide.md");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-src/main.rs");
+  singles.length = 0;
+  batches.length = 0;
+  await app.press("id:refresh-explorer");
+  await app.waitUntil(() => batches.length === 1);
+  expect(batches[0]).toEqual([".", "docs", "src"]);
+  expect(singles).toEqual([]);
+
+  // Rows: docs, docs/guide.md, src, src/main.rs, README.md (22 points each).
+  // README.md dropped on src/main.rs lands in src, the file's folder.
+  await app.drag("id:entry-README.md", { y: -22 });
+  await app.waitUntil(() => moves.length === 1);
+  expect(moves).toEqual(["README.md->src/README.md:false"]);
+  await app.waitFor("id:entry-src/README.md");
+  expect(app.shows("id:entry-README.md")).toBe(false);
+
+  // A folder dropped on a folder row moves into it; the target opens to show it.
+  await app.press("id:entry-docs");
+  await app.waitUntil(() => !app.shows("id:entry-docs/guide.md"));
+  // Rows: docs, src, src/main.rs, src/README.md. Drag src onto docs.
+  await app.drag("id:entry-src", { y: -22 });
+  await app.waitUntil(() => moves.length === 2);
+  expect(moves[1]).toBe("src->docs/src:false");
+  await app.waitFor("id:entry-docs/src/main.rs");
+
+  // A drop back in the entry's own folder does nothing.
+  await app.drag("id:entry-docs/guide.md", { y: 0 });
+  await app.wait(100);
+  expect(moves.length).toBe(2);
+
+  // The filter applies once typing pauses, and at once when cleared.
+  await app.type("id:explorer-filter", "guide");
+  expect(app.shows("id:entry-docs/src")).toBe(true);
+  await app.wait(200);
+  await app.waitUntil(() => !app.shows("id:entry-docs/src"));
+  expect(app.shows("id:entry-docs/guide.md")).toBe(true);
+  await app.press("id:clear-explorer-filter");
+  await app.waitFor("id:entry-docs/src");
+
+  // Cancelling a rename leaves nothing selected, so the row checkboxes go away.
+  await app.rightClick("id:entry-docs/guide.md");
+  await app.chooseMenuItem("Rename");
+  await app.waitFor("id:explorer-rename-input");
+  expect(app.shows("id:select-entry-docs/guide.md")).toBe(true);
+  await app.press("id:explorer-rename-cancel");
+  await app.waitUntil(() => !app.shows("id:explorer-rename-input"));
+  expect(app.shows("id:select-entry-docs/guide.md")).toBe(false);
+});
+
+test("lists the tree one folder at a time when the host has no batched listing", async () => {
+  const stubs = modules();
+  const singles: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.list": (path: string) => {
+          singles.push(path);
+          return JSON.stringify(path === "src" ? [{ name: "main.rs", kind: "file" }] : root);
+        },
+        "WorkspaceHost.listMany": () => {
+          throw new Error("unknown request");
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-src/main.rs");
+  singles.length = 0;
+  await app.press("id:refresh-explorer");
+  await app.waitUntil(() => singles.length === 2);
+  expect(singles).toEqual([".", "src"]);
+  expect(app.shows("id:entry-src/main.rs")).toBe(true);
 });
 
 test("walks the explorer tree with the arrow keys, creates entries, and badges Git changes", async () => {
