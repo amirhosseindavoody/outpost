@@ -2,6 +2,8 @@
 
 outpost is an open-source development environment with a desktop app and a headless daemon for local use or SSH.
 
+Website: https://amirhosseindavoody.github.io/outpost/
+
 ![outpost editor with tabs and breadcrumbs](docs/screenshots/editor.png)
 
 ## Install
