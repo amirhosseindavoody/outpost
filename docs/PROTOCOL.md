@@ -1,4 +1,4 @@
-# Protocol v33
+# Protocol v35
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":34}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":35}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `lsp_workspace_symbols` | `query`, optional `language` | `lsp_workspace_symbol_results` with per-server `servers` |
 | `lsp_prepare_rename` | `path`, `language`, `revision`, `position` | `lsp_prepare_rename_result` with `can_rename`, optional `range`, optional `placeholder`, `fallback`, optional `error` |
 | `lsp_rename` | `path`, `language`, `revision`, `position`, `new_name` | `lsp_result` with `revision` and per-server `servers` |
-| `lsp_code_actions` | `path`, `language`, `revision`, `start`, `end`, optional `diagnostics` | `lsp_result` with `revision` and per-server `servers` |
+| `lsp_code_actions` | `path`, `language`, `revision`, `start`, `end`, optional `diagnostics` and `only` (array of code action kinds) | `lsp_result` with `revision` and per-server `servers` |
 | `lsp_code_action_resolve` | `server`, `action` | `lsp_code_action_resolved` with `server` and `action` |
 | `lsp_execute_command` | `server`, `command`, `arguments`, optional `known_revisions` | `lsp_command_executed` with `result`, `applied_files`, and `buffers` |
 | `lsp_workspace_edit_preview` | optional `title`, `edit`, optional `known_revisions` | `lsp_workspace_edit_previewed` with `proposal_id`, `title`, and `files` |
@@ -119,7 +119,7 @@ Clients that share a workspace share buffers. An edit replaces the stored text a
 
 Both conflict choices require the current revision. The daemon checkpoints dirty drafts and pathless untitled buffers (`untitled:<id>`) separately in its private XDG state directory. To save an untitled buffer, promote it to a workspace path first.
 
-Language requests use the daemon buffer at the requested revision. `lsp_request` supports `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, and `formatting`. Hover, completion, signature help, definitions, references, and implementations require a position. Positions are zero-based with `character` measured in UTF-16 code units. `lsp_code_actions` can include diagnostics from the selected range. Formatting returns LSP text edits. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error. The client uses a separate connection for language operations. A request waits 3 seconds for a server unless the server's `timeout_ms` (100 through 120000) says otherwise.
+Language requests use the daemon buffer at the requested revision. `lsp_request` supports `diagnostics`, `hover`, `completion`, `signature_help`, `definition`, `references`, `implementation`, `document_symbols`, and `formatting`. Hover, completion, signature help, definitions, references, and implementations require a position. Positions are zero-based with `character` measured in UTF-16 code units. `lsp_code_actions` can include diagnostics from the selected range. The daemon forwards a nonempty `only` list as LSP `context.only`. Organize Imports requests `["source.organizeImports"]`. Formatting returns LSP text edits. Workspace edits preview open buffers and disk files, check buffer revisions and disk bytes before commit, and roll back on error. The client uses a separate connection for language operations. A request waits 3 seconds for a server unless the server's `timeout_ms` (100 through 120000) says otherwise.
 
 Opening a matching buffer in a trusted workspace starts the configured servers, using the daemon's cache by default. Connections to the same canonical root share one instance of each server. After an unexpected exit, the daemon reports `restarting` with the failure in `last_error` and the pending attempt in `progress`. It retries after 250 ms, 500 ms, and 1 second, with up to three automatic attempts in a rolling 60-second window. It resends synchronized documents once the server initializes. After exhausting the budget, the server reports `error` and can be started again manually. The daemon retains bounded stderr, `logMessage`, and lifecycle logs. A manual stop cancels pending retries. When the last connection to a root closes or the daemon stops, it sends LSP `shutdown` and `exit`, then kills and reaps children that miss the deadline.
 

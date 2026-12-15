@@ -1126,6 +1126,111 @@ test("formats UTF-16 ranges and colocated edits in one undo step with format on 
   expect(formatRequests).toBe(1);
 });
 
+test("organizes imports from the palette with a single undo and reports no action", async () => {
+  const path = "imports.py";
+  const uri = "file:///home/dev/project/imports.py";
+  const original = "import sys\nimport os\n\nprint(os, sys)\n";
+  const organized = "import os\nimport sys\n\nprint(os, sys)\n";
+  const action = { title: "Organize imports (Ruff)", kind: "source.organizeImports.ruff", data: { uri } };
+  const edit = { changes: { [uri]: [{
+    range: { start: { line: 0, character: 0 }, end: { line: 2, character: 0 } },
+    newText: "import os\nimport sys\n",
+  }] } };
+  let text = original;
+  let revision = 0;
+  let requests = 0;
+  let resolves = 0;
+  let canceled = false;
+  const large = fakeLargeFile(8);
+  const snapshot = () => JSON.stringify({ path, text, revision, dirty: text !== original, conflict: false, exists: true });
+  const app = await open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({
+          root: "/home/dev/project",
+          entries: [{ name: path, kind: "file" }, { name: "big.log", kind: "file" }],
+        }),
+        "WorkspaceHost.bufferOpen": (target: string) => {
+          if (target === "big.log") throw new Error("file is larger than 1 MiB");
+          return snapshot();
+        },
+        "WorkspaceHost.bufferRefresh": snapshot,
+        "WorkspaceHost.large": large.handle,
+        "WorkspaceHost.bufferEdit": (target: string, expected: number, value: string) => {
+          expect(target).toBe(path);
+          expect(expected).toBe(revision);
+          text = value;
+          revision++;
+          return snapshot();
+        },
+        "WorkspaceHost.lspCodeActions": (
+          target: string, language: string, expected: number,
+          _startLine: number, _startColumn: number, _endLine: number, _endColumn: number,
+          diagnostics: string, only: string[],
+        ) => {
+          expect(target).toBe(path);
+          expect(language).toBe("python");
+          expect(expected).toBe(revision);
+          expect(JSON.parse(diagnostics)).toEqual([]);
+          expect(only).toEqual(["source.organizeImports"]);
+          requests++;
+          const result = text === original ? [
+            { ...action, title: "Unrelated quick fix", kind: "quickfix" },
+            { ...action, title: "Disabled organize action", disabled: { reason: "Unavailable" } },
+            action,
+          ] : [];
+          return JSON.stringify({ revision, servers: [{ name: "ruff", error: null, result }] });
+        },
+        "WorkspaceHost.lspCodeActionResolve": (server: string, raw: string) => {
+          expect(server).toBe("ruff");
+          expect(JSON.parse(raw)).toEqual(action);
+          resolves++;
+          return JSON.stringify({ server, action: { ...action, edit } });
+        },
+        "WorkspaceHost.lspWorkspaceEditPreview": (_title: string, raw: string, revisions: string) => {
+          expect(JSON.parse(raw)).toEqual(edit);
+          expect(JSON.parse(revisions)).toEqual([{ path, revision }]);
+          return JSON.stringify({
+            proposal_id: "organize",
+            files: [{ path, kind: "edit", open_buffer: true, old_text: original, new_text: organized }],
+          });
+        },
+        "WorkspaceHost.lspWorkspaceEditCancel": (id: string) => {
+          expect(id).toBe("organize");
+          canceled = true;
+        },
+      },
+    },
+  });
+  await app.press("id:entry-imports.py");
+  await app.waitUntil(() => app.value("id:file-view") === original);
+  await app.press("id:entry-big.log");
+  await app.waitFor("id:large-file-view");
+  await app.press("id:open-command-palette");
+  await app.press("id:palette-organize-imports");
+  await app.waitFor("id:status-organize-imports");
+  expect(requests).toBe(0);
+  await app.press("id:large-file-close");
+  await app.waitUntil(() => app.value("id:file-view") === original);
+  await app.press("id:open-command-palette");
+  await app.press("id:palette-organize-imports");
+  await app.waitUntil(() => text === organized && app.value("id:file-view") === organized);
+  expect(canceled).toBe(true);
+  await app.press("id:open-command-palette");
+  await app.press("id:palette-organize-imports");
+  await app.waitFor("id:status-organize-imports");
+  expect(app.texts()).toContain("No import changes available.");
+  await app.type("id:file-view", "");
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => text === original && app.value("id:file-view") === original);
+  expect(requests).toBe(2);
+  expect(resolves).toBe(1);
+});
+
 test("opens a fuzzy path and runs a project search from the command palette", async () => {
   const stubs = modules();
   const queries: string[] = [];

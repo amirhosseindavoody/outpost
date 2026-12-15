@@ -63,7 +63,7 @@ while (message := read()) is not None:
             time.sleep(30)
         send(frame(id=request_id, result={"capabilities": {
             "textDocumentSync": 1, "hoverProvider": True, "definitionProvider": True,
-            "documentFormattingProvider": True, "codeActionProvider": True,
+            "documentFormattingProvider": True, "codeActionProvider": {"resolveProvider": True},
         }}))
     elif method == "initialized":
         record("initialized")
@@ -93,13 +93,36 @@ while (message := read()) is not None:
             result = [{"targetUri": target, "targetRange": first_character, "targetSelectionRange": first_character}]
         send(frame(id=request_id, result=result))
     elif method == "textDocument/codeAction":
-        assert params["range"] == first_character
-        assert params["context"]["diagnostics"] == [diagnostic]
         uri = params["textDocument"]["uri"]
-        send(frame(id=request_id, result=[{
-            "title": "Fix F001", "kind": "quickfix", "isPreferred": True,
-            "edit": {"changes": {uri: [{"range": first_character, "newText": "V"}]}},
-        }]))
+        if "only" in params["context"]:
+            assert params["context"] == {"only": ["source.organizeImports"], "diagnostics": []}
+            assert params["range"] == {"start": first_character["start"], "end": first_character["start"]}
+            result = []
+            if documents[uri].startswith("import sys\nimport os\n"):
+                result.append({
+                    "title": "Organize Imports", "kind": "source.organizeImports",
+                    "data": {"uri": uri},
+                })
+        else:
+            assert params["range"] == first_character
+            assert params["context"]["diagnostics"] == [diagnostic]
+            result = [{
+                "title": "Fix F001", "kind": "quickfix", "isPreferred": True,
+                "edit": {"changes": {uri: [{"range": first_character, "newText": "V"}]}},
+            }]
+        send(frame(id=request_id, result=result))
+    elif method == "codeAction/resolve":
+        assert params["kind"] == "source.organizeImports"
+        uri = params["data"]["uri"]
+        assert uri in documents
+        params["edit"] = {"documentChanges": [{
+            "textDocument": {"uri": uri, "version": None},
+            "edits": [{
+                "range": {"start": first_character["start"], "end": {"line": 2, "character": 0}},
+                "newText": "import os\nimport sys\n",
+            }],
+        }]}
+        send(frame(id=request_id, result=params))
     elif request_id == "fake-config":
         assert message["result"] == [None]
         record("configuration")

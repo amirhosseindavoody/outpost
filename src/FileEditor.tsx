@@ -693,15 +693,28 @@ export function createFileEditor(
       || current.revision !== file.revision || current.value !== file.value) {
       throw new Error(t("lsp.formatChanged"));
     }
-    if (!changes) return;
-    const { value, editorEdits } = changes;
-    if (value !== file.value) {
-      refs.get(path)?.edit(editorEdits);
-      edit(path, value);
-      clearTimeout(timers.get(path));
-      timers.delete(path);
-      await flush(path);
-    }
+    if (changes) await commitEditorEdits(path, changes.value, changes.editorEdits);
+  }
+
+  async function commitEditorEdits(path: string, value: string, editorEdits: EditorEdit[]) {
+    if (value === find(path)?.value) return;
+    refs.get(path)?.edit(editorEdits);
+    edit(path, value);
+    clearTimeout(timers.get(path));
+    timers.delete(path);
+    await flush(path);
+  }
+
+  function applyDocumentEdit(file: Snapshot, value: string, editorEdit: EditorEdit) {
+    return enqueue(file.path, async () => {
+      const current = active();
+      if (!connected() || large() || current?.path !== file.path || current.stale
+        || current.revision !== file.revision || current.value !== file.text) {
+        throw new Error(t("lsp.staleCodeAction"));
+      }
+      if (current.readOnly || viewReadOnly(file.path)) throw new Error(t("lsp.formatReadOnly"));
+      await commitEditorEdits(file.path, value, [editorEdit]);
+    });
   }
 
   function runCommand(command: EditorCommand, path = selected()) {
@@ -1475,7 +1488,7 @@ export function createFileEditor(
     findOpen, replaceOpen, queryReplaceMode, findQuery, replaceText, findOptions, findResult, currentMatchText, replaceNotice, findFocusSeq,
     applyPersistedSearchOptions, persistedSearchOptions, openFind, closeFind, updateFindQuery, toggleFindOption,
     findNext, findPrevious, replaceCurrent, skipMatch, replaceAllMatches, startQueryReplace, refreshCurrentMatchText,
-    synchronize, syncExternal, knownRevisions, applyBufferUpdates, prepareWorkspaceSwitch, clearWorkspace, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
+    synchronize, syncExternal, knownRevisions, applyDocumentEdit, applyBufferUpdates, prepareWorkspaceSwitch, clearWorkspace, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
   };
 }
 
@@ -1531,6 +1544,7 @@ export function FileEditor(props: {
     workspaceSymbols: (query: string) => Promise<SymbolPaletteItem[]>;
     renameSymbol: () => Promise<void>;
     showCodeActions: () => Promise<void>;
+    organizeImports: () => Promise<string | undefined>;
   }) => void;
   onWorkspaceFilesMutated?: (paths: string[]) => void;
   onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
@@ -1561,6 +1575,7 @@ export function FileEditor(props: {
     workspaceSymbols: (query: string) => tools.workspaceSymbols(query),
     renameSymbol: () => tools.startRename(),
     showCodeActions: () => tools.triggerCodeActions(),
+    organizeImports: () => tools.organizeImports(),
   });
   const form = signal<"new" | "save-as" | null>(null);
   const formSource = signal<{ path: string | null; closeAfter: boolean }>({ path: null, closeAfter: false });

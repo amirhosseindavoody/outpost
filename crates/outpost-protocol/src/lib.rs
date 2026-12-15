@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 34;
+pub const VERSION: u32 = 35;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -286,6 +286,8 @@ pub enum Request {
         end: LspPosition,
         #[serde(default)]
         diagnostics: Vec<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        only: Vec<String>,
     },
     LspCodeActionResolve {
         server: String,
@@ -1372,6 +1374,7 @@ mod tests {
                     character: 8,
                 },
                 diagnostics: vec![serde_json::json!({"message": "unused"})],
+                only: vec!["source.organizeImports".into()],
             },
             Request::LspCodeActionResolve {
                 server: "ty".into(),
