@@ -53,7 +53,7 @@ You can find and replace text, use multiple cursors, fold lines, edit large file
 
 ### Managed language servers
 
-1. Trust the workspace. Open a file. The daemon installs the servers for that file type. It uses Ruff and ty for Python and Tombi for TOML. It uses clangd for C and C++, rust-analyzer for Rust, and light-json-lsp for JSON and JSONC.
+1. Trust the workspace. Open a supported file. By default, the daemon installs the servers for that file type. It uses Ruff and ty for Python, Tombi for TOML, clangd for C and C++, and rust-analyzer for Rust. On Linux and macOS, it uses light-json-lsp for JSON and JSONC.
 2. Find the servers in `~/.cache/outpost/lsp` on the daemon host. If the daemon uses `XDG_CACHE_HOME`, look in `$XDG_CACHE_HOME/outpost/lsp`.
 3. To change a server, open **Settings**. Select **Daemon** and click **Edit JSON**. In `lsp.servers`, set `"enabled": false` to turn a server off. Set `"path": "/path/to/server"` to use your own copy. Set `"preferPath": true` to try the daemon's `PATH` first. Include each server you want to keep. Click **Save**. [See a sample configuration](docs/building.md#language-servers).
 4. Open **Settings**. Select **Local**. Under **Editor**, turn on **Format on save**. Click **Save**.
