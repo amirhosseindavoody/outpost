@@ -1,4 +1,4 @@
-# Protocol v29
+# Protocol v30
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,12 +6,13 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule; see [Event stream](#event-stream). The first request must be `{"type":"hello","version":29}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule; see [Event stream](#event-stream). The first request must be `{"type":"hello","version":30}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
 | `open` | `path` | `opened` with canonical `root` |
 | `list` | `path` | `listed` with `entries`. Each entry has `name`, `kind`, and optional `ignored`. |
+| `list_many` | `paths` | `listed_many` with `listings`. Each listing has `path` and either `entries` or `error`, so one missing folder does not fail the rest. |
 | `read` | `path` | `file` with `text` |
 | `explorer_rename` | `from`, `to`, optional `overwrite` | `ok` |
 | `explorer_delete` | `path` | `ok` |
