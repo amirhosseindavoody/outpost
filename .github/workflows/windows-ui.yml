@@ -1,0 +1,40 @@
+name: Windows UI
+
+# Runs the app on the Windows desktop host and keeps screenshots. Local
+# unsigned builds cannot run where Smart App Control enforces, so this is
+# where the Windows UI gets exercised. Run it by hand, or push a branch
+# named test/windows-ui*.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["test/windows-ui*"]
+
+jobs:
+  ui:
+    name: App on the Windows desktop host
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ext/outpost-native
+      - name: Install Native Shell
+        run: cargo install nsh-cli --version 0.9.0 --locked
+      - name: Windows checks with screenshots
+        run: nsh test --target windows --junit target/windows-ui.xml ci/windows.test.tsx
+      - name: Whole app suite on the Windows host
+        id: suite
+        continue-on-error: true
+        run: nsh test --target windows --junit target/windows-app.xml App.test.tsx
+      - name: Keep screenshots and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui
+          path: |
+            target/ui-screenshots/
+            target/windows-ui.xml
+            target/windows-app.xml
+          if-no-files-found: warn
