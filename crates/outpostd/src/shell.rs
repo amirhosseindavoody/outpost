@@ -492,7 +492,15 @@ impl Shell {
 
     pub fn process_status(&mut self) -> Result<(PtyStatus, Option<i32>)> {
         let eof = self.output.lock().unwrap().eof;
-        match self.child.try_wait()? {
+        let mut status = self.child.try_wait()?;
+        // The terminal reaches end of output a moment before the child can be
+        // reaped: wait briefly for the exit code instead of reporting none.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+        while status.is_none() && eof && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            status = self.child.try_wait()?;
+        }
+        match status {
             Some(status) => {
                 let code = i32::try_from(status.exit_code()).unwrap_or(i32::MAX);
                 Ok((PtyStatus::Exited, Some(code)))
