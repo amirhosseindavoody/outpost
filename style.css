@@ -313,6 +313,18 @@ code {
   background: var(--surface);
 }
 
+.gallery-group {
+  margin-top: 2rem;
+}
+
+.gallery-group h3 {
+  margin-bottom: 0.35rem;
+}
+
+.gallery-group p {
+  margin-bottom: 1rem;
+}
+
 .gallery-grid {
   grid-template-columns: repeat(12, minmax(0, 1fr));
 }
