@@ -368,6 +368,10 @@ impl Session {
                 buffers.forget_under(workspace, &path)?;
                 Response::Ok
             }
+            Request::ExplorerCreate { path, directory } => {
+                self.workspace()?.create_entry(&path, directory)?;
+                Response::Ok
+            }
             Request::DaemonStatus => Response::DaemonStatus {
                 pid: std::process::id(),
                 version: env!("CARGO_PKG_VERSION").into(),

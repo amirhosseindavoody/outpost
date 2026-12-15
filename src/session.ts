@@ -79,6 +79,8 @@ export type PersistedWorkspaceState = {
   tabs: string[];
   activeFile: string | null;
   folder: string;
+  /** Explorer folders open in the tree, outermost first. */
+  expandedFolders?: string[];
   sidebar?: Sidebar;
   recentFiles?: string[];
   terminals?: TerminalLayout;
@@ -224,6 +226,10 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ? raw.activeFile
       : null;
     const folder = typeof raw.folder === "string" ? raw.folder : "";
+    const expandedFolders = Array.isArray(raw.expandedFolders)
+      ? Array.from(new Set(raw.expandedFolders.filter((item): item is string =>
+        typeof item === "string" && item.length > 0 && !item.startsWith("/") && !item.split("/").includes("..")))).slice(0, 500)
+      : [];
     const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents" || raw.sidebar === "search" || raw.sidebar === "tours"
       ? raw.sidebar : undefined;
     const pinnedTabs = Array.isArray(raw.pinnedTabs)
@@ -267,6 +273,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ...(editorExtras ? { editorExtras } : {}),
       ...(tour ? { tour } : {}),
       ...(recentFiles.length ? { recentFiles } : {}),
+      ...(expandedFolders.length ? { expandedFolders } : {}),
     };
   } catch {
     return null;
@@ -327,6 +334,8 @@ export function updateWorkspaceStateDoc(
   const recentFiles = sanitizeRecentFiles(state.recentFiles);
   if (recentFiles.length) next.recentFiles = recentFiles;
   else delete next.recentFiles;
+  if (state.expandedFolders?.length) next.expandedFolders = state.expandedFolders;
+  else delete next.expandedFolders;
   workspaces[key] = next;
   doc.workspaces = workspaces;
   return JSON.stringify(doc);

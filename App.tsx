@@ -163,6 +163,12 @@ type Entry = ExplorerEntry;
 const TREE_INDENT = 12;
 const TREE_CHEVRON = 12;
 /** Panel resize handles: a hairline that takes the accent color while hovered or dragged. */
+/** The letter a changed file shows at the end of its Explorer row. */
+function gitBadge(code: string): string {
+  if (code === "?") return "U";
+  if (code === "U") return "!";
+  return code;
+}
 const RESIZE_HANDLE_CLASS = "bg-border group-hover:bg-primary group-active:bg-primary";
 type Workspace = { root: string; host: string | null; entries: Entry[] };
 type RemoteUpgrade = { host: string; pid: number; version: string };
@@ -234,6 +240,9 @@ function App() {
   const multiSelecting = () => explorerSelectMode() || explorerSelection().length > 0;
   const renameName = signal("");
   const renaming = signal(false);
+  /** The entry the Explorer is creating: a file or a folder, in `parent`. */
+  const creating = signal<{ directory: boolean; parent: string } | null>(null);
+  const createName = signal("");
   const showHidden = signal(false);
   const showIgnored = signal(false);
   const foldersFirst = signal(true);
@@ -486,6 +495,16 @@ function App() {
         return;
       }
       recentFiles.set(saved.recentFiles?.length ? saved.recentFiles : recentFilesFromTabs(saved.tabs, saved.activeFile));
+      // Open the saved tree, outermost first, so each folder loads below its parent.
+      const reopen = [...(saved.expandedFolders ?? [])].sort((a, b) => a.split("/").length - b.split("/").length);
+      for (const path of reopen) {
+        try {
+          await loadFolder(path);
+          expanded.set([...new Set([...expanded(), path])]);
+        } catch {
+          // Skip folders that no longer exist.
+        }
+      }
       if (saved.folder) {
         try {
           await listFolder(saved.folder);
@@ -544,6 +563,7 @@ function App() {
     const selectedFile = editor.selected();
     const activeFile = selectedFile && tabs.includes(selectedFile) ? selectedFile : null;
     const currentFolder = folder();
+    const openFolders = expanded();
     const activeSidebar = sidebar();
     const terminals = terminalLayout();
     const scrollback = terminalScrollback();
@@ -581,6 +601,7 @@ function App() {
       tabs,
       activeFile,
       folder: currentFolder,
+      expandedFolders: openFolders,
       sidebar: activeSidebar,
       terminals,
       terminalScrollback: scrollback,
@@ -1351,7 +1372,6 @@ function App() {
   /** Makes `path` the current folder and opens it, and its parents, in the tree. */
   async function listFolder(path: string) {
     const request = ++navigation;
-    const changedFolder = path !== folder();
     const ancestors = folderAncestors(path);
     for (const ancestor of ancestors) {
       if (!tree()[ancestor]) await loadFolder(ancestor);
@@ -1363,13 +1383,6 @@ function App() {
       const open = new Set(expanded());
       for (const ancestor of [...ancestors, path]) if (ancestor) open.add(ancestor);
       expanded.set([...open]);
-      if (changedFolder) {
-        explorerSelectMode.set(false);
-        explorerSelection.set([]);
-        selectionAnchor = "";
-        selectionCursor = "";
-        renaming.set(false);
-      }
     });
   }
 
@@ -1486,6 +1499,87 @@ function App() {
     const next = Math.max(0, Math.min(paths.length - 1, cursor + direction));
     selectionCursor = paths[next];
     explorerSelection.set(paths.slice(Math.min(anchor, next), Math.max(anchor, next) + 1));
+  }
+
+  function selectExplorerPath(path: string) {
+    explorerSelection.set([path]);
+    selectionAnchor = path;
+    selectionCursor = path;
+    renaming.set(false);
+  }
+
+  /** Up and Down: the row above or below the cursor, or the first row when none is selected. */
+  function moveExplorerCursor(direction: number) {
+    const paths = treeRows().map((row) => row.path);
+    if (!paths.length) return;
+    const cursor = paths.indexOf(selectionCursor);
+    const next = cursor < 0
+      ? (direction > 0 ? 0 : paths.length - 1)
+      : Math.max(0, Math.min(paths.length - 1, cursor + direction));
+    selectExplorerPath(paths[next]);
+  }
+
+  /** Right opens a closed folder, then steps into it; Left closes an open folder, then steps out to its parent. */
+  function stepExplorerTree(into: boolean) {
+    const rows = treeRows();
+    const at = rows.findIndex((row) => row.path === selectionCursor);
+    if (at < 0) {
+      moveExplorerCursor(1);
+      return;
+    }
+    const row = rows[at];
+    const folder = row.entry.kind === "directory";
+    if (into) {
+      if (!folder) return;
+      if (!row.open) void run(() => toggleFolder(row.path));
+      else if (rows[at + 1]?.depth > row.depth) selectExplorerPath(rows[at + 1].path);
+      return;
+    }
+    if (folder && row.open) {
+      void run(() => toggleFolder(row.path));
+      return;
+    }
+    const parent = parentFolder(row.path);
+    if (parent) selectExplorerPath(parent);
+  }
+
+  /** Where a new entry goes: the selected folder, else the folder of the selected file, else the root. */
+  function creationFolder(): string {
+    const path = explorerSelection()[0] || selectionCursor;
+    if (!path) return "";
+    const row = treeRows().find((item) => item.path === path);
+    if (!row) return "";
+    return row.entry.kind === "directory" ? path : parentFolder(path);
+  }
+
+  function startCreating(directory: boolean) {
+    renaming.set(false);
+    createName.set("");
+    creating.set({ directory, parent: creationFolder() });
+  }
+
+  async function createExplorerEntry() {
+    const target = creating();
+    const name = createName().trim().replace(/^\/+|\/+$/g, "");
+    if (!target || !name) return;
+    if (name.split("/").some((part) => !part || part === "." || part === "..")) {
+      reportError(new Error("Enter a name without empty, . or .. parts"));
+      return;
+    }
+    const path = target.parent ? `${target.parent}/${name}` : name;
+    let made = false;
+    await run(async () => {
+      await WorkspaceHost.explorerCreate(path, target.directory);
+      made = true;
+      creating.set(null);
+      const opened = folderAncestors(path).filter(Boolean);
+      if (target.directory) opened.push(path);
+      expanded.set([...new Set([...expanded(), ...opened])]);
+      await refreshExplorer();
+      selectExplorerPath(path);
+    });
+    // openFile runs on its own: it does nothing while another action is busy.
+    if (made && !target.directory) await openFile(path);
   }
 
   async function saveOpenEntries(root: string) {
@@ -1607,6 +1701,32 @@ function App() {
     selectionCursor = path;
   }
 
+  /** Opens the tree down to the active file, without switching the sidebar. */
+  let revealedPath = "";
+  effect(() => {
+    const path = editor.selected();
+    if (!path || path === revealedPath || path.startsWith("untitled:") || isVirtualBufferPath(path) || !workspace()) return;
+    revealedPath = path;
+    void Promise.resolve().then(async () => {
+      if (restoring || editor.selected() !== path) return;
+      const parent = parentFolder(path);
+      const missing = folderAncestors(path).filter((dir) => dir && !expanded().includes(dir));
+      if (missing.length || !tree()[parent]) {
+        try {
+          for (const dir of folderAncestors(path)) if (!tree()[dir]) await loadFolder(dir);
+        } catch {
+          return;
+        }
+        expanded.set([...new Set([...expanded(), ...missing])]);
+      }
+      // The row of the active file is highlighted already; arrow keys continue from it.
+      if (!explorerSelection().length) {
+        selectionAnchor = path;
+        selectionCursor = path;
+      }
+    });
+  });
+
   function copyExplorerPaths(absolute: boolean) {
     const root = workspace()?.root;
     const paths = explorerSelection();
@@ -1621,6 +1741,10 @@ function App() {
     disposers.push(keymap.bind({
       "shift+down": () => extendExplorerSelection(1),
       "shift+up": () => extendExplorerSelection(-1),
+      "down": () => moveExplorerCursor(1),
+      "up": () => moveExplorerCursor(-1),
+      "right": () => stepExplorerTree(true),
+      "left": () => stepExplorerTree(false),
       "enter": () => {
         const path = explorerSelection()[0] || selectionAnchor;
         if (!path) return;
@@ -3289,6 +3413,8 @@ function App() {
               }}>
                 <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.explorer")}</Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+                  <IconButton testID="explorer-new-file" icon="file-plus" label="New file" size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(false)} />
+                  <IconButton testID="explorer-new-folder" icon="folder-plus" label="New folder" size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(true)} />
                   <IconButton
                     testID="explorer-show-hidden"
                     icon="eye"
@@ -3370,6 +3496,27 @@ function App() {
                   <View style={{ flexDirection: "row", gap: space.cozy }}>
                     <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Save</Text></Button>
                     <Button testID="explorer-rename-cancel" onPress={() => renaming.set(false)} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text></Button>
+                  </View>
+                </View>
+              </If>
+              <If when={creating()}>
+                <View testID="explorer-create" style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
+                    {`${creating()?.directory ? "New folder" : "New file"} in ${creating()?.parent || "the workspace root"}`}
+                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+                    <Input
+                      testID="explorer-create-input"
+                      value={createName()}
+                      placeholder={creating()?.directory ? "name or a/b" : "name.ext or dir/name.ext"}
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                      onChange={({ value }) => createName.set(value)}
+                      onSubmit={() => { void createExplorerEntry(); }}
+                      style={[styles.compactInput, { flex: 1, height: 26 }]}
+                    />
+                    <IconButton testID="explorer-create-save" icon="check" label="Create" disabled={!createName().trim() || busy()} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void createExplorerEntry(); }} />
+                    <IconButton testID="explorer-create-cancel" icon="x" label="Cancel" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => creating.set(null)} />
                   </View>
                 </View>
               </If>
@@ -3504,6 +3651,15 @@ function App() {
                             </View>
                             <FileIcon testID={"entry-icon-" + path()} name={entry().name} kind={entry().kind} open={row().open} size={layout.icon} />
                             <Text class="truncate" style={{ flex: 1, marginLeft: space.tight, color: nameColor(), fontSize: fontSize.base }}>{entry().name}</Text>
+                            <If when={gitMatch()}>
+                              <If when={isFolder()} else={
+                                <Text testID={"entry-git-" + path()} style={{ color: nameColor(), fontSize: fontSize.label, fontFamily: "Geist Mono", fontWeight: 600, minWidth: 12, textAlign: "center" }}>
+                                  {gitBadge(gitMatch()!.code)}
+                                </Text>
+                              }>
+                                <View testID={"entry-git-" + path()} style={{ width: 6, height: 6, marginHorizontal: 3, borderRadius: 3, backgroundColor: nameColor() }} />
+                              </If>
+                            </If>
                           </View>
                         </View>
                       );

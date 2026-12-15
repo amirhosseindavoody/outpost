@@ -25,6 +25,7 @@ import ellipsis from "../assets/icons/ellipsis.svg";
 import eye from "../assets/icons/eye.svg";
 import filePen from "../assets/icons/file-pen.svg";
 import filePlus from "../assets/icons/file-plus.svg";
+import folderPlus from "../assets/icons/folder-plus.svg";
 import fileText from "../assets/icons/file-text.svg";
 import files from "../assets/icons/files.svg";
 import filter from "../assets/icons/filter.svg";
@@ -82,6 +83,7 @@ export const ICONS = {
   eye,
   "file-pen": filePen,
   "file-plus": filePlus,
+  "folder-plus": folderPlus,
   "file-text": fileText,
   files,
   filter,
