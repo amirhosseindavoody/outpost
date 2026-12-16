@@ -46,6 +46,37 @@ test("assistant and thought deltas append until another row breaks the run", () 
   expect(replay.lastSeq).toBe(7);
 });
 
+test("a later tool update replaces command output from before approval", () => {
+  const started = reduceAgentEvents(emptyTranscript(), [
+    event(1, {
+      type: "tool_call",
+      id: "tool-1",
+      title: "Run `python3 -m pytest`",
+      kind: "execute",
+      status: "in_progress",
+      command: "python3 -m pytest",
+      output: "Not in allowlist: python3",
+    }),
+  ]);
+  const finished = reduceAgentEvents(started, [
+    event(2, {
+      type: "tool_call",
+      id: "tool-1",
+      title: "Run `python3 -m pytest`",
+      kind: "execute",
+      status: "failed",
+      output: "Exit code: 1\n\nNo module named pytest",
+    }),
+  ]);
+  const tool = finished.items[0];
+  expect(tool?.kind).toBe("tool");
+  if (tool?.kind === "tool") {
+    expect(tool.output).toBe("Exit code: 1\n\nNo module named pytest");
+    expect(tool.command).toBe("python3 -m pytest");
+    expect(tool.status).toBe("failed");
+  }
+});
+
 test("tool calls merge by id and keep a command the later snapshot omits", () => {
   const started = reduceAgentEvents(emptyTranscript(), [
     event(1, {

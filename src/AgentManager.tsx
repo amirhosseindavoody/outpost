@@ -1,6 +1,7 @@
 import { List, Scroll, Text, View, effect, keymap, signal } from "nsh";
 import { Button, DiffView, Input, Popover, TextView } from "nsh/base";
 import type { JSX } from "nsh";
+import { parseHoverMarkdown } from "./hoverMarkdown";
 import { resolveMarkdownTarget } from "./MarkdownPreview";
 import { Icon, IconButton, type IconName } from "./Icon";
 import { rtlLabel, t } from "./i18n";
@@ -796,7 +797,7 @@ function ToolCard(props: {
           <Button testID={"agent-tool-toggle-" + tool().id} onPress={props.onToggle} style={cardHeader}>
             <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
             <Icon name={TOOL_ICON[tool().toolKind] ?? "command"} size={layout.iconXs} color={colors.primary} />
-            <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600, flex: 1 }}>{tool().title}</Text>
+            <InlineTitle text={tool().title} />
             <Text style={{ color: toolStatusColor(tool().status), fontSize: fontSize.label }}>{namedStatus("agent.toolStatus", tool().status)}</Text>
           </Button>
           <If when={props.open()}>
@@ -823,8 +824,9 @@ function ToolCard(props: {
                   const shown = diff();
                   if (!shown) return <View />;
                   if (shown.mode === "texts" || shown.mode === "patch") {
+                    const height = agentDiffHeight(shown);
                     return (
-                      <View style={{ height: 220, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, overflow: "hidden" }}>
+                      <View style={{ height, maxHeight: AGENT_DIFF_MAX_HEIGHT, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, overflow: "hidden" }}>
                         <DiffView
                           testID={"agent-diff-" + tool().id}
                           oldValue={shown.mode === "texts" ? shown.oldText : undefined}
@@ -858,6 +860,28 @@ function ToolCard(props: {
         </View>
       )}
     </If>
+  );
+}
+
+const AGENT_DIFF_ROW = Math.round(fontSize.sm * 1.7);
+const AGENT_DIFF_MAX_HEIGHT = 280;
+
+function agentDiffHeight(shown: { mode: "texts"; oldText: string; newText: string } | { mode: "patch"; patch: string }): number {
+  const lines = shown.mode === "patch"
+    ? Math.max(1, shown.patch.split("\n").length)
+    : Math.max(shown.oldText.split("\n").length, shown.newText.split("\n").length, 1);
+  return Math.min(AGENT_DIFF_MAX_HEIGHT, lines * AGENT_DIFF_ROW + 4);
+}
+
+function InlineTitle(props: { text: string }) {
+  const block = parseHoverMarkdown(props.text)[0];
+  const spans = block?.kind === "paragraph" ? block.spans : [{ text: props.text }];
+  return (
+    <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600, flex: 1 }}>
+      {spans.map((span) => span.code
+        ? <Text style={{ fontFamily: font.mono, fontWeight: 500, backgroundColor: colors.accent, color: colors.codeText }}>{span.text}</Text>
+        : span.text)}
+    </Text>
   );
 }
 

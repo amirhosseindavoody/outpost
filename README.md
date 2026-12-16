@@ -126,10 +126,43 @@ Press `Ctrl+Shift+P` to open the command palette.
 
 ### Agents
 
-You can start Codex, Claude, or Cursor Agent on the daemon host.
-Sessions stay active when the client disconnects, and Ask sends editor context to an agent.
+The Agent Manager runs an agent session on the daemon. The session shows the prompt, the agent reply, tool calls, and file diffs.
 
-![Agents panel](docs/screenshots/agents.png)
+The manager supports these agents:
+
+- Cursor (`agent` or `cursor-agent`) and Gemini use ACP.
+- Codex uses `codex exec --json`.
+- Claude Code uses `stream-json`. `claude-code-acp` uses ACP.
+
+Start a session:
+
+1. Open **Agents**.
+2. Select **New session**.
+3. Select an agent. The command must be on `PATH`.
+4. Type a prompt. Select **Start**.
+
+When the agent asks for approval, select **Allow** or **Reject**.
+Select **Stop** to stop the current turn.
+Select **End agent session** on a session row to end that session.
+
+The session keeps running in the daemon when you close the view or when the client disconnects. Open the session again. The app replays the transcript.
+A daemon restart stops a running agent. Open the session to read the saved transcript.
+
+Select **Open in terminal** to start the same agent in a terminal. Use the terminal when you want the agent CLI.
+
+Set the `agents` array in the daemon config (`~/.config/outpost/config.json`, or the file in `OUTPOST_CONFIG`). If you do not set this array, the daemon uses the default agents. Each entry needs `name` and `command`. Optional fields are `args`, `backend` (`acp`, `codex`, `claude`, or `cursor`), and `models`.
+
+```json
+{
+  "agents": [
+    { "name": "Cursor", "command": "agent", "backend": "acp", "models": ["composer"] }
+  ]
+}
+```
+
+![Agent session list](docs/screenshots/agents-session-list.png)
+
+![Live agent session](docs/screenshots/agents-live-session.png)
 
 ### Settings
 

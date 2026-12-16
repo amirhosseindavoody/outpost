@@ -612,6 +612,7 @@ fn tool_patch(update: &Value) -> Option<ToolPatch> {
     {
         patch.kind = Some(kind_from_name(name));
     }
+    let mut output_parts = Vec::new();
     if let Some(content) = update.get("content").and_then(|content| content.as_array()) {
         let mut locations = Vec::new();
         for item in content {
@@ -640,16 +641,31 @@ fn tool_patch(update: &Value) -> Option<ToolPatch> {
                 Some("content") => {
                     let text = content_text(item.get("content").unwrap_or(item));
                     if !text.is_empty() {
-                        patch.output = Some(clip(&text, super::MAX_TEXT));
+                        output_parts.push(text);
                     }
                 }
-                _ => {}
+                _ => {
+                    let text = content_text(item);
+                    if !text.is_empty() {
+                        output_parts.push(text);
+                    }
+                }
             }
         }
         if !locations.is_empty() {
             patch.locations = Some(locations);
         }
+    } else if let Some(content) = update.get("content") {
+        let text = content_text(content);
+        if !text.is_empty() {
+            output_parts.push(text);
+        }
     }
+    if !output_parts.is_empty() {
+        // A later update replaces the previous output. It does not append.
+        patch.output = Some(clip(&output_parts.join("\n"), super::MAX_TEXT));
+    }
+    apply_raw_output(&mut patch, update);
     if let Some(locations) = update
         .get("locations")
         .and_then(|locations| locations.as_array())
@@ -816,6 +832,81 @@ fn plan_entries(value: Option<&Value>) -> Option<Vec<AgentPlanEntry>> {
     } else {
         Some(entries)
     }
+}
+
+/// Cursor often finishes a command with `rawOutput` (`stdout`, `stderr`,
+/// `exitCode`) and leaves the earlier content, such as "Not in allowlist",
+/// unchanged. That result replaces the previous output.
+fn apply_raw_output(patch: &mut ToolPatch, update: &Value) {
+    let raw = update
+        .get("rawOutput")
+        .filter(|value| !value.is_null())
+        .or_else(|| update.get("output").filter(|value| !value.is_null()));
+    let Some(raw) = raw else {
+        return;
+    };
+    let Some((text, exit)) = raw_tool_output(raw) else {
+        return;
+    };
+    patch.output = Some(clip(&text, super::MAX_TEXT));
+    if exit.is_some_and(|code| code != 0)
+        && matches!(
+            patch.status,
+            None | Some(outpost_protocol::AgentToolStatus::Completed)
+        )
+    {
+        patch.status = Some(outpost_protocol::AgentToolStatus::Failed);
+    }
+}
+
+fn raw_tool_output(value: &Value) -> Option<(String, Option<i64>)> {
+    if let Some(text) = value.as_str() {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        return Some((text.to_owned(), None));
+    }
+    let obj = value.as_object()?;
+    if let Some(error) = obj.get("error").and_then(|error| error.as_str()) {
+        let error = error.trim();
+        if !error.is_empty() {
+            return Some((error.to_owned(), None));
+        }
+    }
+    let exit = obj
+        .get("exitCode")
+        .or_else(|| obj.get("exit_code"))
+        .and_then(|code| code.as_i64());
+    let stdout = obj.get("stdout").and_then(|text| text.as_str());
+    let stderr = obj.get("stderr").and_then(|text| text.as_str());
+    if exit.is_some() || stdout.is_some() || stderr.is_some() {
+        let mut parts = Vec::new();
+        if let Some(code) = exit {
+            parts.push(format!("Exit code: {code}"));
+        }
+        if let Some(text) = stdout.map(str::trim_end).filter(|text| !text.is_empty()) {
+            parts.push(text.to_owned());
+        }
+        if let Some(text) = stderr.map(str::trim_end).filter(|text| !text.is_empty()) {
+            parts.push(text.to_owned());
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        return Some((parts.join("\n\n"), exit));
+    }
+    for key in ["content", "output"] {
+        if let Some(text) = obj
+            .get(key)
+            .and_then(|text| text.as_str())
+            .map(str::trim_end)
+            .filter(|text| !text.is_empty())
+        {
+            return Some((text.to_owned(), None));
+        }
+    }
+    None
 }
 
 fn content_text(content: &Value) -> String {
@@ -1066,5 +1157,68 @@ mod tests {
             mapped.tools[0].kind,
             Some(outpost_protocol::AgentToolKind::Execute)
         );
+    }
+
+    #[test]
+    fn tool_call_update_replaces_allowlist_output() {
+        use outpost_protocol::AgentToolStatus;
+
+        let started = json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call-1",
+            "title": "Run `python3 -m pytest`",
+            "kind": "execute",
+            "status": "pending",
+            "content": [{
+                "type": "content",
+                "content": {"type": "text", "text": "Not in allowlist: python3"}
+            }]
+        });
+        let finished = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-1",
+            "status": "completed",
+            "content": [{
+                "type": "content",
+                "content": {"type": "text", "text": "Not in allowlist: python3"}
+            }],
+            "rawOutput": {
+                "exitCode": 1,
+                "stdout": "No module named pytest\n",
+                "stderr": ""
+            }
+        });
+        let mut tool = super::super::ToolSnap::new("call-1");
+        tool.merge(map_update(&started).tools.remove(0));
+        tool.merge(map_update(&finished).tools.remove(0));
+        match tool.event() {
+            AgentEventBody::ToolCall { output, status, .. } => {
+                let output = output.unwrap_or_default();
+                assert!(output.contains("Exit code: 1"), "{output}");
+                assert!(output.contains("No module named pytest"), "{output}");
+                assert!(!output.contains("allowlist"), "{output}");
+                assert_eq!(status, AgentToolStatus::Failed);
+            }
+            other => panic!("expected a tool call, got {other:?}"),
+        }
+
+        let content_only = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-1",
+            "status": "completed",
+            "content": [{
+                "type": "content",
+                "content": {"type": "text", "text": "No module named pytest"}
+            }]
+        });
+        let mut again = super::super::ToolSnap::new("call-1");
+        again.merge(map_update(&started).tools.remove(0));
+        again.merge(map_update(&content_only).tools.remove(0));
+        match again.event() {
+            AgentEventBody::ToolCall { output, .. } => {
+                assert_eq!(output.as_deref(), Some("No module named pytest"));
+            }
+            other => panic!("expected a tool call, got {other:?}"),
+        }
     }
 }
