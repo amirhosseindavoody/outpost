@@ -13,8 +13,8 @@ use outpost::{
     stop_local_daemon, stop_ssh_daemon,
 };
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, GitDiffRef, GitHunkAction, LspFeature, LspPosition,
-    LspServerAction, Request, Response, TerminalSize,
+    AgentBackend, BufferRefreshAction, BufferRevision, GitDiffRef, GitHunkAction, LspFeature,
+    LspPosition, LspServerAction, Request, Response, TerminalSize,
 };
 use serde::Serialize;
 
@@ -1284,8 +1284,10 @@ impl WorkspaceHost {
     }
 
     /// Wait up to `timeout_ms` for language server activity, a change to the
-    /// workspace PTY list, or client commands after `commands_after`.
-    /// Returns `{lsp, lsp_installs, ptys, commands}`. Pass `lsp` and `ptys` back as seen.
+    /// workspace PTY list, structured agent events, or client commands after
+    /// `commands_after`. Returns `{lsp, lsp_installs, ptys, commands, agents,
+    /// agent_events}`. Pass `lsp` and `ptys` back as seen. Agent events are
+    /// drained on each call; `agents` is the latest roster generation.
     pub async fn workspace_events_next(
         lsp_seen: u64,
         ptys_seen: u64,
@@ -1315,6 +1317,172 @@ impl WorkspaceHost {
                     _ => Err("Unexpected PTY path response".into()),
                 },
             )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// List structured agent sessions for the open workspace.
+    pub async fn agent_list() -> Result<String, String> {
+        blocking(|| {
+            with_client_request(Request::AgentList, |response| match response {
+                Response::AgentList { sessions } => {
+                    serde_json::to_string(&sessions).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected agent list response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Start a structured agent session and send its first prompt.
+    /// `model`, `cwd`, and `backend` are omitted when blank.
+    pub async fn agent_start(
+        agent: String,
+        model: Option<String>,
+        cwd: Option<String>,
+        prompt: String,
+        backend: Option<String>,
+    ) -> Result<String, String> {
+        let backend = parse_agent_backend(backend)?;
+        blocking(move || {
+            with_client_request(
+                Request::AgentStart {
+                    agent,
+                    model: blank_to_none(model),
+                    cwd: blank_to_none(cwd),
+                    prompt,
+                    backend,
+                },
+                |response| match response {
+                    Response::AgentStarted { session } => {
+                        serde_json::to_string(&session).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected agent start response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Replay transcript events with `seq` greater than `after`. `after` of 0
+    /// is the full transcript.
+    pub async fn agent_attach(id: String, after: u64) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::AgentAttach { id, after },
+                |response| match response {
+                    Response::AgentAttached { session, events } => serde_json::to_string(
+                        &serde_json::json!({ "session": session, "events": events }),
+                    )
+                    .map_err(|error| error.to_string()),
+                    _ => Err("Unexpected agent attach response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Send a follow-up prompt. The session must not be mid-turn.
+    pub async fn agent_prompt(id: String, text: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::AgentPrompt { id, text },
+                |response| match response {
+                    Response::AgentUpdated { session } => {
+                        serde_json::to_string(&session).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected agent prompt response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Answer a pending permission request. A blank `option_id` cancels it.
+    pub async fn agent_permission(
+        id: String,
+        request_id: String,
+        option_id: Option<String>,
+    ) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::AgentPermission {
+                    id,
+                    request_id,
+                    option_id: blank_to_none(option_id),
+                },
+                |response| match response {
+                    Response::AgentUpdated { session } => {
+                        serde_json::to_string(&session).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected agent permission response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Cancel the current turn. The session stays in the daemon.
+    pub async fn agent_cancel(id: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::AgentCancel { id }, |response| match response {
+                Response::AgentUpdated { session } => {
+                    serde_json::to_string(&session).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected agent cancel response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Stop the agent process and drop the session.
+    pub async fn agent_close(id: String) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(Request::AgentClose { id }, |response| match response {
+                Response::Ok => Ok(()),
+                _ => Err("Unexpected agent close response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Which of `commands_json` (a JSON array of command names) can be started
+    /// here, and whether the mock agent entry should be offered.
+    ///
+    /// A local workspace checks `PATH` (absolute paths must be executable).
+    /// An SSH or container workspace returns every name, because the command
+    /// runs on the daemon host. `mock` is true for a debug build or when
+    /// `OUTPOST_AGENT_MOCK` is `1`, `true`, `yes`, or `on`.
+    pub async fn agent_host_info(commands_json: String) -> Result<String, String> {
+        blocking(move || {
+            let commands: Vec<String> = serde_json::from_str(&commands_json).unwrap_or_default();
+            let local = match active_target() {
+                Ok(Target::Local(_)) | Err(_) => true,
+                Ok(_) => false,
+            };
+            let found: Vec<String> = if local {
+                let path = std::env::var_os("PATH");
+                commands
+                    .into_iter()
+                    .filter(|command| command_visible(command, path.as_deref()))
+                    .collect()
+            } else {
+                commands
+            };
+            serde_json::to_string(&serde_json::json!({
+                "found": found,
+                "mock": agent_mock_enabled(),
+                "local": local,
+            }))
+            .map_err(|error| error.to_string())
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1556,5 +1724,115 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+}
+
+fn blank_to_none(value: Option<String>) -> Option<String> {
+    value.and_then(|text| {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
+    })
+}
+
+fn parse_agent_backend(value: Option<String>) -> Result<Option<AgentBackend>, String> {
+    let Some(value) = blank_to_none(value) else {
+        return Ok(None);
+    };
+    match value.as_str() {
+        "acp" => Ok(Some(AgentBackend::Acp)),
+        "cursor" => Ok(Some(AgentBackend::Cursor)),
+        "codex" => Ok(Some(AgentBackend::Codex)),
+        "claude" => Ok(Some(AgentBackend::Claude)),
+        other => Err(format!("Unsupported agent backend: {other}")),
+    }
+}
+
+fn agent_mock_enabled() -> bool {
+    mock_requested(std::env::var("OUTPOST_AGENT_MOCK").ok().as_deref()) || cfg!(debug_assertions)
+}
+
+fn mock_requested(value: Option<&str>) -> bool {
+    matches!(
+        value.map(str::trim),
+        Some("1") | Some("true") | Some("yes") | Some("on")
+    )
+}
+
+fn command_visible(command: &str, path_env: Option<&std::ffi::OsStr>) -> bool {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let path = std::path::Path::new(trimmed);
+    if path.is_absolute() || trimmed.contains('/') || trimmed.contains('\\') {
+        return is_executable(path);
+    }
+    let Some(path_env) = path_env else {
+        return false;
+    };
+    std::env::split_paths(path_env).any(|dir| is_executable(&dir.join(trimmed)))
+}
+
+fn is_executable(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{command_visible, mock_requested};
+
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn mock_request_accepts_the_on_switches_only() {
+        assert!(mock_requested(Some("1")));
+        assert!(mock_requested(Some(" true ")));
+        assert!(mock_requested(Some("yes")));
+        assert!(mock_requested(Some("on")));
+        assert!(!mock_requested(Some("0")));
+        assert!(!mock_requested(Some("")));
+        assert!(!mock_requested(None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_visible_finds_an_executable_on_path_and_absolute_files() {
+        use std::fs;
+        let temp = std::env::temp_dir().join(format!("outpost-agent-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        fs::create_dir_all(&temp).unwrap();
+        let bin = temp.join("mock-agent");
+        fs::write(&bin, b"#!/bin/sh\n").unwrap();
+        let mut permissions = fs::metadata(&bin).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&bin, permissions).unwrap();
+        let missed = temp.join("not-executable");
+        fs::write(&missed, b"nope").unwrap();
+
+        assert!(command_visible("mock-agent", Some(temp.as_os_str())));
+        assert!(!command_visible("missing", Some(temp.as_os_str())));
+        assert!(command_visible(bin.to_str().unwrap(), None));
+        assert!(!command_visible(missed.to_str().unwrap(), None));
+        assert!(!command_visible("  ", Some(temp.as_os_str())));
+        let _ = fs::remove_dir_all(&temp);
     }
 }

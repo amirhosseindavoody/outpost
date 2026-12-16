@@ -103,6 +103,11 @@ function modules() {
       "WorkspaceHost.gitWorktreeAdd": () => JSON.stringify({ worktrees: [] }),
       "WorkspaceHost.gitWorktreeRemove": () => JSON.stringify({ worktrees: [] }),
       "WorkspaceHost.ptyList": () => "[]",
+      // A null stand-in still installs a function (it returns null). The
+      // structured manager treats that as "no sessions" and does not call
+      // the real daemon. Tests of the terminal agent list open its tab.
+      "WorkspaceHost.agentList": null,
+      "WorkspaceHost.agentAttach": null,
       "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
       "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" }),
       "WorkspaceHost.ptyClose": () => {},
@@ -177,6 +182,13 @@ async function chooseIn(app: Awaited<ReturnType<typeof open>>, opener: string, l
   await app.chooseMenuItem(label);
 }
 
+/** Opens the agents sidebar on the terminal agent list (the manager's Terminal tab). */
+async function openTerminalAgents(app: Awaited<ReturnType<typeof open>>) {
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-mode-terminal");
+  await app.press("id:agent-mode-terminal");
+}
+
 test("browses folders and opens a daemon file", async () => {
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");
@@ -245,7 +257,7 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
   const stubsOpen = modules()["outpost-native"]["WorkspaceHost.open"];
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": stubs } });
   await app.waitFor("id:tab-agents");
-  await app.press("id:tab-agents");
+  await openTerminalAgents(app);
   await app.waitFor("id:agent-session-existing");
   expect(app.shows("id:agent-status-existing")).toBe(true);
   expect(app.texts().some((text) => text.includes("Running"))).toBe(true);
@@ -4716,7 +4728,7 @@ test("shows an exited agent and reports a lost session after restart", async () 
   });
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": stubs } });
   await app.waitFor("id:tab-agents");
-  await app.press("id:tab-agents");
+  await openTerminalAgents(app);
   await app.waitFor("id:agent-session-live");
   expect(app.texts().some((text) => text.includes("Exited 7"))).toBe(true);
   failList = true;
@@ -5110,6 +5122,7 @@ test("sends the open file and question to a configured agent", async () => {
   await app.press("id:ask-agent-Test Agent");
   await app.waitUntil(() => spawned.includes("Test Agent"));
   expect(sent.some((text) => text.includes("File: README.md") && text.includes("# Outpost") && text.includes("why is this here"))).toBe(true);
+  await openTerminalAgents(app);
   await app.waitFor("id:agent-session-ask-1");
 });
 
@@ -5923,7 +5936,7 @@ test("streams terminal output, client commands and agent changes over the event 
   await app.wait(100);
   expect(done.filter((item) => item.id === 1).length).toBe(1);
 
-  await app.press("id:tab-agents");
+  await openTerminalAgents(app);
   await app.waitFor("id:agents-empty");
   sessions.push({ id: "external", agent: "Test Agent", command: "test-agent", status: "running" });
   ptysGeneration += 1;
@@ -5932,6 +5945,92 @@ test("streams terminal output, client commands and agent changes over the event 
   await app.press("id:close-terminal-1");
   await app.waitUntil(() => closedStreams.includes("1"));
   expect(polled).toEqual([]);
+});
+
+test("starts a structured agent session and answers a permission", async () => {
+  const stubs = modules();
+  const sessions: Array<Record<string, unknown>> = [];
+  const events: Array<Record<string, unknown>> = [];
+  const permissions: Array<string | null> = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
+        "WorkspaceHost.agentList": () => JSON.stringify(sessions),
+        "WorkspaceHost.agentStart": (agent: string, _model: string | null, _cwd: string | null, prompt: string) => {
+          const session = {
+            id: "s1",
+            agent,
+            command: "outpostd",
+            backend: "acp",
+            cwd: "/home/dev/project",
+            title: prompt,
+            status: "running",
+            created_ms: 1,
+            updated_ms: 2,
+            seq: 1,
+          };
+          sessions.splice(0, sessions.length, session);
+          events.push(
+            { seq: 1, session_id: "s1", body: { type: "user_message", text: prompt } },
+            { seq: 2, session_id: "s1", body: { type: "assistant_text", text: "Hello" } },
+            { seq: 3, session_id: "s1", body: { type: "assistant_text", text: " there" } },
+            {
+              seq: 4,
+              session_id: "s1",
+              body: {
+                type: "permission_request",
+                request_id: "p1",
+                title: "Run echo",
+                options: [
+                  { id: "allow-once", name: "Allow", kind: "allow_once" },
+                  { id: "reject-once", name: "Reject", kind: "reject_once" },
+                ],
+              },
+            },
+            { seq: 5, session_id: "s1", body: { type: "status", status: "waiting_approval" } },
+          );
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.agentAttach": (id: string, after: number) => JSON.stringify({
+          session: sessions.find((session) => session.id === id) ?? sessions[0],
+          events: events.filter((event) => Number(event.seq) > after),
+        }),
+        "WorkspaceHost.agentPermission": (id: string, requestId: string, optionId: string | null) => {
+          permissions.push(optionId);
+          events.push({ seq: 6, session_id: id, body: { type: "permission_resolved", request_id: requestId, option_id: optionId } });
+          const session = { ...sessions[0], status: "running", seq: 6 };
+          sessions.splice(0, sessions.length, session);
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.workspaceEventsNext": async () => {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agents: 1, agent_events: [] });
+        },
+      },
+    },
+  });
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-live-empty");
+  await app.press("id:agent-new-session");
+  await app.waitFor("id:agent-prompt");
+  await app.waitFor("text:Mock");
+  await app.type("id:agent-prompt", "Say hi");
+  await app.press("id:agent-start");
+  await app.waitFor("id:agent-session-view");
+  await app.waitFor("text:Say hi");
+  await app.waitFor("text:Hello there");
+  await app.waitFor("id:agent-permission-option-allow-once");
+  await app.waitFor("id:agent-waiting-badge");
+  await app.press("id:agent-permission-option-allow-once");
+  await app.waitUntil(() => permissions.includes("allow-once"));
+  await app.waitFor("id:agent-permission-resolved");
+  await app.press("id:agent-back");
+  await app.waitFor("id:agent-row-s1");
+  expect(app.texts().some((text) => text.includes("Waiting for approval") || text.includes("Running"))).toBe(true);
 });
 
 /** A stand-in for the daemon's large-file document: ASCII text, so bytes are characters. */

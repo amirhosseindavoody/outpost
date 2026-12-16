@@ -8,6 +8,8 @@ import { createGitHistory } from "./src/gitHistoryState";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
+import { AgentChat, AgentSidebar } from "./src/AgentManager";
+import { createStructuredAgents, structuredAgentsAvailable } from "./src/structuredAgents";
 import { AskOverlay } from "./src/AskOverlay";
 import { askMessage, editorAskContext, insertAnswer } from "./src/askContext";
 import type { Sidebar } from "./src/session";
@@ -402,6 +404,7 @@ function App() {
     disposed = true;
     clearTimeout(reconnectTimer);
     agents.dispose();
+    structuredAgents.dispose();
     clientCommands.dispose();
   });
 
@@ -725,6 +728,7 @@ function App() {
         conflictStageMap = {};
         conflictStages.set({});
         agents.reset();
+        structuredAgents.reset();
       }
       connectionState.set("connected");
       reconnectAttempt.set(0);
@@ -1323,6 +1327,21 @@ function App() {
     listVisible: () => sidebar() === "agents",
     reportError,
   });
+  const structuredAgents = createStructuredAgents({
+    connected: () => connectionState() === "connected",
+    listVisible: () => sidebar() === "agents",
+    workspaceRoot: () => workspace()?.root ?? "",
+    configJson: () => daemonConfig().json,
+    reportError,
+  });
+  const agentChatOpen = () => structuredAgentsAvailable()
+    && sidebar() === "agents"
+    && structuredAgents.screen() !== "list"
+    && !settingsOpen()
+    && !historyOpen()
+    && !activeDiffItem()
+    && !searchReplacePreview()
+    && !switchingWorkspace();
 
   function currentAskContext() {
     const path = editor.selected();
@@ -3512,7 +3531,22 @@ function App() {
                 iconSize={layout.activityIcon}
                 selected={sidebarVisible() && sidebar() === "agents"}
                 onPress={() => switchSidebar("agents")}
-              />
+              >
+                <If when={structuredAgentsAvailable() && Object.values(structuredAgents.views()).some((view) => view.info.status === "waiting_approval")}>
+                  <View
+                    testID="agent-waiting-badge"
+                    style={{
+                      position: "absolute",
+                      right: 6,
+                      top: 6,
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: colors.warning,
+                    }}
+                  />
+                </If>
+              </IconButton>
               <IconButton
                 testID="activity-search"
                 icon="search"
@@ -3915,11 +3949,27 @@ function App() {
                 onGraphResize={(height) => graphHeight.set(clampSize(height, GRAPH_MIN, GRAPH_MAX))} />
             </View>
             <If when={sidebar() === "agents"}>
-              <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
-                selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
-                notice={agents.notice()}
-                onStart={agents.start} onSelect={agents.show} onClose={agents.close}
-                onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
+              {structuredAgentsAvailable() ? (
+                <AgentSidebar
+                  store={structuredAgents}
+                  root={workspace()?.root ?? ""}
+                  connected={connectionState() === "connected"}
+                  onSettings={() => openSettings("daemon", "agents")}
+                  terminal={
+                    <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
+                      selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
+                      notice={agents.notice()}
+                      onStart={agents.start} onSelect={agents.show} onClose={agents.close}
+                      onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
+                  }
+                />
+              ) : (
+                <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
+                  selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
+                  notice={agents.notice()}
+                  onStart={agents.start} onSelect={agents.show} onClose={agents.close}
+                  onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
+              )}
             </If>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "tours" ? "flex" : "none" }}>
               <ToursPanel
@@ -3984,7 +4034,7 @@ function App() {
                 </Button>
               </View>
             </If>
-            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || historyOpen() || activeDiffItem() || searchReplacePreview() || switchingWorkspace() ? "none" : "flex" }}>
+            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || historyOpen() || activeDiffItem() || searchReplacePreview() || switchingWorkspace() || agentChatOpen() ? "none" : "flex" }}>
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
@@ -4035,6 +4085,18 @@ function App() {
                 )}
               </Each>
             </View>
+            {structuredAgentsAvailable() ? (
+              <View style={{ flex: 1, minHeight: 0, display: agentChatOpen() ? "flex" : "none" }}>
+                <AgentChat
+                  store={structuredAgents}
+                  root={workspace()?.root ?? ""}
+                  connected={connectionState() === "connected"}
+                  onOpenTerminal={(name) => { void agents.start(name); }}
+                  onOpenFile={(path) => { void openFile(path); }}
+                  onSettings={() => openSettings("daemon", "agents")}
+                />
+              </View>
+            ) : null}
             <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => `${scope}:${settingsCategory() ?? ""}`}>
               {(scope) => (
                 <SettingsView initialScope={scope()} initialCategory={settingsCategory()}
