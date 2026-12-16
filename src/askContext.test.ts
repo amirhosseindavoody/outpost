@@ -1,5 +1,16 @@
 import { expect, test } from "nsh/test";
-import { askContextExcerptLabel, askMessage, editorAskContext, insertAnswer } from "./askContext";
+import { askAnswer, askContextExcerptLabel, askMessage, editorAskContext, insertAnswer } from "./askContext";
+
+test("collects assistant text from the latest turn across tool calls", () => {
+  expect(askAnswer([
+    { kind: "user", key: "u1", text: "old" },
+    { kind: "assistant", key: "a1", text: "old answer" },
+    { kind: "user", key: "u2", text: "new" },
+    { kind: "assistant", key: "a2", text: "first " },
+    { kind: "tool", key: "t1", id: "t1", title: "Read", toolKind: "read", status: "completed", locations: [] },
+    { kind: "assistant", key: "a3", text: "second" },
+  ])).toBe("first second");
+});
 
 test("uses the selection and keeps the caret line when the selection is empty", () => {
   const text = "alpha\r\nbeta\ngamma\n";
@@ -11,7 +22,7 @@ test("uses the selection and keeps the caret line when the selection is empty", 
   });
   expect(selected.excerpt).toBe("beta\ngam");
   expect(selected.line).toBe(2);
-  expect(askMessage(selected, " explain ")).toBe("File: src/main.rs\nLine: 2\nContext:\nbeta\ngam\nQuestion:\nexplain");
+  expect(askMessage(selected, " explain ")).toBe("File: src/main.rs\nLine: 2\nCaret: line 1, column 1\nContext:\nbeta\ngam\nQuestion:\nexplain");
 
   const caret = editorAskContext({
     path: "README.md",

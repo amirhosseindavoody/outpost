@@ -101,8 +101,12 @@ Keybindings resolve in the order `user[context] > user[global] > default[context
 
 The Agent Manager runs a structured session on the daemon. Cursor and Gemini use ACP. Codex uses `exec --json`. Claude Code uses `stream-json`, or ACP when the command is `claude-code-acp`. The view shows the prompt, the reply, tool calls, approvals, and diffs.
 
-Close the view or disconnect the client. The session keeps running. Open the session again and the app replays the transcript. A daemon restart stops a running agent and keeps the saved transcript. **Open in terminal** starts the same agent in a terminal.
+The daemon keeps the session running when the view closes or the client disconnects. The app shows the saved transcript when the view opens again.
+
+After a restart, the daemon marks the session as stopped. The next prompt starts an agent process. The daemon stores the agent's session ID with the transcript. ACP uses `session/resume` or `session/load` when the agent supports it. Codex and Claude Code use their resume options. A fresh session gets a short part of the saved conversation for context. The app shows the follow-up as one user message.
+
+The daemon checks which commands it can run in SSH and container workspaces. The new session form shows only agents it finds on that host.
 
 The `agents` array in the daemon config lists each agent. Each entry has `name` and `command`. Optional fields are `args`, `backend` (`acp`, `codex`, `claude`, or `cursor`), and `models`. See the README for the steps and a sample.
 
-Ask opens an overlay. It sends the question, the active file, the caret line, and the selection. The daemon starts the chosen agent and writes that text to the session. Native Shell 0.9 has no inline agent completion. The overlay does not insert the answer by itself. **Insert answer** puts the latest answer of the selected agent at the caret or over the selection.
+Ask starts a structured session. The prompt includes the question, the active file, the caret, and the selection. The overlay shows the answer from the transcript. **Insert answer** puts the answer at the caret or replaces the selection. **Open in Agent Manager** opens the session. The overlay also has a terminal option.

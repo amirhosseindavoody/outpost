@@ -46,7 +46,9 @@ export type StructuredAgentHost = {
   connected(): boolean;
   /// True while the agents sidebar is showing.
   listVisible(): boolean;
+  backgroundSessionId(): string | null;
   workspaceRoot(): string;
+  workspaceTrust(): string | undefined;
   configJson(): string;
   reportError(failure: unknown): void;
 };
@@ -161,14 +163,19 @@ export function createStructuredAgents(host: StructuredAgentHost) {
 
   effect(() => {
     if (!structuredAgentsAvailable()) return;
+    const connected = host.connected();
+    host.workspaceRoot();
+    host.workspaceTrust();
     const configured = parseConfiguredAgents(host.configJson());
     let stop = false;
+    picker.set([]);
+    if (!connected) return;
     void loadAgentHostInfo(configured.map((agent) => agent.command)).then((info) => {
       if (stop || disposed) return;
-      picker.set(agentsForPicker(configured, new Set(info.found), info.mock));
+      picker.set(agentsForPicker(configured, new Set(info.found), info.mock, info.local));
     }).catch(() => {
       if (stop || disposed) return;
-      picker.set(agentsForPicker(configured, new Set(configured.map((agent) => agent.command)), false));
+      picker.set([]);
     });
     return () => { stop = true; };
   });
@@ -184,27 +191,30 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       if (screen() === "session" || screen() === "new") screen.set("list");
     }
     if (!structuredAgentsAvailable() || !connected || !visible) return;
-    const epoch = listEpoch;
+    let watching = true;
     void refresh();
     const clock = setInterval(() => now.set(Date.now()), 30_000);
     let stopWatch: (() => void) | undefined;
     let timer: number | undefined;
     if (workspaceEventsAvailable()) {
       stopWatch = watchWorkspaceEvents({
-        agents: () => { if (epoch === listEpoch) void refresh(); },
-        agentEvents: (events) => { if (!disposed) ingest(events); },
+        agents: () => { if (watching) void refresh(); },
+        agentEvents: (events) => { if (watching && !disposed) ingest(events); },
       });
     } else {
-      const tick = () => {
-        if (disposed || epoch !== listEpoch) return;
+      const tick = async () => {
+        if (disposed || !watching) return;
         void refresh();
         const open = selectedId();
-        if (screen() === "session" && open) void attach(open);
-        timer = setTimeout(tick, 1500);
+        if (screen() === "session" && open) await attach(open);
+        const backgroundId = host.backgroundSessionId();
+        if (backgroundId && (screen() !== "session" || backgroundId !== open)) await attach(backgroundId);
+        if (watching) timer = setTimeout(tick, 1500);
       };
       timer = setTimeout(tick, 1500);
     }
     return () => {
+      watching = false;
       clearInterval(clock);
       clearTimeout(timer);
       stopWatch?.();
@@ -216,7 +226,10 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     const open = screen() === "session";
     const connected = host.connected();
     if (!structuredAgentsAvailable() || !connected || !open || !id) return;
-    void attach(id);
+    let watching = true;
+    // Read the transcript cursor outside this effect so each update does not reattach.
+    void Promise.resolve().then(() => { if (watching) return attach(id); });
+    return () => { watching = false; };
   });
 
   async function change(run: () => Promise<void>): Promise<boolean> {
@@ -251,18 +264,23 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     closeView() {
       screen.set("list");
     },
-    start(input: StartInput) {
-      return change(async () => {
-        listEpoch += 1;
+    async start(input: StartInput, open = true) {
+      let id: string | null = null;
+      await change(async () => {
+        const epoch = ++listEpoch;
         const session = await startAgentSession(input);
-        if (disposed) return;
+        if (disposed || epoch !== listEpoch) return;
+        id = session.id;
         applyEvents(session.id, [], session);
-        selectedId.set(session.id);
-        screen.set("session");
+        if (open) {
+          selectedId.set(session.id);
+          screen.set("session");
+        }
         listEpoch += 1;
         await attach(session.id);
         void refresh();
       });
+      return id;
     },
     prompt(id: string, text: string) {
       return change(async () => {

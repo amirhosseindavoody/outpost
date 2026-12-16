@@ -1,4 +1,4 @@
-import { Overlay, Text, View, keymap, signal } from "nsh";
+import { Overlay, Scroll, Text, View, keymap, signal } from "nsh";
 import { Button, Input } from "nsh/base";
 import { askContextExcerptLabel, askContextFileLabel, type AskContext } from "./askContext";
 import { Icon, IconButton } from "./Icon";
@@ -7,8 +7,16 @@ import { colors, fontSize, layout, radius, space } from "./theme";
 export function AskOverlay(props: {
   context: AskContext;
   names: string[];
+  terminalNames: string[];
   busy: boolean;
+  structured: boolean;
+  answer: string;
+  status: string;
+  hasSession: boolean;
   onAsk: (name: string, question: string) => void;
+  onAskTerminal: (name: string, question: string) => void;
+  onOpenSession: () => void;
+  onInsert: () => void;
   onConfigure: () => void;
   onClose: () => void;
 }) {
@@ -141,6 +149,34 @@ export function AskOverlay(props: {
                   </Button>
                 )}
               </Each>
+            </View>
+          </If>
+          <If when={props.structured && props.terminalNames.length > 0}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.cozy }}>
+              <Each of={props.terminalNames} key={(name) => name}>
+                {(name) => (
+                  <Button testID={"ask-terminal-" + name()} disabled={!ready()}
+                    onPress={() => props.onAskTerminal(name(), question().trim())}>
+                    <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Ask {name()} in terminal</Text>
+                  </Button>
+                )}
+              </Each>
+            </View>
+          </If>
+          <If when={props.hasSession}>
+            <Text testID="ask-status" style={{ color: colors.muted, fontSize: fontSize.sm }}>{props.status}</Text>
+            <If when={props.answer !== ""}>
+              <Scroll style={{ maxHeight: 180 }}>
+                <Text testID="ask-answer" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{props.answer}</Text>
+              </Scroll>
+            </If>
+            <View style={{ flexDirection: "row", gap: space.cozy }}>
+              <Button testID="ask-open-session" onPress={props.onOpenSession}>
+                <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Open in Agent Manager</Text>
+              </Button>
+              <Button testID="ask-insert-answer" disabled={!props.answer.trim()} onPress={props.onInsert}>
+                <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Insert answer</Text>
+              </Button>
             </View>
           </If>
         </View>

@@ -8,10 +8,10 @@ import { createGitHistory } from "./src/gitHistoryState";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
-import { AgentChat, AgentSidebar } from "./src/AgentManager";
+import { AgentChat, AgentSidebar, agentStatusLabel } from "./src/AgentManager";
 import { createStructuredAgents, structuredAgentsAvailable } from "./src/structuredAgents";
 import { AskOverlay } from "./src/AskOverlay";
-import { askMessage, editorAskContext, insertAnswer } from "./src/askContext";
+import { askAnswer, askMessage, editorAskContext, insertAnswer } from "./src/askContext";
 import type { Sidebar } from "./src/session";
 import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
 import { editorActions } from "./src/editorCommands";
@@ -311,6 +311,7 @@ function App() {
   const palette = signal<PaletteMode | null>(null);
   const settingsOpen = signal<SettingsScope | null>(null);
   const askOpen = signal(false);
+  const askSessionId = signal<string | null>(null);
   const settingsCategory = signal<string | undefined>(undefined);
   const clientConfig = signal<ConfigPayload>({ path: null, json: "{}" });
   const daemonConfig = signal<ConfigPayload>({ path: null, json: "{}" });
@@ -729,6 +730,7 @@ function App() {
         conflictStages.set({});
         agents.reset();
         structuredAgents.reset();
+        askSessionId.set(null);
       }
       connectionState.set("connected");
       reconnectAttempt.set(0);
@@ -1329,11 +1331,18 @@ function App() {
   });
   const structuredAgents = createStructuredAgents({
     connected: () => connectionState() === "connected",
-    listVisible: () => sidebar() === "agents",
-    workspaceRoot: () => workspace()?.root ?? "",
+    listVisible: () => sidebar() === "agents" || askOpen(),
+    backgroundSessionId: () => askOpen() ? askSessionId() : null,
+    workspaceRoot: () => {
+      const current = workspace();
+      return current ? workspaceTargetString(current.root, current.host) : "";
+    },
+    workspaceTrust: () => workspaceTrust()?.choice,
     configJson: () => daemonConfig().json,
     reportError,
   });
+  const askView = () => structuredAgents.views()[askSessionId() ?? ""];
+  const structuredAskNames = () => structuredAgents.picker().map((agent) => agent.name);
   const agentChatOpen = () => structuredAgentsAvailable()
     && sidebar() === "agents"
     && structuredAgents.screen() !== "list"
@@ -1355,7 +1364,8 @@ function App() {
   }
 
   function insertAgentAnswer() {
-    const answer = agents.answer();
+    const id = askSessionId();
+    const answer = id ? askAnswer(askView()?.transcript.items ?? []) : agents.answer();
     const path = editor.selected();
     if (!answer.trim() || !path || editor.large()?.path === path) return;
     const file = editor.files().find((item) => item.path === path);
@@ -1371,7 +1381,16 @@ function App() {
     editor.edit(path, next.text);
   }
 
-  function askAgent(name: string, question: string) {
+  async function askAgent(name: string, question: string) {
+    if (!structuredAgentsAvailable()) return askTerminalAgent(name, question);
+    askSessionId.set(null);
+    const id = await structuredAgents.start({ agent: name, prompt: askMessage(currentAskContext(), question) }, false);
+    if (id) askSessionId.set(id);
+  }
+
+  function askTerminalAgent(name: string, question: string) {
+    askSessionId.set(null);
+    structuredAgents.closeView();
     const message = `${askMessage(currentAskContext(), question)}\r`;
     askOpen.set(false);
     return agents.ask(name, message, () => switchSidebar("agents"));
@@ -3393,9 +3412,17 @@ function App() {
         {(context) => (
           <AskOverlay
             context={context()}
-            names={configuredAgents(daemonConfig().json)}
-            busy={agents.busy() || connectionState() !== "connected"}
+            names={structuredAgentsAvailable() ? structuredAskNames() : configuredAgents(daemonConfig().json)}
+            terminalNames={workspace()?.host ? structuredAskNames() : configuredAgents(daemonConfig().json)}
+            structured={structuredAgentsAvailable()}
+            busy={agents.busy() || structuredAgents.busy() || connectionState() !== "connected"}
+            hasSession={askView() !== undefined}
+            answer={askAnswer(askView()?.transcript.items ?? [])}
+            status={agentStatusLabel(askView()?.info.status ?? "starting")}
             onAsk={(name, question) => { void askAgent(name, question); }}
+            onAskTerminal={(name, question) => { void askTerminalAgent(name, question); }}
+            onOpenSession={() => { const id = askSessionId(); if (id) { structuredAgents.openSession(id); askOpen.set(false); switchSidebar("agents"); } }}
+            onInsert={() => { insertAgentAnswer(); askOpen.set(false); }}
             onConfigure={() => { askOpen.set(false); openSettings("daemon", "agents"); }}
             onClose={() => askOpen.set(false)}
           />

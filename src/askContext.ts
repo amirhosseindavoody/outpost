@@ -1,3 +1,5 @@
+import type { TranscriptItem } from "./agentTranscript";
+
 export type AskPoint = { line: number; column: number };
 export type AskSelection = { anchor: AskPoint; head: AskPoint };
 export type AskCaret = { line: number; column: number };
@@ -6,6 +8,7 @@ export type AskContext = {
   line: number | null;
   excerpt: string;
   truncated: boolean;
+  caret: AskCaret | null;
 };
 
 const CONTEXT_LIMIT = 4000;
@@ -108,17 +111,18 @@ export function editorAskContext(input: {
   if (selected.trim()) {
     const clipped = clip(selected);
     const line = Math.min(input.selection!.anchor.line, input.selection!.head.line) + 1;
-    return { file, line, excerpt: clipped.text, truncated: clipped.truncated };
+    return { file, line, excerpt: clipped.text, truncated: clipped.truncated, caret: input.caret };
   }
   const line = input.caret && input.caret.line >= 1 ? input.caret.line : (input.text ? 1 : null);
   const clipped = clip(line ? lineAt(input.text, line) : "");
-  return { file, line, excerpt: clipped.text, truncated: clipped.truncated };
+  return { file, line, excerpt: clipped.text, truncated: clipped.truncated, caret: input.caret };
 }
 
 export function askMessage(context: AskContext, question: string): string {
   const lines: string[] = [];
   if (context.file) lines.push(`File: ${context.file}`);
   if (context.line) lines.push(`Line: ${context.line}`);
+  if (context.caret) lines.push(`Caret: line ${context.caret.line}, column ${context.caret.column}`);
   if (context.excerpt) {
     lines.push("Context:");
     lines.push(context.excerpt);
@@ -127,6 +131,17 @@ export function askMessage(context: AskContext, question: string): string {
   lines.push("Question:");
   lines.push(question.trim().slice(0, QUESTION_LIMIT));
   return lines.join("\n");
+}
+
+/** The assistant text from the most recent turn, including text around tool calls. */
+export function askAnswer(items: readonly TranscriptItem[]): string {
+  const parts: string[] = [];
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item?.kind === "user") break;
+    if (item?.kind === "assistant") parts.unshift(item.text);
+  }
+  return parts.join("");
 }
 
 export function askContextFileLabel(context: AskContext): string {

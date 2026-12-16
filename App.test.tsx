@@ -5081,7 +5081,7 @@ test("keeps UI zoom separate from content zoom", async () => {
   expect(saved.appearance?.uiZoom).toBe(120);
 });
 
-test("sends the open file and question to a configured agent", async () => {
+test("sends the open file and question to the terminal fallback", async () => {
   const stubs = modules();
   const spawned: string[] = [];
   const sent: string[] = [];
@@ -5096,6 +5096,7 @@ test("sends the open file and question to a configured agent", async () => {
           path: "/home/dev/.config/outpost/config.json",
           json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
         }),
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: false }),
         "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
         "WorkspaceHost.ptySpawn": (agent: string) => {
           spawned.push(agent);
@@ -5119,14 +5120,80 @@ test("sends the open file and question to a configured agent", async () => {
   expect(app.texts()).toContain("README.md:1");
   expect(app.texts()).toContain("# Outpost");
   await app.type("id:ask-question", "why is this here");
-  await app.press("id:ask-agent-Test Agent");
+  await app.waitFor("id:ask-terminal-Test Agent");
+  await app.press("id:ask-terminal-Test Agent");
   await app.waitUntil(() => spawned.includes("Test Agent"));
   expect(sent.some((text) => text.includes("File: README.md") && text.includes("# Outpost") && text.includes("why is this here"))).toBe(true);
   await openTerminalAgents(app);
   await app.waitFor("id:agent-session-ask-1");
 });
 
-test("inserts the agent answer at the caret", async () => {
+test("Ask shows the structured answer, inserts it, and opens its session", async () => {
+  const stubs = modules();
+  let prompt = "";
+  let edited = "";
+  const session = {
+    id: "ask-structured", agent: "Test Agent", command: "test-agent", backend: "acp",
+    cwd: "/home/dev/project", title: "Question", status: "idle", created_ms: 1, updated_ms: 2, seq: 3,
+  };
+  const events = [
+    { seq: 1, session_id: session.id, body: { type: "user_message", text: "question" } },
+    { seq: 2, session_id: session.id, body: { type: "assistant_text", text: "Structured answer" } },
+    { seq: 3, session_id: session.id, body: { type: "status", status: "idle" } },
+  ];
+  let started = false;
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.daemonConfig": () => JSON.stringify({
+          path: "/home/dev/.config/outpost/config.json",
+          json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
+        }),
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: true }),
+        "WorkspaceHost.agentList": () => JSON.stringify(started ? [session] : []),
+        "WorkspaceHost.agentStart": (_agent: string, _model: string | null, _cwd: string | null, text: string) => {
+          prompt = text;
+          started = true;
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.agentAttach": (_id: string, after: number) => JSON.stringify({
+          session, events: events.filter((event) => event.seq > after),
+        }),
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          edited = text;
+          return JSON.stringify({ path, text, revision: revision + 1, dirty: true, conflict: false, exists: true });
+        },
+      },
+    },
+  });
+  await app.press("id:entry-README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Ask agent");
+  await app.press("id:palette-ask-agent");
+  await app.waitFor("id:ask-agent-Test Agent");
+  await app.type("id:ask-question", "Explain this");
+  await app.press("id:ask-agent-Test Agent");
+  await app.waitFor("id:ask-answer");
+  expect(prompt).toContain("File: README.md");
+  expect(prompt).toContain("# Outpost");
+  expect(prompt).toContain("Explain this");
+  expect(app.texts()).toContain("Structured answer");
+  await app.press("id:ask-insert-answer");
+  await app.clock?.fastForward(300);
+  await app.waitUntil(() => edited.includes("Structured answer"));
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Ask agent");
+  await app.press("id:palette-ask-agent");
+  await app.press("id:ask-open-session");
+  await app.waitFor("id:agent-session-view");
+  await app.waitFor("text:Structured answer");
+});
+
+test("inserts the terminal agent answer at the caret", async () => {
   const stubs = modules();
   const sessions: Array<{ id: string; agent: string; command: string; status: string }> = [];
   let edited = "";
@@ -5140,6 +5207,7 @@ test("inserts the agent answer at the caret", async () => {
           path: "/home/dev/.config/outpost/config.json",
           json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
         }),
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: false }),
         "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
         "WorkspaceHost.ptySpawn": (agent: string) => {
           const session = { id: "ask-1", agent, command: "test-agent", status: "running" };
@@ -5172,7 +5240,8 @@ test("inserts the agent answer at the caret", async () => {
   await app.press("id:palette-ask-agent");
   await app.waitFor("id:ask-overlay");
   await app.type("id:ask-question", "rewrite this");
-  await app.press("id:ask-agent-Test Agent");
+  await app.waitFor("id:ask-terminal-Test Agent");
+  await app.press("id:ask-terminal-Test Agent");
   await app.waitFor("id:insert-agent-answer");
   await app.waitFor("text:ANSWER");
   await app.press("id:open-command-palette");
