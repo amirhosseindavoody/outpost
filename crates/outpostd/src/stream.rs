@@ -288,26 +288,18 @@ fn push(
             )?;
         }
 
-        let (agent_events, agent_more) =
-            shared
-                .agents
-                .poll_stream(root, &mut agent_cursors);
+        let (agent_events, agent_more) = shared.agents.poll_stream(root, &mut agent_cursors);
         more |= agent_more;
         for agent_event in agent_events {
             send(
                 output,
-                &event(StreamEvent::AgentEvent {
-                    event: agent_event,
-                }),
+                &event(StreamEvent::AgentEvent { event: agent_event }),
             )?;
         }
         let generation = shared.agents.generation();
         if generation != agent_generation {
             agent_generation = generation;
-            send(
-                output,
-                &event(StreamEvent::AgentsChanged { generation }),
-            )?;
+            send(output, &event(StreamEvent::AgentsChanged { generation }))?;
         }
 
         let after = subscriptions(state)?.commands_after;

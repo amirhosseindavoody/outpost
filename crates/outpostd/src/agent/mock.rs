@@ -38,7 +38,10 @@ struct Mock {
 
 impl Mock {
     fn write(&self, value: &Value) {
-        let mut stdout = self.stdout.lock().unwrap_or_else(|error| error.into_inner());
+        let mut stdout = self
+            .stdout
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let _ = serde_json::to_writer(&mut *stdout, value);
         let _ = stdout.write_all(b"\n");
         let _ = stdout.flush();
@@ -260,7 +263,9 @@ fn run_turn(mock: &Mock, id: Value, text: String) {
             ]
         }
     }));
-    let answer = receiver.recv_timeout(Duration::from_secs(30)).unwrap_or(Perm::Cancel);
+    let answer = receiver
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap_or(Perm::Cancel);
     if mock.cancelled.load(Ordering::SeqCst) || matches!(answer, Perm::Cancel) {
         mock.notify(json!({
             "sessionUpdate": "tool_call_update",
@@ -315,7 +320,10 @@ fn prompt_text(params: Option<&Value>) -> String {
         .and_then(|prompt| prompt.as_array())
         .and_then(|blocks| {
             blocks.iter().find_map(|block| {
-                block.get("text").and_then(|text| text.as_str()).map(str::to_owned)
+                block
+                    .get("text")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned)
             })
         })
         .unwrap_or_default()
@@ -331,8 +339,16 @@ fn cursor(args: &[String]) -> Result<()> {
                 prompt = iter.next().cloned();
                 break;
             }
-            "--resume" | "--model" | "--workspace" | "--output-format" | "--mode" | "-m"
-            | "-C" | "--permission-prompt-tool" | "--input-format" | "--color" => {
+            "--resume"
+            | "--model"
+            | "--workspace"
+            | "--output-format"
+            | "--mode"
+            | "-m"
+            | "-C"
+            | "--permission-prompt-tool"
+            | "--input-format"
+            | "--color" => {
                 let value = iter.next();
                 if arg == "--resume" && value.is_some() {
                     resume = true;

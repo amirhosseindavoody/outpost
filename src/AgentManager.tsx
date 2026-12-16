@@ -1,4 +1,4 @@
-import { List, Scroll, Text, View, effect, signal } from "nsh";
+import { List, Scroll, Text, View, effect, keymap, signal } from "nsh";
 import { Button, DiffView, Input, Popover, TextView } from "nsh/base";
 import type { JSX } from "nsh";
 import { resolveMarkdownTarget } from "./MarkdownPreview";
@@ -8,9 +8,11 @@ import { colors, font, fontSize, layout, radius, space } from "./theme";
 import {
   agentAcceptsModel,
   agentTurnBusy,
+  isAgentTrustError,
   permissionDenies,
   presentAgentDiff,
   relativeAge,
+  sessionTitleText,
   workspaceFolderLabel,
   type AgentStatus,
   type AgentToolKind,
@@ -68,7 +70,7 @@ function ageLabel(updatedMs: number, nowMs: number): string {
 }
 
 function sessionTitle(view: AgentView): string {
-  return view.info.title.trim() || t("agent.untitled");
+  return sessionTitleText(view.info.title, view.transcript.items) || t("agent.untitled");
 }
 
 const headerButton = {
@@ -252,6 +254,7 @@ export function AgentChat(props: {
   onOpenTerminal: (agentName: string) => void;
   onOpenFile: (path: string) => void;
   onSettings: () => void;
+  onTrustWorkspace?: () => void;
 }) {
   return (
     <View testID="agent-chat" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
@@ -270,6 +273,7 @@ export function AgentChat(props: {
                     connected={props.connected}
                     onOpenTerminal={props.onOpenTerminal}
                     onOpenFile={props.onOpenFile}
+                    onTrustWorkspace={props.onTrustWorkspace}
                   />
                 )}
               </If>
@@ -294,7 +298,9 @@ function AgentComposer(props: {
   const folder = signal("");
   const prompt = signal("");
   const agentMenu = signal(false);
-  const modelMenu = signal(false);
+  const modelOpen = signal(false);
+  const modelHighlight = signal(0);
+  const modelArmed = signal(false);
 
   effect(() => {
     const list = props.store.picker();
@@ -314,6 +320,36 @@ function AgentComposer(props: {
   });
 
   const canStart = () => Boolean(chosen()) && prompt().trim().length > 0 && props.connected && !props.store.busy();
+
+  function chooseModel(name: string) {
+    model.set(name);
+    modelOpen.set(false);
+  }
+
+  function moveModelHighlight(delta: number) {
+    const list = models();
+    if (list.length === 0) return;
+    if (!modelOpen()) {
+      modelHighlight.set(delta < 0 ? list.length - 1 : 0);
+      modelOpen.set(true);
+      return;
+    }
+    modelHighlight.set((modelHighlight() + delta + list.length) % list.length);
+  }
+
+  effect(() => {
+    if (!modelArmed()) return;
+    return keymap.bind({
+      down: () => moveModelHighlight(1),
+      up: () => moveModelHighlight(-1),
+      enter: () => {
+        if (!modelOpen()) return;
+        const name = models()[modelHighlight()];
+        if (name) chooseModel(name);
+      },
+      escape: () => modelOpen.set(false),
+    }, { when: "notEditing", overFocused: true });
+  });
 
   async function start() {
     const agent = chosen();
@@ -352,7 +388,7 @@ function AgentComposer(props: {
               offset={4}
               popupStyle={{ backgroundColor: colors.elevated, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: space.tight, width: 280 }}
               trigger={
-                <Button testID="agent-pick-agent" onPress={() => agentMenu.set(!agentMenu())} style={fieldButton}>
+                <Button testID="agent-pick-agent" style={fieldButton}>
                   <Icon name="bot" size={layout.iconXs} color={colors.primary} />
                   <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{chosen()?.name || t("agent.form.agent")}</Text>
                   <Icon name="chevron-down" size={layout.iconXs} color={colors.muted} />
@@ -388,35 +424,44 @@ function AgentComposer(props: {
                   style={fieldInput}
                 />
               }>
-                <Popover
-                  open={modelMenu()}
-                  onOpenChange={({ open }) => modelMenu.set(open)}
-                  placement="bottom"
-                  align="start"
-                  offset={4}
-                  popupStyle={{ backgroundColor: colors.elevated, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: space.tight, width: 280 }}
-                  trigger={
-                    <Button testID="agent-pick-model" onPress={() => modelMenu.set(!modelMenu())} style={fieldButton}>
-                      <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{model() || t("agent.form.modelPlaceholder")}</Text>
-                      <Icon name="chevron-down" size={layout.iconXs} color={colors.muted} />
-                    </Button>
-                  }
-                >
-                  <Button testID="agent-model-default" onPress={() => { model.set(""); modelMenu.set(false); }} style={{ padding: space.cozy, borderRadius: radius.base }}>
-                    <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("agent.form.modelPlaceholder")}</Text>
-                  </Button>
-                  <Each of={models()} key={(item) => item}>
-                    {(item) => (
-                      <Button
-                        testID={"agent-model-" + item()}
-                        onPress={() => { model.set(item()); modelMenu.set(false); }}
-                        style={{ padding: space.cozy, borderRadius: radius.base }}
-                      >
-                        <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item()}</Text>
+                <View style={{ gap: space.tight }}>
+                  <View
+                    testID="agent-pick-model"
+                    focusable
+                    accessibilityLabel={t("agent.form.model")}
+                    onPress={() => {
+                      modelArmed.set(true);
+                      if (!modelOpen()) {
+                        const index = Math.max(0, models().indexOf(model()));
+                        modelHighlight.set(model() ? index : 0);
+                      }
+                      modelOpen.set(!modelOpen());
+                    }}
+                    onFocus={() => modelArmed.set(true)}
+                    style={{ ...fieldButton, pointerEvents: "box-only" }}
+                  >
+                    <Text style={{ color: model() ? colors.foreground : colors.muted, fontSize: fontSize.sm, flex: 1 }}>{model() || t("agent.form.modelPlaceholder")}</Text>
+                    <Icon name="chevron-down" size={layout.iconXs} color={colors.muted} />
+                  </View>
+                  <If when={modelOpen()}>
+                    <View testID="agent-model-menu" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.elevated, padding: space.tight, gap: space.tight }}>
+                      <Each of={models()} key={(item) => item}>
+                        {(item) => (
+                          <Button
+                            testID={"agent-model-" + item()}
+                            onPress={() => chooseModel(item())}
+                            style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base, backgroundColor: models()[modelHighlight()] === item() ? colors.selected : "transparent" }}
+                          >
+                            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item()}</Text>
+                          </Button>
+                        )}
+                      </Each>
+                      <Button testID="agent-model-default" onPress={() => chooseModel("")} style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}>
+                        <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("agent.form.modelPlaceholder")}</Text>
                       </Button>
-                    )}
-                  </Each>
-                </Popover>
+                    </View>
+                  </If>
+                </View>
               </If>
             </Field>
           </If>
@@ -468,11 +513,18 @@ function AgentTranscript(props: {
   connected: boolean;
   onOpenTerminal: (agentName: string) => void;
   onOpenFile: (path: string) => void;
+  onTrustWorkspace?: () => void;
 }) {
   const draft = signal("");
   const openRows = signal<Record<string, boolean>>({});
   const info = () => props.view().info;
   const busy = () => agentTurnBusy(info().status) || props.store.busy();
+  const bannerError = () => {
+    const message = info().error ?? "";
+    if (!message) return "";
+    const shown = props.view().transcript.items.some((item) => item.kind === "error");
+    return shown ? "" : message;
+  };
   const canSend = () => draft().trim().length > 0 && props.connected && !busy();
   const expanded = (key: string, fallback: boolean) => {
     const stored = openRows()[key];
@@ -502,14 +554,15 @@ function AgentTranscript(props: {
             {info().agent}{info().model ? ` · ${info().model}` : ""} · {statusLabel(info().status)} · {workspaceFolderLabel(info().cwd, props.root)}
           </Text>
         </View>
-        <Button
-          testID="agent-stop"
-          disabled={!agentTurnBusy(info().status)}
-          onPress={() => { void props.store.cancel(info().id); }}
-          style={quietButton}
-        >
-          <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>{t("agent.stop")}</Text>
-        </Button>
+        <If when={agentTurnBusy(info().status)}>
+          <Button
+            testID="agent-stop"
+            onPress={() => { void props.store.cancel(info().id); }}
+            style={quietButton}
+          >
+            <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>{t("agent.stop")}</Text>
+          </Button>
+        </If>
         <Button
           testID="agent-open-terminal"
           disabled={!props.connected || !info().agent}
@@ -520,10 +573,12 @@ function AgentTranscript(props: {
           <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{t("agent.openTerminal")}</Text>
         </Button>
       </View>
-      <If when={info().error}>
-        <View testID="agent-session-error" style={{ marginHorizontal: space.section, marginTop: space.cozy, padding: space.comfy, borderRadius: radius.base, backgroundColor: colors.destructiveBg }}>
-          <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{info().error}</Text>
-        </View>
+      <If when={bannerError()}>
+        {(message) => (
+          <View style={{ marginHorizontal: space.section, marginTop: space.cozy }}>
+            <ErrorNotice testID="agent-session-error" message={message()} agent={info().agent} onTrust={props.onTrustWorkspace} />
+          </View>
+        )}
       </If>
       <List
         testID="agent-transcript"
@@ -543,6 +598,8 @@ function AgentTranscript(props: {
             onOpenFile={props.onOpenFile}
             onPermission={(requestId, optionId) => { void props.store.permission(info().id, requestId, optionId); }}
             busy={props.store.busy()}
+            agent={info().agent}
+            onTrust={props.onTrustWorkspace}
           />
         )}
       </List>
@@ -565,6 +622,26 @@ function AgentTranscript(props: {
           </Button>
         </View>
       </View>
+    </View>
+  );
+}
+
+function ErrorNotice(props: { message: string; agent: string; onTrust?: () => void; testID: string }) {
+  const trust = () => isAgentTrustError(props.message);
+  return (
+    <View testID={props.testID} style={{ padding: space.comfy, borderRadius: radius.base, backgroundColor: colors.destructiveBg, gap: space.cozy }}>
+      <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>
+        {trust() ? t("agent.trustRequired", { agent: props.agent || t("agent.form.agent") }) : props.message}
+      </Text>
+      <If when={trust() && Boolean(props.onTrust)}>
+        <Button
+          testID="agent-trust-workspace"
+          onPress={() => props.onTrust?.()}
+          style={{ alignSelf: "flex-start", paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected }}
+        >
+          <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{t("trust.trust")}</Text>
+        </Button>
+      </If>
     </View>
   );
 }
@@ -604,6 +681,8 @@ function TranscriptRow(props: {
   onToggle: (key: string, fallback: boolean) => void;
   onOpenFile: (path: string) => void;
   onPermission: (requestId: string, optionId?: string) => void;
+  agent: string;
+  onTrust?: () => void;
 }) {
   const item = props.item;
   return (
@@ -672,9 +751,7 @@ function TranscriptRow(props: {
       </If>
       <If when={item().kind === "error"}>
         {() => (
-          <View testID="agent-error" style={{ padding: space.comfy, borderRadius: radius.base, backgroundColor: colors.destructiveBg }}>
-            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{liveMessage(item())}</Text>
-          </View>
+          <ErrorNotice testID="agent-error" message={liveMessage(item())} agent={props.agent} onTrust={props.onTrust} />
         )}
       </If>
       <If when={liveStop(item())}>

@@ -7,8 +7,8 @@
 //! does not stall.
 
 use super::{
-    Launch, PendingPermission, PermissionReply, Session, ToolPatch, clip, file_name, kind_from_name,
-    parse_tool_kind, parse_tool_status,
+    Launch, PendingPermission, PermissionReply, Session, ToolPatch, clip, file_name,
+    kind_from_name, parse_tool_kind, parse_tool_status,
 };
 use crate::agent::process::{Process, lock, read_line};
 use anyhow::{Context, Result, bail};
@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -39,11 +39,19 @@ pub(crate) fn command_args(launch: &Launch) -> Vec<String> {
     }
     let name = file_name(&launch.program);
     if name == "gemini" {
-        if !args.iter().any(|arg| arg == "--acp" || arg == "--experimental-acp") {
+        if !args
+            .iter()
+            .any(|arg| arg == "--acp" || arg == "--experimental-acp")
+        {
             args.push(gemini_acp_flag(&launch.program).to_owned());
         }
         if let Some(model) = launch.model.as_deref() {
             push_model_flag(&mut args, "-m", model);
+        }
+        // `--skip-trust` trusts this workspace for the process. `--yolo` also
+        // approves every tool, so a trusted outpost workspace does not pass it.
+        if launch.trust_workspace {
+            push_flag(&mut args, "--skip-trust");
         }
         return args;
     }
@@ -51,13 +59,18 @@ pub(crate) fn command_args(launch: &Launch) -> Vec<String> {
         return args;
     }
     let cursor = name == "agent" || name == "cursor-agent";
-    if cursor
-        && let Some(model) = launch.model.as_deref()
-    {
+    if cursor && let Some(model) = launch.model.as_deref() {
         // `--model` is a global option and has to precede the `acp` subcommand.
         insert_model_before_acp(&mut args, model);
     }
-    if !args.iter().any(|arg| arg == "acp" || arg == "--acp" || arg == "--experimental-acp") {
+    if cursor && launch.trust_workspace {
+        // `--trust` is global and has to precede the `acp` subcommand.
+        insert_flag_before_acp(&mut args, "--trust");
+    }
+    if !args
+        .iter()
+        .any(|arg| arg == "acp" || arg == "--acp" || arg == "--experimental-acp")
+    {
         if cursor {
             args.push("acp".into());
         } else {
@@ -87,7 +100,8 @@ fn help_has_flag(help: &str, flag: &str) -> bool {
     help.match_indices(flag).any(|(index, _)| {
         let before = help[..index].chars().next_back();
         let after = help[index + flag.len()..].chars().next();
-        let before_ok = before.is_none_or(|ch| ch.is_whitespace() || matches!(ch, '[' | ',' | '(' | '{'));
+        let before_ok =
+            before.is_none_or(|ch| ch.is_whitespace() || matches!(ch, '[' | ',' | '(' | '{'));
         let after_ok = after.is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '-' && ch != '_');
         before_ok && after_ok
     })
@@ -95,7 +109,6 @@ fn help_has_flag(help: &str, flag: &str) -> bool {
 
 fn gemini_help(program: &str) -> Option<String> {
     use std::process::{Command, Stdio};
-    use std::time::Instant;
 
     let mut child = Command::new(program)
         .arg("--help")
@@ -166,14 +179,42 @@ fn insert_model_before_acp(args: &mut Vec<String>, model: &str) {
     args.insert(at, "--model".into());
 }
 
-pub(crate) fn start(session: Arc<Session>, prompt: String, env: Vec<(String, String)>) -> Result<()> {
+fn push_flag(args: &mut Vec<String>, flag: &str) {
+    if !flag_present(args, flag) {
+        args.push(flag.to_owned());
+    }
+}
+
+fn insert_flag_before_acp(args: &mut Vec<String>, flag: &str) {
+    if flag_present(args, flag) {
+        return;
+    }
+    let at = args
+        .iter()
+        .position(|arg| arg == "acp")
+        .unwrap_or(args.len());
+    args.insert(at, flag.to_owned());
+}
+
+fn flag_present(args: &[String], flag: &str) -> bool {
+    args.iter().any(|arg| {
+        arg == flag
+            || arg
+                .strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+    })
+}
+
+pub(crate) fn start(
+    session: Arc<Session>,
+    prompt: String,
+    env: Vec<(String, String)>,
+) -> Result<()> {
     let args = command_args(&session.launch);
-    let (process, stdout) = Process::spawn(
-        &session.launch.program,
-        &args,
-        &session.launch.cwd,
-        &env,
-    )?;
+    let (process, stdout) =
+        Process::spawn(&session.launch.program, &args, &session.launch.cwd, &env)?;
+    // The prompt is part of the session even when `session/new` is rejected.
+    session.record_user(&prompt);
     let acp = Arc::new(AcpState {
         process: Arc::clone(&process),
         pending: Mutex::new(HashMap::new()),
@@ -182,27 +223,44 @@ pub(crate) fn start(session: Arc<Session>, prompt: String, env: Vec<(String, Str
     });
     session.set_process(Arc::clone(&process));
     session.set_acp(Arc::clone(&acp));
+    session.begin_handshake();
     let reader_session = Arc::clone(&session);
     let reader_acp = Arc::clone(&acp);
     thread::Builder::new()
         .name("outpost-agent".into())
         .spawn(move || {
-            if let Err(error) = read_loop(&reader_session, &reader_acp, stdout)
-                && reader_session.holds(&process)
-            {
+            let read_error = read_loop(&reader_session, &reader_acp, stdout).err();
+            // A response already read belongs to the handshake. Wait for it
+            // to record that failure before turning a closed pipe into
+            // "agent process exited".
+            if reader_session.handshake_pending() {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while reader_session.handshake_pending() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+            if reader_session.has_failed() {
+                return;
+            }
+            if let Some(error) = read_error.filter(|_| reader_session.holds(&process)) {
                 reader_session.fail(format!("{error:#}"));
             }
             reader_session.note_exit(&process, &process.stderr_tail());
         })
         .context("start agent reader")?;
-    thread::Builder::new()
+    let handshake_session = Arc::clone(&session);
+    if let Err(error) = thread::Builder::new()
         .name("outpost-agent-rpc".into())
         .spawn(move || {
-            if let Err(error) = handshake(&session, &acp, &prompt) {
-                session.fail(format!("{error:#}"));
+            if let Err(error) = handshake(&handshake_session, &acp, &prompt) {
+                handshake_session.fail(format!("{error:#}"));
             }
+            handshake_session.finish_handshake();
         })
-        .context("start agent handshake")?;
+    {
+        session.finish_handshake();
+        return Err(error).context("start agent handshake");
+    }
     Ok(())
 }
 
@@ -210,9 +268,7 @@ pub(crate) fn follow_up(session: &Session, text: &str) -> Result<()> {
     let acp = session
         .acp_state()
         .context("agent process is not running")?;
-    let remote = session
-        .remote_id()
-        .context("agent session is not ready")?;
+    let remote = session.remote_id().context("agent session is not ready")?;
     session.begin_turn();
     session.record_user(text);
     if let Err(error) = send_prompt(&acp, &remote, text) {
@@ -276,11 +332,7 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str) -> Result<()> {
         .cwd
         .to_str()
         .context("working folder must be UTF-8")?;
-    let created = rpc(
-        acp,
-        "session/new",
-        json!({"cwd": cwd, "mcpServers": []}),
-    )?;
+    let created = rpc(acp, "session/new", json!({"cwd": cwd, "mcpServers": []}))?;
     let remote = created
         .get("sessionId")
         .and_then(|id| id.as_str())
@@ -299,7 +351,6 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str) -> Result<()> {
         );
     }
     session.begin_turn();
-    session.record_user(prompt);
     send_prompt(acp, &remote, prompt)?;
     Ok(())
 }
@@ -406,7 +457,8 @@ fn handle_notification(session: &Session, method: &str, params: &Value) {
             apply_update(session, update);
         }
         "cursor/update_todos" => {
-            if let Some(entries) = plan_entries(params.get("todos").or_else(|| params.get("entries")))
+            if let Some(entries) =
+                plan_entries(params.get("todos").or_else(|| params.get("entries")))
             {
                 session.append(AgentEventBody::Plan { entries });
             }
@@ -565,9 +617,18 @@ fn tool_patch(update: &Value) -> Option<ToolPatch> {
         for item in content {
             match item.get("type").and_then(|kind| kind.as_str()) {
                 Some("diff") => {
-                    let path = item.get("path").and_then(|path| path.as_str()).unwrap_or("");
-                    let old = item.get("oldText").and_then(|text| text.as_str()).unwrap_or("");
-                    let new = item.get("newText").and_then(|text| text.as_str()).unwrap_or("");
+                    let path = item
+                        .get("path")
+                        .and_then(|path| path.as_str())
+                        .unwrap_or("");
+                    let old = item
+                        .get("oldText")
+                        .and_then(|text| text.as_str())
+                        .unwrap_or("");
+                    let new = item
+                        .get("newText")
+                        .and_then(|text| text.as_str())
+                        .unwrap_or("");
                     patch.diff = Some(clip(
                         &format!("--- a/{path}\n+++ b/{path}\n{old}\n---\n{new}"),
                         super::MAX_TEXT,
@@ -589,7 +650,10 @@ fn tool_patch(update: &Value) -> Option<ToolPatch> {
             patch.locations = Some(locations);
         }
     }
-    if let Some(locations) = update.get("locations").and_then(|locations| locations.as_array()) {
+    if let Some(locations) = update
+        .get("locations")
+        .and_then(|locations| locations.as_array())
+    {
         let paths: Vec<_> = locations
             .iter()
             .filter_map(|location| location.get("path").and_then(|path| path.as_str()))
@@ -747,12 +811,20 @@ fn plan_entries(value: Option<&Value>) -> Option<Vec<AgentPlanEntry>> {
             })
         })
         .collect();
-    if entries.is_empty() { None } else { Some(entries) }
+    if entries.is_empty() {
+        None
+    } else {
+        Some(entries)
+    }
 }
 
 fn content_text(content: &Value) -> String {
     if let Some(text) = content.get("text").and_then(|text| text.as_str())
-        && content.get("type").and_then(|kind| kind.as_str()).unwrap_or("text") == "text"
+        && content
+            .get("type")
+            .and_then(|kind| kind.as_str())
+            .unwrap_or("text")
+            == "text"
     {
         return text.to_owned();
     }
@@ -760,7 +832,10 @@ fn content_text(content: &Value) -> String {
         return blocks
             .iter()
             .filter_map(|block| {
-                let kind = block.get("type").and_then(|kind| kind.as_str()).unwrap_or("text");
+                let kind = block
+                    .get("type")
+                    .and_then(|kind| kind.as_str())
+                    .unwrap_or("text");
                 if kind == "text" {
                     block.get("text").and_then(|text| text.as_str())
                 } else {
@@ -809,7 +884,10 @@ fn json_error(error: &Value) -> String {
         .get("message")
         .and_then(|message| message.as_str())
         .unwrap_or("agent request failed");
-    let code = error.get("code").and_then(|code| code.as_i64()).unwrap_or(-1);
+    let code = error
+        .get("code")
+        .and_then(|code| code.as_i64())
+        .unwrap_or(-1);
     format!("{message} ({code})")
 }
 
@@ -848,10 +926,22 @@ mod tests {
             cwd: "/work".into(),
             model: Some("composer".into()),
             backend: outpost_protocol::AgentBackend::Acp,
+            trust_workspace: false,
         };
         assert_eq!(
             command_args(&cursor),
             vec!["--model".to_owned(), "composer".into(), "acp".into()]
+        );
+        let mut trusted = cursor.clone();
+        trusted.trust_workspace = true;
+        assert_eq!(
+            command_args(&trusted),
+            vec![
+                "--model".to_owned(),
+                "composer".into(),
+                "--trust".into(),
+                "acp".into()
+            ]
         );
         let cursor_agent = Launch {
             program: "/usr/local/bin/cursor-agent".into(),
@@ -859,41 +949,82 @@ mod tests {
             cwd: "/work".into(),
             model: Some("composer".into()),
             backend: outpost_protocol::AgentBackend::Acp,
+            trust_workspace: true,
         };
         assert_eq!(
             command_args(&cursor_agent),
-            vec!["--model".to_owned(), "composer".into(), "acp".into()]
+            vec![
+                "--model".to_owned(),
+                "composer".into(),
+                "--trust".into(),
+                "acp".into()
+            ]
         );
         let pinned = Launch {
             program: "agent".into(),
-            args: vec!["--model".into(), "fixed".into(), "acp".into()],
+            args: vec![
+                "--trust".into(),
+                "--model".into(),
+                "fixed".into(),
+                "acp".into(),
+            ],
             cwd: "/work".into(),
             model: Some("composer".into()),
             backend: outpost_protocol::AgentBackend::Acp,
+            trust_workspace: true,
         };
         assert_eq!(
             command_args(&pinned),
-            vec!["--model".to_owned(), "fixed".into(), "acp".into()]
+            vec![
+                "--trust".to_owned(),
+                "--model".into(),
+                "fixed".into(),
+                "acp".into()
+            ]
         );
         let gemini = Launch {
-            program: "/usr/bin/gemini".into(),
+            program: "/no/such/gemini".into(),
             args: Vec::new(),
             cwd: "/work".into(),
             model: Some("gemini-2.5".into()),
             backend: outpost_protocol::AgentBackend::Acp,
+            trust_workspace: false,
         };
         let gemini_args = command_args(&gemini);
         assert!(
-            gemini_args.iter().any(|arg| arg == "--acp" || arg == "--experimental-acp"),
+            gemini_args
+                .iter()
+                .any(|arg| arg == "--acp" || arg == "--experimental-acp"),
             "{gemini_args:?}"
         );
-        assert!(gemini_args.windows(2).any(|pair| pair[0] == "-m" && pair[1] == "gemini-2.5"));
+        assert!(
+            gemini_args
+                .windows(2)
+                .any(|pair| pair[0] == "-m" && pair[1] == "gemini-2.5")
+        );
+        assert!(
+            !gemini_args
+                .iter()
+                .any(|arg| arg == "--skip-trust" || arg == "--yolo")
+        );
+        let mut trusted_gemini = gemini.clone();
+        trusted_gemini.trust_workspace = true;
+        let trusted_gemini_args = command_args(&trusted_gemini);
+        assert!(
+            trusted_gemini_args.iter().any(|arg| arg == "--skip-trust"),
+            "{trusted_gemini_args:?}"
+        );
+        assert!(
+            !trusted_gemini_args.iter().any(|arg| arg == "--yolo"),
+            "{trusted_gemini_args:?}"
+        );
         let mock = Launch {
             program: "outpostd".into(),
             args: vec!["--agent-mock".into(), "acp".into()],
             cwd: "/work".into(),
             model: None,
             backend: outpost_protocol::AgentBackend::Acp,
+            trust_workspace: true,
         };
         assert_eq!(command_args(&mock), mock.args);
     }
@@ -905,7 +1036,9 @@ mod tests {
             "--experimental-acp"
         );
         assert_eq!(
-            gemini_acp_flag_from_help("--acp  Starts ACP\n--experimental-acp  deprecated, use --acp"),
+            gemini_acp_flag_from_help(
+                "--acp  Starts ACP\n--experimental-acp  deprecated, use --acp"
+            ),
             "--acp"
         );
         assert_eq!(gemini_acp_flag_from_help("no flags here"), "--acp");
@@ -929,6 +1062,9 @@ mod tests {
         let mapped = map_update(&tool);
         assert_eq!(mapped.tools.len(), 1);
         assert_eq!(mapped.tools[0].command.as_deref(), Some("echo hi"));
-        assert_eq!(mapped.tools[0].kind, Some(outpost_protocol::AgentToolKind::Execute));
+        assert_eq!(
+            mapped.tools[0].kind,
+            Some(outpost_protocol::AgentToolKind::Execute)
+        );
     }
 }

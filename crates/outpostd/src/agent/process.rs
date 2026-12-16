@@ -34,7 +34,10 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .envs(env.iter().map(|(key, value)| (key.as_str(), value.as_str())));
+            .envs(
+                env.iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            );
         // SAFETY: runs in the forked child before exec. `setsid` is async-signal-safe
         // and makes this process a group leader so cancel can signal descendants.
         unsafe {

@@ -430,6 +430,7 @@ export const de: Catalog = {
   "agent.form.noAgents": "Keine Agenten im PATH. Fügen Sie einen in den Daemon-Einstellungen hinzu.",
   "agent.form.mockHint": "Richten Sie einen Agenten auf outpostd mit den Argumenten --agent-mock acp (oder cursor).",
   "agent.stop": "Stopp",
+  "agent.trustRequired": "Diesem Arbeitsbereich vertrauen, um {agent} hier auszuführen",
   "agent.openTerminal": "Im Terminal öffnen",
   "agent.followUpPlaceholder": "Nachfrage…",
   "agent.send": "Senden",

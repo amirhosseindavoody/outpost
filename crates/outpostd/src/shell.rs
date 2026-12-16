@@ -45,8 +45,16 @@ fn default_agents() -> Vec<AgentConfig> {
     // Empty args stay empty so a terminal session can start the CLI interactively.
     // Structured sessions add ACP / JSON flags when they spawn the process.
     [
-        ("Codex", "codex", Some(outpost_protocol::AgentBackend::Codex)),
-        ("Claude Code", "claude", Some(outpost_protocol::AgentBackend::Claude)),
+        (
+            "Codex",
+            "codex",
+            Some(outpost_protocol::AgentBackend::Codex),
+        ),
+        (
+            "Claude Code",
+            "claude",
+            Some(outpost_protocol::AgentBackend::Claude),
+        ),
         (
             "Claude Code ACP",
             "claude-code-acp",
@@ -58,7 +66,11 @@ fn default_agents() -> Vec<AgentConfig> {
             "cursor-agent",
             Some(outpost_protocol::AgentBackend::Acp),
         ),
-        ("Gemini", "gemini", Some(outpost_protocol::AgentBackend::Acp)),
+        (
+            "Gemini",
+            "gemini",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
     ]
     .into_iter()
     .map(|(name, command, backend)| AgentConfig {

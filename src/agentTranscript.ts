@@ -179,12 +179,18 @@ function applyEvent(state: Transcript, event: AgentEvent): Transcript {
       return resolvePermission(state, seq, body);
     case "status":
       return { ...state, lastSeq: seq, status: body.status };
-    case "error":
+    case "error": {
+      const last = state.items[state.items.length - 1];
+      if (last?.kind === "error" && last.message === body.message) {
+        return { ...state, lastSeq: seq, status: "error" };
+      }
       return {
         ...state,
         lastSeq: seq,
+        status: "error",
         items: [...state.items, { kind: "error", key: `error:${seq}`, message: body.message }],
       };
+    }
     case "done":
       return {
         ...state,
@@ -299,6 +305,25 @@ export function pendingPermission(transcript: Transcript): Extract<TranscriptIte
 
 export function agentTurnBusy(status: AgentStatus | null | undefined): boolean {
   return status === "starting" || status === "running" || status === "waiting_approval";
+}
+
+const UNTITLED_SESSION = "New session";
+
+/** The stored title, or the first line of the first user prompt. */
+export function sessionTitleText(title: string, items: readonly TranscriptItem[]): string {
+  const stored = title.trim();
+  if (stored && stored !== UNTITLED_SESSION) return stored;
+  const user = items.find((item) => item.kind === "user");
+  if (user?.kind !== "user") return "";
+  const line = user.text.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  if (!line) return "";
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+}
+
+/** Cursor and Gemini reject an untrusted folder with this kind of text. */
+export function isAgentTrustError(message: string): boolean {
+  const text = message.toLowerCase();
+  return text.includes("workspace trust") || text.includes("not trusted");
 }
 
 export type ConfiguredAgent = {

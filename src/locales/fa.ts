@@ -430,6 +430,7 @@ export const fa: Catalog = {
   "agent.form.noAgents": "عاملی در PATH نیست. یکی را در تنظیمات دیمون اضافه کنید.",
   "agent.form.mockHint": "یک عامل را به outpostd با آرگومان‌های --agent-mock acp (یا cursor) وصل کنید.",
   "agent.stop": "توقف",
+  "agent.trustRequired": "برای اجرای {agent} در اینجا به این فضای کاری اعتماد کنید",
   "agent.openTerminal": "باز کردن در ترمینال",
   "agent.followUpPlaceholder": "ادامه…",
   "agent.send": "ارسال",

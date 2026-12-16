@@ -4094,6 +4094,7 @@ function App() {
                   onOpenTerminal={(name) => { void agents.start(name); }}
                   onOpenFile={(path) => { void openFile(path); }}
                   onSettings={() => openSettings("daemon", "agents")}
+                  onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
                 />
               </View>
             ) : null}

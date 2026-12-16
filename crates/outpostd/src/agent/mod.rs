@@ -14,8 +14,8 @@ use crate::shell::{AgentConfig, Config};
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
-    AgentBackend, AgentEvent, AgentEventBody, AgentPermissionOption, AgentSessionInfo,
-    AgentStatus, AgentToolKind, AgentToolStatus,
+    AgentBackend, AgentEvent, AgentEventBody, AgentPermissionOption, AgentSessionInfo, AgentStatus,
+    AgentToolKind, AgentToolStatus,
 };
 use process::lock;
 use serde::Serialize;
@@ -53,6 +53,10 @@ pub(crate) struct Launch {
     pub cwd: PathBuf,
     pub model: Option<String>,
     pub backend: AgentBackend,
+    /// The outpost workspace is trusted, so ACP adapters may pass the CLI's
+    /// own workspace-trust flag. Restricted and blocked workspaces stay
+    /// untrusted and the agent reports that itself.
+    pub trust_workspace: bool,
 }
 
 pub(crate) struct ToolPatch {
@@ -130,7 +134,11 @@ impl ToolSnap {
             self.diff = Some(clip(&diff, MAX_TEXT));
         }
         if let Some(locations) = patch.locations {
-            self.locations = locations.into_iter().take(32).map(|path| clip(&path, 1000)).collect();
+            self.locations = locations
+                .into_iter()
+                .take(32)
+                .map(|path| clip(&path, 1000))
+                .collect();
         }
         if let Some(output) = patch.output {
             self.output = Some(clip(&output, MAX_TEXT));
@@ -177,6 +185,9 @@ struct Session {
     cancel: AtomicBool,
     cancel_done: AtomicBool,
     failed: AtomicBool,
+    /// Set while the ACP handshake owns process failure. The reader must not
+    /// replace that error with "agent process exited".
+    handshake_pending: AtomicBool,
     generation: Arc<AtomicU64>,
     events_file: Mutex<File>,
 }
@@ -303,6 +314,7 @@ impl Agents {
             cwd,
             model,
             backend,
+            trust_workspace: crate::trust::is_trusted(workspace.path()),
         };
         let session = self.make_session(workspace, agent, launch)?;
         let env = env.to_vec();
@@ -362,12 +374,17 @@ impl Agents {
         let pending = session.take_permission(request_id)?;
         if let Some(option) = &option_id {
             ensure!(
-                pending.options.iter().any(|candidate| &candidate.id == option),
+                pending
+                    .options
+                    .iter()
+                    .any(|candidate| &candidate.id == option),
                 "unknown permission option {option}"
             );
         }
         match pending.reply {
-            PermissionReply::Acp | PermissionReply::CursorPlan | PermissionReply::CursorQuestion => {
+            PermissionReply::Acp
+            | PermissionReply::CursorPlan
+            | PermissionReply::CursorQuestion => {
                 acp::answer(&session, &pending, option_id.clone())?;
             }
             PermissionReply::Claude => jsonl::answer_claude(&session, &pending, option_id.clone())?,
@@ -592,6 +609,7 @@ impl Session {
             cancel: AtomicBool::new(false),
             cancel_done: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            handshake_pending: AtomicBool::new(false),
             generation,
             events_file: Mutex::new(events_file),
         });
@@ -623,7 +641,8 @@ impl Session {
     }
 
     fn load(dir: &Path, id: &str, generation: Arc<AtomicU64>) -> Option<Arc<Self>> {
-        let meta: StoredMeta = serde_json::from_slice(&fs::read(dir.join("meta.json")).ok()?).ok()?;
+        let meta: StoredMeta =
+            serde_json::from_slice(&fs::read(dir.join("meta.json")).ok()?).ok()?;
         if meta.info.id != id {
             return None;
         }
@@ -653,6 +672,7 @@ impl Session {
                 cwd,
                 model: info.model.clone(),
                 backend: info.backend,
+                trust_workspace: false,
             },
             state: Mutex::new(SessionState {
                 info,
@@ -669,6 +689,7 @@ impl Session {
             cancel: AtomicBool::new(false),
             cancel_done: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            handshake_pending: AtomicBool::new(false),
             generation,
             events_file: Mutex::new(events_file),
         }))
@@ -804,13 +825,31 @@ impl Session {
     fn finish_cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
         self.busy.store(false, Ordering::SeqCst);
-        if self.cancel_done.swap(true, Ordering::SeqCst) {
-            return;
+        // The reader can claim this during `stop` and still be appending the
+        // done event. Every caller still publishes Canceled so AgentCancel
+        // does not return the old Running status.
+        if !self.cancel_done.swap(true, Ordering::SeqCst) {
+            self.append(AgentEventBody::Done {
+                stop_reason: Some("cancelled".into()),
+            });
         }
-        self.append(AgentEventBody::Done {
-            stop_reason: Some("cancelled".into()),
-        });
         self.set_status(AgentStatus::Canceled);
+    }
+
+    fn begin_handshake(&self) {
+        self.handshake_pending.store(true, Ordering::SeqCst);
+    }
+
+    fn finish_handshake(&self) {
+        self.handshake_pending.store(false, Ordering::SeqCst);
+    }
+
+    fn handshake_pending(&self) -> bool {
+        self.handshake_pending.load(Ordering::SeqCst)
+    }
+
+    fn has_failed(&self) -> bool {
+        self.failed.load(Ordering::SeqCst)
     }
 
     fn fail(&self, message: impl Into<String>) {
@@ -896,6 +935,11 @@ impl Session {
         );
         let event = {
             let mut state = lock(&self.state);
+            if let AgentEventBody::Error { message } = &body
+                && repeated_error(&state.events, message)
+            {
+                return;
+            }
             if state.limited && !roster {
                 return;
             }
@@ -921,8 +965,8 @@ impl Session {
             state.info.seq += 1;
             state.info.updated_ms = now_ms();
             match &body {
-                AgentEventBody::UserMessage { text } if state.info.title.is_empty()
-                    || state.info.title == "New session" =>
+                AgentEventBody::UserMessage { text }
+                    if state.info.title.is_empty() || state.info.title == "New session" =>
                 {
                     state.info.title = title_from(text);
                 }
@@ -1021,7 +1065,8 @@ impl Session {
             .with_context(|| format!("no pending permission request {request_id}"))?;
         let pending = state.pending.remove(index);
         if state.info.permission_request.as_deref() == Some(request_id) {
-            state.info.permission_request = state.pending.first().map(|item| item.request_id.clone());
+            state.info.permission_request =
+                state.pending.first().map(|item| item.request_id.clone());
         }
         Ok(pending)
     }
@@ -1076,7 +1121,10 @@ impl Session {
     }
 }
 
-pub(crate) fn resolve_backend(agent: &AgentConfig, override_backend: Option<AgentBackend>) -> AgentBackend {
+pub(crate) fn resolve_backend(
+    agent: &AgentConfig,
+    override_backend: Option<AgentBackend>,
+) -> AgentBackend {
     if let Some(backend) = override_backend.or(agent.backend) {
         return backend;
     }
@@ -1149,6 +1197,19 @@ fn checked_prompt(prompt: &str) -> Result<String> {
     ensure!(!prompt.contains('\0'), "prompt must not contain NUL");
     ensure!(prompt.len() <= MAX_PROMPT, "prompt exceeds 256 KiB");
     Ok(prompt.to_owned())
+}
+
+/// The latest error is already this message, ignoring status events that
+/// sit between copies of it.
+fn repeated_error(events: &[AgentEvent], message: &str) -> bool {
+    for event in events.iter().rev() {
+        match &event.body {
+            AgentEventBody::Error { message: previous } => return previous == message,
+            AgentEventBody::Status { .. } => continue,
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn title_from(prompt: &str) -> String {
@@ -1260,6 +1321,7 @@ mod tests {
             cwd: "/work".into(),
             model: model.map(str::to_owned),
             backend: resolve_backend(agent, None),
+            trust_workspace: false,
         }
     }
 
@@ -1286,7 +1348,11 @@ mod tests {
         );
         assert_eq!(codex_args.first().map(String::as_str), Some("exec"));
         assert!(codex_args.iter().any(|arg| arg == "--json"));
-        assert!(codex_args.windows(2).any(|pair| pair[0] == "-m" && pair[1] == "gpt-5.1"));
+        assert!(
+            codex_args
+                .windows(2)
+                .any(|pair| pair[0] == "-m" && pair[1] == "gpt-5.1")
+        );
 
         let claude = agent("claude");
         assert_eq!(resolve_backend(claude, None), AgentBackend::Claude);
@@ -1298,10 +1364,16 @@ mod tests {
             None,
             "hi",
         );
-        assert!(claude_args.windows(2).any(|pair| {
-            pair[0] == "--output-format" && pair[1] == "stream-json"
-        }));
-        assert!(claude_args.windows(2).any(|pair| pair[0] == "--model" && pair[1] == "opus"));
+        assert!(
+            claude_args
+                .windows(2)
+                .any(|pair| { pair[0] == "--output-format" && pair[1] == "stream-json" })
+        );
+        assert!(
+            claude_args
+                .windows(2)
+                .any(|pair| pair[0] == "--model" && pair[1] == "opus")
+        );
 
         for command in ["agent", "cursor-agent"] {
             let cursor = agent(command);
@@ -1310,16 +1382,38 @@ mod tests {
                 acp::command_args(&launch_of(cursor, Some("composer"))),
                 vec!["--model".to_owned(), "composer".into(), "acp".into()]
             );
+            let mut trusted = launch_of(cursor, Some("composer"));
+            trusted.trust_workspace = true;
+            assert_eq!(
+                acp::command_args(&trusted),
+                vec![
+                    "--model".to_owned(),
+                    "composer".into(),
+                    "--trust".into(),
+                    "acp".into()
+                ]
+            );
         }
 
         let gemini = agent("gemini");
         assert_eq!(resolve_backend(gemini, None), AgentBackend::Acp);
         let gemini_args = acp::command_args(&launch_of(gemini, Some("gemini-2.5")));
         assert!(
-            gemini_args.iter().any(|arg| arg == "--acp" || arg == "--experimental-acp"),
+            gemini_args
+                .iter()
+                .any(|arg| arg == "--acp" || arg == "--experimental-acp"),
             "{gemini_args:?}"
         );
-        assert!(gemini_args.windows(2).any(|pair| pair[0] == "-m" && pair[1] == "gemini-2.5"));
+        assert!(
+            gemini_args
+                .windows(2)
+                .any(|pair| pair[0] == "-m" && pair[1] == "gemini-2.5")
+        );
+        assert!(
+            !gemini_args
+                .iter()
+                .any(|arg| arg == "--skip-trust" || arg == "--yolo")
+        );
 
         let bridge = agent("claude-code-acp");
         assert_eq!(resolve_backend(bridge, None), AgentBackend::Acp);

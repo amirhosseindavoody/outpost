@@ -199,7 +199,7 @@ fn serve(
                 continue;
             };
             let installs = session.workspace_servers()?.installs();
-            return                 crate::stream::run(
+            return crate::stream::run(
                 input,
                 output,
                 crate::stream::Shared {

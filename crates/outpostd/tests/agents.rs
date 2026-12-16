@@ -9,6 +9,9 @@ use outpost_protocol::{
     AgentBackend, AgentEvent, AgentEventBody, AgentSessionInfo, AgentStatus, AgentToolKind,
     AgentToolStatus, Request, Response, StreamEvent, TerminalSize,
 };
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 use support::{Daemon, StdioDaemon};
@@ -107,6 +110,16 @@ fn thought(events: &[AgentEvent]) -> String {
         .collect()
 }
 
+fn error_messages(events: &[AgentEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match &event.body {
+            AgentEventBody::Error { message } => Some(message.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn user_text(events: &[AgentEvent]) -> Vec<String> {
     events
         .iter()
@@ -173,13 +186,17 @@ fn acp_mock_approves_a_tool_replays_and_accepts_a_follow_up() {
                 && *kind == AgentToolKind::Execute
                 && *status == AgentToolStatus::Completed
                 && command.as_deref() == Some("echo hi")
-                && diff.as_deref().is_some_and(|diff| diff.contains("README.md") && diff.contains("new"))
+                && diff
+                    .as_deref()
+                    .is_some_and(|diff| diff.contains("README.md") && diff.contains("new"))
         }
         _ => false,
     }));
     assert!(events.iter().any(|event| match &event.body {
         AgentEventBody::Plan { entries } => {
-            entries.iter().any(|entry| entry.content == "Update the readme")
+            entries
+                .iter()
+                .any(|entry| entry.content == "Update the readme")
         }
         _ => false,
     }));
@@ -385,7 +402,9 @@ fn structured_sessions_survive_a_daemon_restart() {
     assert_eq!(assistant(&replay), assistant(&events));
     assert!(replay.iter().any(|event| matches!(
         &event.body,
-        AgentEventBody::Status { status: AgentStatus::Done }
+        AgentEventBody::Status {
+            status: AgentStatus::Done
+        }
     )));
 }
 
@@ -477,5 +496,109 @@ fn stream_pushes_agent_events() {
         StreamEvent::AgentsChanged { generation } if generation > 0 => Some(generation),
         _ => None,
     });
-    assert!(changed.is_some(), "stream did not push an agents roster change");
+    assert!(
+        changed.is_some(),
+        "stream did not push an agents roster change"
+    );
+}
+
+/// A program named `agent` so the ACP adapter treats it as Cursor. It records
+/// its argv, accepts `initialize`, and rejects `session/new` as untrusted.
+fn write_cursor_trust_agent(dir: &Path) -> std::path::PathBuf {
+    let program = dir.join("agent");
+    let log = serde_json::to_string(dir.join("argv.txt").to_str().unwrap()).unwrap();
+    let script = format!(
+        r#"#!/usr/bin/python3
+import json, sys
+with open({log}, "w", encoding="utf-8") as handle:
+    handle.write("\n".join(sys.argv[1:]))
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    message = json.loads(raw)
+    method = message.get("method")
+    ident = message.get("id")
+    if method == "initialize":
+        sys.stdout.write(json.dumps({{"jsonrpc": "2.0", "id": ident, "result": {{"protocolVersion": 1}}}}) + "\n")
+        sys.stdout.flush()
+    elif method == "session/new":
+        sys.stdout.write(json.dumps({{
+            "jsonrpc": "2.0",
+            "id": ident,
+            "error": {{"code": -32600, "message": "Invalid request: Workspace Trust Required: /tmp/demo is not trusted"}},
+        }}) + "\n")
+        sys.stdout.flush()
+        break
+"#
+    );
+    fs::write(&program, script).unwrap();
+    let mut permissions = fs::metadata(&program).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&program, permissions).unwrap();
+    program
+}
+
+#[test]
+fn cursor_acp_trusts_a_trusted_workspace_and_keeps_one_error() {
+    let bin = tempfile::tempdir().unwrap();
+    let program = write_cursor_trust_agent(bin.path());
+    let log = bin.path().join("argv.txt");
+    let config = serde_json::json!({
+        "agents": [{
+            "name": "Cursor",
+            "command": program.to_str().unwrap(),
+            "backend": "acp"
+        }]
+    });
+    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), config);
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+
+    let prompt = "Explain the readme\nsecond line";
+    let session = start(&mut client, "Cursor", prompt);
+    assert_eq!(session.title, "Explain the readme");
+    let (failed, events) = wait_until(&mut client, &session.id, |session, events| {
+        session.status == AgentStatus::Error && error_messages(events).len() == 1
+    });
+    assert_eq!(failed.title, "Explain the readme");
+    assert_eq!(user_text(&events), vec![prompt.to_owned()]);
+    let messages = error_messages(&events);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("Workspace Trust Required"),
+        "{}",
+        messages[0]
+    );
+    let argv = fs::read_to_string(&log).unwrap();
+    let args: Vec<&str> = argv.lines().collect();
+    assert!(args.contains(&"acp"), "{argv}");
+    assert!(!args.contains(&"--trust"), "{argv}");
+
+    thread::sleep(Duration::from_millis(200));
+    let (again, events) = attached(&mut client, &session.id);
+    assert_eq!(again.status, AgentStatus::Error);
+    assert_eq!(error_messages(&events), messages);
+
+    client.trust();
+    let session = start(&mut client, "Cursor", prompt);
+    wait_until(&mut client, &session.id, |session, events| {
+        session.status == AgentStatus::Error && error_messages(events).len() == 1
+    });
+    let argv = fs::read_to_string(&log).unwrap();
+    let args: Vec<&str> = argv.lines().collect();
+    let trust_at = args
+        .iter()
+        .position(|arg| *arg == "--trust")
+        .unwrap_or_else(|| {
+            panic!("missing --trust in {argv}");
+        });
+    let acp_at = args
+        .iter()
+        .position(|arg| *arg == "acp")
+        .unwrap_or_else(|| {
+            panic!("missing acp in {argv}");
+        });
+    assert!(trust_at < acp_at, "{argv}");
 }

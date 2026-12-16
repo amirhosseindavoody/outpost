@@ -2,11 +2,13 @@ import { expect, test } from "nsh/test";
 import {
   agentsForPicker,
   emptyTranscript,
+  isAgentTrustError,
   parseConfiguredAgents,
   permissionDenies,
   presentAgentDiff,
   reduceAgentEvents,
   relativeAge,
+  sessionTitleText,
   type AgentEvent,
   type ConfiguredAgent,
 } from "./agentTranscript";
@@ -140,6 +142,30 @@ test("a permission stays pending until it resolves, and a missing option denies 
   ]);
   const first = rows[0];
   if (first?.kind === "permission") expect(permissionDenies(first.optionId, first.options)).toBe(true);
+});
+
+test("the same error is one row, fails the session, and titles it from the prompt", () => {
+  const message = "session/new failed: Invalid request: Workspace Trust Required: /tmp/demo is not trusted (-32600)";
+  const folded = reduceAgentEvents(emptyTranscript(), [
+    event(1, { type: "user_message", text: "Explain the readme\nsecond line" }),
+    event(2, { type: "error", message }),
+    event(3, { type: "status", status: "starting" }),
+    event(4, { type: "error", message }),
+  ]);
+  expect(folded.items.filter((item) => item.kind === "error")).toHaveLength(1);
+  expect(folded.status).toBe("error");
+  expect(folded.lastSeq).toBe(4);
+  expect(sessionTitleText("New session", folded.items)).toBe("Explain the readme");
+  expect(sessionTitleText("", folded.items)).toBe("Explain the readme");
+  expect(sessionTitleText("Kept", folded.items)).toBe("Kept");
+  expect(isAgentTrustError(message)).toBe(true);
+  expect(isAgentTrustError("agent process exited")).toBe(false);
+  const long = "x".repeat(90);
+  expect(sessionTitleText("New session", [{ kind: "user", key: "user:1", text: long }])).toBe(`${"x".repeat(80)}…`);
+  const different = reduceAgentEvents(folded, [
+    event(5, { type: "error", message: "agent process exited" }),
+  ]);
+  expect(different.items.filter((item) => item.kind === "error")).toHaveLength(2);
 });
 
 test("plan rows update in place and empty deltas do not open a bubble", () => {

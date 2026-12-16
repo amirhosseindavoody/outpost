@@ -1795,12 +1795,8 @@ mod tests {
                 request_id: "7".into(),
                 option_id: Some("allow-once".into()),
             },
-            Request::AgentCancel {
-                id: "abc-1".into(),
-            },
-            Request::AgentClose {
-                id: "abc-1".into(),
-            },
+            Request::AgentCancel { id: "abc-1".into() },
+            Request::AgentClose { id: "abc-1".into() },
         ];
         let mut bytes = Vec::new();
         for request in &requests {

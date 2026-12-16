@@ -11,7 +11,10 @@ use super::{
 };
 use crate::agent::process::{Process, read_line};
 use anyhow::{Context, Result};
-use outpost_protocol::{AgentBackend, AgentEventBody, AgentPermissionOption, AgentPlanEntry, AgentToolKind, AgentToolStatus};
+use outpost_protocol::{
+    AgentBackend, AgentEventBody, AgentPermissionOption, AgentPlanEntry, AgentToolKind,
+    AgentToolStatus,
+};
 use serde_json::{Value, json};
 use std::io::BufReader;
 use std::process::ChildStdout;
@@ -65,7 +68,10 @@ pub(crate) fn command_args(
             }
         }
         AgentBackend::Codex => {
-            if !args.iter().any(|arg| arg == "exec" || arg == "--agent-mock") {
+            if !args
+                .iter()
+                .any(|arg| arg == "exec" || arg == "--agent-mock")
+            {
                 args.insert(0, "exec".into());
             }
             push_flag(&mut args, "--json");
@@ -124,12 +130,8 @@ pub(crate) fn start(
         resume.as_deref(),
         &prompt,
     );
-    let (process, stdout) = Process::spawn(
-        &session.launch.program,
-        &args,
-        &session.launch.cwd,
-        &env,
-    )?;
+    let (process, stdout) =
+        Process::spawn(&session.launch.program, &args, &session.launch.cwd, &env)?;
     session.set_process(Arc::clone(&process));
     session.begin_turn();
     session.record_user(&prompt);
@@ -153,9 +155,7 @@ pub(crate) fn answer_claude(
     pending: &PendingPermission,
     option_id: Option<String>,
 ) -> Result<()> {
-    let process = session
-        .process()
-        .context("agent process is not running")?;
+    let process = session.process().context("agent process is not running")?;
     let allow = option_allows(option_id.as_deref(), &pending.options);
     let response = if allow {
         json!({"behavior": "allow"})
@@ -237,8 +237,14 @@ fn map_line(backend: AgentBackend, state: &mut MapState, value: &Value) -> LineE
 
 fn map_cursor(state: &mut MapState, value: &Value) -> LineEffect {
     let mut effect = LineEffect::default();
-    let kind = value.get("type").and_then(|kind| kind.as_str()).unwrap_or("");
-    let subtype = value.get("subtype").and_then(|kind| kind.as_str()).unwrap_or("");
+    let kind = value
+        .get("type")
+        .and_then(|kind| kind.as_str())
+        .unwrap_or("");
+    let subtype = value
+        .get("subtype")
+        .and_then(|kind| kind.as_str())
+        .unwrap_or("");
     if let Some(id) = text_field(value, "session_id") {
         effect.resume_id = Some(id);
     }
@@ -264,7 +270,10 @@ fn map_cursor(state: &mut MapState, value: &Value) -> LineEffect {
             }
         }
         "result" => {
-            let failed = value.get("is_error").and_then(|flag| flag.as_bool()).unwrap_or(false)
+            let failed = value
+                .get("is_error")
+                .and_then(|flag| flag.as_bool())
+                .unwrap_or(false)
                 || subtype == "error";
             if failed {
                 effect.end = Some(TurnEnd::Failed {
@@ -334,7 +343,11 @@ fn cursor_tool(value: &Value, subtype: &str) -> Option<ToolPatch> {
         diff: diff_of(&args),
         locations: {
             let locations = locations_of(&args);
-            if locations.is_empty() { None } else { Some(locations) }
+            if locations.is_empty() {
+                None
+            } else {
+                Some(locations)
+            }
         },
         output: None,
         raw_input: Some(clip(&args.to_string(), 8_000)),
@@ -349,7 +362,11 @@ fn cursor_tool(value: &Value, subtype: &str) -> Option<ToolPatch> {
             patch.diff = result
                 .get("diff")
                 .and_then(|diff| diff.as_str())
-                .or_else(|| result.pointer("/success/diff").and_then(|diff| diff.as_str()))
+                .or_else(|| {
+                    result
+                        .pointer("/success/diff")
+                        .and_then(|diff| diff.as_str())
+                })
                 .map(|diff| clip(diff, super::MAX_TEXT));
         }
     }
@@ -358,7 +375,10 @@ fn cursor_tool(value: &Value, subtype: &str) -> Option<ToolPatch> {
 
 fn map_codex(value: &Value) -> LineEffect {
     let mut effect = LineEffect::default();
-    let kind = value.get("type").and_then(|kind| kind.as_str()).unwrap_or("");
+    let kind = value
+        .get("type")
+        .and_then(|kind| kind.as_str())
+        .unwrap_or("");
     match kind {
         "thread.started" => effect.resume_id = text_field(value, "thread_id"),
         "error" => {
@@ -385,7 +405,10 @@ fn map_codex(value: &Value) -> LineEffect {
 
 fn map_codex_item(effect: &mut LineEffect, phase: &str, item: &Value) {
     let id = item.get("id").and_then(|id| id.as_str()).unwrap_or("item");
-    let item_type = item.get("type").and_then(|kind| kind.as_str()).unwrap_or("");
+    let item_type = item
+        .get("type")
+        .and_then(|kind| kind.as_str())
+        .unwrap_or("");
     match item_type {
         "agent_message" if phase == "item.completed" => {
             if let Some(text) = text_field(item, "text") {
@@ -403,7 +426,10 @@ fn map_codex_item(effect: &mut LineEffect, phase: &str, item: &Value) {
         }
         "command_execution" => {
             let status = if phase == "item.completed" {
-                let code = item.get("exit_code").and_then(|code| code.as_i64()).unwrap_or(0);
+                let code = item
+                    .get("exit_code")
+                    .and_then(|code| code.as_i64())
+                    .unwrap_or(0);
                 if code == 0 {
                     AgentToolStatus::Completed
                 } else {
@@ -420,7 +446,8 @@ fn map_codex_item(effect: &mut LineEffect, phase: &str, item: &Value) {
                 command: text_field(item, "command"),
                 diff: None,
                 locations: None,
-                output: text_field(item, "aggregated_output").map(|text| clip(&text, super::MAX_TEXT)),
+                output: text_field(item, "aggregated_output")
+                    .map(|text| clip(&text, super::MAX_TEXT)),
                 raw_input: None,
             });
         }
@@ -430,12 +457,19 @@ fn map_codex_item(effect: &mut LineEffect, phase: &str, item: &Value) {
                 let parts: Vec<_> = changes
                     .iter()
                     .filter_map(|change| {
-                        let path = change.get("path").and_then(|path| path.as_str()).unwrap_or("");
+                        let path = change
+                            .get("path")
+                            .and_then(|path| path.as_str())
+                            .unwrap_or("");
                         let diff = change.get("diff").and_then(|diff| diff.as_str())?;
                         Some(format!("{path}\n{diff}"))
                     })
                     .collect();
-                if parts.is_empty() { None } else { Some(clip(&parts.join("\n"), super::MAX_TEXT)) }
+                if parts.is_empty() {
+                    None
+                } else {
+                    Some(clip(&parts.join("\n"), super::MAX_TEXT))
+                }
             });
             let locations = changes.map(|changes| {
                 changes
@@ -467,7 +501,10 @@ fn map_codex_item(effect: &mut LineEffect, phase: &str, item: &Value) {
 
 fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
     let mut effect = LineEffect::default();
-    let kind = value.get("type").and_then(|kind| kind.as_str()).unwrap_or("");
+    let kind = value
+        .get("type")
+        .and_then(|kind| kind.as_str())
+        .unwrap_or("");
     if let Some(id) = text_field(value, "session_id") {
         effect.resume_id = Some(id);
     }
@@ -488,7 +525,10 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                 let Some(id) = block.get("tool_use_id").and_then(|id| id.as_str()) else {
                     continue;
                 };
-                let failed = block.get("is_error").and_then(|flag| flag.as_bool()).unwrap_or(false);
+                let failed = block
+                    .get("is_error")
+                    .and_then(|flag| flag.as_bool())
+                    .unwrap_or(false);
                 effect.tools.push(ToolPatch {
                     id: id.to_owned(),
                     title: None,
@@ -501,13 +541,19 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                     command: None,
                     diff: None,
                     locations: None,
-                    output: Some(clip(&content_to_text(block.get("content")), super::MAX_TEXT)),
+                    output: Some(clip(
+                        &content_to_text(block.get("content")),
+                        super::MAX_TEXT,
+                    )),
                     raw_input: None,
                 });
             }
         }
         "stream_event" => {
-            if let Some(text) = value.pointer("/event/delta/text").and_then(|text| text.as_str()) {
+            if let Some(text) = value
+                .pointer("/event/delta/text")
+                .and_then(|text| text.as_str())
+            {
                 let delta = value
                     .pointer("/event/delta/type")
                     .and_then(|kind| kind.as_str())
@@ -525,7 +571,10 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
             }
         }
         "result" => {
-            let failed = value.get("is_error").and_then(|flag| flag.as_bool()).unwrap_or(false)
+            let failed = value
+                .get("is_error")
+                .and_then(|flag| flag.as_bool())
+                .unwrap_or(false)
                 || value.get("subtype").and_then(|kind| kind.as_str()) == Some("error");
             if failed {
                 effect.end = Some(TurnEnd::Failed {
@@ -536,9 +585,9 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                     && let Some(text) = text_field(value, "result")
                     && !text.is_empty()
                 {
-                    effect
-                        .events
-                        .push(AgentEventBody::AssistantText { text: clip(&text, super::MAX_TEXT) });
+                    effect.events.push(AgentEventBody::AssistantText {
+                        text: clip(&text, super::MAX_TEXT),
+                    });
                 }
                 effect.end = Some(TurnEnd::Done {
                     stop_reason: "end_turn".into(),
@@ -559,7 +608,11 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                 diff: diff_of(&input),
                 locations: {
                     let locations = locations_of(&input);
-                    if locations.is_empty() { None } else { Some(locations) }
+                    if locations.is_empty() {
+                        None
+                    } else {
+                        Some(locations)
+                    }
                 },
                 output: None,
                 raw_input: Some(clip(&input.to_string(), 8_000)),
@@ -611,7 +664,10 @@ fn apply_claude_block(state: &mut MapState, effect: &mut LineEffect, block: &Val
         }
         Some("tool_use") => {
             let id = block.get("id").and_then(|id| id.as_str()).unwrap_or("tool");
-            let name = block.get("name").and_then(|name| name.as_str()).unwrap_or("tool");
+            let name = block
+                .get("name")
+                .and_then(|name| name.as_str())
+                .unwrap_or("tool");
             let input = block.get("input").cloned().unwrap_or(Value::Null);
             effect.tools.push(ToolPatch {
                 id: id.to_owned(),
@@ -622,7 +678,11 @@ fn apply_claude_block(state: &mut MapState, effect: &mut LineEffect, block: &Val
                 diff: diff_of(&input),
                 locations: {
                     let locations = locations_of(&input);
-                    if locations.is_empty() { None } else { Some(locations) }
+                    if locations.is_empty() {
+                        None
+                    } else {
+                        Some(locations)
+                    }
                 },
                 output: None,
                 raw_input: Some(clip(&input.to_string(), 8_000)),
@@ -646,7 +706,10 @@ fn push_pair(args: &mut Vec<String>, flag: &str, value: &str) {
 }
 
 fn text_field(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(|text| text.as_str()).map(str::to_owned)
+    value
+        .get(key)
+        .and_then(|text| text.as_str())
+        .map(str::to_owned)
 }
 
 fn message_text(message: Option<&Value>) -> Option<String> {
@@ -690,7 +753,9 @@ fn content_to_text(content: Option<&Value>) -> String {
 
 fn json_arg(value: Option<&Value>) -> Value {
     match value {
-        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or(Value::String(text.clone())),
+        Some(Value::String(text)) => {
+            serde_json::from_str(text).unwrap_or(Value::String(text.clone()))
+        }
         Some(other) => other.clone(),
         None => Value::Null,
     }
@@ -723,7 +788,10 @@ fn diff_of(value: &Value) -> Option<String> {
     if let Some(diff) = value.get("diff").and_then(|diff| diff.as_str()) {
         return Some(clip(diff, super::MAX_TEXT));
     }
-    let path = value.get("path").and_then(|path| path.as_str()).unwrap_or("");
+    let path = value
+        .get("path")
+        .and_then(|path| path.as_str())
+        .unwrap_or("");
     let old = value
         .get("old_string")
         .or_else(|| value.get("oldText"))
@@ -738,10 +806,9 @@ fn diff_of(value: &Value) -> Option<String> {
             &format!("--- a/{path}\n+++ b/{path}\n-{old}\n+{new}"),
             super::MAX_TEXT,
         )),
-        (None, Some(new)) if !path.is_empty() => Some(clip(
-            &format!("+++ b/{path}\n+{new}"),
-            super::MAX_TEXT,
-        )),
+        (None, Some(new)) if !path.is_empty() => {
+            Some(clip(&format!("+++ b/{path}\n+{new}"), super::MAX_TEXT))
+        }
         _ => None,
     }
 }
@@ -779,7 +846,10 @@ fn output_of(result: &Value) -> (AgentToolStatus, Option<String>) {
 fn todo_plan(tool_call: Option<&Value>) -> Option<Vec<AgentPlanEntry>> {
     let tool_call = tool_call?.as_object()?;
     let body = tool_call.values().find(|body| body.is_object())?;
-    plan_from(body.pointer("/args/todos").or_else(|| body.pointer("/args/items")))
+    plan_from(
+        body.pointer("/args/todos")
+            .or_else(|| body.pointer("/args/items")),
+    )
 }
 
 fn plan_from(value: Option<&Value>) -> Option<Vec<AgentPlanEntry>> {
@@ -791,13 +861,18 @@ fn plan_from(value: Option<&Value>) -> Option<Vec<AgentPlanEntry>> {
                 .get("content")
                 .or_else(|| entry.get("text"))
                 .and_then(|content| content.as_str())?;
-            let status = if let Some(status) = entry.get("status").and_then(|status| status.as_str()) {
-                status.to_owned()
-            } else if entry.get("completed").and_then(|flag| flag.as_bool()).unwrap_or(false) {
-                "completed".into()
-            } else {
-                "pending".into()
-            };
+            let status =
+                if let Some(status) = entry.get("status").and_then(|status| status.as_str()) {
+                    status.to_owned()
+                } else if entry
+                    .get("completed")
+                    .and_then(|flag| flag.as_bool())
+                    .unwrap_or(false)
+                {
+                    "completed".into()
+                } else {
+                    "pending".into()
+                };
             Some(AgentPlanEntry {
                 content: clip(content, 2_000),
                 status,
@@ -808,7 +883,11 @@ fn plan_from(value: Option<&Value>) -> Option<Vec<AgentPlanEntry>> {
             })
         })
         .collect();
-    if entries.is_empty() { None } else { Some(entries) }
+    if entries.is_empty() {
+        None
+    } else {
+        Some(entries)
+    }
 }
 
 #[cfg(test)]
@@ -834,8 +913,12 @@ mod tests {
             &mut state,
             &json!({"type":"result","subtype":"success","is_error":false,"result":"Hello","session_id":"s"}),
         );
-        assert!(matches!(first.events[0], AgentEventBody::AssistantText { ref text } if text == "Hel"));
-        assert!(matches!(second.events[0], AgentEventBody::AssistantText { ref text } if text == "lo"));
+        assert!(
+            matches!(first.events[0], AgentEventBody::AssistantText { ref text } if text == "Hel")
+        );
+        assert!(
+            matches!(second.events[0], AgentEventBody::AssistantText { ref text } if text == "lo")
+        );
         assert!(flush.events.is_empty());
         assert!(result.events.is_empty());
         assert!(matches!(result.end, Some(TurnEnd::Done { .. })));
@@ -845,17 +928,36 @@ mod tests {
     #[test]
     fn cursor_and_codex_commands_include_their_json_flags() {
         let cursor = command_args(AgentBackend::Cursor, &[], "/work", Some("gpt"), None, "hi");
-        assert!(cursor.windows(2).any(|pair| {
-            pair[0] == "--output-format" && pair[1] == "stream-json"
-        }));
-        assert!(cursor.windows(2).any(|pair| pair[0] == "--model" && pair[1] == "gpt"));
+        assert!(
+            cursor
+                .windows(2)
+                .any(|pair| { pair[0] == "--output-format" && pair[1] == "stream-json" })
+        );
+        assert!(
+            cursor
+                .windows(2)
+                .any(|pair| pair[0] == "--model" && pair[1] == "gpt")
+        );
         assert_eq!(cursor.last().map(String::as_str), Some("hi"));
         let claude = command_args(AgentBackend::Claude, &[], "/work", Some("opus"), None, "hi");
-        assert!(claude.windows(2).any(|pair| {
-            pair[0] == "--output-format" && pair[1] == "stream-json"
-        }));
-        assert!(claude.windows(2).any(|pair| pair[0] == "--model" && pair[1] == "opus"));
-        let codex = command_args(AgentBackend::Codex, &[], "/work", None, Some("thread-1"), "next");
+        assert!(
+            claude
+                .windows(2)
+                .any(|pair| { pair[0] == "--output-format" && pair[1] == "stream-json" })
+        );
+        assert!(
+            claude
+                .windows(2)
+                .any(|pair| pair[0] == "--model" && pair[1] == "opus")
+        );
+        let codex = command_args(
+            AgentBackend::Codex,
+            &[],
+            "/work",
+            None,
+            Some("thread-1"),
+            "next",
+        );
         assert_eq!(codex.first().map(String::as_str), Some("exec"));
         assert!(codex.iter().any(|arg| arg == "--json"));
         assert!(codex.iter().any(|arg| arg == "resume"));
