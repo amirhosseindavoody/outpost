@@ -1,0 +1,71 @@
+{
+  "initialize": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "protocolVersion": 1,
+      "agentCapabilities": {
+        "auth": {"logout": {}},
+        "loadSession": true,
+        "mcpCapabilities": {"http": true, "sse": true},
+        "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
+        "sessionCapabilities": {"close": {}, "list": {}}
+      },
+      "agentInfo": {"name": "Copilot", "title": "Copilot", "version": "1.0.127"},
+      "authMethods": [
+        {"id": "copilot-login", "name": "Log in with Copilot CLI", "description": "Run `copilot login` in the terminal"}
+      ]
+    }
+  },
+  "session/new": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "sessionId": "fixture-copilot",
+      "models": {
+        "availableModels": [
+          {"modelId": "auto", "name": "Auto", "description": "Let Copilot pick the best model"},
+          {"modelId": "fake-local", "name": "fake-local", "description": "fake-local"}
+        ],
+        "currentModelId": "fake-local"
+      }
+    }
+  },
+  "session/load": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "models": {
+        "availableModels": [
+          {"modelId": "auto", "name": "Auto", "description": "Let Copilot pick the best model"},
+          {"modelId": "fake-local", "name": "fake-local", "description": "fake-local"}
+        ],
+        "currentModelId": "fake-local"
+      }
+    }
+  },
+  "unauthenticated": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "error": {"code": -32000, "message": "Authentication required"}
+  },
+  "updates": [
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "fixture-copilot",
+        "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "Reply only with LIVE_OK."}}
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "fixture-copilot",
+        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "LIVE_OK"}, "messageId": "fixture-message"}
+      }
+    }
+  ],
+  "session/prompt": {"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn"}}
+}

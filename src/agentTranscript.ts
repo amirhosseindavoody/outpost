@@ -345,7 +345,7 @@ export function sessionTitleText(title: string, items: readonly TranscriptItem[]
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
 }
 
-/** Cursor and Gemini reject an untrusted folder with this kind of text. */
+/** Structured agents use this text when the workspace requires trust. */
 export function isAgentTrustError(message: string): boolean {
   const text = message.toLowerCase();
   return text.includes("workspace trust") || text.includes("not trusted");
@@ -368,6 +368,7 @@ const DEFAULT_AGENTS: ConfiguredAgent[] = [
   { name: "Cursor", command: "agent", args: [], backend: "acp", models: [] },
   { name: "Cursor Agent", command: "cursor-agent", args: [], backend: "acp", models: [] },
   { name: "Gemini", command: "gemini", args: [], backend: "acp", models: [] },
+  { name: "GitHub Copilot", command: "copilot", args: [], backend: "acp", models: [] },
 ];
 
 function asStrings(value: unknown): string[] {
@@ -430,13 +431,27 @@ export function agentsForPicker(
   return visible;
 }
 
-const MODEL_COMMANDS = new Set(["codex", "claude", "gemini", "agent", "cursor-agent"]);
+const MODEL_COMMANDS = new Set(["codex", "claude", "gemini", "agent", "cursor-agent", "copilot"]);
+
+function commandName(command: string): string {
+  return command.split(/[/\\]/).pop() ?? command;
+}
 
 export function agentAcceptsModel(agent: ConfiguredAgent): boolean {
   if (agent.models.length > 0) return true;
   if (agent.backend === "cursor" || agent.backend === "codex" || agent.backend === "claude") return true;
-  const base = agent.command.split(/[/\\]/).pop() ?? agent.command;
-  return MODEL_COMMANDS.has(base);
+  return MODEL_COMMANDS.has(commandName(agent.command));
+}
+
+export function agentModelChoices(
+  agent: ConfiguredAgent,
+  sessions: readonly Pick<AgentSessionInfo, "agent" | "command" | "available_models" | "updated_ms">[],
+): string[] {
+  if (agent.models.length || commandName(agent.command) !== "copilot") return agent.models;
+  const latest = sessions
+    .filter((session) => session.agent === agent.name && session.command === agent.command && session.available_models?.length)
+    .sort((left, right) => right.updated_ms - left.updated_ms)[0];
+  return [...new Set(asStrings(latest?.available_models))];
 }
 
 export function workspaceFolderLabel(cwd: string, root: string): string {

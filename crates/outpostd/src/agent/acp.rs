@@ -1,10 +1,14 @@
 //! Agent Client Protocol client (JSON-RPC 2.0, one message per line).
 //!
-//! Speaks the protocol Gemini (`--acp`) and Cursor (`agent acp`) implement:
+//! Speaks the protocol used by Gemini, Cursor, and GitHub Copilot:
 //! `initialize`, `session/new`, `session/prompt`, `session/update`,
 //! `session/request_permission`, and `session/cancel`. Cursor's `cursor/create_plan`
 //! and `cursor/ask_question` requests become permission prompts so the turn
 //! does not stall.
+
+mod title;
+
+pub(super) use title::ToolTitle;
 
 use super::{
     Launch, PendingPermission, PermissionReply, Session, ToolPatch, clip, file_name,
@@ -58,6 +62,13 @@ pub(crate) fn command_args(launch: &Launch) -> Vec<String> {
         return args;
     }
     if name == "claude-code-acp" {
+        return args;
+    }
+    if name == "copilot" {
+        push_flag(&mut args, "--acp");
+        if let Some(model) = launch.model.as_deref() {
+            push_model_flag(&mut args, "--model", model);
+        }
         return args;
     }
     let cursor = name == "agent" || name == "cursor-agent";
@@ -215,8 +226,14 @@ pub(crate) fn start(
 ) -> Result<()> {
     let mut launch = session.launch.clone();
     launch.trust_workspace = crate::trust::is_trusted(&session.root);
-    let args = command_args(&launch);
-    let (process, stdout) = Process::spawn(&launch.program, &args, &launch.cwd, &env)?;
+    // Copilot loads repository instructions in ACP mode without a trust prompt.
+    // Its --trust-folder flag works only in prompt mode and conflicts with --acp.
+    let child = if file_name(&launch.program) == "copilot" && !launch.trust_workspace {
+        None
+    } else {
+        let args = command_args(&launch);
+        Some(Process::spawn(&launch.program, &args, &launch.cwd, &env)?)
+    };
     let replay = follow_up.then(|| session.prompt_with_replay(&prompt));
     session.prepare_turn(if follow_up {
         AgentStatus::Resuming
@@ -225,6 +242,10 @@ pub(crate) fn start(
     });
     // The prompt is part of the session even when `session/new` is rejected.
     session.record_user(&prompt);
+    let Some((process, stdout)) = child else {
+        session.fail("GitHub Copilot requires workspace trust.");
+        return Ok(());
+    };
     let acp = Arc::new(AcpState {
         process: Arc::clone(&process),
         pending: Mutex::new(HashMap::new()),
@@ -290,6 +311,10 @@ pub(crate) fn start(
 }
 
 pub(crate) fn follow_up(session: &Session, text: &str) -> bool {
+    if file_name(&session.launch.program) == "copilot" && !crate::trust::is_trusted(&session.root) {
+        // The workspace trust choice can change between turns.
+        return false;
+    }
     let (Some(acp), Some(remote)) = (session.acp_state(), session.remote_id()) else {
         return false;
     };
@@ -337,15 +362,21 @@ pub(crate) fn answer(
 }
 
 fn handshake(session: &Session, acp: &AcpState, prompt: &str, replay: Option<&str>) -> Result<()> {
+    let program = file_name(&session.launch.program);
+    let copilot = program == "copilot";
+    let mut capabilities = json!({
+        "fs": {"readTextFile": false, "writeTextFile": false},
+        "terminal": false
+    });
+    if copilot {
+        capabilities["_meta"] = json!({"github.com/copilot": {"interactive": true}});
+    }
     let initialized = rpc(
         acp,
         "initialize",
         json!({
             "protocolVersion": 1,
-            "clientCapabilities": {
-                "fs": {"readTextFile": false, "writeTextFile": false},
-                "terminal": false
-            },
+            "clientCapabilities": capabilities,
             "clientInfo": {
                 "name": "outpost",
                 "version": env!("CARGO_PKG_VERSION")
@@ -365,7 +396,14 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str, replay: Option<&st
     let (remote, settings, prompt) = if let Some((id, settings)) = restored {
         (id, settings, prompt)
     } else {
-        let created = rpc(acp, "session/new", json!({"cwd": cwd, "mcpServers": []}))?;
+        let created = rpc(acp, "session/new", json!({"cwd": cwd, "mcpServers": []}))
+            .map_err(|error| {
+                if copilot && error.to_string().contains("Authentication required") {
+                    error.context("Run `copilot login` on the workspace host")
+                } else {
+                    error
+                }
+            })?;
         let id = created
             .get("sessionId")
             .and_then(Value::as_str)
@@ -379,10 +417,11 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str, replay: Option<&st
             return Ok(());
         }
         session.set_remote_id(&remote);
-        capture_models(session, &settings);
+        session.set_available_models(available_models(&settings, copilot));
     }
     if let Some(model) = session.launch.model.as_deref()
-        && file_name(&session.launch.program) != "gemini"
+        && program != "gemini"
+        && !copilot
     {
         // Best effort. Agents that have no `session/set_model` keep their default.
         let _ = rpc(
@@ -553,8 +592,10 @@ fn handle_notification(session: &Session, method: &str, params: &Value) {
 fn handle_request(session: &Session, acp: &AcpState, method: &str, id: &Value, params: &Value) {
     match method {
         "session/request_permission" => {
-            if let Some(tool) = params.get("toolCall").and_then(tool_patch) {
-                session.emit_tool(tool);
+            if let Some(update) = params.get("toolCall")
+                && let Some(tool) = tool_patch(update)
+            {
+                session.emit_tool(tool, Some(update));
             }
             session.begin_permission(acp_permission(id, params));
         }
@@ -611,7 +652,7 @@ fn apply_update(session: &Session, update: &Value) {
         }
     }
     for tool in mapped.tools {
-        session.emit_tool(tool);
+        session.emit_tool(tool, Some(update));
     }
     if !mapped.plan.is_empty() {
         session.append(AgentEventBody::Plan {
@@ -1028,24 +1069,23 @@ fn content_text(content: &Value) -> String {
     String::new()
 }
 
-fn capture_models(session: &Session, created: &Value) {
+fn available_models(created: &Value, use_ids: bool) -> Vec<String> {
     let Some(models) = created
         .pointer("/models/availableModels")
         .and_then(|models| models.as_array())
     else {
-        return;
+        return Vec::new();
     };
-    let names: Vec<String> = models
+    let fields = if use_ids {
+        ["modelId", "name"]
+    } else {
+        ["name", "modelId"]
+    };
+    models
         .iter()
-        .filter_map(|model| {
-            model
-                .get("name")
-                .and_then(|name| name.as_str())
-                .or_else(|| model.get("modelId").and_then(|name| name.as_str()))
-                .map(str::to_owned)
-        })
-        .collect();
-    session.set_available_models(names);
+        .filter_map(|model| fields.iter().find_map(|field| model[*field].as_str()))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn method_not_found(process: &Process, id: &Value, method: &str) -> Result<()> {

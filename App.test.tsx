@@ -16,6 +16,7 @@ import { createNavigationHistory } from "./src/navigation";
 import { formatEditorSearchStatus, previewReplacementText } from "./src/editorSearch";
 import { groupSearchMatches, parseGlobList } from "./src/SearchPanel";
 import { colors } from "./src/theme";
+import type { AgentEvent } from "./src/agentTranscript";
 import type { LspInstallStatus } from "./src/workspaceEvents";
 
 const root = [{ name: "src", kind: "directory" }, { name: "README.md", kind: "file" }];
@@ -6101,6 +6102,70 @@ test("starts a structured agent session and answers a permission", async () => {
   await app.press("id:agent-back");
   await app.waitFor("id:agent-row-s1");
   expect(app.texts().some((text) => text.includes("Waiting for approval") || text.includes("Running"))).toBe(true);
+});
+
+test("updates mounted agent cards from live tool events", async () => {
+  const session = {
+    id: "cursor-session", agent: "Cursor", command: "agent", backend: "acp",
+    cwd: "/home/dev/project", title: "Read the project files", status: "running",
+    created_ms: 1, updated_ms: 2, seq: 2,
+  };
+  // The first read call from the Cursor recording, with a test ID and workspace path.
+  const read = { type: "tool_call", id: "cursor-read", kind: "read" } as const;
+  const location = `${session.cwd}/README.md`;
+  const output = "# tidepool\n\nRead tide tables from a CSV file and print the next high tide.";
+  const namedRead = { ...read, title: "Read README.md", locations: [location] };
+  const queued: AgentEvent[] = [];
+  const push = (seq: number, body: AgentEvent["body"]) => queued.push({ seq, session_id: session.id, body });
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.agentList": () => JSON.stringify([session]),
+        "WorkspaceHost.agentAttach": () => JSON.stringify({ session, events: [] }),
+        "WorkspaceHost.workspaceEventsNext": async () => {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agent_events: queued.splice(0, 1) });
+        },
+      },
+    },
+  });
+  await app.press("id:tab-agents");
+  await app.press("id:agent-row-cursor-session");
+  await app.waitFor("id:agent-session-view");
+
+  const card = "id:agent-tool-cursor-read";
+  push(3, { ...read, title: "Read File", status: "pending" });
+  await app.waitFor(`${card} >> text:Read File`);
+  await app.waitFor(`${card} >> text:Pending`);
+
+  push(4, { ...namedRead, status: "pending" });
+  await app.waitUntil(() => app.texts().includes(location));
+  await app.waitFor(`${card} >> text:Read README.md`);
+  expect(app.shows(`${card} >> text:Read File`)).toBe(false);
+
+  push(5, { ...namedRead, status: "in_progress" });
+  await app.waitFor(`${card} >> text:Running`);
+  await app.press("id:agent-tool-toggle-cursor-read");
+  await app.waitUntil(() => !app.texts().includes(location));
+  await app.press("id:agent-tool-toggle-cursor-read");
+
+  push(12, { ...namedRead, status: "completed", output });
+  await app.waitFor(`${card} >> text:Done`);
+  await app.waitFor(`${card} >> text:/next high tide/`);
+  expect(app.shows(`${card} >> text:Read README.md`)).toBe(true);
+
+  // An edit can replace a preview with updated lines or a structured patch.
+  const edit = { type: "tool_call", id: "cursor-edit", title: "Edit README.md", kind: "edit", status: "in_progress" } as const;
+  const diff = "id:agent-diff-cursor-edit";
+  push(34, { ...edit, diff: "+first preview" });
+  await app.waitFor(`${diff} >> text:+first preview`);
+  push(35, { ...edit, diff: "+revised preview" });
+  await app.waitFor(`${diff} >> text:+revised preview`);
+  push(36, { ...edit, diff: "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new" });
+  await app.waitUntil(() => app.shows(diff) && !app.shows(`${diff} >> text:+revised preview`));
 });
 
 test("the model menu opens from a click and from Down+Enter", async () => {

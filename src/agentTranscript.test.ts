@@ -1,5 +1,7 @@
 import { expect, test } from "nsh/test";
 import {
+  agentAcceptsModel,
+  agentModelChoices,
   agentsForPicker,
   emptyTranscript,
   isAgentTrustError,
@@ -267,6 +269,7 @@ test("the picker keeps commands on PATH and shows mock only in mock mode", () =>
     "Cursor",
     "Cursor Agent",
     "Gemini",
+    "GitHub Copilot",
   ]);
   const foundBuiltins = new Set(["codex", "agent", "gemini", "claude-code-acp"]);
   expect(agentsForPicker(parseConfiguredAgents("{}"), foundBuiltins, false).map((agent) => [agent.name, agent.command, agent.backend])).toEqual([
@@ -285,12 +288,30 @@ test("the picker keeps commands on PATH and shows mock only in mock mode", () =>
   expect(agentsForPicker(configured, found, true, false).map((agent) => agent.name)).toEqual(["Codex"]);
   expect(agentsForPicker(configured, new Set(["/usr/bin/outpostd"]), true, false).map((agent) => agent.name)).toEqual(["Mock ACP"]);
   expect(agentsForPicker([], new Set(), true, false)).toEqual([]);
+  const [copilot] = agentsForPicker(parseConfiguredAgents("{}"), new Set(["copilot"]), false, false);
+  expect(copilot?.name).toBe("GitHub Copilot");
+  expect(copilot?.backend).toBe("acp");
   const synthetic = agentsForPicker(
     configured.filter((agent) => agent.name !== "Mock ACP"),
     found,
     true,
   );
   expect(synthetic.some((agent: ConfiguredAgent) => agent.syntheticMock)).toBe(true);
+});
+
+test("Copilot uses the model IDs reported by the latest session", () => {
+  const [copilot] = agentsForPicker(parseConfiguredAgents("{}"), new Set(["copilot"]), false);
+  if (!copilot) throw new Error("missing Copilot default");
+  expect(agentAcceptsModel(copilot)).toBe(true);
+  expect(agentModelChoices(copilot, [])).toEqual([]);
+  const reported = [
+    { agent: copilot.name, command: "copilot", updated_ms: 2, available_models: ["auto", "fake-local", "auto"] },
+    { agent: copilot.name, command: "copilot", updated_ms: 1, available_models: ["old-model"] },
+    { agent: copilot.name, command: "copilot", updated_ms: 3 },
+    { agent: "Custom", command: "copilot", updated_ms: 4, available_models: ["other-model"] },
+  ];
+  expect(agentModelChoices(copilot, reported)).toEqual(["auto", "fake-local"]);
+  expect(agentModelChoices({ ...copilot, models: ["configured"] }, reported)).toEqual(["configured"]);
 });
 
 test("relative time and diff presentation stay pure", () => {

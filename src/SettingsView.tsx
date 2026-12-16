@@ -894,7 +894,7 @@ export function SettingsView(props: {
                 <View style={{ gap: space.cozy }}>
                   <Text style={sectionHeaderStyle}>{t("settings.section.agents")}</Text>
                   <View style={cardStyle}>
-                    <SettingRow first label={t("settings.label.agentDefinitions")} description="JSON list of name, command, optional args, and backend. Blank uses built-in Codex, Claude Code, Cursor, and Gemini.">
+                    <SettingRow first label={t("settings.label.agentDefinitions")} description="JSON list of name, command, optional args, and backend. Blank uses built-in Codex, Claude Code, Cursor, Gemini, and GitHub Copilot.">
                       <Input testID="settings-daemon-agents" value={daemonAgents()} placeholder={'[{"name":"Codex","command":"codex"}]'}
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => daemonAgents.set(value)} style={{ ...inputStyle, width: 260 }} />
