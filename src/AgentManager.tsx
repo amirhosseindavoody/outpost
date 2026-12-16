@@ -1,4 +1,4 @@
-import { List, Scroll, Text, View, effect, keymap, signal } from "nsh";
+import { List, Scroll, Text, View, computed, effect, keymap, signal } from "nsh";
 import { Button, DiffView, Input, Popover, TextView } from "nsh/base";
 import type { JSX } from "nsh";
 import { parseHoverMarkdown } from "./hoverMarkdown";
@@ -798,10 +798,21 @@ function ToolCard(props: {
   open: () => boolean;
   onToggle: () => void;
 }) {
-  const diff = () => {
-    const tool = props.item();
-    return tool?.diff ? presentAgentDiff(tool.diff) : null;
-  };
+  const rawDiff = computed(() => props.item()?.diff);
+  const diff = computed(() => {
+    const raw = rawDiff();
+    if (!raw) return null;
+    const shown = presentAgentDiff(raw);
+    if (shown.mode === "lines") return { lines: shown.lines };
+    return {
+      editor: {
+        height: agentDiffHeight(shown),
+        oldValue: shown.mode === "texts" ? shown.oldText : undefined,
+        newValue: shown.mode === "texts" ? shown.newText : undefined,
+        patch: shown.mode === "patch" ? shown.patch : undefined,
+      },
+    };
+  });
   return (
     <If when={props.item()}>
       {(tool) => (
@@ -831,41 +842,36 @@ function ToolCard(props: {
                   </View>
                 </Scroll>
               </If>
-              <If when={diff()}>
-                {() => {
-                  const shown = diff();
-                  if (!shown) return <View />;
-                  if (shown.mode === "texts" || shown.mode === "patch") {
-                    const height = agentDiffHeight(shown);
-                    return (
-                      <View style={{ height, maxHeight: AGENT_DIFF_MAX_HEIGHT, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, overflow: "hidden" }}>
-                        <DiffView
-                          testID={"agent-diff-" + tool().id}
-                          oldValue={shown.mode === "texts" ? shown.oldText : undefined}
-                          newValue={shown.mode === "texts" ? shown.newText : undefined}
-                          patch={shown.mode === "patch" ? shown.patch : undefined}
-                          layout="unified"
-                          fontFamily={font.mono}
-                          fontSize={fontSize.sm}
-                          style={{ flex: 1 }}
-                        />
-                      </View>
-                    );
-                  }
-                  return (
-                    <View testID={"agent-diff-" + tool().id} style={{ backgroundColor: colors.surface, borderRadius: radius.base, padding: space.cozy }}>
-                      <Each of={shown.lines} key={(_line, index) => index}>
-                        {(line) => (
-                          <Text style={{
-                            fontFamily: font.mono,
-                            fontSize: fontSize.sm,
-                            color: line().kind === "add" ? colors.git.added : line().kind === "del" ? colors.git.deleted : colors.muted,
-                          }}>{line().text || " "}</Text>
-                        )}
-                      </Each>
-                    </View>
-                  );
-                }}
+              <If when={diff()?.editor}>
+                {(editor) => (
+                  <View style={{ height: editor().height, maxHeight: AGENT_DIFF_MAX_HEIGHT, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, overflow: "hidden" }}>
+                    <DiffView
+                      testID={"agent-diff-" + tool().id}
+                      oldValue={editor().oldValue}
+                      newValue={editor().newValue}
+                      patch={editor().patch}
+                      layout="unified"
+                      fontFamily={font.mono}
+                      fontSize={fontSize.sm}
+                      style={{ flex: 1 }}
+                    />
+                  </View>
+                )}
+              </If>
+              <If when={diff()?.lines}>
+                {(lines) => (
+                  <View testID={"agent-diff-" + tool().id} style={{ backgroundColor: colors.surface, borderRadius: radius.base, padding: space.cozy }}>
+                    <Each of={lines()} key={(_line, index) => index}>
+                      {(line) => (
+                        <Text style={{
+                          fontFamily: font.mono,
+                          fontSize: fontSize.sm,
+                          color: line().kind === "add" ? colors.git.added : line().kind === "del" ? colors.git.deleted : colors.muted,
+                        }}>{line().text || " "}</Text>
+                      )}
+                    </Each>
+                  </View>
+                )}
               </If>
             </View>
           </If>
@@ -886,11 +892,14 @@ function agentDiffHeight(shown: { mode: "texts"; oldText: string; newText: strin
 }
 
 function InlineTitle(props: { text: string }) {
-  const block = parseHoverMarkdown(props.text)[0];
-  const spans = block?.kind === "paragraph" ? block.spans : [{ text: props.text }];
+  const spans = computed(() => {
+    const text = props.text;
+    const block = parseHoverMarkdown(text)[0];
+    return block?.kind === "paragraph" ? block.spans : [{ text }];
+  });
   return (
     <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600, flex: 1 }}>
-      {spans.map((span) => span.code
+      {spans().map((span) => span.code
         ? <Text style={{ fontFamily: font.mono, fontWeight: 500, backgroundColor: colors.accent, color: colors.codeText }}>{span.text}</Text>
         : span.text)}
     </Text>
