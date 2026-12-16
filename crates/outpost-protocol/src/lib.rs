@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 36;
+pub const VERSION: u32 = 37;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -380,6 +380,10 @@ pub enum Request {
     },
     /// Lists structured agent sessions for the open workspace.
     AgentList,
+    /// Checks commands against the daemon host's PATH.
+    AgentCommands {
+        commands: Vec<String>,
+    },
     /// Starts a structured agent session and sends the first prompt.
     /// The agent keeps running in the daemon after this returns.
     AgentStart {
@@ -609,11 +613,12 @@ pub enum AgentBackend {
 #[serde(rename_all = "snake_case")]
 pub enum AgentStatus {
     Starting,
+    Resuming,
     Running,
     WaitingApproval,
     /// The last turn finished and the session can take a follow-up.
     Idle,
-    /// The process is gone. A CLI that supports resume may still take a follow-up.
+    /// The process is gone. The next prompt restarts it.
     Done,
     Error,
     Canceled,
@@ -1451,6 +1456,9 @@ pub enum Response {
     },
     AgentList {
         sessions: Vec<AgentSessionInfo>,
+    },
+    AgentCommands {
+        found: Vec<String>,
     },
     AgentStarted {
         session: AgentSessionInfo,

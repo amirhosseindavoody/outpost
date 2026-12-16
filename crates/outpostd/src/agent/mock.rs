@@ -15,7 +15,7 @@ use std::time::Duration;
 
 pub(crate) fn run(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
-        Some("acp") => acp(),
+        Some("acp") => acp(&args[1..]),
         Some("cursor") => cursor(&args[1..]),
         Some(other) => bail!("unknown mock agent {other}"),
         None => bail!("usage: outpostd --agent-mock acp|cursor"),
@@ -68,7 +68,7 @@ impl Mock {
     }
 }
 
-fn acp() -> Result<()> {
+fn acp(args: &[String]) -> Result<()> {
     let mock = Arc::new(Mock {
         stdout: Mutex::new(io::stdout()),
         cancelled: AtomicBool::new(false),
@@ -76,6 +76,9 @@ fn acp() -> Result<()> {
         next_permission: AtomicI64::new(50_000),
     });
     let mut turn: Option<JoinHandle<()>> = None;
+    let load = args.iter().any(|arg| arg == "--load");
+    let resume = args.iter().any(|arg| arg == "--resume");
+    let mut restored = None;
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
@@ -96,7 +99,10 @@ fn acp() -> Result<()> {
                         &id,
                         json!({
                             "protocolVersion": 1,
-                            "agentCapabilities": {"loadSession": false},
+                            "agentCapabilities": {
+                                "loadSession": load,
+                                "sessionCapabilities": if resume { json!({"resume": {}}) } else { json!({}) }
+                            },
                             "authMethods": []
                         }),
                     );
@@ -106,6 +112,29 @@ fn acp() -> Result<()> {
                 if let Some(id) = id {
                     mock.result(&id, json!({"sessionId": "mock-session"}));
                 }
+            }
+            Some("session/load" | "session/resume") => {
+                let Some(id) = id else { continue };
+                if value.pointer("/params/sessionId").and_then(Value::as_str)
+                    != Some("mock-session")
+                    || !(method == Some("session/load") && load
+                        || method == Some("session/resume") && resume)
+                {
+                    mock.error(&id, "session cannot be restored");
+                    continue;
+                }
+                if method == Some("session/load") {
+                    mock.notify(json!({
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Replayed ACP history."}
+                    }));
+                }
+                mock.result(&id, json!({}));
+                restored = if method == Some("session/load") {
+                    Some("session/load")
+                } else {
+                    Some("session/resume")
+                };
             }
             Some("session/set_model") => {
                 if let Some(id) = id {
@@ -125,7 +154,8 @@ fn acp() -> Result<()> {
                 let Some(id) = id else { continue };
                 let text = prompt_text(value.get("params"));
                 let mock = Arc::clone(&mock);
-                turn = Some(thread::spawn(move || run_turn(&mock, id, text)));
+                let restored = restored.take();
+                turn = Some(thread::spawn(move || run_turn(&mock, id, text, restored)));
             }
             Some("session/cancel") => {
                 mock.cancelled.store(true, Ordering::SeqCst);
@@ -196,13 +226,16 @@ fn deliver_permission(mock: &Mock, value: &Value) -> bool {
     true
 }
 
-fn run_turn(mock: &Mock, id: Value, text: String) {
+fn run_turn(mock: &Mock, id: Value, text: String, restored: Option<&str>) {
+    let current = text
+        .rsplit_once("\nCurrent user message:\n")
+        .map_or(text.as_str(), |(_, current)| current);
     mock.cancelled.store(false, Ordering::SeqCst);
     mock.notify(json!({
         "sessionUpdate": "agent_thought_chunk",
         "content": {"type": "text", "text": "Considering the request."}
     }));
-    if text.contains("slow") {
+    if current.contains("slow") {
         mock.notify(json!({
             "sessionUpdate": "agent_message_chunk",
             "content": {"type": "text", "text": "Working."}
@@ -215,10 +248,15 @@ fn run_turn(mock: &Mock, id: Value, text: String) {
             thread::sleep(Duration::from_millis(20));
         }
     }
-    if text.contains("skip-permission") {
+    if current.contains("skip-permission") {
+        let prefix = match restored {
+            Some("session/load") => "Loaded: ",
+            Some("session/resume") => "Resumed: ",
+            _ => "Follow up: ",
+        };
         mock.notify(json!({
             "sessionUpdate": "agent_message_chunk",
-            "content": {"type": "text", "text": format!("Follow up: {text}")}
+            "content": {"type": "text", "text": format!("{prefix}{text}")}
         }));
         mock.result(&id, json!({"stopReason": "end_turn"}));
         return;
@@ -485,5 +523,14 @@ fn cursor(args: &[String]) -> Result<()> {
             "session_id": "mock-cursor"
         }),
     );
+    if prompt == "hold after result" {
+        std::fs::write("mock-result-sent", "")?;
+        for _ in 0..150 {
+            if std::path::Path::new("mock-exit").exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
     Ok(())
 }

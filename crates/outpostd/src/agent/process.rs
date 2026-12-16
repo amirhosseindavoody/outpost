@@ -7,16 +7,17 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
+use std::time::Duration;
 
 const STDERR_LIMIT: usize = 8 * 1024;
 pub(crate) const LINE_LIMIT: usize = 1024 * 1024;
 
 pub(crate) struct Process {
-    stdin: Mutex<ChildStdin>,
-    child: Mutex<Child>,
+    stdin: Mutex<Option<ChildStdin>>,
+    child: Mutex<Option<Child>>,
     stderr: Arc<Mutex<String>>,
 }
 
@@ -59,8 +60,8 @@ impl Process {
             .spawn(move || collect_stderr(stderr, slot))
             .context("start agent stderr reader")?;
         let process = Arc::new(Self {
-            stdin: Mutex::new(stdin),
-            child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            child: Mutex::new(Some(child)),
             stderr: stderr_text,
         });
         Ok((process, stdout))
@@ -68,10 +69,15 @@ impl Process {
 
     pub(crate) fn write_json(&self, value: &Value) -> Result<()> {
         let mut stdin = lock(&self.stdin);
+        let stdin = stdin.as_mut().context("agent input is closed")?;
         serde_json::to_writer(&mut *stdin, value).context("encode agent message")?;
         stdin.write_all(b"\n").context("write agent message")?;
         stdin.flush().context("flush agent message")?;
         Ok(())
+    }
+
+    pub(crate) fn close_input(&self) {
+        lock(&self.stdin).take();
     }
 
     pub(crate) fn stderr_tail(&self) -> String {
@@ -79,9 +85,28 @@ impl Process {
         text.trim().to_owned()
     }
 
+    /// Wait after stdout closes. Keep the child available to cancel while it exits.
+    pub(crate) fn wait_for_exit(&self) -> std::io::Result<Option<ExitStatus>> {
+        loop {
+            {
+                let mut slot = lock(&self.child);
+                let Some(child) = slot.as_mut() else {
+                    return Ok(None);
+                };
+                if let Some(status) = child.try_wait()? {
+                    slot.take();
+                    return Ok(Some(status));
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Kills the process group created at spawn. Safe to call more than once.
     pub(crate) fn stop(&self) {
-        let mut child = lock(&self.child);
+        let Some(mut child) = lock(&self.child).take() else {
+            return;
+        };
         if let Ok(raw) = i32::try_from(child.id())
             && let Some(pid) = Pid::from_raw(raw)
         {

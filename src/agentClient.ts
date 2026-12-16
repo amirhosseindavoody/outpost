@@ -89,10 +89,10 @@ export type AgentHostInfo = {
 
 export async function loadAgentHostInfo(commands: readonly string[]): Promise<AgentHostInfo> {
   const probe = host().agentHostInfo;
-  if (typeof probe !== "function") return { found: [...commands], mock: false, local: true };
+  if (typeof probe !== "function") return { found: [], mock: false, local: true };
   const parsed = JSON.parse(await probe(JSON.stringify(commands))) as Partial<AgentHostInfo>;
   return {
-    found: Array.isArray(parsed.found) ? parsed.found.filter((item) => typeof item === "string") : [...commands],
+    found: Array.isArray(parsed.found) ? parsed.found.filter((item) => typeof item === "string") : [],
     mock: parsed.mock === true,
     local: parsed.local !== false,
   };

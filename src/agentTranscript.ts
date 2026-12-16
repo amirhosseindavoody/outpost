@@ -4,6 +4,7 @@ export type AgentBackend = "acp" | "cursor" | "codex" | "claude";
 
 export type AgentStatus =
   | "starting"
+  | "resuming"
   | "running"
   | "waiting_approval"
   | "idle"
@@ -180,6 +181,9 @@ function applyEvent(state: Transcript, event: AgentEvent): Transcript {
     case "status":
       return { ...state, lastSeq: seq, status: body.status };
     case "error": {
+      if (body.message === "The daemon restarted and this agent process is gone.") {
+        return { ...state, lastSeq: seq };
+      }
       const last = state.items[state.items.length - 1];
       if (last?.kind === "error" && last.message === body.message) {
         return { ...state, lastSeq: seq, status: "error" };
@@ -227,12 +231,19 @@ function mergeTool(
   seq: number,
   body: Extract<AgentEventBody, { type: "tool_call" }>,
 ): Transcript {
-  const index = state.items.findIndex((item) => item.kind === "tool" && item.id === body.id);
+  const index = turnItemIndex(state.items, (item) => item.kind === "tool" && item.id === body.id);
   const previous = index >= 0 ? state.items[index] : undefined;
   const base = previous?.kind === "tool" ? previous : undefined;
+  const resolvedPermission = turnItemIndex(state.items, (item) =>
+    item.kind === "permission" && item.toolCallId === body.id && item.resolved,
+  ) >= 0;
+  const staleApprovalNote = body.status === "completed"
+    && resolvedPermission
+    && base?.output?.startsWith("Not in allowlist:")
+    && (body.output === undefined || body.output === base.output);
   const merged: TranscriptItem = {
     kind: "tool",
-    key: base?.key ?? `tool:${body.id}`,
+    key: base?.key ?? `tool:${seq}`,
     id: body.id,
     title: body.title || base?.title || body.id,
     toolKind: body.kind || base?.toolKind || "other",
@@ -240,13 +251,22 @@ function mergeTool(
     command: body.command !== undefined ? body.command : base?.command,
     diff: body.diff !== undefined ? body.diff : base?.diff,
     locations: body.locations && body.locations.length > 0 ? body.locations : base?.locations ?? [],
-    output: body.output !== undefined ? body.output : base?.output,
+    output: staleApprovalNote ? undefined : body.output !== undefined ? body.output : base?.output,
     rawInput: body.raw_input !== undefined ? body.raw_input : base?.rawInput,
   };
   const items = state.items.slice();
   if (index >= 0) items[index] = merged;
   else items.push(merged);
   return { ...state, lastSeq: seq, items };
+}
+
+function turnItemIndex(items: readonly TranscriptItem[], match: (item: TranscriptItem) => boolean): number {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (!item || item.kind === "user") break;
+    if (match(item)) return index;
+  }
+  return -1;
 }
 
 function mergePlan(state: Transcript, seq: number, entries: AgentPlanEntry[]): Transcript {
@@ -263,16 +283,16 @@ function upsertPermission(
   seq: number,
   body: Extract<AgentEventBody, { type: "permission_request" }>,
 ): Transcript {
+  const index = turnItemIndex(state.items, (row) => row.kind === "permission" && row.requestId === body.request_id);
   const item: TranscriptItem = {
     kind: "permission",
-    key: `permission:${body.request_id}`,
+    key: state.items[index]?.key ?? `permission:${seq}`,
     requestId: body.request_id,
     toolCallId: body.tool_call_id,
     title: body.title,
     options: body.options ?? [],
     resolved: false,
   };
-  const index = state.items.findIndex((row) => row.kind === "permission" && row.requestId === body.request_id);
   const items = state.items.slice();
   if (index >= 0) items[index] = item;
   else items.push(item);
@@ -284,12 +304,17 @@ function resolvePermission(
   seq: number,
   body: Extract<AgentEventBody, { type: "permission_resolved" }>,
 ): Transcript {
-  const index = state.items.findIndex((row) => row.kind === "permission" && row.requestId === body.request_id);
+  const index = turnItemIndex(state.items, (row) => row.kind === "permission" && row.requestId === body.request_id);
   if (index < 0) return { ...state, lastSeq: seq };
   const current = state.items[index];
   if (current?.kind !== "permission") return { ...state, lastSeq: seq };
   const items = state.items.slice();
   items[index] = { ...current, resolved: true, optionId: body.option_id };
+  const toolIndex = turnItemIndex(items, (item) => item.kind === "tool" && item.id === current.toolCallId);
+  const tool = items[toolIndex];
+  if (tool?.kind === "tool" && tool.status === "completed" && tool.output?.startsWith("Not in allowlist:")) {
+    items[toolIndex] = { ...tool, output: undefined };
+  }
   const stillPending = items.some((row) => row.kind === "permission" && !row.resolved);
   const status = !stillPending && state.status === "waiting_approval" ? "running" : state.status;
   return { ...state, lastSeq: seq, items, status };
@@ -304,7 +329,7 @@ export function pendingPermission(transcript: Transcript): Extract<TranscriptIte
 }
 
 export function agentTurnBusy(status: AgentStatus | null | undefined): boolean {
-  return status === "starting" || status === "running" || status === "waiting_approval";
+  return status === "starting" || status === "resuming" || status === "running" || status === "waiting_approval";
 }
 
 const UNTITLED_SESSION = "New session";
@@ -379,19 +404,20 @@ export function isMockAgent(agent: ConfiguredAgent): boolean {
 
 /**
  * Agents the new-session form can offer.
- * `found` is the set of commands that exist on PATH (or every command, on a remote host).
+ * `found` is the set of commands that exist on the workspace host.
  * Mock entries are included only when `mockMode` is set.
  */
 export function agentsForPicker(
   configured: readonly ConfiguredAgent[],
   found: ReadonlySet<string>,
   mockMode: boolean,
+  local = true,
 ): ConfiguredAgent[] {
   const visible = configured.filter((agent) => {
-    if (isMockAgent(agent)) return mockMode;
+    if (isMockAgent(agent)) return mockMode && (local || found.has(agent.command));
     return found.has(agent.command);
   });
-  if (mockMode && !visible.some((agent) => isMockAgent(agent) || agent.name === "Mock")) {
+  if (local && mockMode && !visible.some((agent) => isMockAgent(agent) || agent.name === "Mock")) {
     visible.push({
       name: "Mock",
       command: "outpostd",

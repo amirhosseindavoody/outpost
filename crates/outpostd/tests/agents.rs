@@ -131,6 +131,42 @@ fn user_text(events: &[AgentEvent]) -> Vec<String> {
 }
 
 #[test]
+fn agent_commands_are_checked_on_the_daemon_host() {
+    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let workspace = daemon.workspace();
+    let executable = workspace.join("executable-agent");
+    let non_executable = workspace.join("non-executable-agent");
+    fs::write(&executable, "#!/bin/sh\n").unwrap();
+    fs::write(&non_executable, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&non_executable, fs::Permissions::from_mode(0o644)).unwrap();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+
+    let commands = vec![
+        "curl".to_owned(),
+        "outpost-agent-missing-command".to_owned(),
+        executable.to_string_lossy().into_owned(),
+        "./executable-agent".to_owned(),
+        "./non-executable-agent".to_owned(),
+        "./missing-agent".to_owned(),
+    ];
+    let Response::AgentCommands { found } = client.request(Request::AgentCommands {
+        commands: commands.clone(),
+    }) else {
+        panic!("agent command probe failed");
+    };
+    assert_eq!(
+        found,
+        vec![
+            commands[0].clone(),
+            commands[2].clone(),
+            commands[3].clone()
+        ]
+    );
+}
+
+#[test]
 fn acp_mock_approves_a_tool_replays_and_accepts_a_follow_up() {
     let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
     let workspace = daemon.workspace();
@@ -406,6 +442,199 @@ fn structured_sessions_survive_a_daemon_restart() {
             status: AgentStatus::Done
         }
     )));
+    let follow_up = "skip-permission explain the change";
+    assert!(matches!(
+        client.request(Request::AgentPrompt { id: session.id.clone(), text: follow_up.into() }),
+        Response::AgentUpdated { session } if session.status == AgentStatus::Resuming
+    ));
+    let (resumed, events) = wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    assert!(resumed.error.is_none());
+    assert!(
+        assistant(&events)
+            .contains("Earlier conversation (context only):\nUser: Explain the readme\n")
+    );
+    assert!(assistant(&events).contains(&format!("Current user message:\n{follow_up}")));
+    assert_eq!(user_text(&events), ["Explain the readme", follow_up]);
+}
+
+#[test]
+fn acp_restores_the_saved_id_when_the_daemon_restarts() {
+    for (capability, expected) in [("--load", "Loaded: "), ("--resume", "Resumed: ")] {
+        let mut config = mock_config();
+        config["agents"][0]["args"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(capability));
+        let mut daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), config);
+        let workspace = daemon.workspace();
+        let mut client = daemon.stdio();
+        client.open(&workspace);
+        let session = start(&mut client, "Mock ACP", "skip-permission first");
+        let (finished, _) = wait_until(&mut client, &session.id, |session, _| {
+            session.status == AgentStatus::Idle
+        });
+        drop(client);
+
+        daemon.restart();
+        let mut client = daemon.stdio();
+        client.open(&workspace);
+        let after = "skip-permission next";
+        assert!(matches!(
+            client.request(Request::AgentPrompt {
+                id: session.id.clone(),
+                text: after.into()
+            }),
+            Response::AgentUpdated { .. }
+        ));
+        let (_, events) = wait_until(&mut client, &session.id, |session, _| {
+            session.status == AgentStatus::Idle
+        });
+        let later: Vec<_> = events
+            .into_iter()
+            .filter(|event| event.seq > finished.seq)
+            .collect();
+        assert_eq!(assistant(&later), format!("{expected}{after}"));
+        assert_eq!(user_text(&later), [after]);
+    }
+}
+
+#[test]
+fn restart_stops_an_approval_and_allows_a_follow_up() {
+    let mut daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let session = start(&mut client, "Mock ACP", "Check the readme");
+    let (waiting, _) = wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::WaitingApproval
+    });
+    drop(client);
+    daemon.restart();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let (stopped, events) = attached(&mut client, &session.id);
+    assert_eq!(stopped.status, AgentStatus::Done);
+    assert!(stopped.error.is_none());
+    assert!(stopped.permission_request.is_none());
+    assert!(events.iter().any(|event| matches!(
+        &event.body,
+        AgentEventBody::PermissionResolved { request_id, option_id: None }
+            if Some(request_id) == waiting.permission_request.as_ref()
+    )));
+    assert!(matches!(
+        client.request(Request::AgentPrompt {
+            id: session.id.clone(),
+            text: "skip-permission after restart".into()
+        }),
+        Response::AgentUpdated { .. }
+    ));
+    wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+}
+
+#[test]
+fn jsonl_restores_the_saved_id_when_the_daemon_restarts() {
+    let mut daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let session = start(&mut client, "Mock Cursor", "First prompt");
+    wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    drop(client);
+
+    daemon.restart();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    assert!(matches!(
+        client.request(Request::AgentPrompt {
+            id: session.id.clone(),
+            text: "Next prompt".into()
+        }),
+        Response::AgentUpdated { .. }
+    ));
+    let (_, events) = wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    assert_eq!(assistant(&events), "HelloFollow up: Next prompt");
+}
+
+#[test]
+fn one_shot_agent_finishes_after_its_process_exits() {
+    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let session = start(&mut client, "Mock Cursor", "hold after result");
+    wait_until(&mut client, &session.id, |_, _| {
+        workspace.join("mock-result-sent").exists()
+    });
+    let (finishing, _) = attached(&mut client, &session.id);
+    assert_eq!(finishing.status, AgentStatus::Running);
+    assert!(matches!(
+        client.request(Request::AgentPrompt {
+            id: session.id.clone(),
+            text: "Too early".into()
+        }),
+        Response::Error { .. }
+    ));
+    fs::write(workspace.join("mock-exit"), "").unwrap();
+    wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+}
+
+#[test]
+fn codex_replays_context_if_the_interrupted_process_holds_the_thread() {
+    let temp = tempfile::tempdir().unwrap();
+    let command = temp.path().join("mock-codex");
+    fs::write(
+        &command,
+        r#"#!/usr/bin/python3
+import json, sys
+if sys.argv[1:3] == ["exec", "resume"]:
+    sys.exit("Error: thread/resume failed: thread already has an active writer")
+print(json.dumps({"type": "thread.started", "thread_id": "test-thread"}))
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": sys.argv[-1]}}))
+print(json.dumps({"type": "turn.completed"}))
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+    let config = serde_json::json!({
+        "agents": [{"name": "Mock Codex", "command": command, "backend": "codex"}]
+    });
+    let mut daemon = Daemon::start_with_config(temp, config);
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let session = start(&mut client, "Mock Codex", "First prompt");
+    wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    drop(client);
+    daemon.restart();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    assert!(matches!(
+        client.request(Request::AgentPrompt {
+            id: session.id.clone(),
+            text: "Next prompt".into()
+        }),
+        Response::AgentUpdated { .. }
+    ));
+    let (_, events) = wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    assert!(
+        assistant(&events).contains("Earlier conversation (context only):\nUser: First prompt")
+    );
+    assert_eq!(user_text(&events), ["First prompt", "Next prompt"]);
+    assert!(error_messages(&events).is_empty());
 }
 
 #[test]

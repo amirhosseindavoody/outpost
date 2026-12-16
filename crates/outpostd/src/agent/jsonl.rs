@@ -9,11 +9,11 @@ use super::{
     PendingPermission, PermissionReply, Session, ToolPatch, clip, kind_from_name, option_allows,
     parse_tool_status,
 };
-use crate::agent::process::{Process, read_line};
-use anyhow::{Context, Result};
+use crate::agent::process::{Process, lock, read_line};
+use anyhow::{Context, Result, bail};
 use outpost_protocol::{
-    AgentBackend, AgentEventBody, AgentPermissionOption, AgentPlanEntry, AgentToolKind,
-    AgentToolStatus,
+    AgentBackend, AgentEventBody, AgentPermissionOption, AgentPlanEntry, AgentStatus,
+    AgentToolKind, AgentToolStatus,
 };
 use serde_json::{Value, json};
 use std::io::BufReader;
@@ -36,7 +36,14 @@ struct LineEffect {
     permission: Option<PendingPermission>,
     resume_id: Option<String>,
     model: Option<String>,
+    warning: Option<String>,
     end: Option<TurnEnd>,
+}
+
+#[derive(Default)]
+struct OutputEnd {
+    stop_reason: Option<String>,
+    warning: Option<String>,
 }
 
 enum TurnEnd {
@@ -74,20 +81,19 @@ pub(crate) fn command_args(
             {
                 args.insert(0, "exec".into());
             }
+            if resume.is_some() && !args.iter().any(|arg| arg == "resume") {
+                args.push("resume".into());
+            }
             push_flag(&mut args, "--json");
-            push_pair(&mut args, "--color", "never");
+            push_flag(&mut args, "--skip-git-repo-check");
             if resume.is_none() {
-                push_flag(&mut args, "--skip-git-repo-check");
+                push_pair(&mut args, "--color", "never");
                 push_pair(&mut args, "-C", cwd);
             }
             if let Some(model) = model {
                 push_pair(&mut args, "-m", model);
             }
             if let Some(resume) = resume {
-                // `codex exec` takes options first, then the resume subcommand.
-                if !args.iter().any(|arg| arg == "resume") {
-                    args.push("resume".into());
-                }
                 args.push(resume.to_owned());
             }
         }
@@ -103,6 +109,7 @@ pub(crate) fn command_args(
             if let Some(resume) = resume {
                 push_pair(&mut args, "--resume", resume);
             }
+            return args;
         }
         AgentBackend::Acp => {}
     }
@@ -115,38 +122,121 @@ pub(crate) fn start(
     session: Arc<Session>,
     prompt: String,
     env: Vec<(String, String)>,
-    resume: Option<String>,
+    follow_up: bool,
+) -> Result<()> {
+    let resume = follow_up.then(|| session.resume_id()).flatten();
+    let replay = follow_up.then(|| session.prompt_with_replay(&prompt));
+    let agent_prompt = if resume.is_none() {
+        replay.as_deref().unwrap_or(&prompt)
+    } else {
+        &prompt
+    };
+    let fallback = if resume.is_some() && session.launch.backend == AgentBackend::Codex {
+        replay.clone()
+    } else {
+        None
+    };
+    launch(
+        session,
+        agent_prompt,
+        Some(&prompt),
+        env,
+        resume.as_deref(),
+        fallback,
+    )
+}
+
+fn launch(
+    session: Arc<Session>,
+    agent_prompt: &str,
+    user_message: Option<&str>,
+    env: Vec<(String, String)>,
+    resume: Option<&str>,
+    fallback: Option<String>,
 ) -> Result<()> {
     let cwd = session
         .launch
         .cwd
         .to_str()
         .context("working folder must be UTF-8")?;
+    let backend = session.launch.backend;
     let args = command_args(
-        session.launch.backend,
+        backend,
         &session.launch.args,
         cwd,
         session.launch.model.as_deref(),
-        resume.as_deref(),
-        &prompt,
+        resume,
+        agent_prompt,
     );
     let (process, stdout) =
         Process::spawn(&session.launch.program, &args, &session.launch.cwd, &env)?;
     session.set_process(Arc::clone(&process));
-    session.begin_turn();
-    session.record_user(&prompt);
-    let backend = session.launch.backend;
-    thread::Builder::new()
+    session.prepare_turn(if session.status() == AgentStatus::Starting {
+        AgentStatus::Starting
+    } else {
+        AgentStatus::Resuming
+    });
+    if let Some(prompt) = user_message {
+        session.record_user(prompt);
+    }
+    let start_seq = session.info().seq;
+    if backend == AgentBackend::Claude {
+        if let Err(error) = process.write_json(&json!({
+            "type": "user",
+            "message": {"role": "user", "content": agent_prompt}
+        })) {
+            session.fail(format!("{error:#}"));
+            return Err(error);
+        }
+    } else {
+        process.close_input();
+    }
+    let reader_session = Arc::clone(&session);
+    if let Err(error) = thread::Builder::new()
         .name("outpost-agent".into())
         .spawn(move || {
-            if let Err(error) = read_stdout(&session, &process, backend, stdout)
-                && session.holds(&process)
-            {
-                session.fail(format!("{error:#}"));
+            let result = read_stdout(&reader_session, &process, backend, stdout).and_then(|end| {
+                let Some(exit) = process.wait_for_exit().context("wait for agent")? else {
+                    return Ok(None);
+                };
+                if exit.success() && end.stop_reason.is_some() {
+                    return Ok(end.stop_reason);
+                }
+                if let Some(message) = end.warning {
+                    bail!("{message}");
+                }
+                Ok(None)
+            });
+            let _action = lock(&reader_session.actions);
+            if !reader_session.holds(&process) {
+                return;
             }
-            session.note_exit(&process, &process.stderr_tail());
+            let stderr = process.stderr_tail();
+            // Codex can still hold the thread open when the daemon stops mid-turn.
+            // At this point the new process has not started a turn, so replay is safe.
+            if let Some(replay) = fallback
+                && reader_session.info().seq == start_seq
+                && stderr.contains("thread/resume")
+                && stderr.contains("already has an active writer")
+            {
+                if let Err(error) =
+                    launch(Arc::clone(&reader_session), &replay, None, env, None, None)
+                {
+                    reader_session.fail(format!("{error:#}"));
+                }
+                return;
+            }
+            match result {
+                Ok(Some(reason)) => reader_session.finish_turn(Some(reason)),
+                Ok(None) => {}
+                Err(error) => reader_session.fail(format!("{error:#}")),
+            }
+            reader_session.note_exit(&process, &stderr);
         })
-        .context("start agent reader")?;
+    {
+        session.fail(format!("start agent reader: {error}"));
+        return Err(error).context("start agent reader");
+    }
     Ok(())
 }
 
@@ -158,7 +248,7 @@ pub(crate) fn answer_claude(
     let process = session.process().context("agent process is not running")?;
     let allow = option_allows(option_id.as_deref(), &pending.options);
     let response = if allow {
-        json!({"behavior": "allow"})
+        json!({"behavior": "allow", "updatedInput": pending.claude_input})
     } else {
         json!({"behavior": "deny", "message": "Denied in Outpost"})
     };
@@ -174,16 +264,17 @@ pub(crate) fn answer_claude(
 
 fn read_stdout(
     session: &Session,
-    process: &Process,
+    process: &Arc<Process>,
     backend: AgentBackend,
     stdout: ChildStdout,
-) -> Result<()> {
+) -> Result<OutputEnd> {
     let mut reader = BufReader::new(stdout);
     let mut buf = Vec::new();
     let mut state = MapState::default();
+    let mut end = OutputEnd::default();
     loop {
         if read_line(&mut reader, &mut buf)?.is_none() {
-            return Ok(());
+            return Ok(end);
         }
         let line = String::from_utf8_lossy(&buf);
         let line = line.trim();
@@ -193,12 +284,33 @@ fn read_stdout(
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let effect = map_line(backend, &mut state, &value);
-        apply(session, process, effect);
+        let _action = lock(&session.actions);
+        if !session.holds(process) {
+            return Ok(end);
+        }
+        let mut effect = map_line(backend, &mut state, &value);
+        if let Some(warning) = effect.warning.take() {
+            end.warning = Some(warning);
+        } else if matches!(
+            session.status(),
+            AgentStatus::Starting | AgentStatus::Resuming
+        ) {
+            session.set_status(AgentStatus::Running);
+        }
+        let turn_end = effect.end.take();
+        apply(session, effect);
+        match turn_end {
+            Some(TurnEnd::Done { stop_reason }) => {
+                end.stop_reason = Some(stop_reason);
+                process.close_input();
+            }
+            Some(TurnEnd::Failed { message }) => bail!("{message}"),
+            None => {}
+        }
     }
 }
 
-fn apply(session: &Session, _process: &Process, effect: LineEffect) {
+fn apply(session: &Session, effect: LineEffect) {
     if let Some(id) = effect.resume_id {
         session.set_resume_id(&id);
     }
@@ -218,11 +330,6 @@ fn apply(session: &Session, _process: &Process, effect: LineEffect) {
     }
     if let Some(pending) = effect.permission {
         session.begin_permission(pending);
-    }
-    match effect.end {
-        Some(TurnEnd::Done { stop_reason }) => session.finish_turn(Some(stop_reason)),
-        Some(TurnEnd::Failed { message }) => session.fail(message),
-        None => {}
     }
 }
 
@@ -382,9 +489,15 @@ fn map_codex(value: &Value) -> LineEffect {
     match kind {
         "thread.started" => effect.resume_id = text_field(value, "thread_id"),
         "error" => {
+            effect.warning = text_field(value, "message").or_else(|| text_field(value, "error"));
+        }
+        "turn.failed" => {
             effect.end = Some(TurnEnd::Failed {
-                message: text_field(value, "message")
-                    .or_else(|| text_field(value, "error"))
+                message: value
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| text_field(value, "message"))
                     .unwrap_or_else(|| "codex failed".into()),
             });
         }
@@ -575,10 +688,20 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                 .get("is_error")
                 .and_then(|flag| flag.as_bool())
                 .unwrap_or(false)
-                || value.get("subtype").and_then(|kind| kind.as_str()) == Some("error");
+                || value
+                    .get("subtype")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| kind.starts_with("error"));
             if failed {
                 effect.end = Some(TurnEnd::Failed {
-                    message: text_field(value, "result").unwrap_or_else(|| "claude failed".into()),
+                    message: text_field(value, "result")
+                        .or_else(|| {
+                            value
+                                .pointer("/errors/0")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_else(|| "claude failed".into()),
                 });
             } else {
                 if !state.saw_assistant
@@ -596,11 +719,16 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
         }
         "control_request" => {
             let request = value.get("request").unwrap_or(value);
+            if request.get("subtype").and_then(Value::as_str) != Some("can_use_tool") {
+                return effect;
+            }
             let request_id = text_field(value, "request_id").unwrap_or_else(|| "permission".into());
+            let tool_call_id =
+                text_field(request, "tool_use_id").unwrap_or_else(|| request_id.clone());
             let tool = text_field(request, "tool_name").unwrap_or_else(|| "tool".into());
             let input = request.get("input").cloned().unwrap_or(Value::Null);
             effect.tools.push(ToolPatch {
-                id: request_id.clone(),
+                id: tool_call_id.clone(),
                 title: Some(tool.clone()),
                 kind: Some(kind_from_name(&tool)),
                 status: Some(AgentToolStatus::Pending),
@@ -632,10 +760,11 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                         kind: "reject_once".into(),
                     },
                 ],
-                tool_call_id: None,
+                tool_call_id: Some(tool_call_id),
                 acp_id: None,
                 reply: PermissionReply::Claude,
                 question_id: None,
+                claude_input: Some(input),
             });
         }
         _ => {}
@@ -980,5 +1109,40 @@ mod tests {
         assert_eq!(effect.tools[0].command.as_deref(), Some("ls"));
         assert_eq!(effect.tools[0].status, Some(AgentToolStatus::Completed));
         assert_eq!(effect.tools[0].output.as_deref(), Some("src\n"));
+    }
+
+    #[test]
+    fn claude_matches_permissions_to_tools_and_surfaces_login_errors() {
+        let mut state = MapState::default();
+        let effect = map_claude(
+            &mut state,
+            &json!({
+                "type": "control_request",
+                "request_id": "permission-1",
+                "request": {
+                    "subtype": "can_use_tool",
+                    "tool_name": "Bash",
+                    "tool_use_id": "tool-1",
+                    "input": {"command": "echo hi"}
+                }
+            }),
+        );
+        let pending = effect.permission.expect("permission request");
+        assert_eq!(pending.tool_call_id.as_deref(), Some("tool-1"));
+        assert_eq!(effect.tools[0].id, "tool-1");
+        assert_eq!(pending.claude_input, Some(json!({"command": "echo hi"})));
+
+        let effect = map_claude(
+            &mut state,
+            &json!({
+                "type": "result",
+                "subtype": "success",
+                "is_error": true,
+                "result": "Not logged in"
+            }),
+        );
+        assert!(
+            matches!(effect.end, Some(TurnEnd::Failed { message }) if message == "Not logged in")
+        );
     }
 }

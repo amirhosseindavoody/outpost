@@ -12,12 +12,12 @@ use super::{
 };
 use crate::agent::process::{Process, lock, read_line};
 use anyhow::{Context, Result, bail};
-use outpost_protocol::{AgentEventBody, AgentPermissionOption, AgentPlanEntry};
+use outpost_protocol::{AgentEventBody, AgentPermissionOption, AgentPlanEntry, AgentStatus};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::process::ChildStdout;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -30,6 +30,8 @@ pub(crate) struct AcpState {
     pending: Mutex<HashMap<i64, Sender<std::result::Result<Value, String>>>>,
     next_id: AtomicI64,
     prompt_id: AtomicI64,
+    replaying: AtomicBool,
+    disconnected: AtomicBool,
 }
 
 pub(crate) fn command_args(launch: &Launch) -> Vec<String> {
@@ -209,10 +211,18 @@ pub(crate) fn start(
     session: Arc<Session>,
     prompt: String,
     env: Vec<(String, String)>,
+    follow_up: bool,
 ) -> Result<()> {
-    let args = command_args(&session.launch);
-    let (process, stdout) =
-        Process::spawn(&session.launch.program, &args, &session.launch.cwd, &env)?;
+    let mut launch = session.launch.clone();
+    launch.trust_workspace = crate::trust::is_trusted(&session.root);
+    let args = command_args(&launch);
+    let (process, stdout) = Process::spawn(&launch.program, &args, &launch.cwd, &env)?;
+    let replay = follow_up.then(|| session.prompt_with_replay(&prompt));
+    session.prepare_turn(if follow_up {
+        AgentStatus::Resuming
+    } else {
+        AgentStatus::Starting
+    });
     // The prompt is part of the session even when `session/new` is rejected.
     session.record_user(&prompt);
     let acp = Arc::new(AcpState {
@@ -220,26 +230,30 @@ pub(crate) fn start(
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicI64::new(1),
         prompt_id: AtomicI64::new(-1),
+        replaying: AtomicBool::new(false),
+        disconnected: AtomicBool::new(false),
     });
     session.set_process(Arc::clone(&process));
     session.set_acp(Arc::clone(&acp));
-    session.begin_handshake();
     let reader_session = Arc::clone(&session);
     let reader_acp = Arc::clone(&acp);
-    thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("outpost-agent".into())
         .spawn(move || {
             let read_error = read_loop(&reader_session, &reader_acp, stdout).err();
-            // A response already read belongs to the handshake. Wait for it
-            // to record that failure before turning a closed pipe into
-            // "agent process exited".
-            if reader_session.handshake_pending() {
-                let deadline = Instant::now() + Duration::from_secs(2);
-                while reader_session.handshake_pending() && Instant::now() < deadline {
-                    thread::sleep(Duration::from_millis(10));
-                }
+            let _action = lock(&reader_session.actions);
+            {
+                let mut pending = lock(&reader_acp.pending);
+                reader_acp.disconnected.store(true, Ordering::SeqCst);
+                pending.clear();
             }
-            if reader_session.has_failed() {
+            if !reader_session.holds(&process)
+                || matches!(
+                    reader_session.status(),
+                    AgentStatus::Starting | AgentStatus::Resuming
+                )
+            {
+                // An in-flight handshake reports its own failure.
                 return;
             }
             if let Some(error) = read_error.filter(|_| reader_session.holds(&process)) {
@@ -247,35 +261,46 @@ pub(crate) fn start(
             }
             reader_session.note_exit(&process, &process.stderr_tail());
         })
-        .context("start agent reader")?;
+    {
+        session.fail(format!("start agent reader: {error}"));
+        return Err(error).context("start agent reader");
+    }
     let handshake_session = Arc::clone(&session);
     if let Err(error) = thread::Builder::new()
         .name("outpost-agent-rpc".into())
         .spawn(move || {
-            if let Err(error) = handshake(&handshake_session, &acp, &prompt) {
-                handshake_session.fail(format!("{error:#}"));
+            if let Err(error) = handshake(&handshake_session, &acp, &prompt, replay.as_deref()) {
+                let _action = lock(&handshake_session.actions);
+                if handshake_session.holds(&acp.process) {
+                    let stderr = acp.process.stderr_tail();
+                    let message = if stderr.is_empty() {
+                        format!("{error:#}")
+                    } else {
+                        format!("{error:#}: {stderr}")
+                    };
+                    handshake_session.fail(message);
+                }
             }
-            handshake_session.finish_handshake();
         })
     {
-        session.finish_handshake();
+        session.fail(format!("start agent handshake: {error}"));
         return Err(error).context("start agent handshake");
     }
     Ok(())
 }
 
-pub(crate) fn follow_up(session: &Session, text: &str) -> Result<()> {
-    let acp = session
-        .acp_state()
-        .context("agent process is not running")?;
-    let remote = session.remote_id().context("agent session is not ready")?;
-    session.begin_turn();
-    session.record_user(text);
-    if let Err(error) = send_prompt(&acp, &remote, text) {
-        session.fail(format!("{error:#}"));
-        return Err(error);
+pub(crate) fn follow_up(session: &Session, text: &str) -> bool {
+    let (Some(acp), Some(remote)) = (session.acp_state(), session.remote_id()) else {
+        return false;
+    };
+    if acp.prompt_id.load(Ordering::SeqCst) != -1 || send_prompt(&acp, &remote, text).is_err() {
+        session.stop_process();
+        session.set_status(AgentStatus::Done);
+        return false;
     }
-    Ok(())
+    session.prepare_turn(AgentStatus::Running);
+    session.record_user(text);
+    true
 }
 
 pub(crate) fn notify_cancel(session: &Session) -> Result<()> {
@@ -311,8 +336,8 @@ pub(crate) fn answer(
     }))
 }
 
-fn handshake(session: &Session, acp: &AcpState, prompt: &str) -> Result<()> {
-    rpc(
+fn handshake(session: &Session, acp: &AcpState, prompt: &str, replay: Option<&str>) -> Result<()> {
+    let initialized = rpc(
         acp,
         "initialize",
         json!({
@@ -332,15 +357,31 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str) -> Result<()> {
         .cwd
         .to_str()
         .context("working folder must be UTF-8")?;
-    let created = rpc(acp, "session/new", json!({"cwd": cwd, "mcpServers": []}))?;
-    let remote = created
-        .get("sessionId")
-        .and_then(|id| id.as_str())
-        .context("agent did not return a session id")?
-        .to_owned();
-    session.set_remote_id(&remote);
-    capture_models(session, &created);
-    if let Some(model) = session.launch.model.clone()
+    let restored = if let Some(id) = replay.and_then(|_| session.resume_id()) {
+        restore(acp, &initialized, cwd, &id).map(|result| (id, result))
+    } else {
+        None
+    };
+    let (remote, settings, prompt) = if let Some((id, settings)) = restored {
+        (id, settings, prompt)
+    } else {
+        let created = rpc(acp, "session/new", json!({"cwd": cwd, "mcpServers": []}))?;
+        let id = created
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .context("agent did not return a session id")?
+            .to_owned();
+        (id, created, replay.unwrap_or(prompt))
+    };
+    {
+        let _action = lock(&session.actions);
+        if !session.holds(&acp.process) {
+            return Ok(());
+        }
+        session.set_remote_id(&remote);
+        capture_models(session, &settings);
+    }
+    if let Some(model) = session.launch.model.as_deref()
         && file_name(&session.launch.program) != "gemini"
     {
         // Best effort. Agents that have no `session/set_model` keep their default.
@@ -350,9 +391,33 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str) -> Result<()> {
             json!({"sessionId": remote, "modelId": model}),
         );
     }
-    session.begin_turn();
+    let _action = lock(&session.actions);
+    if !session.holds(&acp.process) {
+        return Ok(());
+    }
+    session.set_status(AgentStatus::Running);
     send_prompt(acp, &remote, prompt)?;
     Ok(())
+}
+
+fn restore(acp: &AcpState, initialized: &Value, cwd: &str, id: &str) -> Option<Value> {
+    let caps = initialized.get("agentCapabilities")?;
+    let params = json!({"sessionId": id, "cwd": cwd, "mcpServers": []});
+    if caps
+        .pointer("/sessionCapabilities/resume")
+        .is_some_and(Value::is_object)
+        && let Ok(result) = rpc(acp, "session/resume", params.clone())
+    {
+        return Some(result);
+    }
+    if caps.get("loadSession").and_then(Value::as_bool) == Some(true) {
+        // Outpost already has this history. ACP sends it again during load.
+        acp.replaying.store(true, Ordering::SeqCst);
+        let result = rpc(acp, "session/load", params).ok();
+        acp.replaying.store(false, Ordering::SeqCst);
+        return result;
+    }
+    None
 }
 
 fn send_prompt(acp: &AcpState, remote: &str, text: &str) -> Result<()> {
@@ -372,7 +437,14 @@ fn send_prompt(acp: &AcpState, remote: &str, text: &str) -> Result<()> {
 fn rpc(acp: &AcpState, method: &str, params: Value) -> Result<Value> {
     let id = acp.next_id.fetch_add(1, Ordering::Relaxed);
     let (sender, receiver) = mpsc::channel();
-    lock(&acp.pending).insert(id, sender);
+    {
+        let mut pending = lock(&acp.pending);
+        anyhow::ensure!(
+            !acp.disconnected.load(Ordering::SeqCst),
+            "{method}: agent process exited"
+        );
+        pending.insert(id, sender);
+    }
     if let Err(error) = acp.process.write_json(&json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -385,7 +457,8 @@ fn rpc(acp: &AcpState, method: &str, params: Value) -> Result<Value> {
     match receiver.recv_timeout(RPC_TIMEOUT) {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => bail!("{method} failed: {error}"),
-        Err(_) => {
+        Err(mpsc::RecvTimeoutError::Disconnected) => bail!("{method}: agent process exited"),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
             lock(&acp.pending).remove(&id);
             bail!("{method} timed out");
         }
@@ -412,12 +485,18 @@ fn read_loop(session: &Session, acp: &AcpState, stdout: ChildStdout) -> Result<(
 }
 
 fn dispatch(session: &Session, acp: &AcpState, value: &Value) {
+    let _action = lock(&session.actions);
+    if !session.holds(&acp.process) {
+        return;
+    }
     let method = value.get("method").and_then(|method| method.as_str());
     let id = value.get("id").filter(|id| !id.is_null());
     let params = value.get("params").cloned().unwrap_or(Value::Null);
     match (method, id) {
         (Some(method), Some(id)) => handle_request(session, acp, method, id, &params),
-        (Some(method), None) => handle_notification(session, method, &params),
+        (Some(method), None) if !acp.replaying.load(Ordering::SeqCst) => {
+            handle_notification(session, method, &params);
+        }
         (None, Some(id)) => handle_response(session, acp, id, value),
         _ => {}
     }
@@ -436,7 +515,11 @@ fn handle_response(session: &Session, acp: &AcpState, id: &Value, value: &Value)
         let _ = sender.send(result);
         return;
     }
-    if acp.prompt_id.load(Ordering::SeqCst) != id {
+    if acp
+        .prompt_id
+        .compare_exchange(id, -1, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return;
     }
     if let Some(error) = value.get("error") {
@@ -505,6 +588,7 @@ fn handle_request(session: &Session, acp: &AcpState, method: &str, id: &Value, p
                 acp_id: Some(id.clone()),
                 reply: PermissionReply::CursorPlan,
                 question_id: None,
+                claude_input: None,
             });
         }
         "cursor/ask_question" => session.begin_permission(question_permission(id, params)),
@@ -732,6 +816,7 @@ fn acp_permission(id: &Value, params: &Value) -> PendingPermission {
         acp_id: Some(id.clone()),
         reply: PermissionReply::Acp,
         question_id: None,
+        claude_input: None,
     }
 }
 
@@ -778,6 +863,7 @@ fn question_permission(id: &Value, params: &Value) -> PendingPermission {
         acp_id: Some(id.clone()),
         reply: PermissionReply::CursorQuestion,
         question_id: Some(question_id),
+        claude_input: None,
     }
 }
 
@@ -1217,6 +1303,24 @@ mod tests {
         match again.event() {
             AgentEventBody::ToolCall { output, .. } => {
                 assert_eq!(output.as_deref(), Some("No module named pytest"));
+            }
+            other => panic!("expected a tool call, got {other:?}"),
+        }
+
+        // Cursor can omit content from the final update and send rawOutput alone.
+        let actual_shape = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-1",
+            "status": "completed",
+            "rawOutput": { "exitCode": 0, "stdout": "12345\n", "stderr": "" }
+        });
+        let mut actual = super::super::ToolSnap::new("call-1");
+        actual.merge(map_update(&started).tools.remove(0));
+        actual.merge(map_update(&actual_shape).tools.remove(0));
+        match actual.event() {
+            AgentEventBody::ToolCall { output, status, .. } => {
+                assert_eq!(output.as_deref(), Some("Exit code: 0\n\n12345"));
+                assert_eq!(status, AgentToolStatus::Completed);
             }
             other => panic!("expected a tool call, got {other:?}"),
         }

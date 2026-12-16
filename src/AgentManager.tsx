@@ -25,6 +25,7 @@ import type { AgentView, StructuredAgents } from "./structuredAgents";
 
 const STATUS_COLOR: Record<AgentStatus, string> = {
   starting: colors.info,
+  resuming: colors.info,
   running: colors.success,
   waiting_approval: colors.warning,
   idle: colors.muted,
@@ -45,9 +46,10 @@ const TOOL_ICON: Record<AgentToolKind, IconName> = {
   other: "command",
 };
 
-function statusLabel(status: AgentStatus): string {
+export function agentStatusLabel(status: AgentStatus): string {
   switch (status) {
     case "starting": return t("agent.status.starting");
+    case "resuming": return t("agent.status.resuming");
     case "running": return t("agent.status.running");
     case "waiting_approval": return t("agent.status.waiting");
     case "idle": return t("agent.status.idle");
@@ -209,7 +211,7 @@ export function AgentSidebar(props: {
                         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                           <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: selected() ? 600 : 500 }}>{sessionTitle(row())}</Text>
                           <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
-                            {statusLabel(info().status)} · {info().agent} · {workspaceFolderLabel(info().cwd, props.root)} · {ageLabel(info().updated_ms, props.store.now())}
+                            {agentStatusLabel(info().status)} · {info().agent} · {workspaceFolderLabel(info().cwd, props.root)} · {ageLabel(info().updated_ms, props.store.now())}
                           </Text>
                         </View>
                       </Button>
@@ -552,7 +554,7 @@ function AgentTranscript(props: {
         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
           <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>{sessionTitle(props.view())}</Text>
           <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
-            {info().agent}{info().model ? ` · ${info().model}` : ""} · {statusLabel(info().status)} · {workspaceFolderLabel(info().cwd, props.root)}
+            {info().agent}{info().model ? ` · ${info().model}` : ""} · {agentStatusLabel(info().status)} · {workspaceFolderLabel(info().cwd, props.root)}
           </Text>
         </View>
         <If when={agentTurnBusy(info().status)}>
@@ -580,6 +582,14 @@ function AgentTranscript(props: {
             <ErrorNotice testID="agent-session-error" message={message()} agent={info().agent} onTrust={props.onTrustWorkspace} />
           </View>
         )}
+      </If>
+      <If when={info().status === "done"}>
+        <Text
+          testID="agent-stopped"
+          style={{ color: colors.muted, fontSize: fontSize.sm, marginHorizontal: space.section, marginTop: space.cozy }}
+        >
+          {t("agent.stopped")}
+        </Text>
       </If>
       <List
         testID="agent-transcript"

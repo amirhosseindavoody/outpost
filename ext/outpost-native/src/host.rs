@@ -1458,8 +1458,8 @@ impl WorkspaceHost {
     /// here, and whether the mock agent entry should be offered.
     ///
     /// A local workspace checks `PATH` (absolute paths must be executable).
-    /// An SSH or container workspace returns every name, because the command
-    /// runs on the daemon host. `mock` is true for a debug build or when
+    /// An SSH or container workspace checks the daemon host's PATH.
+    /// `mock` is true for a debug build or when
     /// `OUTPOST_AGENT_MOCK` is `1`, `true`, `yes`, or `on`.
     pub async fn agent_host_info(commands_json: String) -> Result<String, String> {
         blocking(move || {
@@ -1475,7 +1475,13 @@ impl WorkspaceHost {
                     .filter(|command| command_visible(command, path.as_deref()))
                     .collect()
             } else {
-                commands
+                with_client_request(
+                    Request::AgentCommands { commands },
+                    |response| match response {
+                        Response::AgentCommands { found } => Ok(found),
+                        _ => Err("Unexpected agent command response".into()),
+                    },
+                )?
             };
             serde_json::to_string(&serde_json::json!({
                 "found": found,

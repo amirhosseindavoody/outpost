@@ -297,6 +297,25 @@ fn terminal_environment(workspace: &crate::workspace::Workspace) -> Result<Vec<(
     Ok(crate::trust::terminal_env(workspace.path(), choice))
 }
 
+fn agent_command_visible(
+    command: &str,
+    path_env: Option<&std::ffi::OsStr>,
+    cwd: &std::path::Path,
+) -> bool {
+    if command.is_empty() || command.contains('\0') {
+        return false;
+    }
+    let executable = |path: &std::path::Path| {
+        let path = cwd.join(path);
+        path.is_file() && rustix::fs::access(&path, rustix::fs::Access::EXEC_OK).is_ok()
+    };
+    if command.contains('/') {
+        return executable(std::path::Path::new(command));
+    }
+    path_env
+        .is_some_and(|path| std::env::split_paths(path).any(|dir| executable(&dir.join(command))))
+}
+
 impl Session {
     fn workspace(&self) -> Result<&Workspace> {
         self.workspace.as_ref().context("open a workspace first")
@@ -1097,6 +1116,25 @@ impl Session {
             Request::AgentList => Response::AgentList {
                 sessions: state.agents.list(self.workspace()?)?,
             },
+            Request::AgentCommands { commands } => {
+                let workspace = self.workspace()?;
+                ensure!(commands.len() <= 256, "too many agent commands");
+                let environment = terminal_environment(workspace)?;
+                let path = environment
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == "PATH")
+                    .map(|(_, value)| std::ffi::OsString::from(value))
+                    .or_else(|| std::env::var_os("PATH"));
+                Response::AgentCommands {
+                    found: commands
+                        .into_iter()
+                        .filter(|command| {
+                            agent_command_visible(command, path.as_deref(), workspace.path())
+                        })
+                        .collect(),
+                }
+            }
             Request::AgentStart {
                 agent,
                 model,

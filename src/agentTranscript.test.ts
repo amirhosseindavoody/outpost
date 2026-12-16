@@ -77,6 +77,31 @@ test("a later tool update replaces command output from before approval", () => {
   }
 });
 
+test("a completed tool clears a repeated approval note after permission resolves", () => {
+  const note = "Not in allowlist: python3";
+  const transcript = reduceAgentEvents(emptyTranscript(), [
+    event(1, { type: "tool_call", id: "tool-1", title: "Run python3", kind: "execute", status: "pending" }),
+    event(2, { type: "tool_call", id: "tool-1", title: "Run python3", kind: "execute", status: "in_progress" }),
+    event(3, { type: "tool_call", id: "tool-1", title: "Run python3", kind: "execute", status: "pending", output: note }),
+    event(4, { type: "permission_request", request_id: "p1", tool_call_id: "tool-1", title: "Run python3", options: [{ id: "allow", name: "Allow", kind: "allow_once" }] }),
+    event(5, { type: "permission_resolved", request_id: "p1", option_id: "allow" }),
+    event(6, { type: "tool_call", id: "tool-1", title: "Run python3", kind: "execute", status: "completed", output: note }),
+  ]);
+  const tool = transcript.items[0];
+  expect(tool?.kind).toBe("tool");
+  if (tool?.kind === "tool") expect(tool.output).toBe(undefined);
+
+  const completionFirst = reduceAgentEvents(emptyTranscript(), [
+    event(1, { type: "tool_call", id: "tool-1", title: "Run python3", kind: "execute", status: "pending", output: note }),
+    event(2, { type: "permission_request", request_id: "p1", tool_call_id: "tool-1", title: "Run python3", options: [{ id: "allow", name: "Allow", kind: "allow_once" }] }),
+    event(3, { type: "tool_call", id: "tool-1", title: "Run python3", kind: "execute", status: "completed", output: note }),
+    event(4, { type: "permission_resolved", request_id: "p1", option_id: "allow" }),
+  ]);
+  const completedTool = completionFirst.items[0];
+  expect(completedTool?.kind).toBe("tool");
+  if (completedTool?.kind === "tool") expect(completedTool.output).toBe(undefined);
+});
+
 test("tool calls merge by id and keep a command the later snapshot omits", () => {
   const started = reduceAgentEvents(emptyTranscript(), [
     event(1, {
@@ -117,8 +142,21 @@ test("tool calls merge by id and keep a command the later snapshot omits", () =>
     expect(echo.status).toBe("completed");
     expect(echo.locations).toEqual(["README.md"]);
     expect(echo.diff).toContain("README.md");
-    expect(echo.key).toBe("tool:tool-1");
+    expect(echo.key).toBe("tool:1");
   }
+});
+
+test("a restarted agent can reuse a tool id without changing its earlier card", () => {
+  const tool = { type: "tool_call", id: "item_0", title: "Run command", kind: "execute", status: "completed" } as const;
+  const transcript = reduceAgentEvents(emptyTranscript(), [
+    event(1, { type: "user_message", text: "First prompt" }),
+    event(2, { ...tool, output: "First result" }),
+    event(3, { type: "user_message", text: "Follow-up" }),
+    event(4, { ...tool, output: "Second result" }),
+  ]);
+  expect(transcript.items.flatMap((item) => item.kind === "tool" ? [item.output] : [])).toEqual([
+    "First result", "Second result",
+  ]);
 });
 
 test("a permission stays pending until it resolves, and a missing option denies it", () => {
@@ -244,6 +282,9 @@ test("the picker keeps commands on PATH and shows mock only in mock mode", () =>
   expect(agentsForPicker(configured, found, false).map((agent) => agent.name)).toEqual(["Codex"]);
   const mocked = agentsForPicker(configured, found, true);
   expect(mocked.map((agent) => agent.name)).toEqual(["Codex", "Mock ACP"]);
+  expect(agentsForPicker(configured, found, true, false).map((agent) => agent.name)).toEqual(["Codex"]);
+  expect(agentsForPicker(configured, new Set(["/usr/bin/outpostd"]), true, false).map((agent) => agent.name)).toEqual(["Mock ACP"]);
+  expect(agentsForPicker([], new Set(), true, false)).toEqual([]);
   const synthetic = agentsForPicker(
     configured.filter((agent) => agent.name !== "Mock ACP"),
     found,

@@ -33,8 +33,10 @@ pub(crate) const MAX_TEXT: usize = 64 * 1024;
 const MAX_SESSIONS: usize = 32;
 const MAX_PER_WORKSPACE: usize = 8;
 const MAX_PROMPT: usize = 256 * 1024;
+const MAX_REPLAY: usize = 8 * 1024;
 const MAX_EVENTS: usize = 4_000;
 const STREAM_BATCH: usize = 32;
+const OLD_RESTART_ERROR: &str = "The daemon restarted and this agent process is gone.";
 
 pub(crate) use mock::run as mock_main;
 
@@ -88,6 +90,7 @@ pub(crate) struct PendingPermission {
     pub reply: PermissionReply,
     /// Question id for `cursor/ask_question`, when `reply` is `CursorQuestion`.
     pub question_id: Option<String>,
+    pub claude_input: Option<Value>,
 }
 
 struct ToolSnap {
@@ -178,6 +181,7 @@ struct Session {
     root: PathBuf,
     dir: PathBuf,
     launch: Launch,
+    actions: Mutex<()>,
     state: Mutex<SessionState>,
     live: Mutex<Option<Arc<process::Process>>>,
     acp: Mutex<Option<Arc<acp::AcpState>>>,
@@ -185,9 +189,6 @@ struct Session {
     cancel: AtomicBool,
     cancel_done: AtomicBool,
     failed: AtomicBool,
-    /// Set while the ACP handshake owns process failure. The reader must not
-    /// replace that error with "agent process exited".
-    handshake_pending: AtomicBool,
     generation: Arc<AtomicU64>,
     events_file: Mutex<File>,
 }
@@ -318,13 +319,14 @@ impl Agents {
         };
         let session = self.make_session(workspace, agent, launch)?;
         let env = env.to_vec();
-        let prompt_for_agent = prompt;
+        let action = lock(&session.actions);
         let started = match session.launch.backend {
-            AgentBackend::Acp => acp::start(Arc::clone(&session), prompt_for_agent, env),
+            AgentBackend::Acp => acp::start(Arc::clone(&session), prompt, env, false),
             AgentBackend::Cursor | AgentBackend::Codex | AgentBackend::Claude => {
-                jsonl::start(Arc::clone(&session), prompt_for_agent, env, None)
+                jsonl::start(Arc::clone(&session), prompt, env, false)
             }
         };
+        drop(action);
         if let Err(error) = started {
             self.drop_session(&session.id);
             return Err(error);
@@ -341,23 +343,25 @@ impl Agents {
     ) -> Result<AgentSessionInfo> {
         let text = checked_prompt(&text)?;
         let session = self.get(workspace, id)?;
+        let _action = lock(&session.actions);
         ensure!(
             !session.busy.load(Ordering::SeqCst),
             "agent is still working on the current prompt"
         );
+        ensure!(session.dir.is_dir(), "agent session was closed");
         ensure!(
             session.status() != AgentStatus::Starting,
             "agent is still starting"
         );
+        resolve_cwd(workspace, session.launch.cwd.to_str())?;
         match session.launch.backend {
-            AgentBackend::Acp => acp::follow_up(&session, &text)?,
+            AgentBackend::Acp => {
+                if !acp::follow_up(&session, &text) {
+                    acp::start(Arc::clone(&session), text, env.to_vec(), true)?;
+                }
+            }
             AgentBackend::Cursor | AgentBackend::Codex | AgentBackend::Claude => {
-                jsonl::start(
-                    Arc::clone(&session),
-                    text,
-                    env.to_vec(),
-                    session.resume_id(),
-                )?;
+                jsonl::start(Arc::clone(&session), text, env.to_vec(), true)?;
             }
         }
         Ok(session.info())
@@ -371,16 +375,8 @@ impl Agents {
         option_id: Option<String>,
     ) -> Result<AgentSessionInfo> {
         let session = self.get(workspace, id)?;
-        let pending = session.take_permission(request_id)?;
-        if let Some(option) = &option_id {
-            ensure!(
-                pending
-                    .options
-                    .iter()
-                    .any(|candidate| &candidate.id == option),
-                "unknown permission option {option}"
-            );
-        }
+        let _action = lock(&session.actions);
+        let pending = session.take_permission(request_id, option_id.as_deref())?;
         match pending.reply {
             PermissionReply::Acp
             | PermissionReply::CursorPlan
@@ -394,23 +390,23 @@ impl Agents {
             option_id: option_id.clone(),
         });
         if !session.cancel.load(Ordering::SeqCst) {
-            session.set_status(AgentStatus::Running);
+            session.set_status(if session.info().permission_request.is_some() {
+                AgentStatus::WaitingApproval
+            } else {
+                AgentStatus::Running
+            });
         }
         Ok(session.info())
     }
 
     pub(crate) fn cancel(&self, workspace: &Workspace, id: &str) -> Result<AgentSessionInfo> {
         let session = self.get(workspace, id)?;
-        if !session.busy.load(Ordering::SeqCst)
-            && !matches!(
-                session.status(),
-                AgentStatus::Running | AgentStatus::WaitingApproval | AgentStatus::Starting
-            )
-        {
+        let _action = lock(&session.actions);
+        if !session.busy.load(Ordering::SeqCst) {
             return Ok(session.info());
         }
         session.cancel.store(true, Ordering::SeqCst);
-        if let Some(pending) = session.take_any_permission() {
+        while let Some(pending) = session.take_any_permission() {
             let request_id = pending.request_id.clone();
             match pending.reply {
                 PermissionReply::Claude => {
@@ -425,10 +421,15 @@ impl Agents {
                 option_id: None,
             });
         }
-        if session.launch.backend == AgentBackend::Acp {
+        if session.launch.backend == AgentBackend::Acp
+            && !matches!(
+                session.status(),
+                AgentStatus::Starting | AgentStatus::Resuming
+            )
+        {
             let _ = acp::notify_cancel(&session);
-        } else if let Some(live) = session.process() {
-            live.stop();
+        } else {
+            session.stop_process();
         }
         session.finish_cancel();
         Ok(session.info())
@@ -527,6 +528,7 @@ impl Agents {
             inner.sessions.remove(id)
         };
         if let Some(session) = session {
+            let _action = lock(&session.actions);
             session.stop_process();
             session.delete_files();
             self.bump();
@@ -594,6 +596,7 @@ impl Session {
             root,
             dir,
             launch,
+            actions: Mutex::new(()),
             state: Mutex::new(SessionState {
                 info,
                 events: Vec::new(),
@@ -609,7 +612,6 @@ impl Session {
             cancel: AtomicBool::new(false),
             cancel_done: AtomicBool::new(false),
             failed: AtomicBool::new(false),
-            handshake_pending: AtomicBool::new(false),
             generation,
             events_file: Mutex::new(events_file),
         });
@@ -674,6 +676,7 @@ impl Session {
                 backend: info.backend,
                 trust_workspace: false,
             },
+            actions: Mutex::new(()),
             state: Mutex::new(SessionState {
                 info,
                 events,
@@ -689,22 +692,21 @@ impl Session {
             cancel: AtomicBool::new(false),
             cancel_done: AtomicBool::new(false),
             failed: AtomicBool::new(false),
-            handshake_pending: AtomicBool::new(false),
             generation,
             events_file: Mutex::new(events_file),
         }))
     }
 
     fn recover_after_restart(&self) {
-        match self.status() {
-            AgentStatus::Starting | AgentStatus::Running | AgentStatus::WaitingApproval => {
-                self.append(AgentEventBody::Error {
-                    message: "The daemon restarted and this agent process is gone.".into(),
-                });
-                self.set_status(AgentStatus::Error);
-            }
-            AgentStatus::Idle => self.set_status(AgentStatus::Done),
-            AgentStatus::Done | AgentStatus::Error | AgentStatus::Canceled => {}
+        let info = self.info();
+        if let Some(request_id) = info.permission_request {
+            self.append(AgentEventBody::PermissionResolved {
+                request_id,
+                option_id: None,
+            });
+        }
+        if info.status != AgentStatus::Error || info.error.as_deref() == Some(OLD_RESTART_ERROR) {
+            self.set_status(AgentStatus::Done);
         }
     }
 
@@ -728,7 +730,50 @@ impl Session {
     }
 
     fn resume_id(&self) -> Option<String> {
-        lock(&self.state).resume_id.clone()
+        let state = lock(&self.state);
+        state.resume_id.clone().or_else(|| state.remote_id.clone())
+    }
+
+    fn prompt_with_replay(&self, prompt: &str) -> String {
+        let state = lock(&self.state);
+        let mut sections: Vec<(&str, Vec<&str>)> = Vec::new();
+        let mut remaining = MAX_REPLAY;
+        for event in state.events.iter().rev() {
+            let (role, text) = match &event.body {
+                AgentEventBody::UserMessage { text } => ("User", text),
+                AgentEventBody::AssistantText { text } => ("Assistant", text),
+                _ => continue,
+            };
+            let start = text.ceil_char_boundary(text.len().saturating_sub(remaining));
+            let text = &text[start..];
+            if let Some((last_role, chunks)) = sections.last_mut()
+                && *last_role == role
+                && role == "Assistant"
+            {
+                chunks.push(text);
+            } else {
+                sections.push((role, vec![text]));
+            }
+            remaining = remaining.saturating_sub(role.len() + text.len() + 4);
+            if remaining == 0 {
+                break;
+            }
+        }
+        if sections.is_empty() {
+            return prompt.to_owned();
+        }
+        let mut replay = String::from("Earlier conversation (context only):\n");
+        for (role, chunks) in sections.into_iter().rev() {
+            replay.push_str(role);
+            replay.push_str(": ");
+            for chunk in chunks.into_iter().rev() {
+                replay.push_str(chunk);
+            }
+            replay.push('\n');
+        }
+        replay.push_str("\nCurrent user message:\n");
+        replay.push_str(prompt);
+        replay
     }
 
     fn remote_id(&self) -> Option<String> {
@@ -739,6 +784,7 @@ impl Session {
         {
             let mut state = lock(&self.state);
             state.remote_id = Some(id.to_owned());
+            state.resume_id = Some(id.to_owned());
         }
         self.persist_meta();
     }
@@ -800,11 +846,13 @@ impl Session {
         self.clear_io();
     }
 
-    fn begin_turn(&self) {
+    fn prepare_turn(&self, status: AgentStatus) {
         self.cancel.store(false, Ordering::SeqCst);
         self.cancel_done.store(false, Ordering::SeqCst);
+        self.failed.store(false, Ordering::SeqCst);
         self.busy.store(true, Ordering::SeqCst);
-        self.set_status(AgentStatus::Running);
+        lock(&self.state).tools.clear();
+        self.set_status(status);
     }
 
     fn finish_turn(&self, stop_reason: Option<String>) {
@@ -836,27 +884,17 @@ impl Session {
         self.set_status(AgentStatus::Canceled);
     }
 
-    fn begin_handshake(&self) {
-        self.handshake_pending.store(true, Ordering::SeqCst);
-    }
-
-    fn finish_handshake(&self) {
-        self.handshake_pending.store(false, Ordering::SeqCst);
-    }
-
-    fn handshake_pending(&self) -> bool {
-        self.handshake_pending.load(Ordering::SeqCst)
-    }
-
-    fn has_failed(&self) -> bool {
-        self.failed.load(Ordering::SeqCst)
-    }
-
     fn fail(&self, message: impl Into<String>) {
         if self.failed.swap(true, Ordering::SeqCst) {
             return;
         }
         self.busy.store(false, Ordering::SeqCst);
+        while let Some(pending) = self.take_any_permission() {
+            self.append(AgentEventBody::PermissionResolved {
+                request_id: pending.request_id,
+                option_id: None,
+            });
+        }
         let message = clip(&message.into(), MAX_TEXT);
         self.append(AgentEventBody::Error { message });
         self.set_status(AgentStatus::Error);
@@ -882,7 +920,10 @@ impl Session {
         if self.busy.load(Ordering::SeqCst)
             || matches!(
                 status,
-                AgentStatus::Starting | AgentStatus::Running | AgentStatus::WaitingApproval
+                AgentStatus::Starting
+                    | AgentStatus::Resuming
+                    | AgentStatus::Running
+                    | AgentStatus::WaitingApproval
             )
         {
             if !self.holds(process) {
@@ -918,7 +959,6 @@ impl Session {
             .is_some_and(|current| Arc::ptr_eq(current, process))
         {
             live.take();
-            drop(live);
             lock(&self.acp).take();
         }
     }
@@ -988,6 +1028,9 @@ impl Session {
                 }
                 AgentEventBody::Status { status } => {
                     state.info.status = *status;
+                    if *status != AgentStatus::Error {
+                        state.info.error = None;
+                    }
                     if !matches!(status, AgentStatus::WaitingApproval) {
                         state.info.permission_request = None;
                     }
@@ -1056,13 +1099,26 @@ impl Session {
         self.set_status(AgentStatus::WaitingApproval);
     }
 
-    fn take_permission(&self, request_id: &str) -> Result<PendingPermission> {
+    fn take_permission(
+        &self,
+        request_id: &str,
+        option_id: Option<&str>,
+    ) -> Result<PendingPermission> {
         let mut state = lock(&self.state);
         let index = state
             .pending
             .iter()
             .position(|pending| pending.request_id == request_id)
             .with_context(|| format!("no pending permission request {request_id}"))?;
+        if let Some(option) = option_id {
+            ensure!(
+                state.pending[index]
+                    .options
+                    .iter()
+                    .any(|candidate| candidate.id == option),
+                "unknown permission option {option}"
+            );
+        }
         let pending = state.pending.remove(index);
         if state.info.permission_request.as_deref() == Some(request_id) {
             state.info.permission_request =
