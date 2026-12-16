@@ -26,6 +26,7 @@ struct ServerState {
     socket_path: PathBuf,
     commands: Mutex<crate::commands::CommandQueue>,
     ptys: Mutex<crate::pty::Sessions>,
+    agents: crate::agent::Agents,
     searches: crate::search::SearchRegistry,
     memory: Arc<crate::memory::MemoryMonitor>,
     lsp: crate::lsp::Pool,
@@ -102,6 +103,7 @@ pub fn listen() -> Result<()> {
         socket_path: path,
         commands: Mutex::new(crate::commands::CommandQueue::new()),
         ptys: Mutex::new(crate::pty::Sessions::new()),
+        agents: crate::agent::Agents::open()?,
         searches: crate::search::SearchRegistry::default(),
         memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
         lsp: crate::lsp::Pool::default(),
@@ -204,6 +206,7 @@ fn serve(
                     workspace,
                     ptys: &state.ptys,
                     commands: &state.commands,
+                    agents: &state.agents,
                     connection_id: session.connection_id,
                     installs,
                 },
@@ -292,6 +295,25 @@ fn terminal_environment(workspace: &crate::workspace::Workspace) -> Result<Vec<(
         bail!("workspace is blocked");
     }
     Ok(crate::trust::terminal_env(workspace.path(), choice))
+}
+
+fn agent_command_visible(
+    command: &str,
+    path_env: Option<&std::ffi::OsStr>,
+    cwd: &std::path::Path,
+) -> bool {
+    if command.is_empty() || command.contains('\0') {
+        return false;
+    }
+    let executable = |path: &std::path::Path| {
+        let path = cwd.join(path);
+        path.is_file() && rustix::fs::access(&path, rustix::fs::Access::EXEC_OK).is_ok()
+    };
+    if command.contains('/') {
+        return executable(std::path::Path::new(command));
+    }
+    path_env
+        .is_some_and(|path| std::env::split_paths(path).any(|dir| executable(&dir.join(command))))
 }
 
 impl Session {
@@ -1089,6 +1111,86 @@ impl Session {
                 let shell = state.ptys()?.remove(self.workspace()?, &id)?;
                 drop(shell);
                 crate::events::pulse();
+                Response::Ok
+            }
+            Request::AgentList => Response::AgentList {
+                sessions: state.agents.list(self.workspace()?)?,
+            },
+            Request::AgentCommands { commands } => {
+                let workspace = self.workspace()?;
+                ensure!(commands.len() <= 256, "too many agent commands");
+                let environment = terminal_environment(workspace)?;
+                let path = environment
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == "PATH")
+                    .map(|(_, value)| std::ffi::OsString::from(value))
+                    .or_else(|| std::env::var_os("PATH"));
+                Response::AgentCommands {
+                    found: commands
+                        .into_iter()
+                        .filter(|command| {
+                            agent_command_visible(command, path.as_deref(), workspace.path())
+                        })
+                        .collect(),
+                }
+            }
+            Request::AgentStart {
+                agent,
+                model,
+                cwd,
+                prompt,
+                backend,
+            } => {
+                let agents = {
+                    let config = config
+                        .lock()
+                        .map_err(|_| anyhow!("daemon configuration unavailable"))?;
+                    config.config().clone()
+                };
+                let workspace = self.workspace()?;
+                let extra = terminal_environment(workspace)?;
+                let session = state.agents.start(
+                    workspace,
+                    &agents,
+                    crate::agent::StartRequest {
+                        agent,
+                        model,
+                        cwd,
+                        prompt,
+                        backend,
+                    },
+                    &extra,
+                )?;
+                Response::AgentStarted { session }
+            }
+            Request::AgentAttach { id, after } => {
+                let (session, events) = state.agents.attach(self.workspace()?, &id, after)?;
+                Response::AgentAttached { session, events }
+            }
+            Request::AgentPrompt { id, text } => {
+                let workspace = self.workspace()?;
+                let extra = terminal_environment(workspace)?;
+                let session = state.agents.prompt(workspace, &id, text, &extra)?;
+                Response::AgentUpdated { session }
+            }
+            Request::AgentPermission {
+                id,
+                request_id,
+                option_id,
+            } => {
+                let session =
+                    state
+                        .agents
+                        .permission(self.workspace()?, &id, &request_id, option_id)?;
+                Response::AgentUpdated { session }
+            }
+            Request::AgentCancel { id } => {
+                let session = state.agents.cancel(self.workspace()?, &id)?;
+                Response::AgentUpdated { session }
+            }
+            Request::AgentClose { id } => {
+                state.agents.close(self.workspace()?, &id)?;
                 Response::Ok
             }
             Request::ClientCommandPost { root, command } => {

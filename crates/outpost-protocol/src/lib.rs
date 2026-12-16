@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 35;
+pub const VERSION: u32 = 37;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -378,6 +378,52 @@ pub enum Request {
     PtyClose {
         id: String,
     },
+    /// Lists structured agent sessions for the open workspace.
+    AgentList,
+    /// Checks commands against the daemon host's PATH.
+    AgentCommands {
+        commands: Vec<String>,
+    },
+    /// Starts a structured agent session and sends the first prompt.
+    /// The agent keeps running in the daemon after this returns.
+    AgentStart {
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// Working folder inside the workspace. Omitted uses the workspace root.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        prompt: String,
+        /// Overrides the backend chosen from the agent configuration.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<AgentBackend>,
+    },
+    /// Replays transcript events with `seq` greater than `after`.
+    AgentAttach {
+        id: String,
+        #[serde(default)]
+        after: u64,
+    },
+    /// Sends a follow-up prompt. The session must not be mid-turn.
+    AgentPrompt {
+        id: String,
+        text: String,
+    },
+    /// Answers a pending permission request. `option_id` absent cancels it.
+    AgentPermission {
+        id: String,
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option_id: Option<String>,
+    },
+    /// Cancels the current turn. The session stays in the daemon.
+    AgentCancel {
+        id: String,
+    },
+    /// Stops the agent process and drops the session.
+    AgentClose {
+        id: String,
+    },
     ClientCommandPost {
         #[serde(default)]
         root: Option<String>,
@@ -455,6 +501,10 @@ pub enum StreamEvent {
     PtyError { id: String, message: String },
     /// The set of workspace PTYs or their running state changed.
     PtysChanged { generation: u64 },
+    /// One structured agent transcript event.
+    AgentEvent { event: AgentEvent },
+    /// A structured agent session was added, removed, or changed status.
+    AgentsChanged { generation: u64 },
     /// A language server of this workspace sent a message, started, or
     /// stopped. The client refreshes diagnostics and server status.
     LspActivity { generation: u64 },
@@ -542,6 +592,161 @@ pub struct PtySession {
     pub status: PtyStatus,
     #[serde(default)]
     pub exit_code: Option<i32>,
+}
+
+/// How a structured agent session talks to its CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentBackend {
+    /// Agent Client Protocol, JSON-RPC 2.0 over stdio.
+    Acp,
+    /// Cursor `agent -p --output-format stream-json`.
+    Cursor,
+    /// Codex `exec --json`.
+    Codex,
+    /// Claude Code `--output-format stream-json`.
+    Claude,
+}
+
+/// Lifecycle of a structured agent session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStatus {
+    Starting,
+    Resuming,
+    Running,
+    WaitingApproval,
+    /// The last turn finished and the session can take a follow-up.
+    Idle,
+    /// The process is gone. The next prompt restarts it.
+    Done,
+    Error,
+    Canceled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentToolKind {
+    Read,
+    Edit,
+    Delete,
+    Move,
+    Search,
+    Execute,
+    Think,
+    Fetch,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentToolStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentPlanEntry {
+    pub content: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentPermissionOption {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSessionInfo {
+    pub id: String,
+    pub agent: String,
+    pub command: String,
+    pub backend: AgentBackend,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_models: Vec<String>,
+    pub cwd: String,
+    pub title: String,
+    pub status: AgentStatus,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The permission request the session is waiting on, when status is `waiting_approval`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_request: Option<String>,
+}
+
+/// One normalized transcript event. Assistant text and thoughts are deltas to append.
+/// A tool call is a full snapshot; the same `id` replaces the previous snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentEventBody {
+    UserMessage {
+        text: String,
+    },
+    AssistantText {
+        text: String,
+    },
+    Thought {
+        text: String,
+    },
+    ToolCall {
+        id: String,
+        title: String,
+        kind: AgentToolKind,
+        status: AgentToolStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        locations: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raw_input: Option<String>,
+    },
+    Plan {
+        entries: Vec<AgentPlanEntry>,
+    },
+    PermissionRequest {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
+        title: String,
+        options: Vec<AgentPermissionOption>,
+    },
+    PermissionResolved {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option_id: Option<String>,
+    },
+    Status {
+        status: AgentStatus,
+    },
+    Error {
+        message: String,
+    },
+    Done {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentEvent {
+    pub seq: u64,
+    pub session_id: String,
+    pub body: AgentEventBody,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1249,6 +1454,22 @@ pub enum Response {
         eof: bool,
         cwd: String,
     },
+    AgentList {
+        sessions: Vec<AgentSessionInfo>,
+    },
+    AgentCommands {
+        found: Vec<String>,
+    },
+    AgentStarted {
+        session: AgentSessionInfo,
+    },
+    AgentAttached {
+        session: AgentSessionInfo,
+        events: Vec<AgentEvent>,
+    },
+    AgentUpdated {
+        session: AgentSessionInfo,
+    },
     ClientCommandQueued {
         id: u64,
     },
@@ -1561,6 +1782,29 @@ mod tests {
                 extension: "user.tools".into(),
                 sidebar: "items".into(),
             },
+            Request::AgentList,
+            Request::AgentStart {
+                agent: "Cursor Agent".into(),
+                model: Some("composer".into()),
+                cwd: Some("src".into()),
+                prompt: "Explain main".into(),
+                backend: Some(AgentBackend::Acp),
+            },
+            Request::AgentAttach {
+                id: "abc-1".into(),
+                after: 4,
+            },
+            Request::AgentPrompt {
+                id: "abc-1".into(),
+                text: "Also the tests".into(),
+            },
+            Request::AgentPermission {
+                id: "abc-1".into(),
+                request_id: "7".into(),
+                option_id: Some("allow-once".into()),
+            },
+            Request::AgentCancel { id: "abc-1".into() },
+            Request::AgentClose { id: "abc-1".into() },
         ];
         let mut bytes = Vec::new();
         for request in &requests {
@@ -1910,6 +2154,31 @@ mod tests {
                 incoming: Some("theirs\n".into()),
                 binary: false,
                 truncated: false,
+            },
+            Response::AgentAttached {
+                session: AgentSessionInfo {
+                    id: "abc-1".into(),
+                    agent: "Cursor Agent".into(),
+                    command: "agent".into(),
+                    backend: AgentBackend::Acp,
+                    model: Some("composer".into()),
+                    available_models: vec!["composer".into()],
+                    cwd: "/home/dev/project".into(),
+                    title: "Explain main".into(),
+                    status: AgentStatus::WaitingApproval,
+                    created_ms: 1,
+                    updated_ms: 2,
+                    seq: 3,
+                    error: None,
+                    permission_request: Some("7".into()),
+                },
+                events: vec![AgentEvent {
+                    seq: 3,
+                    session_id: "abc-1".into(),
+                    body: AgentEventBody::AssistantText {
+                        text: "Looking.".into(),
+                    },
+                }],
             },
             Response::GitWorktrees {
                 worktrees: vec![GitWorktree {

@@ -45,6 +45,7 @@ pub struct Shared<'a> {
     pub workspace: &'a Workspace,
     pub ptys: &'a Mutex<Sessions>,
     pub commands: &'a Mutex<crate::commands::CommandQueue>,
+    pub agents: &'a crate::agent::Agents,
     pub connection_id: u64,
     pub installs: crate::lsp::WorkspaceInstalls,
 }
@@ -217,6 +218,8 @@ fn push(
     let mut installs_seen = BTreeMap::new();
     let mut roster_seen = roster(shared, root)?;
     let mut roster_generation = 0u64;
+    let mut agent_cursors = BTreeMap::new();
+    let mut agent_generation = shared.agents.generation();
     loop {
         let seen = crate::events::current();
         if closed.load(Ordering::SeqCst) {
@@ -283,6 +286,20 @@ fn push(
                     generation: roster_generation,
                 }),
             )?;
+        }
+
+        let (agent_events, agent_more) = shared.agents.poll_stream(root, &mut agent_cursors);
+        more |= agent_more;
+        for agent_event in agent_events {
+            send(
+                output,
+                &event(StreamEvent::AgentEvent { event: agent_event }),
+            )?;
+        }
+        let generation = shared.agents.generation();
+        if generation != agent_generation {
+            agent_generation = generation;
+            send(output, &event(StreamEvent::AgentsChanged { generation }))?;
         }
 
         let after = subscriptions(state)?.commands_after;

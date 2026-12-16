@@ -126,10 +126,49 @@ Press `Ctrl+Shift+P` to open the command palette.
 
 ### Agents
 
-You can start Codex, Claude, or Cursor Agent on the daemon host.
-Sessions stay active when the client disconnects, and Ask sends editor context to an agent.
+The Agent Manager runs an agent session on the daemon. The session shows the prompt, the agent reply, tool calls, and file diffs.
 
-![Agents panel](docs/screenshots/agents.png)
+The manager supports these agents:
+
+- Cursor (`agent` or `cursor-agent`) and Gemini use ACP.
+- Codex uses `codex exec --json`.
+- Claude Code uses `stream-json`. `claude-code-acp` uses ACP.
+
+Start a session:
+
+1. Open **Agents**.
+2. Select **New session**.
+3. Select an agent. Install its command on the workspace host. For SSH and container workspaces, the list shows only commands that the remote daemon can run.
+4. Type a prompt. Select **Start**.
+
+When the agent asks for approval, select **Allow** or **Reject**.
+Select **Stop** to stop the current turn.
+Select **End agent session** on a session row to end that session.
+
+The daemon keeps the session running when you close the view or disconnect. Open the session again to read the transcript.
+A daemon restart stops the agent and keeps the transcript. Send a follow-up to restart the agent. The daemon resumes the saved agent session when it can. If it starts a new agent session, it sends a short part of the saved conversation for context.
+
+To ask about a file in the editor, do these steps.
+
+1. Open **Ask agent** from the command palette.
+2. Type a question. Select an agent. The prompt includes the file, caret, and selected text.
+3. Select **Insert answer** to put the answer at the caret or replace the selection. Select **Open in Agent Manager** to see the full session and answer approval requests.
+
+To use the agent CLI, select **Open in terminal** in the manager or **Ask [agent] in terminal** in the Ask overlay.
+
+Set the `agents` array in the daemon config (`~/.config/outpost/config.json`, or the file in `OUTPOST_CONFIG`). If you do not set this array, the daemon uses the default agents. Each entry needs `name` and `command`. Optional fields are `args`, `backend` (`acp`, `codex`, `claude`, or `cursor`), and `models`.
+
+```json
+{
+  "agents": [
+    { "name": "Cursor", "command": "agent", "backend": "acp", "models": ["composer"] }
+  ]
+}
+```
+
+![Agent session list](docs/screenshots/agents-session-list.png)
+
+![Live agent session](docs/screenshots/agents-live-session.png)
 
 ### Settings
 

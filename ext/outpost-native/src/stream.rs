@@ -8,9 +8,12 @@
 use crate::connection::{DISCONNECT_PREFIX, drop_all_connections, with_session};
 use crate::terminal::terminal_text;
 use outpost::{Client, EventSender, describe_request_error};
-use outpost_protocol::{LspInstallStatus, QueuedClientCommand, Request, StreamEvent, TerminalSize};
+use outpost_protocol::{
+    AgentEvent, LspInstallStatus, QueuedClientCommand, Request, StreamEvent, TerminalSize,
+};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,6 +21,13 @@ use std::time::{Duration, Instant};
 /// Output kept for a terminal the UI has not read yet.
 const PENDING_LIMIT: usize = 1024 * 1024;
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
+/// Structured agent events waiting for the UI. The daemon replays a session
+/// the first time a stream sees it, so this only has to hold one burst.
+const AGENT_EVENT_LIMIT: usize = 4000;
+
+/// Agents generation last returned to the UI. The wait blocks until it changes
+/// or new transcript events arrive, without a new argument on `workspace_next`.
+static AGENTS_SEEN: AtomicU64 = AtomicU64::new(0);
 
 static SENDER: Mutex<Option<Connection>> = Mutex::new(None);
 static INBOX: LazyLock<(Mutex<Inbox>, Condvar)> =
@@ -40,6 +50,8 @@ struct Inbox {
     lsp_installs: BTreeMap<String, LspInstallStatus>,
     roster: u64,
     commands: Vec<QueuedClientCommand>,
+    agents: u64,
+    agent_events: VecDeque<AgentEvent>,
 }
 
 #[derive(Default)]
@@ -68,6 +80,8 @@ pub(crate) struct WorkspaceEvents {
     pub lsp_installs: Vec<LspInstallStatus>,
     pub ptys: u64,
     pub commands: Vec<QueuedClientCommand>,
+    pub agents: u64,
+    pub agent_events: Vec<AgentEvent>,
 }
 
 fn inbox() -> MutexGuard<'static, Inbox> {
@@ -93,6 +107,7 @@ pub(crate) fn close() {
         epoch: inbox.epoch + 1,
         ..Inbox::default()
     };
+    AGENTS_SEEN.store(0, Ordering::Relaxed);
     INBOX.1.notify_all();
 }
 
@@ -221,6 +236,13 @@ fn file(inbox: &mut Inbox, event: StreamEvent) {
             inbox.lsp_installs.insert(status.server.clone(), status);
         }
         StreamEvent::ClientCommands { commands } => inbox.commands.extend(commands),
+        StreamEvent::AgentEvent { event } => {
+            if inbox.agent_events.len() >= AGENT_EVENT_LIMIT {
+                inbox.agent_events.pop_front();
+            }
+            inbox.agent_events.push_back(event);
+        }
+        StreamEvent::AgentsChanged { generation } => inbox.agents = generation,
         // A frame this window sent was rejected; the stream itself is fine.
         StreamEvent::Error { message } => eprintln!("outpost event stream: {message}"),
     }
@@ -355,8 +377,8 @@ pub(crate) fn pty_detach(id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Waits until language server activity, a PTY list change or a client
-/// command arrives after what the caller has seen.
+/// Waits until language server activity, a PTY list change, a structured
+/// agent change, or a client command arrives after what the caller has seen.
 pub(crate) fn workspace_next(
     lsp_seen: u64,
     ptys_seen: u64,
@@ -375,11 +397,14 @@ pub(crate) fn workspace_next(
         }
         Ok(stream.epoch)
     })?;
+    let agents_seen = AGENTS_SEEN.load(Ordering::Relaxed);
     let mut inbox = wait(epoch, timeout, |inbox| {
         inbox.commands.retain(|command| command.id > commands_after);
         inbox.lsp != lsp_seen
             || !inbox.lsp_installs.is_empty()
             || inbox.roster != ptys_seen
+            || inbox.agents != agents_seen
+            || !inbox.agent_events.is_empty()
             || !inbox.commands.is_empty()
     })?;
     if inbox.epoch != epoch {
@@ -388,13 +413,19 @@ pub(crate) fn workspace_next(
             lsp_installs: Vec::new(),
             ptys: ptys_seen,
             commands: Vec::new(),
+            agents: agents_seen,
+            agent_events: Vec::new(),
         });
     }
+    let agents = inbox.agents;
+    AGENTS_SEEN.store(agents, Ordering::Relaxed);
     Ok(WorkspaceEvents {
         lsp: inbox.lsp,
         lsp_installs: std::mem::take(&mut inbox.lsp_installs).into_values().collect(),
         ptys: inbox.roster,
         commands: std::mem::take(&mut inbox.commands),
+        agents,
+        agent_events: std::mem::take(&mut inbox.agent_events).into_iter().collect(),
     })
 }
 
@@ -449,7 +480,19 @@ mod tests {
                 message: "rejected frame".into(),
             },
         );
-        assert_eq!((inbox.roster, inbox.lsp), (2, 5));
+        file(
+            &mut inbox,
+            StreamEvent::AgentEvent {
+                event: outpost_protocol::AgentEvent {
+                    seq: 1,
+                    session_id: "s".into(),
+                    body: outpost_protocol::AgentEventBody::AssistantText { text: "Hi".into() },
+                },
+            },
+        );
+        file(&mut inbox, StreamEvent::AgentsChanged { generation: 4 });
+        assert_eq!((inbox.roster, inbox.lsp, inbox.agents), (2, 5, 4));
+        assert_eq!(inbox.agent_events.len(), 1);
         assert!(inbox.failure.is_none(), "a rejected frame keeps the stream");
     }
 

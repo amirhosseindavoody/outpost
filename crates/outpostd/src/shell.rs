@@ -33,19 +33,52 @@ pub struct AgentConfig {
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
+    /// Structured-session backend. Omitted and the command name picks one.
+    #[serde(default)]
+    pub backend: Option<outpost_protocol::AgentBackend>,
+    /// Models the new-session form can offer for this agent.
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 fn default_agents() -> Vec<AgentConfig> {
+    // Empty args stay empty so a terminal session can start the CLI interactively.
+    // Structured sessions add ACP / JSON flags when they spawn the process.
     [
-        ("Codex", "codex"),
-        ("Claude", "claude"),
-        ("Cursor Agent", "cursor-agent"),
+        (
+            "Codex",
+            "codex",
+            Some(outpost_protocol::AgentBackend::Codex),
+        ),
+        (
+            "Claude Code",
+            "claude",
+            Some(outpost_protocol::AgentBackend::Claude),
+        ),
+        (
+            "Claude Code ACP",
+            "claude-code-acp",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
+        ("Cursor", "agent", Some(outpost_protocol::AgentBackend::Acp)),
+        (
+            "Cursor Agent",
+            "cursor-agent",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
+        (
+            "Gemini",
+            "gemini",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
     ]
     .into_iter()
-    .map(|(name, command)| AgentConfig {
+    .map(|(name, command, backend)| AgentConfig {
         name: name.into(),
         command: command.into(),
         args: Vec::new(),
+        backend,
+        models: Vec::new(),
     })
     .collect()
 }
@@ -223,7 +256,7 @@ impl ConfigState {
         Ok((text, config))
     }
 
-    fn parse(json: &str) -> Result<Config> {
+    pub(crate) fn parse(json: &str) -> Result<Config> {
         ensure!(json.len() <= CONFIG_LIMIT, "configuration exceeds 1 MiB");
         ensure!(
             !json.contains('\0'),
@@ -259,6 +292,19 @@ impl ConfigState {
                     && !agent.command.contains('\0')
                     && agent.args.iter().all(|arg| !arg.contains('\0')),
                 "invalid command or arguments for agent {}",
+                agent.name
+            );
+            ensure!(
+                agent.models.len() <= 32,
+                "at most 32 models may be listed for agent {}",
+                agent.name
+            );
+            ensure!(
+                agent
+                    .models
+                    .iter()
+                    .all(|model| !model.trim().is_empty() && !model.contains('\0')),
+                "invalid model name for agent {}",
                 agent.name
             );
         }

@@ -103,6 +103,11 @@ function modules() {
       "WorkspaceHost.gitWorktreeAdd": () => JSON.stringify({ worktrees: [] }),
       "WorkspaceHost.gitWorktreeRemove": () => JSON.stringify({ worktrees: [] }),
       "WorkspaceHost.ptyList": () => "[]",
+      // A null stand-in still installs a function (it returns null). The
+      // structured manager treats that as "no sessions" and does not call
+      // the real daemon. Tests of the terminal agent list open its tab.
+      "WorkspaceHost.agentList": null,
+      "WorkspaceHost.agentAttach": null,
       "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
       "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" }),
       "WorkspaceHost.ptyClose": () => {},
@@ -177,6 +182,13 @@ async function chooseIn(app: Awaited<ReturnType<typeof open>>, opener: string, l
   await app.chooseMenuItem(label);
 }
 
+/** Opens the agents sidebar on the terminal agent list (the manager's Terminal tab). */
+async function openTerminalAgents(app: Awaited<ReturnType<typeof open>>) {
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-mode-terminal");
+  await app.press("id:agent-mode-terminal");
+}
+
 test("browses folders and opens a daemon file", async () => {
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");
@@ -245,7 +257,7 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
   const stubsOpen = modules()["outpost-native"]["WorkspaceHost.open"];
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": stubs } });
   await app.waitFor("id:tab-agents");
-  await app.press("id:tab-agents");
+  await openTerminalAgents(app);
   await app.waitFor("id:agent-session-existing");
   expect(app.shows("id:agent-status-existing")).toBe(true);
   expect(app.texts().some((text) => text.includes("Running"))).toBe(true);
@@ -4716,7 +4728,7 @@ test("shows an exited agent and reports a lost session after restart", async () 
   });
   const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": stubs } });
   await app.waitFor("id:tab-agents");
-  await app.press("id:tab-agents");
+  await openTerminalAgents(app);
   await app.waitFor("id:agent-session-live");
   expect(app.texts().some((text) => text.includes("Exited 7"))).toBe(true);
   failList = true;
@@ -5069,7 +5081,7 @@ test("keeps UI zoom separate from content zoom", async () => {
   expect(saved.appearance?.uiZoom).toBe(120);
 });
 
-test("sends the open file and question to a configured agent", async () => {
+test("sends the open file and question to the terminal fallback", async () => {
   const stubs = modules();
   const spawned: string[] = [];
   const sent: string[] = [];
@@ -5084,6 +5096,7 @@ test("sends the open file and question to a configured agent", async () => {
           path: "/home/dev/.config/outpost/config.json",
           json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
         }),
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: false }),
         "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
         "WorkspaceHost.ptySpawn": (agent: string) => {
           spawned.push(agent);
@@ -5107,13 +5120,80 @@ test("sends the open file and question to a configured agent", async () => {
   expect(app.texts()).toContain("README.md:1");
   expect(app.texts()).toContain("# Outpost");
   await app.type("id:ask-question", "why is this here");
-  await app.press("id:ask-agent-Test Agent");
+  await app.waitFor("id:ask-terminal-Test Agent");
+  await app.press("id:ask-terminal-Test Agent");
   await app.waitUntil(() => spawned.includes("Test Agent"));
   expect(sent.some((text) => text.includes("File: README.md") && text.includes("# Outpost") && text.includes("why is this here"))).toBe(true);
+  await openTerminalAgents(app);
   await app.waitFor("id:agent-session-ask-1");
 });
 
-test("inserts the agent answer at the caret", async () => {
+test("Ask shows the structured answer, inserts it, and opens its session", async () => {
+  const stubs = modules();
+  let prompt = "";
+  let edited = "";
+  const session = {
+    id: "ask-structured", agent: "Test Agent", command: "test-agent", backend: "acp",
+    cwd: "/home/dev/project", title: "Question", status: "idle", created_ms: 1, updated_ms: 2, seq: 3,
+  };
+  const events = [
+    { seq: 1, session_id: session.id, body: { type: "user_message", text: "question" } },
+    { seq: 2, session_id: session.id, body: { type: "assistant_text", text: "Structured answer" } },
+    { seq: 3, session_id: session.id, body: { type: "status", status: "idle" } },
+  ];
+  let started = false;
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 720,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.daemonConfig": () => JSON.stringify({
+          path: "/home/dev/.config/outpost/config.json",
+          json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
+        }),
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: true }),
+        "WorkspaceHost.agentList": () => JSON.stringify(started ? [session] : []),
+        "WorkspaceHost.agentStart": (_agent: string, _model: string | null, _cwd: string | null, text: string) => {
+          prompt = text;
+          started = true;
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.agentAttach": (_id: string, after: number) => JSON.stringify({
+          session, events: events.filter((event) => event.seq > after),
+        }),
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          edited = text;
+          return JSON.stringify({ path, text, revision: revision + 1, dirty: true, conflict: false, exists: true });
+        },
+      },
+    },
+  });
+  await app.press("id:entry-README.md");
+  await app.waitUntil(() => app.value("id:file-view") === "# Outpost");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Ask agent");
+  await app.press("id:palette-ask-agent");
+  await app.waitFor("id:ask-agent-Test Agent");
+  await app.type("id:ask-question", "Explain this");
+  await app.press("id:ask-agent-Test Agent");
+  await app.waitFor("id:ask-answer");
+  expect(prompt).toContain("File: README.md");
+  expect(prompt).toContain("# Outpost");
+  expect(prompt).toContain("Explain this");
+  expect(app.texts()).toContain("Structured answer");
+  await app.press("id:ask-insert-answer");
+  await app.clock?.fastForward(300);
+  await app.waitUntil(() => edited.includes("Structured answer"));
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Ask agent");
+  await app.press("id:palette-ask-agent");
+  await app.press("id:ask-open-session");
+  await app.waitFor("id:agent-session-view");
+  await app.waitFor("text:Structured answer");
+});
+
+test("inserts the terminal agent answer at the caret", async () => {
   const stubs = modules();
   const sessions: Array<{ id: string; agent: string; command: string; status: string }> = [];
   let edited = "";
@@ -5127,6 +5207,7 @@ test("inserts the agent answer at the caret", async () => {
           path: "/home/dev/.config/outpost/config.json",
           json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
         }),
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: false }),
         "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
         "WorkspaceHost.ptySpawn": (agent: string) => {
           const session = { id: "ask-1", agent, command: "test-agent", status: "running" };
@@ -5159,7 +5240,8 @@ test("inserts the agent answer at the caret", async () => {
   await app.press("id:palette-ask-agent");
   await app.waitFor("id:ask-overlay");
   await app.type("id:ask-question", "rewrite this");
-  await app.press("id:ask-agent-Test Agent");
+  await app.waitFor("id:ask-terminal-Test Agent");
+  await app.press("id:ask-terminal-Test Agent");
   await app.waitFor("id:insert-agent-answer");
   await app.waitFor("text:ANSWER");
   await app.press("id:open-command-palette");
@@ -5923,7 +6005,7 @@ test("streams terminal output, client commands and agent changes over the event 
   await app.wait(100);
   expect(done.filter((item) => item.id === 1).length).toBe(1);
 
-  await app.press("id:tab-agents");
+  await openTerminalAgents(app);
   await app.waitFor("id:agents-empty");
   sessions.push({ id: "external", agent: "Test Agent", command: "test-agent", status: "running" });
   ptysGeneration += 1;
@@ -5932,6 +6014,246 @@ test("streams terminal output, client commands and agent changes over the event 
   await app.press("id:close-terminal-1");
   await app.waitUntil(() => closedStreams.includes("1"));
   expect(polled).toEqual([]);
+});
+
+test("starts a structured agent session and answers a permission", async () => {
+  const stubs = modules();
+  const sessions: Array<Record<string, unknown>> = [];
+  const events: Array<Record<string, unknown>> = [];
+  const permissions: Array<string | null> = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
+        "WorkspaceHost.agentList": () => JSON.stringify(sessions),
+        "WorkspaceHost.agentStart": (agent: string, _model: string | null, _cwd: string | null, prompt: string) => {
+          const session = {
+            id: "s1",
+            agent,
+            command: "outpostd",
+            backend: "acp",
+            cwd: "/home/dev/project",
+            title: prompt,
+            status: "running",
+            created_ms: 1,
+            updated_ms: 2,
+            seq: 1,
+          };
+          sessions.splice(0, sessions.length, session);
+          events.push(
+            { seq: 1, session_id: "s1", body: { type: "user_message", text: prompt } },
+            { seq: 2, session_id: "s1", body: { type: "assistant_text", text: "Hello" } },
+            { seq: 3, session_id: "s1", body: { type: "assistant_text", text: " there" } },
+            {
+              seq: 4,
+              session_id: "s1",
+              body: {
+                type: "permission_request",
+                request_id: "p1",
+                title: "Run echo",
+                options: [
+                  { id: "allow-once", name: "Allow", kind: "allow_once" },
+                  { id: "reject-once", name: "Reject", kind: "reject_once" },
+                ],
+              },
+            },
+            { seq: 5, session_id: "s1", body: { type: "status", status: "waiting_approval" } },
+          );
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.agentAttach": (id: string, after: number) => JSON.stringify({
+          session: sessions.find((session) => session.id === id) ?? sessions[0],
+          events: events.filter((event) => Number(event.seq) > after),
+        }),
+        "WorkspaceHost.agentPermission": (id: string, requestId: string, optionId: string | null) => {
+          permissions.push(optionId);
+          events.push({ seq: 6, session_id: id, body: { type: "permission_resolved", request_id: requestId, option_id: optionId } });
+          const session = { ...sessions[0], status: "running", seq: 6 };
+          sessions.splice(0, sessions.length, session);
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.workspaceEventsNext": async () => {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agents: 1, agent_events: [] });
+        },
+      },
+    },
+  });
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-live-empty");
+  await app.press("id:agent-new-session");
+  await app.waitFor("id:agent-prompt");
+  await app.waitFor("text:Mock");
+  await app.type("id:agent-prompt", "Say hi");
+  await app.press("id:agent-start");
+  await app.waitFor("id:agent-session-view");
+  await app.waitFor("text:Say hi");
+  await app.waitFor("text:Hello there");
+  await app.waitFor("id:agent-permission-option-allow-once");
+  await app.waitFor("id:agent-waiting-badge");
+  expect(app.shows("id:agent-stop")).toBe(true);
+  await app.press("id:agent-permission-option-allow-once");
+  await app.waitUntil(() => permissions.includes("allow-once"));
+  await app.waitFor("id:agent-permission-resolved");
+  await app.press("id:agent-back");
+  await app.waitFor("id:agent-row-s1");
+  expect(app.texts().some((text) => text.includes("Waiting for approval") || text.includes("Running"))).toBe(true);
+});
+
+test("the model menu opens from a click and from Down+Enter", async () => {
+  const stubs = modules();
+  let startedModel: string | null = "unset";
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.daemonConfig": () => JSON.stringify({
+          path: "/home/dev/.config/outpost/config.json",
+          json: JSON.stringify({
+            agents: [{
+              name: "Cursor",
+              command: "agent",
+              backend: "acp",
+              models: ["grok-4.7-medium-fast", "grok-4.7-xhigh"],
+            }],
+          }),
+        }),
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["agent"], mock: false, local: true }),
+        "WorkspaceHost.agentList": () => "[]",
+        "WorkspaceHost.agentStart": (_agent: string, model: string | null) => {
+          startedModel = model;
+          return JSON.stringify({
+            id: "s-model",
+            agent: "Cursor",
+            command: "agent",
+            backend: "acp",
+            cwd: "/home/dev/project",
+            title: "Hello",
+            status: "running",
+            created_ms: 1,
+            updated_ms: 2,
+            seq: 1,
+          });
+        },
+        "WorkspaceHost.agentAttach": () => JSON.stringify({
+          session: {
+            id: "s-model",
+            agent: "Cursor",
+            command: "agent",
+            backend: "acp",
+            cwd: "/home/dev/project",
+            title: "Hello",
+            status: "running",
+            created_ms: 1,
+            updated_ms: 2,
+            seq: 1,
+          },
+          events: [{ seq: 1, session_id: "s-model", body: { type: "user_message", text: "Hello" } }],
+        }),
+        "WorkspaceHost.workspaceEventsNext": async () => {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agents: 1, agent_events: [] });
+        },
+      },
+    },
+  });
+  await app.press("id:tab-agents");
+  await app.press("id:agent-new-session");
+  await app.waitFor("id:agent-pick-model");
+  expect(app.texts()).toContain("Default model");
+  await app.press("id:agent-pick-model");
+  await app.waitFor("text:grok-4.7-medium-fast");
+  await app.waitFor("text:grok-4.7-xhigh");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("text:grok-4.7-xhigh"));
+  await app.keyboard.press("down");
+  await app.waitFor("text:grok-4.7-medium-fast");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().includes("grok-4.7-medium-fast") && !app.shows("text:grok-4.7-xhigh"));
+  await app.press("id:agent-pick-model");
+  await app.waitFor("text:grok-4.7-xhigh");
+  await app.press("text:grok-4.7-xhigh");
+  await app.waitUntil(() => app.texts().includes("grok-4.7-xhigh") && !app.shows("text:grok-4.7-medium-fast"));
+  await app.type("id:agent-prompt", "Hello");
+  await app.press("id:agent-start");
+  await app.waitUntil(() => startedModel === "grok-4.7-xhigh");
+});
+
+test("a failed start shows the prompt once and offers to trust the workspace", async () => {
+  const stubs = modules();
+  const trustChoices: string[] = [];
+  const message = "session/new failed: Invalid request: Workspace Trust Required: /tmp/demo is not trusted (-32600)";
+  const prompt = "Fix the tide pool\nplease";
+  const session = {
+    id: "s-fail",
+    agent: "Cursor",
+    command: "agent",
+    backend: "acp",
+    cwd: "/home/dev/project",
+    title: "New session",
+    status: "starting",
+    created_ms: 1,
+    updated_ms: 2,
+    seq: 4,
+    error: message,
+  };
+  const events = [
+    { seq: 1, session_id: "s-fail", body: { type: "user_message", text: prompt } },
+    { seq: 2, session_id: "s-fail", body: { type: "error", message } },
+    { seq: 3, session_id: "s-fail", body: { type: "error", message } },
+    { seq: 4, session_id: "s-fail", body: { type: "status", status: "error" } },
+  ];
+  const listed: Array<Record<string, unknown>> = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
+        "WorkspaceHost.agentList": () => JSON.stringify(listed),
+        "WorkspaceHost.agentStart": () => {
+          listed.splice(0, listed.length, { ...session, status: "error", title: "Fix the tide pool" });
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.agentAttach": (_id: string, after: number) => JSON.stringify({
+          session: { ...session, status: "error" },
+          events: events.filter((event) => event.seq > after),
+        }),
+        "WorkspaceHost.workspaceTrustSet": (choice: string) => {
+          trustChoices.push(choice);
+          return JSON.stringify({ choice, environment: "none", environment_path: null, applied: false });
+        },
+        "WorkspaceHost.workspaceEventsNext": async () => {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agents: 1, agent_events: [] });
+        },
+      },
+    },
+  });
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-live-empty");
+  await app.press("id:agent-new-session");
+  await app.waitFor("id:agent-prompt");
+  await app.type("id:agent-prompt", "Fix the tide pool");
+  await app.press("id:agent-start");
+  await app.waitFor("id:agent-session-view");
+  await app.waitFor("id:agent-user");
+  await app.waitFor("text:/please/");
+  await app.waitFor("text:Trust this workspace to run Cursor here");
+  expect(app.texts().filter((text) => text.includes("Trust this workspace"))).toHaveLength(1);
+  expect(app.texts().some((text) => text.includes("32600"))).toBe(false);
+  expect(app.texts().some((text) => text === "Fix the tide pool")).toBe(true);
+  expect(app.texts().some((text) => text === "New session")).toBe(false);
+  expect(app.shows("id:agent-stop")).toBe(false);
+  expect(app.shows("id:agent-session-error")).toBe(false);
+  await app.press("id:agent-trust-workspace");
+  await app.waitUntil(() => trustChoices.includes("trusted"));
 });
 
 /** A stand-in for the daemon's large-file document: ASCII text, so bytes are characters. */

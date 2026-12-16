@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
+import type { AgentEvent } from "./agentTranscript";
 import { isDisconnectError } from "./session";
 
 export type LspInstallStatus = {
@@ -21,6 +22,10 @@ export type WorkspaceEventListener = {
   lspInstalls?: (statuses: readonly LspInstallStatus[]) => void;
   /** A workspace PTY was started, closed, or exited. */
   ptys?: () => void;
+  /** A structured agent session was added, removed, or changed status. */
+  agents?: () => void;
+  /** Transcript events pushed since the previous wait. The caller dedupes by `seq`. */
+  agentEvents?: (events: readonly AgentEvent[]) => void;
   /** Client commands as `{"commands": [...]}`, the shape of `clientCommandPoll`. */
   commands?: (raw: string) => void;
   /** The last client command this listener has handled. */
@@ -29,7 +34,14 @@ export type WorkspaceEventListener = {
   error?: (failure: unknown) => void;
 };
 
-type Pushed = { lsp: number; lsp_installs?: LspInstallStatus[]; ptys: number; commands: unknown[] };
+type Pushed = {
+  lsp: number;
+  lsp_installs?: LspInstallStatus[];
+  ptys: number;
+  commands: unknown[];
+  agents?: number;
+  agent_events?: AgentEvent[];
+};
 
 /** How long one wait lasts before the loop asks again. */
 const waitMs = 15000;
@@ -42,6 +54,7 @@ const listeners = new Set<WorkspaceEventListener>();
 let running = false;
 let lspSeen = 0;
 let ptysSeen = 0;
+let agentsSeen = 0;
 /** Turns false when the native module cannot stream, so listeners poll instead. */
 const supported = signal(true);
 
@@ -90,13 +103,19 @@ async function run() {
       }
       const lspChanged = pushed.lsp !== lspSeen || Boolean(pushed.lsp_installs?.length);
       const ptysChanged = pushed.ptys !== ptysSeen;
+      const agents = typeof pushed.agents === "number" ? pushed.agents : agentsSeen;
+      const agentEvents = Array.isArray(pushed.agent_events) ? pushed.agent_events : [];
+      const agentsChanged = agents !== agentsSeen;
       lspSeen = pushed.lsp;
       ptysSeen = pushed.ptys;
+      agentsSeen = agents;
       const commands = pushed.commands.length ? JSON.stringify({ commands: pushed.commands }) : null;
       for (const listener of [...listeners]) {
         if (pushed.lsp_installs?.length) listener.lspInstalls?.(pushed.lsp_installs);
         if (lspChanged) listener.lsp?.();
         if (ptysChanged) listener.ptys?.();
+        if (agentsChanged) listener.agents?.();
+        if (agentEvents.length) listener.agentEvents?.(agentEvents);
         if (commands) listener.commands?.(commands);
       }
     }

@@ -1,0 +1,1487 @@
+//! Structured agent sessions.
+//!
+//! The daemon owns each agent process. Adapters translate ACP or a CLI's JSON
+//! stream into [`AgentEvent`]s. The transcript is kept in memory and under the
+//! outpost state directory, and a later attach replays it. Closing the view
+//! does not stop the process; [`Agents::close`] does.
+
+mod acp;
+mod jsonl;
+mod mock;
+mod process;
+
+use crate::shell::{AgentConfig, Config};
+use crate::workspace::Workspace;
+use anyhow::{Context, Result, bail, ensure};
+use outpost_protocol::{
+    AgentBackend, AgentEvent, AgentEventBody, AgentPermissionOption, AgentSessionInfo, AgentStatus,
+    AgentToolKind, AgentToolStatus,
+};
+use process::lock;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs::{self, DirBuilder, File};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) const MAX_TEXT: usize = 64 * 1024;
+const MAX_SESSIONS: usize = 32;
+const MAX_PER_WORKSPACE: usize = 8;
+const MAX_PROMPT: usize = 256 * 1024;
+const MAX_REPLAY: usize = 8 * 1024;
+const MAX_EVENTS: usize = 4_000;
+const STREAM_BATCH: usize = 32;
+const OLD_RESTART_ERROR: &str = "The daemon restarted and this agent process is gone.";
+
+pub(crate) use mock::run as mock_main;
+
+pub(crate) struct StartRequest {
+    pub agent: String,
+    pub model: Option<String>,
+    pub cwd: Option<String>,
+    pub prompt: String,
+    pub backend: Option<AgentBackend>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Launch {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub backend: AgentBackend,
+    /// The outpost workspace is trusted, so ACP adapters may pass the CLI's
+    /// own workspace-trust flag. Restricted and blocked workspaces stay
+    /// untrusted and the agent reports that itself.
+    pub trust_workspace: bool,
+}
+
+pub(crate) struct ToolPatch {
+    pub id: String,
+    pub title: Option<String>,
+    pub kind: Option<AgentToolKind>,
+    pub status: Option<AgentToolStatus>,
+    pub command: Option<String>,
+    pub diff: Option<String>,
+    pub locations: Option<Vec<String>>,
+    pub output: Option<String>,
+    pub raw_input: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PermissionReply {
+    Acp,
+    CursorPlan,
+    CursorQuestion,
+    Claude,
+}
+
+pub(crate) struct PendingPermission {
+    pub request_id: String,
+    pub title: String,
+    pub options: Vec<AgentPermissionOption>,
+    pub tool_call_id: Option<String>,
+    pub acp_id: Option<Value>,
+    pub reply: PermissionReply,
+    /// Question id for `cursor/ask_question`, when `reply` is `CursorQuestion`.
+    pub question_id: Option<String>,
+    pub claude_input: Option<Value>,
+}
+
+struct ToolSnap {
+    id: String,
+    title: String,
+    kind: AgentToolKind,
+    status: AgentToolStatus,
+    command: Option<String>,
+    diff: Option<String>,
+    locations: Vec<String>,
+    output: Option<String>,
+    raw_input: Option<String>,
+}
+
+impl ToolSnap {
+    fn new(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            kind: AgentToolKind::Other,
+            status: AgentToolStatus::Pending,
+            command: None,
+            diff: None,
+            locations: Vec::new(),
+            output: None,
+            raw_input: None,
+        }
+    }
+
+    fn merge(&mut self, patch: ToolPatch) {
+        if let Some(title) = patch.title {
+            self.title = clip(&title, 500);
+        }
+        if let Some(kind) = patch.kind {
+            self.kind = kind;
+        }
+        if let Some(status) = patch.status {
+            self.status = status;
+        }
+        if let Some(command) = patch.command {
+            self.command = Some(clip(&command, MAX_TEXT));
+        }
+        if let Some(diff) = patch.diff {
+            self.diff = Some(clip(&diff, MAX_TEXT));
+        }
+        if let Some(locations) = patch.locations {
+            self.locations = locations
+                .into_iter()
+                .take(32)
+                .map(|path| clip(&path, 1000))
+                .collect();
+        }
+        if let Some(output) = patch.output {
+            self.output = Some(clip(&output, MAX_TEXT));
+        }
+        if let Some(raw_input) = patch.raw_input {
+            self.raw_input = Some(clip(&raw_input, 8_000));
+        }
+    }
+
+    fn event(&self) -> AgentEventBody {
+        AgentEventBody::ToolCall {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            kind: self.kind,
+            status: self.status,
+            command: self.command.clone(),
+            diff: self.diff.clone(),
+            locations: self.locations.clone(),
+            output: self.output.clone(),
+            raw_input: self.raw_input.clone(),
+        }
+    }
+}
+
+struct SessionState {
+    info: AgentSessionInfo,
+    events: Vec<AgentEvent>,
+    pending: Vec<PendingPermission>,
+    tools: BTreeMap<String, ToolSnap>,
+    remote_id: Option<String>,
+    resume_id: Option<String>,
+    limited: bool,
+}
+
+struct Session {
+    id: String,
+    root: PathBuf,
+    dir: PathBuf,
+    launch: Launch,
+    actions: Mutex<()>,
+    state: Mutex<SessionState>,
+    live: Mutex<Option<Arc<process::Process>>>,
+    acp: Mutex<Option<Arc<acp::AcpState>>>,
+    busy: AtomicBool,
+    cancel: AtomicBool,
+    cancel_done: AtomicBool,
+    failed: AtomicBool,
+    generation: Arc<AtomicU64>,
+    events_file: Mutex<File>,
+}
+
+#[derive(Serialize)]
+struct Meta<'a> {
+    root: &'a str,
+    info: &'a AgentSessionInfo,
+    program: &'a str,
+    args: &'a [String],
+    cwd: &'a str,
+    remote_id: Option<&'a str>,
+    resume_id: Option<&'a str>,
+}
+
+#[derive(serde::Deserialize)]
+struct StoredMeta {
+    root: String,
+    info: AgentSessionInfo,
+    program: String,
+    #[serde(default)]
+    args: Vec<String>,
+    cwd: String,
+    #[serde(default)]
+    remote_id: Option<String>,
+    #[serde(default)]
+    resume_id: Option<String>,
+}
+
+pub(crate) struct Agents {
+    inner: Mutex<Inner>,
+    generation: Arc<AtomicU64>,
+    epoch: u128,
+    next: AtomicU64,
+}
+
+struct Inner {
+    dir: PathBuf,
+    sessions: BTreeMap<String, Arc<Session>>,
+}
+
+impl Agents {
+    pub(crate) fn open() -> Result<Self> {
+        // Created on the first session. An empty daemon must not add a sibling
+        // next to draft checkpoints under the state directory.
+        let dir = crate::large::state_dir()?.join("agents");
+        let generation = Arc::new(AtomicU64::new(1));
+        let agents = Self {
+            inner: Mutex::new(Inner {
+                dir: dir.clone(),
+                sessions: BTreeMap::new(),
+            }),
+            generation: Arc::clone(&generation),
+            epoch: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
+            next: AtomicU64::new(1),
+        };
+        let loaded = Session::load_dir(&dir, &generation)?;
+        {
+            let mut inner = lock(&agents.inner);
+            for session in loaded {
+                session.recover_after_restart();
+                inner.sessions.insert(session.id.clone(), session);
+            }
+        }
+        Ok(agents)
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn list(&self, workspace: &Workspace) -> Result<Vec<AgentSessionInfo>> {
+        let inner = lock(&self.inner);
+        let mut sessions: Vec<_> = inner
+            .sessions
+            .values()
+            .filter(|session| session.root == workspace.path())
+            .map(|session| session.info())
+            .collect();
+        sessions.sort_by(|left, right| {
+            left.created_ms
+                .cmp(&right.created_ms)
+                .then(left.id.cmp(&right.id))
+        });
+        Ok(sessions)
+    }
+
+    pub(crate) fn attach(
+        &self,
+        workspace: &Workspace,
+        id: &str,
+        after: u64,
+    ) -> Result<(AgentSessionInfo, Vec<AgentEvent>)> {
+        let session = self.get(workspace, id)?;
+        Ok(session.snapshot(after))
+    }
+
+    pub(crate) fn start(
+        &self,
+        workspace: &Workspace,
+        config: &Config,
+        request: StartRequest,
+        env: &[(String, String)],
+    ) -> Result<AgentSessionInfo> {
+        let prompt = checked_prompt(&request.prompt)?;
+        let agent = config
+            .agents
+            .iter()
+            .find(|entry| entry.name == request.agent)
+            .with_context(|| format!("unknown configured agent {}", request.agent))?;
+        let backend = resolve_backend(agent, request.backend);
+        let cwd = resolve_cwd(workspace, request.cwd.as_deref())?;
+        let model = request.model.filter(|model| !model.trim().is_empty());
+        if let Some(model) = &model {
+            ensure!(!model.contains('\0'), "model name must not contain NUL");
+            ensure!(model.len() <= 256, "model name is too long");
+        }
+        let launch = Launch {
+            program: agent.command.clone(),
+            args: agent.args.clone(),
+            cwd,
+            model,
+            backend,
+            trust_workspace: crate::trust::is_trusted(workspace.path()),
+        };
+        let session = self.make_session(workspace, agent, launch)?;
+        let env = env.to_vec();
+        let action = lock(&session.actions);
+        let started = match session.launch.backend {
+            AgentBackend::Acp => acp::start(Arc::clone(&session), prompt, env, false),
+            AgentBackend::Cursor | AgentBackend::Codex | AgentBackend::Claude => {
+                jsonl::start(Arc::clone(&session), prompt, env, false)
+            }
+        };
+        drop(action);
+        if let Err(error) = started {
+            self.drop_session(&session.id);
+            return Err(error);
+        }
+        Ok(session.info())
+    }
+
+    pub(crate) fn prompt(
+        &self,
+        workspace: &Workspace,
+        id: &str,
+        text: String,
+        env: &[(String, String)],
+    ) -> Result<AgentSessionInfo> {
+        let text = checked_prompt(&text)?;
+        let session = self.get(workspace, id)?;
+        let _action = lock(&session.actions);
+        ensure!(
+            !session.busy.load(Ordering::SeqCst),
+            "agent is still working on the current prompt"
+        );
+        ensure!(session.dir.is_dir(), "agent session was closed");
+        ensure!(
+            session.status() != AgentStatus::Starting,
+            "agent is still starting"
+        );
+        resolve_cwd(workspace, session.launch.cwd.to_str())?;
+        match session.launch.backend {
+            AgentBackend::Acp => {
+                if !acp::follow_up(&session, &text) {
+                    acp::start(Arc::clone(&session), text, env.to_vec(), true)?;
+                }
+            }
+            AgentBackend::Cursor | AgentBackend::Codex | AgentBackend::Claude => {
+                jsonl::start(Arc::clone(&session), text, env.to_vec(), true)?;
+            }
+        }
+        Ok(session.info())
+    }
+
+    pub(crate) fn permission(
+        &self,
+        workspace: &Workspace,
+        id: &str,
+        request_id: &str,
+        option_id: Option<String>,
+    ) -> Result<AgentSessionInfo> {
+        let session = self.get(workspace, id)?;
+        let _action = lock(&session.actions);
+        let pending = session.take_permission(request_id, option_id.as_deref())?;
+        match pending.reply {
+            PermissionReply::Acp
+            | PermissionReply::CursorPlan
+            | PermissionReply::CursorQuestion => {
+                acp::answer(&session, &pending, option_id.clone())?;
+            }
+            PermissionReply::Claude => jsonl::answer_claude(&session, &pending, option_id.clone())?,
+        }
+        session.append(AgentEventBody::PermissionResolved {
+            request_id: request_id.to_owned(),
+            option_id: option_id.clone(),
+        });
+        if !session.cancel.load(Ordering::SeqCst) {
+            session.set_status(if session.info().permission_request.is_some() {
+                AgentStatus::WaitingApproval
+            } else {
+                AgentStatus::Running
+            });
+        }
+        Ok(session.info())
+    }
+
+    pub(crate) fn cancel(&self, workspace: &Workspace, id: &str) -> Result<AgentSessionInfo> {
+        let session = self.get(workspace, id)?;
+        let _action = lock(&session.actions);
+        if !session.busy.load(Ordering::SeqCst) {
+            return Ok(session.info());
+        }
+        session.cancel.store(true, Ordering::SeqCst);
+        while let Some(pending) = session.take_any_permission() {
+            let request_id = pending.request_id.clone();
+            match pending.reply {
+                PermissionReply::Claude => {
+                    let _ = jsonl::answer_claude(&session, &pending, None);
+                }
+                _ => {
+                    let _ = acp::answer(&session, &pending, None);
+                }
+            }
+            session.append(AgentEventBody::PermissionResolved {
+                request_id,
+                option_id: None,
+            });
+        }
+        if session.launch.backend == AgentBackend::Acp
+            && !matches!(
+                session.status(),
+                AgentStatus::Starting | AgentStatus::Resuming
+            )
+        {
+            let _ = acp::notify_cancel(&session);
+        } else {
+            session.stop_process();
+        }
+        session.finish_cancel();
+        Ok(session.info())
+    }
+
+    pub(crate) fn close(&self, workspace: &Workspace, id: &str) -> Result<()> {
+        let session = self.get(workspace, id)?;
+        self.drop_session(&session.id);
+        Ok(())
+    }
+
+    /// Events the stream has not pushed yet. The first look at a session
+    /// replays its transcript so a subscriber cannot miss the turn that
+    /// started it.
+    pub(crate) fn poll_stream(
+        &self,
+        root: &Path,
+        cursors: &mut BTreeMap<String, u64>,
+    ) -> (Vec<AgentEvent>, bool) {
+        let sessions: Vec<_> = {
+            let inner = lock(&self.inner);
+            inner
+                .sessions
+                .values()
+                .filter(|session| session.root == root)
+                .cloned()
+                .collect()
+        };
+        let mut batch = Vec::new();
+        let mut more = false;
+        for session in sessions {
+            if batch.len() >= STREAM_BATCH {
+                more = true;
+                break;
+            }
+            let state = lock(&session.state);
+            let after = cursors.get(&session.id).copied().unwrap_or(0);
+            for event in state.events.iter().filter(|event| event.seq > after) {
+                if batch.len() >= STREAM_BATCH {
+                    more = true;
+                    break;
+                }
+                batch.push(event.clone());
+                cursors.insert(session.id.clone(), event.seq);
+            }
+            if !cursors.contains_key(&session.id) {
+                cursors.insert(session.id.clone(), state.info.seq);
+            }
+        }
+        (batch, more)
+    }
+
+    fn make_session(
+        &self,
+        workspace: &Workspace,
+        agent: &AgentConfig,
+        launch: Launch,
+    ) -> Result<Arc<Session>> {
+        let id = format!(
+            "{:x}-{}",
+            self.epoch,
+            self.next.fetch_add(1, Ordering::Relaxed)
+        );
+        let dir = lock(&self.inner).dir.join(&id);
+        let session = Session::create(
+            id,
+            workspace.path().to_owned(),
+            dir,
+            agent,
+            launch,
+            Arc::clone(&self.generation),
+        )?;
+        {
+            let mut inner = lock(&self.inner);
+            let in_workspace = inner
+                .sessions
+                .values()
+                .filter(|existing| existing.root == workspace.path())
+                .count();
+            if inner.sessions.len() >= MAX_SESSIONS || in_workspace >= MAX_PER_WORKSPACE {
+                drop(inner);
+                session.delete_files();
+                bail!("agent session limit reached; close an existing session");
+            }
+            inner
+                .sessions
+                .insert(session.id.clone(), Arc::clone(&session));
+        }
+        self.bump();
+        Ok(session)
+    }
+
+    fn drop_session(&self, id: &str) {
+        let session = {
+            let mut inner = lock(&self.inner);
+            inner.sessions.remove(id)
+        };
+        if let Some(session) = session {
+            let _action = lock(&session.actions);
+            session.stop_process();
+            session.delete_files();
+            self.bump();
+        }
+    }
+
+    fn get(&self, workspace: &Workspace, id: &str) -> Result<Arc<Session>> {
+        let inner = lock(&self.inner);
+        let session = inner
+            .sessions
+            .get(id)
+            .with_context(|| format!("unknown agent session {id}"))?;
+        ensure!(
+            session.root == workspace.path(),
+            "unknown agent session {id}"
+        );
+        Ok(Arc::clone(session))
+    }
+
+    fn bump(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        crate::events::pulse();
+    }
+}
+
+impl Session {
+    fn create(
+        id: String,
+        root: PathBuf,
+        dir: PathBuf,
+        agent: &AgentConfig,
+        launch: Launch,
+        generation: Arc<AtomicU64>,
+    ) -> Result<Arc<Self>> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .with_context(|| format!("create {}", dir.display()))?;
+        let events_file = process::create_private_file(&dir.join("events.jsonl"))?;
+        let now = now_ms();
+        let cwd = launch
+            .cwd
+            .to_str()
+            .context("working folder must be UTF-8")?
+            .to_owned();
+        let info = AgentSessionInfo {
+            id: id.clone(),
+            agent: agent.name.clone(),
+            command: launch.program.clone(),
+            backend: launch.backend,
+            model: launch.model.clone(),
+            available_models: agent.models.clone(),
+            cwd,
+            title: title_from(""),
+            status: AgentStatus::Starting,
+            created_ms: now,
+            updated_ms: now,
+            seq: 0,
+            error: None,
+            permission_request: None,
+        };
+        let session = Arc::new(Self {
+            id,
+            root,
+            dir,
+            launch,
+            actions: Mutex::new(()),
+            state: Mutex::new(SessionState {
+                info,
+                events: Vec::new(),
+                pending: Vec::new(),
+                tools: BTreeMap::new(),
+                remote_id: None,
+                resume_id: None,
+                limited: false,
+            }),
+            live: Mutex::new(None),
+            acp: Mutex::new(None),
+            busy: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            cancel_done: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            generation,
+            events_file: Mutex::new(events_file),
+        });
+        session.persist_meta();
+        Ok(session)
+    }
+
+    fn load_dir(dir: &Path, generation: &Arc<AtomicU64>) -> Result<Vec<Arc<Self>>> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error).context("read agent session directory"),
+        };
+        let mut sessions = Vec::new();
+        for entry in entries {
+            let entry = entry.context("read agent session directory")?;
+            let name = entry.file_name();
+            let Some(id) = name.to_str() else {
+                continue;
+            };
+            if !valid_id(id) || !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            if let Some(session) = Session::load(&entry.path(), id, Arc::clone(generation)) {
+                sessions.push(session);
+            }
+        }
+        Ok(sessions)
+    }
+
+    fn load(dir: &Path, id: &str, generation: Arc<AtomicU64>) -> Option<Arc<Self>> {
+        let meta: StoredMeta =
+            serde_json::from_slice(&fs::read(dir.join("meta.json")).ok()?).ok()?;
+        if meta.info.id != id {
+            return None;
+        }
+        let root = PathBuf::from(&meta.root);
+        let cwd = PathBuf::from(&meta.cwd);
+        let mut events = Vec::new();
+        if let Ok(file) = File::open(dir.join("events.jsonl")) {
+            for line in BufReader::new(file).lines() {
+                let Ok(line) = line else { continue };
+                if let Ok(event) = serde_json::from_str::<AgentEvent>(&line) {
+                    events.push(event);
+                }
+            }
+        }
+        let mut info = meta.info;
+        if let Some(last) = events.last() {
+            info.seq = info.seq.max(last.seq);
+        }
+        let events_file = process::create_private_file(&dir.join("events.jsonl")).ok()?;
+        Some(Arc::new(Self {
+            id: id.to_owned(),
+            root,
+            dir: dir.to_owned(),
+            launch: Launch {
+                program: meta.program,
+                args: meta.args,
+                cwd,
+                model: info.model.clone(),
+                backend: info.backend,
+                trust_workspace: false,
+            },
+            actions: Mutex::new(()),
+            state: Mutex::new(SessionState {
+                info,
+                events,
+                pending: Vec::new(),
+                tools: BTreeMap::new(),
+                remote_id: meta.remote_id,
+                resume_id: meta.resume_id,
+                limited: false,
+            }),
+            live: Mutex::new(None),
+            acp: Mutex::new(None),
+            busy: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            cancel_done: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            generation,
+            events_file: Mutex::new(events_file),
+        }))
+    }
+
+    fn recover_after_restart(&self) {
+        let info = self.info();
+        if let Some(request_id) = info.permission_request {
+            self.append(AgentEventBody::PermissionResolved {
+                request_id,
+                option_id: None,
+            });
+        }
+        if info.status != AgentStatus::Error || info.error.as_deref() == Some(OLD_RESTART_ERROR) {
+            self.set_status(AgentStatus::Done);
+        }
+    }
+
+    fn info(&self) -> AgentSessionInfo {
+        lock(&self.state).info.clone()
+    }
+
+    fn status(&self) -> AgentStatus {
+        lock(&self.state).info.status
+    }
+
+    fn snapshot(&self, after: u64) -> (AgentSessionInfo, Vec<AgentEvent>) {
+        let state = lock(&self.state);
+        let events = state
+            .events
+            .iter()
+            .filter(|event| event.seq > after)
+            .cloned()
+            .collect();
+        (state.info.clone(), events)
+    }
+
+    fn resume_id(&self) -> Option<String> {
+        let state = lock(&self.state);
+        state.resume_id.clone().or_else(|| state.remote_id.clone())
+    }
+
+    fn prompt_with_replay(&self, prompt: &str) -> String {
+        let state = lock(&self.state);
+        let mut sections: Vec<(&str, Vec<&str>)> = Vec::new();
+        let mut remaining = MAX_REPLAY;
+        for event in state.events.iter().rev() {
+            let (role, text) = match &event.body {
+                AgentEventBody::UserMessage { text } => ("User", text),
+                AgentEventBody::AssistantText { text } => ("Assistant", text),
+                _ => continue,
+            };
+            let start = text.ceil_char_boundary(text.len().saturating_sub(remaining));
+            let text = &text[start..];
+            if let Some((last_role, chunks)) = sections.last_mut()
+                && *last_role == role
+                && role == "Assistant"
+            {
+                chunks.push(text);
+            } else {
+                sections.push((role, vec![text]));
+            }
+            remaining = remaining.saturating_sub(role.len() + text.len() + 4);
+            if remaining == 0 {
+                break;
+            }
+        }
+        if sections.is_empty() {
+            return prompt.to_owned();
+        }
+        let mut replay = String::from("Earlier conversation (context only):\n");
+        for (role, chunks) in sections.into_iter().rev() {
+            replay.push_str(role);
+            replay.push_str(": ");
+            for chunk in chunks.into_iter().rev() {
+                replay.push_str(chunk);
+            }
+            replay.push('\n');
+        }
+        replay.push_str("\nCurrent user message:\n");
+        replay.push_str(prompt);
+        replay
+    }
+
+    fn remote_id(&self) -> Option<String> {
+        lock(&self.state).remote_id.clone()
+    }
+
+    fn set_remote_id(&self, id: &str) {
+        {
+            let mut state = lock(&self.state);
+            state.remote_id = Some(id.to_owned());
+            state.resume_id = Some(id.to_owned());
+        }
+        self.persist_meta();
+    }
+
+    fn set_resume_id(&self, id: &str) {
+        {
+            let mut state = lock(&self.state);
+            if state.resume_id.as_deref() == Some(id) {
+                return;
+            }
+            state.resume_id = Some(id.to_owned());
+        }
+        self.persist_meta();
+    }
+
+    fn set_model_if_empty(&self, model: &str) {
+        let mut state = lock(&self.state);
+        if state.info.model.is_none() {
+            state.info.model = Some(clip(model, 256));
+            state.info.updated_ms = now_ms();
+        }
+    }
+
+    fn set_available_models(&self, models: Vec<String>) {
+        let mut state = lock(&self.state);
+        if !models.is_empty() {
+            state.info.available_models = models;
+        }
+    }
+
+    fn process(&self) -> Option<Arc<process::Process>> {
+        lock(&self.live).clone()
+    }
+
+    fn set_process(&self, process: Arc<process::Process>) {
+        let previous = lock(&self.live).replace(process);
+        if let Some(previous) = previous {
+            previous.stop();
+        }
+    }
+
+    fn acp_state(&self) -> Option<Arc<acp::AcpState>> {
+        lock(&self.acp).clone()
+    }
+
+    fn set_acp(&self, acp: Arc<acp::AcpState>) {
+        *lock(&self.acp) = Some(acp);
+    }
+
+    fn clear_io(&self) {
+        lock(&self.live).take();
+        lock(&self.acp).take();
+    }
+
+    fn stop_process(&self) {
+        if let Some(process) = self.process() {
+            process.stop();
+        }
+        self.clear_io();
+    }
+
+    fn prepare_turn(&self, status: AgentStatus) {
+        self.cancel.store(false, Ordering::SeqCst);
+        self.cancel_done.store(false, Ordering::SeqCst);
+        self.failed.store(false, Ordering::SeqCst);
+        self.busy.store(true, Ordering::SeqCst);
+        lock(&self.state).tools.clear();
+        self.set_status(status);
+    }
+
+    fn finish_turn(&self, stop_reason: Option<String>) {
+        self.busy.store(false, Ordering::SeqCst);
+        if self.cancel.load(Ordering::SeqCst) {
+            self.finish_cancel();
+            return;
+        }
+        let canceled = stop_reason.as_deref() == Some("cancelled");
+        self.append(AgentEventBody::Done { stop_reason });
+        self.set_status(if canceled {
+            AgentStatus::Canceled
+        } else {
+            AgentStatus::Idle
+        });
+    }
+
+    fn finish_cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.busy.store(false, Ordering::SeqCst);
+        // The reader can claim this during `stop` and still be appending the
+        // done event. Every caller still publishes Canceled so AgentCancel
+        // does not return the old Running status.
+        if !self.cancel_done.swap(true, Ordering::SeqCst) {
+            self.append(AgentEventBody::Done {
+                stop_reason: Some("cancelled".into()),
+            });
+        }
+        self.set_status(AgentStatus::Canceled);
+    }
+
+    fn fail(&self, message: impl Into<String>) {
+        if self.failed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.busy.store(false, Ordering::SeqCst);
+        while let Some(pending) = self.take_any_permission() {
+            self.append(AgentEventBody::PermissionResolved {
+                request_id: pending.request_id,
+                option_id: None,
+            });
+        }
+        let message = clip(&message.into(), MAX_TEXT);
+        self.append(AgentEventBody::Error { message });
+        self.set_status(AgentStatus::Error);
+        self.stop_process();
+    }
+
+    /// `process` is the child this reader was following. A follow-up may already
+    /// have replaced it; that newer process must be left running.
+    fn note_exit(&self, process: &Arc<process::Process>, stderr: &str) {
+        if !self.holds(process) {
+            return;
+        }
+        if self.cancel.load(Ordering::SeqCst) {
+            self.finish_cancel();
+            self.clear_io_if(process);
+            return;
+        }
+        if self.failed.load(Ordering::SeqCst) {
+            self.clear_io_if(process);
+            return;
+        }
+        let status = self.status();
+        if self.busy.load(Ordering::SeqCst)
+            || matches!(
+                status,
+                AgentStatus::Starting
+                    | AgentStatus::Resuming
+                    | AgentStatus::Running
+                    | AgentStatus::WaitingApproval
+            )
+        {
+            if !self.holds(process) {
+                return;
+            }
+            let message = if stderr.is_empty() {
+                "agent process exited".to_owned()
+            } else {
+                format!("agent process exited: {stderr}")
+            };
+            self.fail(message);
+            return;
+        }
+        if self.holds(process)
+            && self.launch.backend == AgentBackend::Acp
+            && status == AgentStatus::Idle
+        {
+            self.set_status(AgentStatus::Done);
+        }
+        self.clear_io_if(process);
+    }
+
+    fn holds(&self, process: &Arc<process::Process>) -> bool {
+        lock(&self.live)
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, process))
+    }
+
+    fn clear_io_if(&self, process: &Arc<process::Process>) {
+        let mut live = lock(&self.live);
+        if live
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, process))
+        {
+            live.take();
+            lock(&self.acp).take();
+        }
+    }
+
+    fn append(&self, body: AgentEventBody) {
+        let roster = matches!(
+            body,
+            AgentEventBody::Status { .. }
+                | AgentEventBody::Error { .. }
+                | AgentEventBody::Done { .. }
+                | AgentEventBody::PermissionRequest { .. }
+                | AgentEventBody::PermissionResolved { .. }
+                | AgentEventBody::UserMessage { .. }
+        );
+        let event = {
+            let mut state = lock(&self.state);
+            if let AgentEventBody::Error { message } = &body
+                && repeated_error(&state.events, message)
+            {
+                return;
+            }
+            if state.limited && !roster {
+                return;
+            }
+            if state.events.len() >= MAX_EVENTS && !roster {
+                state.limited = true;
+                state.info.seq += 1;
+                state.info.updated_ms = now_ms();
+                let event = AgentEvent {
+                    seq: state.info.seq,
+                    session_id: state.info.id.clone(),
+                    body: AgentEventBody::Error {
+                        message: "agent transcript limit reached".into(),
+                    },
+                };
+                state.events.push(event.clone());
+                drop(state);
+                self.write_event(&event);
+                self.persist_meta();
+                self.generation.fetch_add(1, Ordering::Relaxed);
+                crate::events::pulse();
+                return;
+            }
+            state.info.seq += 1;
+            state.info.updated_ms = now_ms();
+            match &body {
+                AgentEventBody::UserMessage { text }
+                    if state.info.title.is_empty() || state.info.title == "New session" =>
+                {
+                    state.info.title = title_from(text);
+                }
+                AgentEventBody::PermissionRequest { request_id, .. } => {
+                    if state.info.permission_request.is_none() {
+                        state.info.permission_request = Some(request_id.clone());
+                    }
+                }
+                AgentEventBody::PermissionResolved { request_id, .. } => {
+                    if state.info.permission_request.as_ref() == Some(request_id) {
+                        state.info.permission_request = state
+                            .pending
+                            .first()
+                            .map(|pending| pending.request_id.clone());
+                    }
+                }
+                AgentEventBody::Error { message } => {
+                    state.info.error = Some(message.clone());
+                }
+                AgentEventBody::Status { status } => {
+                    state.info.status = *status;
+                    if *status != AgentStatus::Error {
+                        state.info.error = None;
+                    }
+                    if !matches!(status, AgentStatus::WaitingApproval) {
+                        state.info.permission_request = None;
+                    }
+                }
+                _ => {}
+            }
+            let event = AgentEvent {
+                seq: state.info.seq,
+                session_id: state.info.id.clone(),
+                body,
+            };
+            state.events.push(event.clone());
+            event
+        };
+        self.write_event(&event);
+        self.persist_meta();
+        if roster {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        }
+        crate::events::pulse();
+        if matches!(
+            event.body,
+            AgentEventBody::Status {
+                status: AgentStatus::Idle
+                    | AgentStatus::Done
+                    | AgentStatus::Error
+                    | AgentStatus::Canceled
+            }
+        ) {
+            let _ = lock(&self.events_file).sync_all();
+        }
+    }
+
+    fn set_status(&self, status: AgentStatus) {
+        if self.status() == status {
+            return;
+        }
+        self.append(AgentEventBody::Status { status });
+    }
+
+    fn emit_tool(&self, patch: ToolPatch) {
+        let body = {
+            let mut state = lock(&self.state);
+            let tool = state
+                .tools
+                .entry(patch.id.clone())
+                .or_insert_with(|| ToolSnap::new(&patch.id));
+            tool.merge(patch);
+            tool.event()
+        };
+        self.append(body);
+    }
+
+    fn begin_permission(&self, pending: PendingPermission) {
+        let body = AgentEventBody::PermissionRequest {
+            request_id: pending.request_id.clone(),
+            tool_call_id: pending.tool_call_id.clone(),
+            title: pending.title.clone(),
+            options: pending.options.clone(),
+        };
+        {
+            let mut state = lock(&self.state);
+            state.pending.push(pending);
+        }
+        self.append(body);
+        self.set_status(AgentStatus::WaitingApproval);
+    }
+
+    fn take_permission(
+        &self,
+        request_id: &str,
+        option_id: Option<&str>,
+    ) -> Result<PendingPermission> {
+        let mut state = lock(&self.state);
+        let index = state
+            .pending
+            .iter()
+            .position(|pending| pending.request_id == request_id)
+            .with_context(|| format!("no pending permission request {request_id}"))?;
+        if let Some(option) = option_id {
+            ensure!(
+                state.pending[index]
+                    .options
+                    .iter()
+                    .any(|candidate| candidate.id == option),
+                "unknown permission option {option}"
+            );
+        }
+        let pending = state.pending.remove(index);
+        if state.info.permission_request.as_deref() == Some(request_id) {
+            state.info.permission_request =
+                state.pending.first().map(|item| item.request_id.clone());
+        }
+        Ok(pending)
+    }
+
+    fn take_any_permission(&self) -> Option<PendingPermission> {
+        let mut state = lock(&self.state);
+        if state.pending.is_empty() {
+            None
+        } else {
+            Some(state.pending.remove(0))
+        }
+    }
+
+    fn record_user(&self, text: &str) {
+        self.append(AgentEventBody::UserMessage {
+            text: clip(text, MAX_TEXT),
+        });
+    }
+
+    fn write_event(&self, event: &AgentEvent) {
+        if let Ok(line) = serde_json::to_string(event) {
+            let mut file = lock(&self.events_file);
+            let _ = writeln!(file, "{line}");
+            let _ = file.flush();
+        }
+    }
+
+    fn persist_meta(&self) {
+        let state = lock(&self.state);
+        let root = self.root.to_str().unwrap_or("").to_owned();
+        let cwd = state.info.cwd.clone();
+        let meta = Meta {
+            root: &root,
+            info: &state.info,
+            program: &self.launch.program,
+            args: &self.launch.args,
+            cwd: &cwd,
+            remote_id: state.remote_id.as_deref(),
+            resume_id: state.resume_id.as_deref(),
+        };
+        if let Ok(text) = serde_json::to_string(&meta) {
+            let path = self.dir.join("meta.json");
+            let temporary = self.dir.join("meta.json.tmp");
+            if fs::write(&temporary, text).is_ok() {
+                let _ = fs::rename(&temporary, path);
+            }
+        }
+    }
+
+    fn delete_files(&self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub(crate) fn resolve_backend(
+    agent: &AgentConfig,
+    override_backend: Option<AgentBackend>,
+) -> AgentBackend {
+    if let Some(backend) = override_backend.or(agent.backend) {
+        return backend;
+    }
+    if agent.args.iter().any(|arg| arg == "--agent-mock") {
+        if agent.args.iter().any(|arg| arg == "cursor") {
+            return AgentBackend::Cursor;
+        }
+        if agent.args.iter().any(|arg| arg == "codex") {
+            return AgentBackend::Codex;
+        }
+        if agent.args.iter().any(|arg| arg == "claude") {
+            return AgentBackend::Claude;
+        }
+        return AgentBackend::Acp;
+    }
+    match file_name(&agent.command).as_str() {
+        "codex" => AgentBackend::Codex,
+        "claude" => AgentBackend::Claude,
+        _ => AgentBackend::Acp,
+    }
+}
+
+pub(crate) fn resolve_cwd(workspace: &Workspace, cwd: Option<&str>) -> Result<PathBuf> {
+    let root = workspace.path();
+    let candidate = match cwd.map(str::trim).filter(|path| !path.is_empty()) {
+        None => root.to_owned(),
+        Some(path) => {
+            let path = Path::new(path);
+            if path.is_absolute() {
+                path.to_owned()
+            } else {
+                root.join(path)
+            }
+        }
+    };
+    let resolved = fs::canonicalize(&candidate)
+        .with_context(|| format!("open working folder {}", candidate.display()))?;
+    ensure!(
+        resolved == root || resolved.starts_with(root),
+        "working folder must stay inside the workspace"
+    );
+    ensure!(resolved.is_dir(), "working folder must be a directory");
+    Ok(resolved)
+}
+
+pub(crate) fn clip(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut clipped = text[..end].to_owned();
+    clipped.push('…');
+    clipped
+}
+
+pub(crate) fn file_name(program: &str) -> String {
+    Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(program)
+        .to_owned()
+}
+
+fn checked_prompt(prompt: &str) -> Result<String> {
+    let prompt = prompt.trim();
+    ensure!(!prompt.is_empty(), "prompt is empty");
+    ensure!(!prompt.contains('\0'), "prompt must not contain NUL");
+    ensure!(prompt.len() <= MAX_PROMPT, "prompt exceeds 256 KiB");
+    Ok(prompt.to_owned())
+}
+
+/// The latest error is already this message, ignoring status events that
+/// sit between copies of it.
+fn repeated_error(events: &[AgentEvent], message: &str) -> bool {
+    for event in events.iter().rev() {
+        match &event.body {
+            AgentEventBody::Error { message: previous } => return previous == message,
+            AgentEventBody::Status { .. } => continue,
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn title_from(prompt: &str) -> String {
+    let line = prompt.lines().next().unwrap_or("").trim();
+    if line.is_empty() {
+        "New session".to_owned()
+    } else {
+        clip(line, 80)
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn valid_id(id: &str) -> bool {
+    let Some((epoch, serial)) = id.rsplit_once('-') else {
+        return false;
+    };
+    !epoch.is_empty()
+        && epoch.chars().all(|ch| ch.is_ascii_hexdigit())
+        && !serial.is_empty()
+        && serial.chars().all(|ch| ch.is_ascii_digit())
+}
+
+pub(crate) fn kind_from_name(name: &str) -> AgentToolKind {
+    let name = name.to_ascii_lowercase();
+    if name.contains("shell")
+        || name.contains("bash")
+        || name.contains("exec")
+        || name.contains("terminal")
+        || name.contains("command")
+    {
+        AgentToolKind::Execute
+    } else if name.contains("delete") || name.contains("remove") {
+        AgentToolKind::Delete
+    } else if name.contains("edit")
+        || name.contains("write")
+        || name.contains("patch")
+        || name.contains("replace")
+    {
+        AgentToolKind::Edit
+    } else if name.contains("read") || name.contains("view") || name.contains("cat") {
+        AgentToolKind::Read
+    } else if name.contains("grep")
+        || name.contains("glob")
+        || name.contains("search")
+        || name.contains("find")
+        || name.contains("list")
+        || name == "ls"
+    {
+        AgentToolKind::Search
+    } else if name.contains("todo") || name.contains("plan") || name.contains("think") {
+        AgentToolKind::Think
+    } else if name.contains("fetch") || name.contains("web") || name.contains("http") {
+        AgentToolKind::Fetch
+    } else if name.contains("move") || name.contains("rename") {
+        AgentToolKind::Move
+    } else {
+        AgentToolKind::Other
+    }
+}
+
+pub(crate) fn parse_tool_kind(kind: &str) -> AgentToolKind {
+    match kind {
+        "read" => AgentToolKind::Read,
+        "edit" => AgentToolKind::Edit,
+        "delete" => AgentToolKind::Delete,
+        "move" => AgentToolKind::Move,
+        "search" => AgentToolKind::Search,
+        "execute" => AgentToolKind::Execute,
+        "think" => AgentToolKind::Think,
+        "fetch" => AgentToolKind::Fetch,
+        _ => AgentToolKind::Other,
+    }
+}
+
+pub(crate) fn option_allows(option_id: Option<&str>, options: &[AgentPermissionOption]) -> bool {
+    let Some(id) = option_id else {
+        return false;
+    };
+    options
+        .iter()
+        .find(|option| option.id == id)
+        .is_some_and(|option| option.kind.starts_with("allow"))
+}
+
+pub(crate) fn parse_tool_status(status: &str) -> AgentToolStatus {
+    match status {
+        "pending" => AgentToolStatus::Pending,
+        "in_progress" => AgentToolStatus::InProgress,
+        "completed" => AgentToolStatus::Completed,
+        "failed" => AgentToolStatus::Failed,
+        _ => AgentToolStatus::InProgress,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launch_of(agent: &crate::shell::AgentConfig, model: Option<&str>) -> Launch {
+        Launch {
+            program: agent.command.clone(),
+            args: agent.args.clone(),
+            cwd: "/work".into(),
+            model: model.map(str::to_owned),
+            backend: resolve_backend(agent, None),
+            trust_workspace: false,
+        }
+    }
+
+    #[test]
+    fn builtin_agents_use_their_cli_protocol_and_user_config_wins() {
+        let config = crate::shell::ConfigState::parse("{}").unwrap();
+        let agent = |command: &str| {
+            config
+                .agents
+                .iter()
+                .find(|agent| agent.command == command)
+                .unwrap_or_else(|| panic!("missing builtin {command}"))
+        };
+
+        let codex = agent("codex");
+        assert_eq!(resolve_backend(codex, None), AgentBackend::Codex);
+        let codex_args = jsonl::command_args(
+            AgentBackend::Codex,
+            &codex.args,
+            "/work",
+            Some("gpt-5.1"),
+            None,
+            "hi",
+        );
+        assert_eq!(codex_args.first().map(String::as_str), Some("exec"));
+        assert!(codex_args.iter().any(|arg| arg == "--json"));
+        assert!(
+            codex_args
+                .windows(2)
+                .any(|pair| pair[0] == "-m" && pair[1] == "gpt-5.1")
+        );
+
+        let claude = agent("claude");
+        assert_eq!(resolve_backend(claude, None), AgentBackend::Claude);
+        let claude_args = jsonl::command_args(
+            AgentBackend::Claude,
+            &claude.args,
+            "/work",
+            Some("opus"),
+            None,
+            "hi",
+        );
+        assert!(
+            claude_args
+                .windows(2)
+                .any(|pair| { pair[0] == "--output-format" && pair[1] == "stream-json" })
+        );
+        assert!(
+            claude_args
+                .windows(2)
+                .any(|pair| pair[0] == "--model" && pair[1] == "opus")
+        );
+
+        for command in ["agent", "cursor-agent"] {
+            let cursor = agent(command);
+            assert_eq!(resolve_backend(cursor, None), AgentBackend::Acp);
+            assert_eq!(
+                acp::command_args(&launch_of(cursor, Some("composer"))),
+                vec!["--model".to_owned(), "composer".into(), "acp".into()]
+            );
+            let mut trusted = launch_of(cursor, Some("composer"));
+            trusted.trust_workspace = true;
+            assert_eq!(
+                acp::command_args(&trusted),
+                vec![
+                    "--model".to_owned(),
+                    "composer".into(),
+                    "--trust".into(),
+                    "acp".into()
+                ]
+            );
+        }
+
+        let gemini = agent("gemini");
+        assert_eq!(resolve_backend(gemini, None), AgentBackend::Acp);
+        let gemini_args = acp::command_args(&launch_of(gemini, Some("gemini-2.5")));
+        assert!(
+            gemini_args
+                .iter()
+                .any(|arg| arg == "--acp" || arg == "--experimental-acp"),
+            "{gemini_args:?}"
+        );
+        assert!(
+            gemini_args
+                .windows(2)
+                .any(|pair| pair[0] == "-m" && pair[1] == "gemini-2.5")
+        );
+        assert!(
+            !gemini_args
+                .iter()
+                .any(|arg| arg == "--skip-trust" || arg == "--yolo")
+        );
+
+        let bridge = agent("claude-code-acp");
+        assert_eq!(resolve_backend(bridge, None), AgentBackend::Acp);
+        assert!(acp::command_args(&launch_of(bridge, None)).is_empty());
+
+        let custom = crate::shell::ConfigState::parse(
+            r#"{"agents":[{"name":"Mine","command":"codex","backend":"acp","args":["--custom"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(custom.agents.len(), 1);
+        assert_eq!(custom.agents[0].name, "Mine");
+        assert_eq!(resolve_backend(&custom.agents[0], None), AgentBackend::Acp);
+        assert_eq!(custom.agents[0].args, ["--custom".to_owned()]);
+    }
+}
