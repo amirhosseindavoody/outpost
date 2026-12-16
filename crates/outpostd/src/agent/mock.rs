@@ -153,6 +153,7 @@ fn acp(args: &[String]) -> Result<()> {
                 }
                 let Some(id) = id else { continue };
                 let text = prompt_text(value.get("params"));
+                mock.cancelled.store(false, Ordering::SeqCst);
                 let mock = Arc::clone(&mock);
                 let restored = restored.take();
                 turn = Some(thread::spawn(move || run_turn(&mock, id, text, restored)));
@@ -230,7 +231,6 @@ fn run_turn(mock: &Mock, id: Value, text: String, restored: Option<&str>) {
     let current = text
         .rsplit_once("\nCurrent user message:\n")
         .map_or(text.as_str(), |(_, current)| current);
-    mock.cancelled.store(false, Ordering::SeqCst);
     mock.notify(json!({
         "sessionUpdate": "agent_thought_chunk",
         "content": {"type": "text", "text": "Considering the request."}
@@ -279,11 +279,7 @@ fn run_turn(mock: &Mock, id: Value, text: String, restored: Option<&str>) {
     }));
     let permission_id = mock.next_permission.fetch_add(1, Ordering::Relaxed);
     let (sender, receiver) = mpsc::channel();
-    *mock
-        .permission
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) = Some((permission_id, sender));
-    mock.write(&json!({
+    let request = json!({
         "jsonrpc": "2.0",
         "id": permission_id,
         "method": "session/request_permission",
@@ -300,10 +296,22 @@ fn run_turn(mock: &Mock, id: Value, text: String, restored: Option<&str>) {
                 {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}
             ]
         }
-    }));
-    let answer = receiver
-        .recv_timeout(Duration::from_secs(30))
-        .unwrap_or(Perm::Cancel);
+    });
+    let answer = {
+        let mut pending = mock
+            .permission
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if mock.cancelled.load(Ordering::SeqCst) {
+            Perm::Cancel
+        } else {
+            *pending = Some((permission_id, sender));
+            mock.write(&request);
+            drop(pending);
+            // The input loop wakes this wait on an answer, Stop, or EOF.
+            receiver.recv().unwrap_or(Perm::Cancel)
+        }
+    };
     if mock.cancelled.load(Ordering::SeqCst) || matches!(answer, Perm::Cancel) {
         mock.notify(json!({
             "sessionUpdate": "tool_call_update",

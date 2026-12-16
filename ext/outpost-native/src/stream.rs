@@ -5,7 +5,7 @@
 //! wait on that inbox, so the UI no longer polls the daemon. Over SSH this keeps
 //! terminal output and language server activity from queueing behind requests.
 
-use crate::connection::{DISCONNECT_PREFIX, drop_all_connections, with_session};
+use crate::connection::{DISCONNECT_PREFIX, with_session};
 use crate::terminal::terminal_text;
 use outpost::{Client, EventSender, describe_request_error};
 use outpost_protocol::{
@@ -100,15 +100,17 @@ fn sender() -> Result<MutexGuard<'static, Option<Connection>>, String> {
 /// Closes the stream; waiters return and the next call opens a new one.
 pub(crate) fn close() {
     if let Ok(mut connection) = SENDER.lock() {
+        {
+            let mut inbox = inbox();
+            *inbox = Inbox {
+                epoch: inbox.epoch + 1,
+                ..Inbox::default()
+            };
+            AGENTS_SEEN.store(0, Ordering::Relaxed);
+            INBOX.1.notify_all();
+        }
         *connection = None;
     }
-    let mut inbox = inbox();
-    *inbox = Inbox {
-        epoch: inbox.epoch + 1,
-        ..Inbox::default()
-    };
-    AGENTS_SEEN.store(0, Ordering::Relaxed);
-    INBOX.1.notify_all();
 }
 
 /// Runs `operation` on the open stream, opening it first if needed.
@@ -139,17 +141,11 @@ fn with_stream<T>(
             commands_after: None,
         });
     }
-    let stream = connection.as_mut().expect("event stream is open");
-    match operation(stream) {
-        Ok(value) => Ok(value),
-        Err(message) => {
-            // A failed write means the connection is gone.
-            *connection = None;
-            drop(connection);
-            fail(&message);
-            Err(format!("{DISCONNECT_PREFIX}{message}"))
-        }
+    if let Some(message) = inbox().failure.as_ref() {
+        return Err(format!("{DISCONNECT_PREFIX}{message}"));
     }
+    let stream = connection.as_mut().expect("event stream is open");
+    operation(stream).map_err(|message| fail(&mut inbox(), message))
 }
 
 fn send(stream: &mut Connection, request: Request) -> Result<(), String> {
@@ -159,9 +155,12 @@ fn send(stream: &mut Connection, request: Request) -> Result<(), String> {
         .map_err(|error| describe_request_error(error).1)
 }
 
-/// Treats a broken stream like any dropped connection.
-fn fail(message: &str) {
-    drop_all_connections(Some(message.to_owned()));
+/// Report the failure on this stream until the workspace is reopened. A stream
+/// ending must not tear down a request connection, which may already be new.
+fn fail(inbox: &mut Inbox, message: String) -> String {
+    let message = inbox.failure.get_or_insert(message);
+    INBOX.1.notify_all();
+    format!("{DISCONNECT_PREFIX}{message}")
 }
 
 fn read(mut receiver: outpost::EventReceiver, epoch: u64) {
@@ -178,17 +177,7 @@ fn read(mut receiver: outpost::EventReceiver, epoch: u64) {
                     Err(error) => describe_request_error(error).1,
                     _ => "outpostd closed the event stream".into(),
                 };
-                inbox.failure = Some(message.clone());
-                INBOX.1.notify_all();
-                drop(inbox);
-                if let Ok(mut connection) = SENDER.lock()
-                    && connection
-                        .as_ref()
-                        .is_some_and(|stream| stream.epoch == epoch)
-                {
-                    *connection = None;
-                }
-                fail(&message);
+                fail(&mut inbox, message);
                 return;
             }
         }
@@ -368,11 +357,10 @@ pub(crate) fn pty_detach(id: String) -> Result<(), String> {
     inbox().ptys.remove(&id);
     INBOX.1.notify_all();
     let mut connection = sender()?;
-    if let Some(stream) = connection.as_mut() {
-        // A failed detach needs no recovery: the next call reconnects.
-        if send(stream, Request::StreamPtyDetach { id }).is_err() {
-            *connection = None;
-        }
+    if let Some(stream) = connection.as_mut()
+        && let Err(message) = send(stream, Request::StreamPtyDetach { id })
+    {
+        fail(&mut inbox(), message);
     }
     Ok(())
 }
@@ -599,6 +587,23 @@ mod tests {
         }
         pty_detach(id).unwrap();
 
+        // A stream can close while the request connection is still usable.
+        let epoch = super::sender().unwrap().as_ref().unwrap().epoch;
+        let (sender, receiver) = outpost::Client::connect(Target::Local(workspace.clone()))
+            .unwrap()
+            .subscribe()
+            .unwrap();
+        drop(sender);
+        super::read(receiver, epoch);
+        assert!(
+            workspace_next(0, 0, 0, Duration::ZERO)
+                .err()
+                .is_some_and(|message| message.starts_with(crate::connection::DISCONNECT_PREFIX))
+        );
+        with_client_request(Request::List { path: ".".into() }, |_| Ok(())).unwrap();
+
+        open_workspace_target(Target::Local(workspace), false, true).unwrap();
+        workspace_next(0, 0, 0, Duration::ZERO).unwrap();
         crate::connection::drop_all_connections(None);
         drop(poster);
         let _ = outpost::stop_local_daemon();

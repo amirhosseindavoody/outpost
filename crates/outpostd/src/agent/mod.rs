@@ -379,17 +379,10 @@ impl Agents {
         let session = self.get(workspace, id)?;
         let _action = lock(&session.actions);
         let pending = session.take_permission(request_id, option_id.as_deref())?;
-        match pending.reply {
-            PermissionReply::Acp
-            | PermissionReply::CursorPlan
-            | PermissionReply::CursorQuestion => {
-                acp::answer(&session, &pending, option_id.clone())?;
-            }
-            PermissionReply::Claude => jsonl::answer_claude(&session, &pending, option_id.clone())?,
-        }
+        session.answer_permission(&pending, option_id.clone())?;
         session.append(AgentEventBody::PermissionResolved {
             request_id: request_id.to_owned(),
-            option_id: option_id.clone(),
+            option_id,
         });
         if !session.cancel.load(Ordering::SeqCst) {
             session.set_status(if session.info().permission_request.is_some() {
@@ -409,17 +402,9 @@ impl Agents {
         }
         session.cancel.store(true, Ordering::SeqCst);
         while let Some(pending) = session.take_any_permission() {
-            let request_id = pending.request_id.clone();
-            match pending.reply {
-                PermissionReply::Claude => {
-                    let _ = jsonl::answer_claude(&session, &pending, None);
-                }
-                _ => {
-                    let _ = acp::answer(&session, &pending, None);
-                }
-            }
+            let _ = session.answer_permission(&pending, None);
             session.append(AgentEventBody::PermissionResolved {
-                request_id,
+                request_id: pending.request_id,
                 option_id: None,
             });
         }
@@ -858,18 +843,14 @@ impl Session {
     }
 
     fn finish_turn(&self, stop_reason: Option<String>) {
+        self.clear_pending_permissions();
         self.busy.store(false, Ordering::SeqCst);
-        if self.cancel.load(Ordering::SeqCst) {
+        if self.cancel.load(Ordering::SeqCst) || stop_reason.as_deref() == Some("cancelled") {
             self.finish_cancel();
             return;
         }
-        let canceled = stop_reason.as_deref() == Some("cancelled");
         self.append(AgentEventBody::Done { stop_reason });
-        self.set_status(if canceled {
-            AgentStatus::Canceled
-        } else {
-            AgentStatus::Idle
-        });
+        self.set_status(AgentStatus::Idle);
     }
 
     fn finish_cancel(&self) {
@@ -891,12 +872,7 @@ impl Session {
             return;
         }
         self.busy.store(false, Ordering::SeqCst);
-        while let Some(pending) = self.take_any_permission() {
-            self.append(AgentEventBody::PermissionResolved {
-                request_id: pending.request_id,
-                option_id: None,
-            });
-        }
+        self.clear_pending_permissions();
         let message = clip(&message.into(), MAX_TEXT);
         self.append(AgentEventBody::Error { message });
         self.set_status(AgentStatus::Error);
@@ -1096,6 +1072,11 @@ impl Session {
     }
 
     fn begin_permission(&self, pending: PendingPermission) {
+        // A request can already be in the agent's output when Stop is pressed.
+        if self.cancel.load(Ordering::SeqCst) {
+            let _ = self.answer_permission(&pending, None);
+            return;
+        }
         let body = AgentEventBody::PermissionRequest {
             request_id: pending.request_id.clone(),
             tool_call_id: pending.tool_call_id.clone(),
@@ -1108,6 +1089,26 @@ impl Session {
         }
         self.append(body);
         self.set_status(AgentStatus::WaitingApproval);
+    }
+
+    fn answer_permission(
+        &self,
+        pending: &PendingPermission,
+        option_id: Option<String>,
+    ) -> Result<()> {
+        match pending.reply {
+            PermissionReply::Claude => jsonl::answer_claude(self, pending, option_id),
+            _ => acp::answer(self, pending, option_id),
+        }
+    }
+
+    fn clear_pending_permissions(&self) {
+        while let Some(pending) = self.take_any_permission() {
+            self.append(AgentEventBody::PermissionResolved {
+                request_id: pending.request_id,
+                option_id: None,
+            });
+        }
     }
 
     fn take_permission(
@@ -1380,6 +1381,55 @@ pub(crate) fn parse_tool_status(status: &str) -> AgentToolStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_ended_by_the_agent_retires_pending_approval() {
+        let temp = tempfile::tempdir().unwrap();
+        let agent = AgentConfig {
+            name: "Mock ACP".into(),
+            command: "outpostd".into(),
+            args: Vec::new(),
+            backend: Some(AgentBackend::Acp),
+            models: Vec::new(),
+        };
+        let session = Session::create(
+            "session".into(),
+            temp.path().to_owned(),
+            temp.path().join("session"),
+            &agent,
+            launch_of(&agent, None),
+            Arc::new(AtomicU64::new(0)),
+        )
+        .unwrap();
+        session.prepare_turn(AgentStatus::Running);
+        session.begin_permission(PendingPermission {
+            request_id: "50000".into(),
+            title: "Run echo".into(),
+            options: vec![AgentPermissionOption {
+                id: "allow-once".into(),
+                name: "Allow once".into(),
+                kind: "allow_once".into(),
+            }],
+            tool_call_id: None,
+            acp_id: Some(serde_json::json!(50000)),
+            reply: PermissionReply::Acp,
+            question_id: None,
+            claude_input: None,
+        });
+        assert_eq!(session.status(), AgentStatus::WaitingApproval);
+
+        session.finish_turn(Some("cancelled".into()));
+
+        assert!(session.take_permission("50000", Some("allow-once")).is_err());
+        let (info, events) = session.snapshot(0);
+        assert_eq!(info.status, AgentStatus::Canceled);
+        assert!(info.permission_request.is_none());
+        assert!(events.iter().any(|event| matches!(
+            &event.body,
+            AgentEventBody::PermissionResolved { request_id, option_id: None }
+                if request_id == "50000"
+        )));
+    }
 
     fn launch_of(agent: &crate::shell::AgentConfig, model: Option<&str>) -> Launch {
         Launch {

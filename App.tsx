@@ -697,6 +697,8 @@ function App() {
       reconnectDelay.set(delay);
     });
     editor.setConnected(false);
+    // A drop during workspace recovery still needs a retry after that recovery returns.
+    if (reconnectInFlight) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined;
       void attemptReconnect(false, attempt + 1);
@@ -820,6 +822,9 @@ function App() {
       }
     } finally {
       reconnectInFlight = false;
+      if (connectionState() === "reconnecting" && reconnectAttempt() > 0 && reconnectTimer === undefined) {
+        scheduleNextReconnect(reconnectAttempt() - 1);
+      }
     }
   }
 
