@@ -71,6 +71,11 @@ fn default_agents() -> Vec<AgentConfig> {
             "gemini",
             Some(outpost_protocol::AgentBackend::Acp),
         ),
+        (
+            "GitHub Copilot",
+            "copilot",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
     ]
     .into_iter()
     .map(|(name, command, backend)| AgentConfig {

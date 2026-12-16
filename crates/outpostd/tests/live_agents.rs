@@ -135,11 +135,15 @@ fn wait_for_turn(client: &mut StdioDaemon, id: &str, after: u64, cursor_tool: bo
 }
 
 fn run_live(command: &str, args: &[&str], backend: &str, model: Option<&str>, cursor_tool: bool) {
-    let repo = live_workspace();
-    let root: PathBuf = repo.path().canonicalize().unwrap();
-    let mut daemon = Daemon::start_live(json!({
+    let daemon = Daemon::start_live(json!({
         "agents": [{"name": "Live", "command": command, "args": args, "backend": backend}]
     }));
+    run_live_session(daemon, "Live", model, cursor_tool);
+}
+
+fn run_live_session(mut daemon: Daemon, agent: &str, model: Option<&str>, cursor_tool: bool) {
+    let repo = live_workspace();
+    let root: PathBuf = repo.path().canonicalize().unwrap();
     let mut client = daemon.stdio();
     client.open(&root);
     client.trust();
@@ -151,7 +155,7 @@ fn run_live(command: &str, args: &[&str], backend: &str, model: Option<&str>, cu
         "Remember the word CEDAR for a follow-up. Reply only with LIVE_OK.".into()
     };
     let response = client.request(Request::AgentStart {
-        agent: "Live".into(),
+        agent: agent.into(),
         model: model.map(str::to_owned),
         cwd: None,
         prompt,
@@ -207,6 +211,12 @@ fn codex_jsonl() {
 #[ignore = "uses a signed-in Gemini CLI and sends real prompts"]
 fn gemini_acp() {
     run_live("gemini", &[], "acp", None, false);
+}
+
+#[test]
+#[ignore = "uses a signed-in Copilot CLI and sends real prompts"]
+fn copilot_acp() {
+    run_live_session(Daemon::start_live(json!({})), "GitHub Copilot", None, false);
 }
 
 #[test]

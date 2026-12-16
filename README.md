@@ -131,6 +131,7 @@ The Agent Manager runs an agent session on the daemon. The session shows the pro
 The manager supports these agents:
 
 - Cursor (`agent` or `cursor-agent`) and Gemini use ACP.
+- GitHub Copilot uses `copilot --acp`.
 - Codex uses `codex exec --json`.
 - Claude Code uses `stream-json`. `claude-code-acp` uses ACP.
 
@@ -140,6 +141,14 @@ Start a session:
 2. Select **New session**.
 3. Select an agent. Install its command on the workspace host. For SSH and container workspaces, the list shows only commands that the remote daemon can run.
 4. Type a prompt. Select **Start**.
+
+To set up GitHub Copilot, do these steps.
+
+1. Run `npm install -g @github/copilot` on the workspace host.
+2. Run `copilot login` on that host.
+3. Set the outpost workspace trust to **Trusted**.
+
+Enter a Copilot model ID or select a model from the list that Copilot supplied in an earlier session.
 
 When the agent asks for approval, select **Allow** or **Reject**.
 Select **Stop** to stop the current turn.

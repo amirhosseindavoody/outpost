@@ -99,7 +99,11 @@ Keybindings resolve in the order `user[context] > user[global] > default[context
 
 ## Agents
 
-The Agent Manager runs a structured session on the daemon. Cursor and Gemini use ACP. Codex uses `exec --json`. Claude Code uses `stream-json`, or ACP when the command is `claude-code-acp`. The view shows the prompt, the reply, tool calls, approvals, and diffs.
+The Agent Manager runs a structured session on the daemon. Cursor, Gemini, and GitHub Copilot use ACP. Codex uses `exec --json`. Claude Code uses `stream-json`, or ACP when the command is `claude-code-acp`. The view shows the prompt, the reply, tool calls, approvals, and diffs.
+
+The daemon uses tool locations and arguments to fill in generic ACP titles. For files in the workspace, it shows paths from the workspace root. It includes line numbers when the agent supplies them.
+
+The daemon starts Copilot with `--acp`. Copilot loads repository instructions in this mode. The daemon starts Copilot only in a trusted workspace. It passes a selected model ID with `--model` and reads the model list from the ACP session.
 
 The daemon keeps the session running when the view closes or the client disconnects. The app shows the saved transcript when the view opens again.
 

@@ -8,6 +8,7 @@ import { rtlLabel, t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import {
   agentAcceptsModel,
+  agentModelChoices,
   agentTurnBusy,
   isAgentTrustError,
   permissionDenies,
@@ -313,11 +314,12 @@ function AgentComposer(props: {
   const chosen = () => props.store.picker().find((agent) => agent.name === agentName()) ?? null;
   const models = () => {
     const agent = chosen();
-    return agent?.models ?? [];
+    return agent ? agentModelChoices(agent, Object.values(props.store.views()).map((view) => view.info)) : [];
   };
 
   effect(() => {
     const list = models();
+    if (list.length === 0) return;
     if (model() && !list.includes(model())) model.set(list[0] ?? "");
     else if (!model() && list.length === 1) model.set(list[0] ?? "");
   });

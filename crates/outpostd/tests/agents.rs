@@ -167,6 +167,117 @@ fn agent_commands_are_checked_on_the_daemon_host() {
 }
 
 #[test]
+fn copilot_default_uses_recorded_acp_sessions() {
+    // Copilot 1.0.127 capture. The model used a local test provider.
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("copilot-acp.json"), include_str!("fixtures/copilot-acp.json")).unwrap();
+    let program = bin.join("copilot");
+    fs::write(
+        &program,
+        r#"#!/usr/bin/python3
+import json, pathlib, sys
+
+root = pathlib.Path(__file__).parent
+recorded = json.loads((root / "copilot-acp.json").read_text())
+assert sys.argv[1:] == ["--acp", "--model", "fake-local"], sys.argv
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request["method"]
+    with (root / "copilot-requests").open("a") as log:
+        log.write(line)
+    if method == "initialize":
+        assert request["params"]["clientCapabilities"]["_meta"]["github.com/copilot"]["interactive"]
+    if method == "session/load":
+        assert request["params"]["sessionId"] == "fixture-copilot"
+    if method in ("session/load", "session/prompt"):
+        for notification in recorded["updates"]:
+            print(json.dumps(notification), flush=True)
+    response = recorded[method]
+    if method == "session/new" and (root / "signed-out").exists():
+        response = recorded["unauthenticated"]
+    response["id"] = request["id"]
+    print(json.dumps(response), flush=True)
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut daemon = Daemon::start_with_config(temp, serde_json::json!({}));
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    assert_eq!(
+        client.request(Request::AgentCommands { commands: vec!["copilot".into()] }),
+        Response::AgentCommands { found: vec!["copilot".into()] }
+    );
+
+    let prompt = "Reply only with LIVE_OK.";
+    let start_copilot = |client: &mut StdioDaemon| {
+        let response = client.request(Request::AgentStart {
+            agent: "GitHub Copilot".into(),
+            model: Some("fake-local".into()),
+            cwd: None,
+            prompt: prompt.into(),
+            backend: None,
+        });
+        let Response::AgentStarted { session } = response else {
+            panic!("Copilot default did not start: {response:?}");
+        };
+        assert_eq!(session.backend, AgentBackend::Acp);
+        session
+    };
+    let requests = bin.join("copilot-requests");
+    let restricted = start_copilot(&mut client);
+    assert_eq!(restricted.status, AgentStatus::Error);
+    assert!(restricted.error.unwrap().contains("workspace trust"));
+    assert!(!requests.exists());
+    client.trust();
+
+    let signed_out = bin.join("signed-out");
+    fs::write(&signed_out, "").unwrap();
+    let signed_out_session = start_copilot(&mut client);
+    let (failed, _) = wait_until(&mut client, &signed_out_session.id, |session, _| {
+        session.status == AgentStatus::Error
+    });
+    let error = failed.error.unwrap();
+    assert!(error.contains("copilot login") && error.contains("Authentication required"), "{error}");
+    fs::remove_file(signed_out).unwrap();
+
+    let session = start_copilot(&mut client);
+    let (first, events) = wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    assert_eq!(first.available_models, ["auto", "fake-local"]);
+    assert_eq!(user_text(&events), [prompt]);
+    assert_eq!(assistant(&events), "LIVE_OK");
+    drop(client);
+    daemon.restart();
+
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let follow_up = "Reply again.";
+    assert!(matches!(
+        client.request(Request::AgentPrompt { id: session.id.clone(), text: follow_up.into() }),
+        Response::AgentUpdated { .. }
+    ));
+    let (resumed, events) = wait_until(&mut client, &session.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    assert_eq!(resumed.available_models, ["auto", "fake-local"]);
+    assert_eq!(user_text(&events), [prompt, follow_up]);
+    assert_eq!(assistant(&events), "LIVE_OKLIVE_OK");
+    let sent: Vec<serde_json::Value> = fs::read_to_string(requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(sent[sent.len() - 2]["method"], "session/load");
+    assert_eq!(sent.last().unwrap()["params"]["prompt"][0]["text"], follow_up);
+    assert_eq!(client.request(Request::AgentClose { id: session.id }), Response::Ok);
+}
+
+#[test]
 fn acp_mock_approves_a_tool_replays_and_accepts_a_follow_up() {
     let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
     let workspace = daemon.workspace();
