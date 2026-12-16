@@ -1907,6 +1907,50 @@ test("reconnects automatically with backoff after daemon drop and reconciles uns
   expect(savedEdits.some((entry) => entry.revision === 10 && entry.text === "local # Outpost")).toBe(true);
 });
 
+test("retries a second drop during Agent Manager reconnect recovery", async () => {
+  let opens = 0;
+  let dropStream = false;
+  let agentListDropped = false;
+  const disconnected = () => new Error("Disconnected from outpostd: outpostd closed the event stream");
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.open": () => {
+          opens++;
+          return JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root });
+        },
+        "WorkspaceHost.listMany": async (paths: string[]) => {
+          // Keep the first recovery running through the second drop and its retry delay.
+          if (opens === 2) await new Promise((resolve) => setTimeout(resolve, 1500));
+          return JSON.stringify(paths.map((path) => ({ path, entries: root })));
+        },
+        "WorkspaceHost.agentList": () => {
+          if (opens === 2) {
+            agentListDropped = true;
+            throw disconnected();
+          }
+          return "[]";
+        },
+        "WorkspaceHost.workspaceEventsNext": async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          if (dropStream && opens === 1) throw disconnected();
+          return JSON.stringify({ lsp: 0, ptys: 0, commands: [] });
+        },
+      },
+    },
+  });
+
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-live-empty");
+  dropStream = true;
+  await app.waitFor("id:reconnect-now");
+  await app.waitUntil(() => opens === 3 && app.texts().includes("Connected"), { timeout: 7000 });
+  expect(agentListDropped).toBe(true);
+});
+
 test("drags tree entries into folders, lists the tree in one request, and filters after typing pauses", async () => {
   const stubs = modules();
   const listing: Record<string, Array<{ name: string; kind: string }>> = {
