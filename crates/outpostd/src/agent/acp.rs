@@ -6,6 +6,10 @@
 //! and `cursor/ask_question` requests become permission prompts so the turn
 //! does not stall.
 
+mod title;
+
+pub(super) use title::ToolTitle;
+
 use super::{
     Launch, PendingPermission, PermissionReply, Session, ToolPatch, clip, file_name,
     kind_from_name, parse_tool_kind, parse_tool_status,
@@ -553,8 +557,10 @@ fn handle_notification(session: &Session, method: &str, params: &Value) {
 fn handle_request(session: &Session, acp: &AcpState, method: &str, id: &Value, params: &Value) {
     match method {
         "session/request_permission" => {
-            if let Some(tool) = params.get("toolCall").and_then(tool_patch) {
-                session.emit_tool(tool);
+            if let Some(update) = params.get("toolCall")
+                && let Some(tool) = tool_patch(update)
+            {
+                session.emit_tool(tool, Some(update));
             }
             session.begin_permission(acp_permission(id, params));
         }
@@ -611,7 +617,7 @@ fn apply_update(session: &Session, update: &Value) {
         }
     }
     for tool in mapped.tools {
-        session.emit_tool(tool);
+        session.emit_tool(tool, Some(update));
     }
     if !mapped.plan.is_empty() {
         session.append(AgentEventBody::Plan {

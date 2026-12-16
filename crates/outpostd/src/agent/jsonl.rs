@@ -321,7 +321,7 @@ fn apply(session: &Session, effect: LineEffect) {
         session.append(event);
     }
     for tool in effect.tools {
-        session.emit_tool(tool);
+        session.emit_tool(tool, None);
     }
     if !effect.plan.is_empty() {
         session.append(AgentEventBody::Plan {

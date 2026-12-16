@@ -103,6 +103,7 @@ struct ToolSnap {
     locations: Vec<String>,
     output: Option<String>,
     raw_input: Option<String>,
+    acp_title: acp::ToolTitle,
 }
 
 impl ToolSnap {
@@ -117,6 +118,7 @@ impl ToolSnap {
             locations: Vec::new(),
             output: None,
             raw_input: None,
+            acp_title: acp::ToolTitle::default(),
         }
     }
 
@@ -1071,13 +1073,22 @@ impl Session {
         self.append(AgentEventBody::Status { status });
     }
 
-    fn emit_tool(&self, patch: ToolPatch) {
+    fn emit_tool(&self, mut patch: ToolPatch, acp_update: Option<&Value>) {
         let body = {
             let mut state = lock(&self.state);
             let tool = state
                 .tools
                 .entry(patch.id.clone())
                 .or_insert_with(|| ToolSnap::new(&patch.id));
+            if let Some(update) = acp_update {
+                tool.acp_title.apply(
+                    &mut patch,
+                    update,
+                    tool.kind,
+                    &self.root,
+                    &self.launch.cwd,
+                );
+            }
             tool.merge(patch);
             tool.event()
         };
