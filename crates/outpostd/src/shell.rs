@@ -33,6 +33,12 @@ pub struct AgentConfig {
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
+    /// Structured-session backend. Omitted and the command name picks one.
+    #[serde(default)]
+    pub backend: Option<outpost_protocol::AgentBackend>,
+    /// Models the new-session form can offer for this agent.
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 fn default_agents() -> Vec<AgentConfig> {
@@ -46,6 +52,8 @@ fn default_agents() -> Vec<AgentConfig> {
         name: name.into(),
         command: command.into(),
         args: Vec::new(),
+        backend: None,
+        models: Vec::new(),
     })
     .collect()
 }
@@ -259,6 +267,19 @@ impl ConfigState {
                     && !agent.command.contains('\0')
                     && agent.args.iter().all(|arg| !arg.contains('\0')),
                 "invalid command or arguments for agent {}",
+                agent.name
+            );
+            ensure!(
+                agent.models.len() <= 32,
+                "at most 32 models may be listed for agent {}",
+                agent.name
+            );
+            ensure!(
+                agent
+                    .models
+                    .iter()
+                    .all(|model| !model.trim().is_empty() && !model.contains('\0')),
+                "invalid model name for agent {}",
                 agent.name
             );
         }

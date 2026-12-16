@@ -26,6 +26,7 @@ struct ServerState {
     socket_path: PathBuf,
     commands: Mutex<crate::commands::CommandQueue>,
     ptys: Mutex<crate::pty::Sessions>,
+    agents: crate::agent::Agents,
     searches: crate::search::SearchRegistry,
     memory: Arc<crate::memory::MemoryMonitor>,
     lsp: crate::lsp::Pool,
@@ -102,6 +103,7 @@ pub fn listen() -> Result<()> {
         socket_path: path,
         commands: Mutex::new(crate::commands::CommandQueue::new()),
         ptys: Mutex::new(crate::pty::Sessions::new()),
+        agents: crate::agent::Agents::open()?,
         searches: crate::search::SearchRegistry::default(),
         memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
         lsp: crate::lsp::Pool::default(),
@@ -197,13 +199,14 @@ fn serve(
                 continue;
             };
             let installs = session.workspace_servers()?.installs();
-            return crate::stream::run(
+            return                 crate::stream::run(
                 input,
                 output,
                 crate::stream::Shared {
                     workspace,
                     ptys: &state.ptys,
                     commands: &state.commands,
+                    agents: &state.agents,
                     connection_id: session.connection_id,
                     installs,
                 },
@@ -1089,6 +1092,67 @@ impl Session {
                 let shell = state.ptys()?.remove(self.workspace()?, &id)?;
                 drop(shell);
                 crate::events::pulse();
+                Response::Ok
+            }
+            Request::AgentList => Response::AgentList {
+                sessions: state.agents.list(self.workspace()?)?,
+            },
+            Request::AgentStart {
+                agent,
+                model,
+                cwd,
+                prompt,
+                backend,
+            } => {
+                let agents = {
+                    let config = config
+                        .lock()
+                        .map_err(|_| anyhow!("daemon configuration unavailable"))?;
+                    config.config().clone()
+                };
+                let workspace = self.workspace()?;
+                let extra = terminal_environment(workspace)?;
+                let session = state.agents.start(
+                    workspace,
+                    &agents,
+                    crate::agent::StartRequest {
+                        agent,
+                        model,
+                        cwd,
+                        prompt,
+                        backend,
+                    },
+                    &extra,
+                )?;
+                Response::AgentStarted { session }
+            }
+            Request::AgentAttach { id, after } => {
+                let (session, events) = state.agents.attach(self.workspace()?, &id, after)?;
+                Response::AgentAttached { session, events }
+            }
+            Request::AgentPrompt { id, text } => {
+                let workspace = self.workspace()?;
+                let extra = terminal_environment(workspace)?;
+                let session = state.agents.prompt(workspace, &id, text, &extra)?;
+                Response::AgentUpdated { session }
+            }
+            Request::AgentPermission {
+                id,
+                request_id,
+                option_id,
+            } => {
+                let session =
+                    state
+                        .agents
+                        .permission(self.workspace()?, &id, &request_id, option_id)?;
+                Response::AgentUpdated { session }
+            }
+            Request::AgentCancel { id } => {
+                let session = state.agents.cancel(self.workspace()?, &id)?;
+                Response::AgentUpdated { session }
+            }
+            Request::AgentClose { id } => {
+                state.agents.close(self.workspace()?, &id)?;
                 Response::Ok
             }
             Request::ClientCommandPost { root, command } => {

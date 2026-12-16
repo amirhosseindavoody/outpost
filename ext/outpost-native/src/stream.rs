@@ -221,6 +221,9 @@ fn file(inbox: &mut Inbox, event: StreamEvent) {
             inbox.lsp_installs.insert(status.server.clone(), status);
         }
         StreamEvent::ClientCommands { commands } => inbox.commands.extend(commands),
+        // Structured agent events are replayed with agent_attach. Chunk 1
+        // leaves them off this inbox until the agents panel reads them.
+        StreamEvent::AgentEvent { .. } | StreamEvent::AgentsChanged { .. } => {}
         // A frame this window sent was rejected; the stream itself is fine.
         StreamEvent::Error { message } => eprintln!("outpost event stream: {message}"),
     }

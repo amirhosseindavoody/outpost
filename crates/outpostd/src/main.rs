@@ -1,4 +1,6 @@
 #[cfg(unix)]
+mod agent;
+#[cfg(unix)]
 mod buffer;
 #[cfg(unix)]
 mod checkpoint;
@@ -45,6 +47,9 @@ mod worktree;
 fn main() -> anyhow::Result<()> {
     use std::env;
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().map(String::as_str) == Some("--agent-mock") {
+        return agent::mock_main(&args[1..]);
+    }
     if let Some((subcommand, rest)) = args.split_first()
         && let Some(result) = cli::run(subcommand, rest)
     {

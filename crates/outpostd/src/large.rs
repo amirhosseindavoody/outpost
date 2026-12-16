@@ -40,7 +40,7 @@ pub fn journal_dir() -> Result<PathBuf> {
 }
 
 /// The daemon's private state directory: `outpost` in `$XDG_STATE_HOME` or `~/.local/state`.
-fn state_dir() -> Result<PathBuf> {
+pub(crate) fn state_dir() -> Result<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
