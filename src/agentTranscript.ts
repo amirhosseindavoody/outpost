@@ -312,9 +312,12 @@ export type ConfiguredAgent = {
 };
 
 const DEFAULT_AGENTS: ConfiguredAgent[] = [
-  { name: "Codex", command: "codex", args: [], models: [] },
-  { name: "Claude", command: "claude", args: [], models: [] },
-  { name: "Cursor Agent", command: "cursor-agent", args: [], models: [] },
+  { name: "Codex", command: "codex", args: [], backend: "codex", models: [] },
+  { name: "Claude Code", command: "claude", args: [], backend: "claude", models: [] },
+  { name: "Claude Code ACP", command: "claude-code-acp", args: [], backend: "acp", models: [] },
+  { name: "Cursor", command: "agent", args: [], backend: "acp", models: [] },
+  { name: "Cursor Agent", command: "cursor-agent", args: [], backend: "acp", models: [] },
+  { name: "Gemini", command: "gemini", args: [], backend: "acp", models: [] },
 ];
 
 function asStrings(value: unknown): string[] {

@@ -165,7 +165,24 @@ test("the picker keeps commands on PATH and shows mock only in mock mode", () =>
       { name: "Mock ACP", command: "/usr/bin/outpostd", args: ["--agent-mock", "acp"], backend: "acp" },
     ],
   }));
-  expect(parseConfiguredAgents("{}").map((agent) => agent.name)).toEqual(["Codex", "Claude", "Cursor Agent"]);
+  expect(parseConfiguredAgents("{}").map((agent) => agent.name)).toEqual([
+    "Codex",
+    "Claude Code",
+    "Claude Code ACP",
+    "Cursor",
+    "Cursor Agent",
+    "Gemini",
+  ]);
+  const foundBuiltins = new Set(["codex", "agent", "gemini", "claude-code-acp"]);
+  expect(agentsForPicker(parseConfiguredAgents("{}"), foundBuiltins, false).map((agent) => [agent.name, agent.command, agent.backend])).toEqual([
+    ["Codex", "codex", "codex"],
+    ["Claude Code ACP", "claude-code-acp", "acp"],
+    ["Cursor", "agent", "acp"],
+    ["Gemini", "gemini", "acp"],
+  ]);
+  expect(parseConfiguredAgents(JSON.stringify({
+    agents: [{ name: "Only", command: "only" }],
+  })).map((agent) => agent.name)).toEqual(["Only"]);
   const found = new Set(["codex"]);
   expect(agentsForPicker(configured, found, false).map((agent) => agent.name)).toEqual(["Codex"]);
   const mocked = agentsForPicker(configured, found, true);

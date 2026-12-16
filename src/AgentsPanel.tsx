@@ -1,15 +1,13 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Popover } from "nsh/base";
 import { agentStatusText, type PtySession } from "./TerminalPane";
-import { tryParseJsonObject } from "./settings";
+import { parseConfiguredAgents } from "./agentTranscript";
 import { Icon, IconButton } from "./Icon";
 import { rtlLabel, t } from "./i18n";
 import { colors, fontSize, layout, radius, space, styles } from "./theme";
 
 export function configuredAgents(json: string): string[] {
-  const { agents } = tryParseJsonObject(json);
-  if (!Array.isArray(agents)) return ["Codex", "Claude", "Cursor Agent"];
-  return agents.flatMap((agent) => typeof agent?.name === "string" ? [agent.name] : []);
+  return parseConfiguredAgents(json).map((agent) => agent.name);
 }
 
 export function AgentsPanel(props: {

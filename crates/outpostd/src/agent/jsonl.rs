@@ -25,6 +25,7 @@ struct MapState {
     saw_assistant: bool,
 }
 
+#[derive(Default)]
 struct LineEffect {
     events: Vec<AgentEventBody>,
     tools: Vec<ToolPatch>,
@@ -136,10 +137,10 @@ pub(crate) fn start(
     thread::Builder::new()
         .name("outpost-agent".into())
         .spawn(move || {
-            if let Err(error) = read_stdout(&session, &process, backend, stdout) {
-                if session.holds(&process) {
-                    session.fail(format!("{error:#}"));
-                }
+            if let Err(error) = read_stdout(&session, &process, backend, stdout)
+                && session.holds(&process)
+            {
+                session.fail(format!("{error:#}"));
             }
             session.note_exit(&process, &process.stderr_tail());
         })
@@ -254,10 +255,10 @@ fn map_cursor(state: &mut MapState, value: &Value) -> LineEffect {
         "tool_call" => {
             state.saw_delta = false;
             if let Some(tool) = cursor_tool(value, subtype) {
-                if tool.kind == Some(AgentToolKind::Think) {
-                    if let Some(entries) = todo_plan(value.get("tool_call")) {
-                        effect.plan = entries;
-                    }
+                if tool.kind == Some(AgentToolKind::Think)
+                    && let Some(entries) = todo_plan(value.get("tool_call"))
+                {
+                    effect.plan = entries;
                 }
                 effect.tools.push(tool);
             }
@@ -631,20 +632,6 @@ fn apply_claude_block(state: &mut MapState, effect: &mut LineEffect, block: &Val
     }
 }
 
-impl Default for LineEffect {
-    fn default() -> Self {
-        Self {
-            events: Vec::new(),
-            tools: Vec::new(),
-            plan: Vec::new(),
-            permission: None,
-            resume_id: None,
-            model: None,
-            end: None,
-        }
-    }
-}
-
 fn push_flag(args: &mut Vec<String>, flag: &str) {
     if !args.iter().any(|arg| arg == flag) {
         args.push(flag.to_owned());
@@ -861,7 +848,13 @@ mod tests {
         assert!(cursor.windows(2).any(|pair| {
             pair[0] == "--output-format" && pair[1] == "stream-json"
         }));
+        assert!(cursor.windows(2).any(|pair| pair[0] == "--model" && pair[1] == "gpt"));
         assert_eq!(cursor.last().map(String::as_str), Some("hi"));
+        let claude = command_args(AgentBackend::Claude, &[], "/work", Some("opus"), None, "hi");
+        assert!(claude.windows(2).any(|pair| {
+            pair[0] == "--output-format" && pair[1] == "stream-json"
+        }));
+        assert!(claude.windows(2).any(|pair| pair[0] == "--model" && pair[1] == "opus"));
         let codex = command_args(AgentBackend::Codex, &[], "/work", None, Some("thread-1"), "next");
         assert_eq!(codex.first().map(String::as_str), Some("exec"));
         assert!(codex.iter().any(|arg| arg == "--json"));

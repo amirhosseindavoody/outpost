@@ -1248,3 +1248,90 @@ pub(crate) fn parse_tool_status(status: &str) -> AgentToolStatus {
         _ => AgentToolStatus::InProgress,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launch_of(agent: &crate::shell::AgentConfig, model: Option<&str>) -> Launch {
+        Launch {
+            program: agent.command.clone(),
+            args: agent.args.clone(),
+            cwd: "/work".into(),
+            model: model.map(str::to_owned),
+            backend: resolve_backend(agent, None),
+        }
+    }
+
+    #[test]
+    fn builtin_agents_use_their_cli_protocol_and_user_config_wins() {
+        let config = crate::shell::ConfigState::parse("{}").unwrap();
+        let agent = |command: &str| {
+            config
+                .agents
+                .iter()
+                .find(|agent| agent.command == command)
+                .unwrap_or_else(|| panic!("missing builtin {command}"))
+        };
+
+        let codex = agent("codex");
+        assert_eq!(resolve_backend(codex, None), AgentBackend::Codex);
+        let codex_args = jsonl::command_args(
+            AgentBackend::Codex,
+            &codex.args,
+            "/work",
+            Some("gpt-5.1"),
+            None,
+            "hi",
+        );
+        assert_eq!(codex_args.first().map(String::as_str), Some("exec"));
+        assert!(codex_args.iter().any(|arg| arg == "--json"));
+        assert!(codex_args.windows(2).any(|pair| pair[0] == "-m" && pair[1] == "gpt-5.1"));
+
+        let claude = agent("claude");
+        assert_eq!(resolve_backend(claude, None), AgentBackend::Claude);
+        let claude_args = jsonl::command_args(
+            AgentBackend::Claude,
+            &claude.args,
+            "/work",
+            Some("opus"),
+            None,
+            "hi",
+        );
+        assert!(claude_args.windows(2).any(|pair| {
+            pair[0] == "--output-format" && pair[1] == "stream-json"
+        }));
+        assert!(claude_args.windows(2).any(|pair| pair[0] == "--model" && pair[1] == "opus"));
+
+        for command in ["agent", "cursor-agent"] {
+            let cursor = agent(command);
+            assert_eq!(resolve_backend(cursor, None), AgentBackend::Acp);
+            assert_eq!(
+                acp::command_args(&launch_of(cursor, Some("composer"))),
+                vec!["--model".to_owned(), "composer".into(), "acp".into()]
+            );
+        }
+
+        let gemini = agent("gemini");
+        assert_eq!(resolve_backend(gemini, None), AgentBackend::Acp);
+        let gemini_args = acp::command_args(&launch_of(gemini, Some("gemini-2.5")));
+        assert!(
+            gemini_args.iter().any(|arg| arg == "--acp" || arg == "--experimental-acp"),
+            "{gemini_args:?}"
+        );
+        assert!(gemini_args.windows(2).any(|pair| pair[0] == "-m" && pair[1] == "gemini-2.5"));
+
+        let bridge = agent("claude-code-acp");
+        assert_eq!(resolve_backend(bridge, None), AgentBackend::Acp);
+        assert!(acp::command_args(&launch_of(bridge, None)).is_empty());
+
+        let custom = crate::shell::ConfigState::parse(
+            r#"{"agents":[{"name":"Mine","command":"codex","backend":"acp","args":["--custom"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(custom.agents.len(), 1);
+        assert_eq!(custom.agents[0].name, "Mine");
+        assert_eq!(resolve_backend(&custom.agents[0], None), AgentBackend::Acp);
+        assert_eq!(custom.agents[0].args, ["--custom".to_owned()]);
+    }
+}

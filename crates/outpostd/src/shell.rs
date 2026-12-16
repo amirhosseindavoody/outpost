@@ -42,17 +42,30 @@ pub struct AgentConfig {
 }
 
 fn default_agents() -> Vec<AgentConfig> {
+    // Empty args stay empty so a terminal session can start the CLI interactively.
+    // Structured sessions add ACP / JSON flags when they spawn the process.
     [
-        ("Codex", "codex"),
-        ("Claude", "claude"),
-        ("Cursor Agent", "cursor-agent"),
+        ("Codex", "codex", Some(outpost_protocol::AgentBackend::Codex)),
+        ("Claude Code", "claude", Some(outpost_protocol::AgentBackend::Claude)),
+        (
+            "Claude Code ACP",
+            "claude-code-acp",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
+        ("Cursor", "agent", Some(outpost_protocol::AgentBackend::Acp)),
+        (
+            "Cursor Agent",
+            "cursor-agent",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
+        ("Gemini", "gemini", Some(outpost_protocol::AgentBackend::Acp)),
     ]
     .into_iter()
-    .map(|(name, command)| AgentConfig {
+    .map(|(name, command, backend)| AgentConfig {
         name: name.into(),
         command: command.into(),
         args: Vec::new(),
-        backend: None,
+        backend,
         models: Vec::new(),
     })
     .collect()
@@ -231,7 +244,7 @@ impl ConfigState {
         Ok((text, config))
     }
 
-    fn parse(json: &str) -> Result<Config> {
+    pub(crate) fn parse(json: &str) -> Result<Config> {
         ensure!(json.len() <= CONFIG_LIMIT, "configuration exceeds 1 MiB");
         ensure!(
             !json.contains('\0'),

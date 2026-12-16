@@ -34,25 +34,136 @@ pub(crate) struct AcpState {
 
 pub(crate) fn command_args(launch: &Launch) -> Vec<String> {
     let mut args = launch.args.clone();
-    if args.iter().any(|arg| {
-        arg == "--agent-mock" || arg == "acp" || arg == "--acp" || arg == "--experimental-acp"
-    }) {
+    if args.iter().any(|arg| arg == "--agent-mock") {
         return args;
     }
     let name = file_name(&launch.program);
     if name == "gemini" {
-        args.push("--acp".into());
-        if let Some(model) = &launch.model {
-            args.push("-m".into());
-            args.push(model.clone());
+        if !args.iter().any(|arg| arg == "--acp" || arg == "--experimental-acp") {
+            args.push(gemini_acp_flag(&launch.program).to_owned());
+        }
+        if let Some(model) = launch.model.as_deref() {
+            push_model_flag(&mut args, "-m", model);
         }
         return args;
     }
     if name == "claude-code-acp" {
         return args;
     }
-    args.insert(0, "acp".into());
+    let cursor = name == "agent" || name == "cursor-agent";
+    if cursor
+        && let Some(model) = launch.model.as_deref()
+    {
+        // `--model` is a global option and has to precede the `acp` subcommand.
+        insert_model_before_acp(&mut args, model);
+    }
+    if !args.iter().any(|arg| arg == "acp" || arg == "--acp" || arg == "--experimental-acp") {
+        if cursor {
+            args.push("acp".into());
+        } else {
+            args.insert(0, "acp".into());
+        }
+    }
     args
+}
+
+/// Gemini renamed `--experimental-acp` to `--acp`. Older builds only accept the old flag.
+fn gemini_acp_flag(program: &str) -> &'static str {
+    gemini_help(program)
+        .as_deref()
+        .map(gemini_acp_flag_from_help)
+        .unwrap_or("--acp")
+}
+
+fn gemini_acp_flag_from_help(help: &str) -> &'static str {
+    if help_has_flag(help, "--experimental-acp") && !help_has_flag(help, "--acp") {
+        "--experimental-acp"
+    } else {
+        "--acp"
+    }
+}
+
+fn help_has_flag(help: &str, flag: &str) -> bool {
+    help.match_indices(flag).any(|(index, _)| {
+        let before = help[..index].chars().next_back();
+        let after = help[index + flag.len()..].chars().next();
+        let before_ok = before.is_none_or(|ch| ch.is_whitespace() || matches!(ch, '[' | ',' | '(' | '{'));
+        let after_ok = after.is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '-' && ch != '_');
+        before_ok && after_ok
+    })
+}
+
+fn gemini_help(program: &str) -> Option<String> {
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let mut child = Command::new(program)
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let read_out = thread::spawn(move || read_pipe(stdout));
+    let read_err = thread::spawn(move || read_pipe(stderr));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let finished = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break true,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let mut text = read_out.join().unwrap_or_default();
+    text.push_str(&read_err.join().unwrap_or_default());
+    if finished && !text.is_empty() {
+        Some(text)
+    } else {
+        None
+    }
+}
+
+fn read_pipe(pipe: Option<impl std::io::Read>) -> String {
+    use std::io::Read;
+    let Some(pipe) = pipe else {
+        return String::new();
+    };
+    let mut buf = Vec::new();
+    let _ = pipe.take(32 * 1024).read_to_end(&mut buf);
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn model_flag_present(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--model" || arg == "-m" || arg.starts_with("--model="))
+}
+
+fn push_model_flag(args: &mut Vec<String>, flag: &str, model: &str) {
+    if model_flag_present(args) {
+        return;
+    }
+    args.push(flag.to_owned());
+    args.push(model.to_owned());
+}
+
+fn insert_model_before_acp(args: &mut Vec<String>, model: &str) {
+    if model_flag_present(args) {
+        return;
+    }
+    let at = args.iter().position(|arg| arg == "acp").unwrap_or(0);
+    args.insert(at, model.to_owned());
+    args.insert(at, "--model".into());
 }
 
 pub(crate) fn start(session: Arc<Session>, prompt: String, env: Vec<(String, String)>) -> Result<()> {
@@ -76,10 +187,10 @@ pub(crate) fn start(session: Arc<Session>, prompt: String, env: Vec<(String, Str
     thread::Builder::new()
         .name("outpost-agent".into())
         .spawn(move || {
-            if let Err(error) = read_loop(&reader_session, &reader_acp, stdout) {
-                if reader_session.holds(&process) {
-                    reader_session.fail(format!("{error:#}"));
-                }
+            if let Err(error) = read_loop(&reader_session, &reader_acp, stdout)
+                && reader_session.holds(&process)
+            {
+                reader_session.fail(format!("{error:#}"));
             }
             reader_session.note_exit(&process, &process.stderr_tail());
         })
@@ -738,7 +849,32 @@ mod tests {
             model: Some("composer".into()),
             backend: outpost_protocol::AgentBackend::Acp,
         };
-        assert_eq!(command_args(&cursor), vec!["acp".to_owned()]);
+        assert_eq!(
+            command_args(&cursor),
+            vec!["--model".to_owned(), "composer".into(), "acp".into()]
+        );
+        let cursor_agent = Launch {
+            program: "/usr/local/bin/cursor-agent".into(),
+            args: vec!["acp".into()],
+            cwd: "/work".into(),
+            model: Some("composer".into()),
+            backend: outpost_protocol::AgentBackend::Acp,
+        };
+        assert_eq!(
+            command_args(&cursor_agent),
+            vec!["--model".to_owned(), "composer".into(), "acp".into()]
+        );
+        let pinned = Launch {
+            program: "agent".into(),
+            args: vec!["--model".into(), "fixed".into(), "acp".into()],
+            cwd: "/work".into(),
+            model: Some("composer".into()),
+            backend: outpost_protocol::AgentBackend::Acp,
+        };
+        assert_eq!(
+            command_args(&pinned),
+            vec!["--model".to_owned(), "fixed".into(), "acp".into()]
+        );
         let gemini = Launch {
             program: "/usr/bin/gemini".into(),
             args: Vec::new(),
@@ -746,10 +882,12 @@ mod tests {
             model: Some("gemini-2.5".into()),
             backend: outpost_protocol::AgentBackend::Acp,
         };
-        assert_eq!(
-            command_args(&gemini),
-            vec!["--acp".to_owned(), "-m".into(), "gemini-2.5".into()]
+        let gemini_args = command_args(&gemini);
+        assert!(
+            gemini_args.iter().any(|arg| arg == "--acp" || arg == "--experimental-acp"),
+            "{gemini_args:?}"
         );
+        assert!(gemini_args.windows(2).any(|pair| pair[0] == "-m" && pair[1] == "gemini-2.5"));
         let mock = Launch {
             program: "outpostd".into(),
             args: vec!["--agent-mock".into(), "acp".into()],
@@ -758,6 +896,19 @@ mod tests {
             backend: outpost_protocol::AgentBackend::Acp,
         };
         assert_eq!(command_args(&mock), mock.args);
+    }
+
+    #[test]
+    fn gemini_help_picks_the_flag_that_version_advertises() {
+        assert_eq!(
+            gemini_acp_flag_from_help("  --experimental-acp   start ACP"),
+            "--experimental-acp"
+        );
+        assert_eq!(
+            gemini_acp_flag_from_help("--acp  Starts ACP\n--experimental-acp  deprecated, use --acp"),
+            "--acp"
+        );
+        assert_eq!(gemini_acp_flag_from_help("no flags here"), "--acp");
     }
 
     #[test]

@@ -172,7 +172,6 @@ pub(crate) fn create_private_file(path: &std::path::Path) -> Result<File> {
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .write(true)
         .mode(0o600)
         .open(path)
         .with_context(|| format!("open {}", path.display()))
