@@ -1454,6 +1454,46 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Start an idle copy of a session's conversation. A `before_seq` above 0
+    /// keeps only the events before it, so the copy starts from an earlier
+    /// message. 0 copies the whole conversation.
+    pub async fn agent_fork(id: String, before_seq: u64) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::AgentFork {
+                    id,
+                    before_seq: (before_seq > 0).then_some(before_seq),
+                },
+                |response| match response {
+                    Response::AgentStarted { session } => {
+                        serde_json::to_string(&session).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected agent fork response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Ask a side question about a session. The answer runs in a side session
+    /// and is never added to the session itself.
+    pub async fn agent_side_question(id: String, text: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::AgentSideQuestion { id, text },
+                |response| match response {
+                    Response::AgentStarted { session } => {
+                        serde_json::to_string(&session).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected agent side question response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Which of `commands_json` (a JSON array of command names) can be started
     /// here, and whether the mock agent entry should be offered.
     ///

@@ -15,6 +15,8 @@ type AgentHost = {
   agentPermission?: (id: string, requestId: string, optionId: string | null) => Promise<string>;
   agentCancel?: (id: string) => Promise<string>;
   agentClose?: (id: string) => Promise<void>;
+  agentFork?: (id: string, beforeSeq: number) => Promise<string>;
+  agentSideQuestion?: (id: string, text: string) => Promise<string>;
   agentHostInfo?: (commandsJson: string) => Promise<string>;
 };
 
@@ -79,6 +81,25 @@ export async function cancelAgentSession(id: string): Promise<AgentSessionInfo> 
 
 export async function closeAgentSession(id: string): Promise<void> {
   await host().agentClose?.(id);
+}
+
+/** True when the daemon bridge can fork sessions and ask side questions. */
+export function agentForkAvailable(): boolean {
+  return typeof host().agentFork === "function" && typeof host().agentSideQuestion === "function";
+}
+
+/** Starts an idle copy of the conversation. `beforeSeq` keeps only earlier events. */
+export async function forkAgentSession(id: string, beforeSeq?: number): Promise<AgentSessionInfo> {
+  const fork = host().agentFork;
+  if (typeof fork !== "function") throw new Error("This build cannot fork agent sessions");
+  return JSON.parse(await fork(id, beforeSeq ?? 0) || "{}") as AgentSessionInfo;
+}
+
+/** Asks a question in a side session. Its answer is not added to `id`. */
+export async function askAgentSideQuestion(id: string, text: string): Promise<AgentSessionInfo> {
+  const ask = host().agentSideQuestion;
+  if (typeof ask !== "function") throw new Error("This build cannot ask side questions");
+  return JSON.parse(await ask(id, text) || "{}") as AgentSessionInfo;
 }
 
 export type AgentHostInfo = {

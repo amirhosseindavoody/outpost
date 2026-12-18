@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 37;
+pub const VERSION: u32 = 38;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -424,6 +424,22 @@ pub enum Request {
     AgentClose {
         id: String,
     },
+    /// Starts a new idle session that has a copy of this session's
+    /// conversation. `before_seq` keeps only events before that sequence
+    /// number, so a fork can start from an earlier user message. The next
+    /// prompt runs a new agent process with the copied conversation as context.
+    AgentFork {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_seq: Option<u64>,
+    },
+    /// Asks a question about this session in a separate side session. The side
+    /// session sees a copy of the conversation, and its answer is never added
+    /// to this session. A new side question replaces the previous one.
+    AgentSideQuestion {
+        id: String,
+        text: String,
+    },
     ClientCommandPost {
         #[serde(default)]
         root: Option<String>,
@@ -683,6 +699,17 @@ pub struct AgentSessionInfo {
     /// The permission request the session is waiting on, when status is `waiting_approval`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_request: Option<String>,
+    /// The session this one was forked from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<String>,
+    /// The session this side question is about. Clients show side sessions
+    /// with their parent instead of in the session list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_of: Option<String>,
+    /// The last event copied from another session by a fork or side question.
+    /// Later events are this session's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_seq: Option<u64>,
 }
 
 /// One normalized transcript event. Assistant text and thoughts are deltas to append.
@@ -1805,6 +1832,14 @@ mod tests {
             },
             Request::AgentCancel { id: "abc-1".into() },
             Request::AgentClose { id: "abc-1".into() },
+            Request::AgentFork {
+                id: "abc-1".into(),
+                before_seq: Some(7),
+            },
+            Request::AgentSideQuestion {
+                id: "abc-1".into(),
+                text: "Which files changed?".into(),
+            },
         ];
         let mut bytes = Vec::new();
         for request in &requests {
@@ -2171,6 +2206,9 @@ mod tests {
                     seq: 3,
                     error: None,
                     permission_request: Some("7".into()),
+                    forked_from: Some("abc-0".into()),
+                    side_of: None,
+                    copied_seq: Some(3),
                 },
                 events: vec![AgentEvent {
                     seq: 3,

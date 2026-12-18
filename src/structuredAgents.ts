@@ -1,9 +1,11 @@
-import { effect, signal } from "nsh";
+import { computed, effect, signal } from "nsh";
 import {
   answerAgentPermission,
+  askAgentSideQuestion,
   attachAgentSession,
   cancelAgentSession,
   closeAgentSession,
+  forkAgentSession,
   listAgentSessions,
   loadAgentHostInfo,
   promptAgentSession,
@@ -25,7 +27,7 @@ import {
 } from "./agentTranscript";
 import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
 
-export { structuredAgentsAvailable } from "./agentClient";
+export { agentForkAvailable, structuredAgentsAvailable } from "./agentClient";
 export type { AgentSessionInfo };
 
 export type AgentView = {
@@ -96,9 +98,14 @@ export function createStructuredAgents(host: StructuredAgentHost) {
   const screen = signal<"list" | "new" | "session">("list");
   const busy = signal(false);
   const now = signal(Date.now());
+  /** Unsent follow-up text per session, so a fork can start with a message ready to edit. */
+  const drafts = signal<Record<string, string>>({});
   let disposed = false;
   let listEpoch = 0;
-  let attachTicket = 0;
+  // One ticket per session, so attaching a side question does not drop the
+  // reply for its parent that is still on its way.
+  let attachEpoch = 0;
+  const attachTickets = new Map<string, number>();
   let seenRoot = "";
 
   function applyList(listed: AgentSessionInfo[]) {
@@ -139,14 +146,17 @@ export function createStructuredAgents(host: StructuredAgentHost) {
 
   async function attach(id: string) {
     if (!structuredAgentsAvailable() || !host.connected()) return;
-    const token = ++attachTicket;
+    const token = (attachTickets.get(id) ?? attachEpoch) + 1;
+    attachTickets.set(id, token);
+    const epoch = attachEpoch;
+    const current = () => !disposed && epoch === attachEpoch && attachTickets.get(id) === token;
     const after = views()[id]?.transcript.lastSeq ?? 0;
     try {
       const attached = await attachAgentSession(id, after);
-      if (disposed || token !== attachTicket) return;
+      if (!current()) return;
       applyEvents(id, attached.events, attached.session);
     } catch (failure) {
-      if (!disposed && token === attachTicket) host.reportError(failure);
+      if (current()) host.reportError(failure);
     }
   }
 
@@ -207,6 +217,8 @@ export function createStructuredAgents(host: StructuredAgentHost) {
         void refresh();
         const open = selectedId();
         if (screen() === "session" && open) await attach(open);
+        const side = open ? sideView(open) : undefined;
+        if (screen() === "session" && side) await attach(side.info.id);
         const backgroundId = host.backgroundSessionId();
         if (backgroundId && (screen() !== "session" || backgroundId !== open)) await attach(backgroundId);
         if (watching) timer = setTimeout(tick, 1500);
@@ -232,6 +244,31 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     return () => { watching = false; };
   });
 
+  /** The side question open for `id`, if any. */
+  function sideView(id: string): AgentView | undefined {
+    return Object.values(views()).find((view) => view.info.side_of === id);
+  }
+
+  function setDraft(id: string, text: string) {
+    if ((drafts()[id] ?? "") === text) return;
+    drafts.set({ ...drafts(), [id]: text });
+  }
+
+  // A side question that was asked before this view opened (or in another
+  // window) needs its own replay.
+  const openSideId = computed(() => {
+    const id = selectedId();
+    if (screen() !== "session" || !id) return null;
+    return Object.values(views()).find((view) => view.info.side_of === id)?.info.id ?? null;
+  });
+  effect(() => {
+    const side = openSideId();
+    if (!structuredAgentsAvailable() || !host.connected() || !side) return;
+    let watching = true;
+    void Promise.resolve().then(() => { if (watching) return attach(side); });
+    return () => { watching = false; };
+  });
+
   async function change(run: () => Promise<void>): Promise<boolean> {
     if (disposed || !host.connected()) return false;
     busy.set(true);
@@ -253,6 +290,9 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     screen,
     busy,
     now,
+    drafts,
+    setDraft,
+    sideView,
     refresh,
     openNew() {
       screen.set("new");
@@ -303,6 +343,47 @@ export function createStructuredAgents(host: StructuredAgentHost) {
         await attach(id);
       });
     },
+    /**
+     * Copies the conversation into a new idle session and opens it. With
+     * `beforeSeq` the copy stops before that event; `draft` is put in the
+     * copy's message box, for a fork that retries an earlier message.
+     */
+    async fork(id: string, beforeSeq?: number, draft?: string) {
+      let forked: string | null = null;
+      await change(async () => {
+        const epoch = ++listEpoch;
+        const session = await forkAgentSession(id, beforeSeq);
+        if (disposed || epoch !== listEpoch || !session.id) return;
+        forked = session.id;
+        applyEvents(session.id, [], session);
+        if (draft) setDraft(session.id, draft);
+        selectedId.set(session.id);
+        screen.set("session");
+        listEpoch += 1;
+        await attach(session.id);
+        void refresh();
+      });
+      return forked;
+    },
+    /** Asks `text` in a side session about `id`, replacing an earlier side question. */
+    async askSide(id: string, text: string) {
+      let side: string | null = null;
+      await change(async () => {
+        const epoch = ++listEpoch;
+        const previous = sideView(id)?.info.id;
+        const session = await askAgentSideQuestion(id, text);
+        if (disposed || epoch !== listEpoch || !session.id) return;
+        side = session.id;
+        const next = { ...views() };
+        if (previous && previous !== session.id) delete next[previous];
+        views.set(next);
+        applyEvents(session.id, [], session);
+        listEpoch += 1;
+        await attach(session.id);
+        void refresh();
+      });
+      return side;
+    },
     close(id: string) {
       return change(async () => {
         listEpoch += 1;
@@ -310,6 +391,8 @@ export function createStructuredAgents(host: StructuredAgentHost) {
         if (disposed) return;
         const next = { ...views() };
         delete next[id];
+        // The daemon closes a session's side question with it.
+        for (const view of Object.values(next)) if (view.info.side_of === id) delete next[view.info.id];
         views.set(next);
         if (selectedId() === id) {
           selectedId.set(null);
@@ -319,7 +402,8 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     },
     reset() {
       listEpoch += 1;
-      attachTicket += 1;
+      attachEpoch += 1;
+      attachTickets.clear();
       views.set({});
       selectedId.set(null);
       screen.set("list");

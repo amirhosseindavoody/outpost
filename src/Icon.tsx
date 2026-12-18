@@ -23,6 +23,7 @@ import copy from "../assets/icons/copy.svg";
 import download from "../assets/icons/download.svg";
 import ellipsis from "../assets/icons/ellipsis.svg";
 import eye from "../assets/icons/eye.svg";
+import fileDiff from "../assets/icons/file-diff.svg";
 import filePen from "../assets/icons/file-pen.svg";
 import filePlus from "../assets/icons/file-plus.svg";
 import folderPlus from "../assets/icons/folder-plus.svg";
@@ -31,13 +32,17 @@ import files from "../assets/icons/files.svg";
 import filter from "../assets/icons/filter.svg";
 import folderOpen from "../assets/icons/folder-open.svg";
 import gitBranch from "../assets/icons/git-branch.svg";
+import gitFork from "../assets/icons/git-fork.svg";
 import gitCommitHorizontal from "../assets/icons/git-commit-horizontal.svg";
 import history from "../assets/icons/history.svg";
 import info from "../assets/icons/info.svg";
 import laptop from "../assets/icons/laptop.svg";
+import link from "../assets/icons/link.svg";
 import listChecks from "../assets/icons/list-checks.svg";
 import map from "../assets/icons/map.svg";
+import messageCircleQuestion from "../assets/icons/message-circle-question-mark.svg";
 import minus from "../assets/icons/minus.svg";
+import packageIcon from "../assets/icons/package.svg";
 import panelLeft from "../assets/icons/panel-left.svg";
 import pencil from "../assets/icons/pencil.svg";
 import pinOff from "../assets/icons/pin-off.svg";
@@ -82,6 +87,7 @@ export const ICONS = {
   download,
   ellipsis,
   eye,
+  "file-diff": fileDiff,
   "file-pen": filePen,
   "file-plus": filePlus,
   "folder-plus": folderPlus,
@@ -90,13 +96,17 @@ export const ICONS = {
   filter,
   "folder-open": folderOpen,
   "git-branch": gitBranch,
+  "git-fork": gitFork,
   "git-commit-horizontal": gitCommitHorizontal,
   history,
   info,
   laptop,
+  link,
   "list-checks": listChecks,
   map,
+  "message-circle-question-mark": messageCircleQuestion,
   minus,
+  package: packageIcon,
   "panel-left": panelLeft,
   pencil,
   pin,

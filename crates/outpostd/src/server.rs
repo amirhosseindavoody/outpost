@@ -1193,6 +1193,16 @@ impl Session {
                 state.agents.close(self.workspace()?, &id)?;
                 Response::Ok
             }
+            Request::AgentFork { id, before_seq } => {
+                let session = state.agents.fork(self.workspace()?, &id, before_seq)?;
+                Response::AgentStarted { session }
+            }
+            Request::AgentSideQuestion { id, text } => {
+                let workspace = self.workspace()?;
+                let extra = terminal_environment(workspace)?;
+                let session = state.agents.side_question(workspace, &id, text, &extra)?;
+                Response::AgentStarted { session }
+            }
             Request::ClientCommandPost { root, command } => {
                 let id = state.commands()?.post(root, command)?;
                 crate::events::pulse();

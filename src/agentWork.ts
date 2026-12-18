@@ -1,0 +1,230 @@
+import { presentAgentDiff, type TranscriptItem } from "./agentTranscript";
+
+/**
+ * What an agent session changed and produced, read from its transcript.
+ *
+ * Every backend reports file edits as tool calls with a kind, the paths it
+ * touched and, when it has one, a diff. Nothing here asks the daemon or git,
+ * so the lists work for any agent and stay the same after a restart.
+ */
+
+export type ChangeStatus = "added" | "modified" | "deleted" | "moved";
+
+export type FileEdit = {
+  toolId: string;
+  title: string;
+  diff?: string;
+  running: boolean;
+};
+
+export type ChangedFile = {
+  /** The path as the agent reported it, for opening the file. */
+  path: string;
+  /** The path relative to the workspace root when it is inside it. */
+  label: string;
+  status: ChangeStatus;
+  additions: number;
+  deletions: number;
+  edits: FileEdit[];
+};
+
+export type AgentArtifact =
+  | { kind: "file"; key: string; path: string; label: string }
+  | { kind: "code"; key: string; language: string; code: string; lines: number }
+  | { kind: "link"; key: string; url: string; label: string };
+
+const FILE_KINDS = new Set(["edit", "delete", "move"]);
+
+function clean(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+/** `path` relative to `root` when it is inside it, else the path as given. */
+export function workspaceRelative(path: string, root: string): string {
+  const file = clean(path.trim());
+  const base = clean(root.trim());
+  if (base && file.startsWith(`${base}/`)) return file.slice(base.length + 1);
+  return file.replace(/^\.\//, "");
+}
+
+/** Paths named in a diff's `+++ b/…` or `--- a/…` headers. */
+function diffPaths(diff: string): string[] {
+  const paths: string[] = [];
+  for (const line of diff.split("\n")) {
+    const header = /^(?:\+\+\+|---) (?:[ab]\/)?(.+)$/.exec(line);
+    const path = header?.[1]?.trim();
+    if (path && path !== "/dev/null" && !paths.includes(path)) paths.push(path);
+  }
+  return paths;
+}
+
+/**
+ * The part of a multi-file diff that belongs to `path`. Git patches split at
+ * `diff --git`; Codex file changes put each path on its own line before its
+ * diff. A diff with one part is returned whole.
+ */
+export function diffForPath(diff: string, path: string, paths: readonly string[], label = path): string {
+  const lines = diff.split("\n");
+  const starts: number[] = [];
+  lines.forEach((line, index) => {
+    if (line.startsWith("diff --git ") || paths.includes(line.trim())) starts.push(index);
+  });
+  if (starts.length < 2) return diff;
+  const sections = starts.map((start, index) => lines.slice(start, starts[index + 1]).join("\n"));
+  const mentions = (section: string) => {
+    const first = section.split("\n", 1)[0]?.trim() ?? "";
+    const named = diffPaths(section);
+    return [path, label].some((name) => first === name || named.includes(name) || first.endsWith(` b/${name}`));
+  };
+  return sections.find(mentions) ?? diff;
+}
+
+/** True when the diff writes a file that did not exist before. */
+export function diffCreatesFile(diff: string): boolean {
+  if (/(^|\n)new file mode /.test(diff) || /(^|\n)--- \/dev\/null(\n|$)/.test(diff)) return true;
+  // A write with no old side: "+++ b/path" first, with no "--- a/path" header.
+  if (diff.startsWith("+++ ")) return true;
+  const shown = presentAgentDiff(diff);
+  return shown.mode === "texts" && shown.oldText.trim() === "";
+}
+
+/** True when the diff removes the whole file. */
+function diffDeletesFile(diff: string): boolean {
+  return /(^|\n)deleted file mode /.test(diff) || /(^|\n)\+\+\+ \/dev\/null(\n|$)/.test(diff);
+}
+
+function textLines(text: string): string[] {
+  if (text === "") return [];
+  const lines = text.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/** Added and removed line counts for one diff. */
+export function diffStats(diff: string): { additions: number; deletions: number } {
+  const shown = presentAgentDiff(diff);
+  if (shown.mode === "texts") {
+    const before = textLines(shown.oldText);
+    const after = textLines(shown.newText);
+    let start = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start++;
+    let end = 0;
+    while (
+      end < before.length - start
+      && end < after.length - start
+      && before[before.length - 1 - end] === after[after.length - 1 - end]
+    ) end++;
+    return { additions: after.length - start - end, deletions: before.length - start - end };
+  }
+  const lines = shown.mode === "patch" ? shown.patch.split("\n") : shown.lines.map((line) => line.text);
+  let additions = 0;
+  let deletions = 0;
+  for (const line of lines) {
+    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (line.startsWith("+")) additions++;
+    else if (line.startsWith("-")) deletions++;
+  }
+  return { additions, deletions };
+}
+
+/**
+ * Files the agent changed, in the order it first touched them. Failed and
+ * still pending (not yet approved) tool calls are left out; a running one
+ * counts, so the list fills in as the agent works.
+ */
+export function changedFiles(items: readonly TranscriptItem[], root: string): ChangedFile[] {
+  const files = new Map<string, ChangedFile>();
+  for (const item of items) {
+    if (item.kind !== "tool" || !FILE_KINDS.has(item.toolKind)) continue;
+    if (item.status === "failed" || item.status === "pending") continue;
+    const paths = item.locations.length > 0 ? item.locations : item.diff ? diffPaths(item.diff) : [];
+    for (const path of paths) {
+      const label = workspaceRelative(path, root);
+      if (!label) continue;
+      const diff = item.diff ? diffForPath(item.diff, path, paths, label) : undefined;
+      let status: ChangeStatus;
+      if (item.toolKind === "delete" || (diff && diffDeletesFile(diff))) status = "deleted";
+      else if (item.toolKind === "move") status = "moved";
+      else status = diff && diffCreatesFile(diff) ? "added" : "modified";
+      const entry = files.get(label);
+      const edit: FileEdit = { toolId: item.id, title: item.title, diff, running: item.status === "in_progress" };
+      const stats = diff ? diffStats(diff) : { additions: 0, deletions: 0 };
+      if (!entry) {
+        files.set(label, { path, label, status, additions: stats.additions, deletions: stats.deletions, edits: [edit] });
+        continue;
+      }
+      if (entry.edits.some((known) => known.toolId === item.id)) continue;
+      entry.edits.push(edit);
+      entry.additions += stats.additions;
+      entry.deletions += stats.deletions;
+      // A file the agent created stays new while it keeps editing it.
+      if (status === "deleted" || status === "moved") entry.status = status;
+      else if (entry.status === "deleted") entry.status = status === "added" ? "added" : "modified";
+    }
+  }
+  return [...files.values()];
+}
+
+/** Fenced code blocks in a reply, with their language tag. */
+export function codeBlocks(markdown: string): { language: string; code: string }[] {
+  const blocks: { language: string; code: string }[] = [];
+  const fence = /(^|\n)(```|~~~)([^\n`]*)\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/g;
+  for (let match = fence.exec(markdown); match; match = fence.exec(markdown)) {
+    const language = (match[3] ?? "").trim().split(/\s+/)[0] ?? "";
+    const code = match[4] ?? "";
+    if (code.trim()) blocks.push({ language, code });
+  }
+  return blocks;
+}
+
+/** Web links in a reply: Markdown links first, then bare URLs. */
+export function webLinks(markdown: string): { url: string; label: string }[] {
+  const links: { url: string; label: string }[] = [];
+  const seen = new Set<string>();
+  const add = (url: string, label: string) => {
+    const trimmed = url.replace(/[).,;:!?]+$/, "");
+    if (seen.has(trimmed)) return;
+    seen.add(trimmed);
+    links.push({ url: trimmed, label: label || trimmed });
+  };
+  const withoutCode = markdown.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
+  const markdownLink = /\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  for (const match of withoutCode.matchAll(markdownLink)) add(match[2] ?? "", match[1] ?? "");
+  const prose = withoutCode.replace(markdownLink, "$1");
+  for (const match of prose.matchAll(/https?:\/\/[^\s<>()\]]+/g)) add(match[0], "");
+  return links;
+}
+
+/**
+ * What the agent produced: files it created and still exist, code blocks and
+ * web links from its replies. Changed files that already existed belong to
+ * the changes list, not here.
+ */
+export function agentArtifacts(items: readonly TranscriptItem[], root: string): AgentArtifact[] {
+  const artifacts: AgentArtifact[] = [];
+  for (const file of changedFiles(items, root)) {
+    if (file.status === "added") artifacts.push({ kind: "file", key: `file:${file.label}`, path: file.path, label: file.label });
+  }
+  const code = new Set<string>();
+  const links = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== "assistant") continue;
+    for (const block of codeBlocks(item.text)) {
+      if (code.has(block.code)) continue;
+      code.add(block.code);
+      artifacts.push({
+        kind: "code",
+        key: `code:${item.key}:${code.size}`,
+        language: block.language,
+        code: block.code,
+        lines: block.code.split("\n").length,
+      });
+    }
+    for (const link of webLinks(item.text)) {
+      if (links.has(link.url)) continue;
+      links.add(link.url);
+      artifacts.push({ kind: "link", key: `link:${link.url}`, url: link.url, label: link.label });
+    }
+  }
+  return artifacts;
+}
