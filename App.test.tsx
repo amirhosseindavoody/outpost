@@ -5500,6 +5500,61 @@ test("lists worktrees with branch, dirty badge, and ahead/behind", async () => {
   expect(app.texts()).toContain("deadbee");
 });
 
+test("the dashboard drops the previous workspace's git info after a switch", async () => {
+  const stubs = modules();
+  let currentTarget = "/home/dev/project";
+  let stateJson = "{}";
+  const isRepo = () => currentTarget === "/home/dev/project";
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 720,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: currentTarget, host: null, entries: [] }),
+        "WorkspaceHost.openTarget": (next: string) => {
+          currentTarget = next;
+          return JSON.stringify({ root: currentTarget, host: null, entries: [] });
+        },
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+        "WorkspaceHost.gitStatus": () => JSON.stringify(
+          isRepo() ? { repo: true, branch: "main", entries: [] } : { repo: false, branch: null, entries: [] },
+        ),
+        "WorkspaceHost.gitWorktreeList": () => {
+          if (!isRepo()) throw new Error("Not a Git repository");
+          return JSON.stringify({
+            worktrees: [worktreeRow({ path: "/home/dev/project", branch: "topic", is_main: true, is_current: true, dirty: 3 })],
+          });
+        },
+      },
+    },
+  });
+
+  // Opening the project menu loads the first workspace's worktrees.
+  await app.waitFor("id:project-switcher");
+  await app.press("id:project-switcher");
+  await app.waitFor("id:worktree-branch-project");
+  await app.waitUntil(() => app.texts().includes("topic"));
+
+  await app.waitFor("id:workspace-add");
+  await app.press("id:workspace-add");
+  await app.type("id:workspace-name", "Plain");
+  await app.type("id:workspace-target", "/home/dev/plain");
+  await app.press("id:workspace-save");
+  await app.waitFor("id:workspace-select-Plain");
+  await app.press("id:workspace-select-Plain");
+  await app.waitUntil(() => currentTarget === "/home/dev/plain");
+  await app.waitFor("id:dashboard-branch");
+  await app.waitUntil(() => app.texts().includes("No Git repository"));
+  expect(app.texts()).not.toContain("topic");
+  expect(app.shows("id:dashboard-dirty")).toBe(false);
+});
+
 test("creates a worktree, records its rail entry, and switches to it", async () => {
   const stubs = modules();
   let stateJson = "{}";

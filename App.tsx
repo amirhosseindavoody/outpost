@@ -723,6 +723,11 @@ function App() {
         expanded.set([]);
         setExplorerFilter("");
         gitStatus.set(null);
+        // The worktree list loads only when the project menu opens, so the
+        // previous workspace's list (and its current row) would otherwise
+        // stand in for this one's on the dashboard.
+        gitWorktrees.set([]);
+        worktreeListError.set("");
         gitHistory.resetForWorkspace();
         diffTabs.set([]);
         activeDiffId.set(null);

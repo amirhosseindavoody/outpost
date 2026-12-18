@@ -942,3 +942,74 @@ fn cursor_acp_trusts_a_trusted_workspace_and_keeps_one_error() {
         });
     assert!(trust_at < acp_at, "{argv}");
 }
+
+fn listed(client: &mut StdioDaemon) -> Vec<AgentSessionInfo> {
+    let Response::AgentList { sessions } = client.request(Request::AgentList) else {
+        panic!("expected agent list");
+    };
+    sessions
+}
+
+fn ids(sessions: &[AgentSessionInfo]) -> Vec<String> {
+    let mut ids: Vec<String> = sessions.iter().map(|session| session.id.clone()).collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn each_workspace_lists_all_of_its_agents_and_no_others() {
+    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let first = daemon.workspace();
+    fs::create_dir(first.join("api")).unwrap();
+    let second = first.parent().unwrap().join("second project");
+    fs::create_dir(&second).unwrap();
+
+    let mut a = daemon.stdio();
+    a.open(&first);
+    let mut b = daemon.stdio();
+    b.open(&second);
+
+    // Three agents in the first workspace: two kinds, and one in a subfolder.
+    let a1 = start(&mut a, "Mock ACP", "skip-permission one");
+    let a2 = start(&mut a, "Mock Cursor", "two");
+    let a3 = match a.request(Request::AgentStart {
+        agent: "Mock ACP".into(),
+        model: None,
+        cwd: Some("api".into()),
+        prompt: "skip-permission three".into(),
+        backend: None,
+    }) {
+        Response::AgentStarted { session } => session,
+        other => panic!("agent start in a subfolder failed: {other:?}"),
+    };
+    // Two in the second.
+    let b1 = start(&mut b, "Mock ACP", "skip-permission four");
+    let b2 = start(&mut b, "Mock Cursor", "five");
+
+    let mut first_ids = vec![a1.id.clone(), a2.id.clone(), a3.id.clone()];
+    first_ids.sort();
+    let mut second_ids = vec![b1.id.clone(), b2.id.clone()];
+    second_ids.sort();
+
+    let first_list = listed(&mut a);
+    assert_eq!(ids(&first_list), first_ids);
+    assert_eq!(ids(&listed(&mut b)), second_ids);
+    let agents: Vec<&str> = first_list.iter().map(|s| s.agent.as_str()).collect();
+    assert_eq!(agents.iter().filter(|a| **a == "Mock ACP").count(), 2);
+    assert_eq!(agents.iter().filter(|a| **a == "Mock Cursor").count(), 1);
+
+    // A new client on either workspace sees the same sessions, which is what a
+    // reconnect or a second window does.
+    let mut a_again = daemon.stdio();
+    a_again.open(&first);
+    assert_eq!(ids(&listed(&mut a_again)), first_ids);
+    let mut b_again = daemon.stdio();
+    b_again.open(&second);
+    assert_eq!(ids(&listed(&mut b_again)), second_ids);
+
+    // The lists stay whole once the turns finish.
+    wait_until(&mut a, &a1.id, |s, _| s.status == AgentStatus::Idle);
+    wait_until(&mut b, &b1.id, |s, _| s.status == AgentStatus::Idle);
+    assert_eq!(ids(&listed(&mut a)), first_ids);
+    assert_eq!(ids(&listed(&mut b)), second_ids);
+}
