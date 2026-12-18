@@ -1,0 +1,160 @@
+# Runs on the Windows runner of .github/workflows/windows-debug.yml.
+#
+# Watches the session branch for PowerShell scripts under .windows-debug/cmd/,
+# runs each one once, in name order, and pushes back .windows-debug/out/<id>/
+# with stdout.txt, stderr.txt, result.json and any file the script wrote to
+# $env:DBG_OUT (screenshots, logs). It stops when .windows-debug/stop appears,
+# when the session's time limit passes, or when no command has come for the
+# idle limit. See docs/windows-debug.md.
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$repo = $env:GITHUB_WORKSPACE
+$branch = $env:GITHUB_REF_NAME
+$io = Join-Path $repo '.windows-debug'
+$work = Join-Path $env:RUNNER_TEMP 'windows-debug-work'
+$maxOutput = 512KB
+New-Item -ItemType Directory -Force -Path $work, (Join-Path $io 'out'), (Join-Path $io 'in') | Out-Null
+
+git -C $repo config user.name 'github-actions[bot]'
+git -C $repo config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+$start = Get-Content -Raw (Join-Path $io 'start.json') | ConvertFrom-Json
+$minutes = [Math]::Clamp([int]($start.minutes ?? 60), 5, 340)
+$idleMinutes = [Math]::Clamp([int]($start.idle_minutes ?? 30), 1, $minutes)
+$startedAt = Get-Date
+$deadline = $startedAt.AddMinutes($minutes)
+$runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+
+function Invoke-Git {
+    $out = & git -C $repo @args 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' ') failed: $out" }
+    $out
+}
+
+function Sync-Branch {
+    # Brings in commands that were pushed since the last look. The runner only
+    # writes under out/ and status.json, so a rebase never conflicts.
+    try {
+        Invoke-Git fetch --quiet origin $branch | Out-Null
+        Invoke-Git rebase --quiet FETCH_HEAD | Out-Null
+        return $true
+    } catch {
+        Write-Host "sync: $($_.Exception.Message)"
+        git -C $repo rebase --abort 2>$null
+        return $false
+    }
+}
+
+function Publish([string] $message) {
+    Invoke-Git add -A -- .windows-debug | Out-Null
+    git -C $repo diff --cached --quiet
+    if ($LASTEXITCODE -eq 0) { return }
+    Invoke-Git commit --quiet -m $message | Out-Null
+    for ($i = 1; $i -le 10; $i++) {
+        git -C $repo push --quiet origin "HEAD:refs/heads/$branch" 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { return }
+        Start-Sleep -Seconds ([Math]::Min($i, 5))
+        Sync-Branch | Out-Null
+    }
+    throw "could not push '$message'"
+}
+
+function Write-Status([string] $state, [string] $reason = '') {
+    $status = [ordered]@{
+        state        = $state
+        reason       = $reason
+        run_url      = $runUrl
+        started_at   = $startedAt.ToUniversalTime().ToString('o')
+        deadline     = $deadline.ToUniversalTime().ToString('o')
+        idle_minutes = $idleMinutes
+        updated_at   = (Get-Date).ToUniversalTime().ToString('o')
+        os           = [Environment]::OSVersion.VersionString
+        image        = "$env:ImageOS $env:ImageVersion"
+    }
+    $status | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $io 'status.json')
+}
+
+function Limit-File([string] $path) {
+    if ((Test-Path $path) -and (Get-Item $path).Length -gt $maxOutput) {
+        $stream = [IO.File]::OpenRead($path)
+        $buffer = New-Object byte[] $maxOutput
+        $read = $stream.Read($buffer, 0, $maxOutput)
+        $stream.Close()
+        [IO.File]::WriteAllBytes($path, $buffer[0..($read - 1)])
+        Add-Content -Path $path -Value "`n[cut at $($maxOutput / 1KB) KB]"
+    }
+}
+
+function Invoke-DebugCommand([IO.FileInfo] $script) {
+    $id = $script.BaseName
+    $dir = Join-Path $io "out/$id"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+    $timeout = 300
+    foreach ($line in (Get-Content $script.FullName -TotalCount 5)) {
+        if ($line -match '^#\s*timeout:\s*(\d+)') { $timeout = [int]$Matches[1] }
+    }
+    $timeout = [Math]::Clamp($timeout, 1, 3600)
+
+    $env:DBG_OUT = $dir
+    $env:DBG_IN = Join-Path $io 'in'
+    $env:DBG_TOOLS = $PSScriptRoot
+    $env:DBG_WORK = $work
+
+    Write-Host "running $id (timeout $timeout s)"
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $process = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow `
+        -WorkingDirectory $work `
+        -RedirectStandardOutput (Join-Path $dir 'stdout.txt') `
+        -RedirectStandardError (Join-Path $dir 'stderr.txt') `
+        -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script.FullName)
+    $null = $process.Handle  # keeps ExitCode readable after the process ends
+    $timedOut = -not $process.WaitForExit($timeout * 1000)
+    if ($timedOut) {
+        & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null
+        $process.WaitForExit(10000) | Out-Null
+    }
+    $clock.Stop()
+
+    Limit-File (Join-Path $dir 'stdout.txt')
+    Limit-File (Join-Path $dir 'stderr.txt')
+    [ordered]@{
+        id          = $id
+        exit_code   = if ($timedOut) { $null } else { $process.ExitCode }
+        timed_out   = $timedOut
+        seconds     = [Math]::Round($clock.Elapsed.TotalSeconds, 1)
+        finished_at = (Get-Date).ToUniversalTime().ToString('o')
+    } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'result.json')
+
+    Write-Status 'ready'
+    Publish "windows-debug: result $id"
+}
+
+Write-Status 'ready'
+Publish 'windows-debug: runner ready'
+Write-Host "session ready until $($deadline.ToUniversalTime().ToString('u')), idle limit $idleMinutes min"
+
+$lastActivity = Get-Date
+$reason = $null
+while (-not $reason) {
+    if (Test-Path (Join-Path $io 'stop')) { $reason = 'stop requested'; break }
+    if ((Get-Date) -gt $deadline) { $reason = "time limit of $minutes minutes"; break }
+    if (((Get-Date) - $lastActivity).TotalMinutes -gt $idleMinutes) { $reason = "no command for $idleMinutes minutes"; break }
+
+    $pending = @(Get-ChildItem -Path (Join-Path $io 'cmd') -Filter '*.ps1' -File -ErrorAction SilentlyContinue |
+        Sort-Object Name |
+        Where-Object { -not (Test-Path (Join-Path $io "out/$($_.BaseName)/result.json")) })
+    if ($pending.Count -gt 0) {
+        Invoke-DebugCommand $pending[0]
+        $lastActivity = Get-Date
+        continue
+    }
+    Start-Sleep -Seconds 2
+    Sync-Branch | Out-Null
+}
+
+Write-Host "stopping: $reason"
+Write-Status 'stopped' $reason
+Publish "windows-debug: stopped ($reason)"
