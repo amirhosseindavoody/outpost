@@ -23,7 +23,7 @@ cargo build --locked
 ```
 
 - **Local:** Pass a workspace path, or omit the path to open the current directory. `outpost` starts the desktop application with `nsh run` from the repository checkout (`OUTPOST_APP_DIR`). It uses the sibling `outpostd` binary (`OUTPOST_DAEMON`).
-- **SSH:** The client uses your OpenSSH keys and host keys. On Linux x86-64 or ARM64, it installs a matching `outpostd` to `~/.local/share/outpost/bin/outpostd` and requires Perl with `Fcntl` on the server. It asks before it replaces an active daemon. When you cross-build, set `OUTPOST_DAEMON_ARTIFACT` to the Linux `outpostd` binary, or put the binary at `~/.cache/outpost/outpostd-<version>-linux-<x86_64|aarch64>`.
+- **SSH:** The client uses your OpenSSH keys and host keys. On Linux x86-64 or ARM64, it installs a matching `outpostd` to `~/.local/share/outpost/bin/outpostd`. The server needs a readable `/proc/locks` but no Perl. It asks before it replaces an active daemon. When you cross-build, set `OUTPOST_DAEMON_ARTIFACT` to the Linux `outpostd` binary, or put the binary at `~/.cache/outpost/outpostd-<version>-linux-<x86_64|aarch64>`.
 - **Restore:** `outpost --restore` reopens your last workspace, tabs, splits, active file, explorer folder, and terminal sessions from `state.json`.
 
 ## CLI commands

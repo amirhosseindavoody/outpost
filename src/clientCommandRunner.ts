@@ -1,6 +1,7 @@
 import { effect, signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
 import { lookupCommand, parseClientCommands, pathInsideWorkspace, type QueuedClientCommand } from "./clientCommands";
+import { isDisconnectError } from "./session";
 import type { FileLocation } from "./TerminalPane";
 import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
 
@@ -157,6 +158,9 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
     clearTimeout(timer);
     timer = undefined;
     const batch = ++epoch;
+    // A dropped connection ends the errors of the old one, so the next
+    // connection can report its own.
+    if (!connected) errorReported = false;
     if (!connected || !root) return;
     if (generation !== current) {
       generation = current;
@@ -168,7 +172,11 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
         commands: (raw) => receive(batch, raw),
         commandsAfter: () => after,
         error: (failure) => {
-          if (batch === epoch && host.connected()) reportError(failure);
+          if (batch !== epoch || !host.connected()) return;
+          // A lost stream always goes to the window, which reconnects; only
+          // command failures are reported once.
+          if (isDisconnectError(failure)) host.reportError(failure);
+          else reportError(failure);
         },
       });
     }

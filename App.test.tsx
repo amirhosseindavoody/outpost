@@ -1951,6 +1951,38 @@ test("retries a second drop during Agent Manager reconnect recovery", async () =
   expect(agentListDropped).toBe(true);
 });
 
+test("reconnects every time the event stream drops, not only the first time", async () => {
+  let opens = 0;
+  let dropAt = 0;
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.open": () => {
+          opens++;
+          return JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root });
+        },
+        "WorkspaceHost.agentList": () => "[]",
+        "WorkspaceHost.workspaceEventsNext": async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          // Each connection's stream ends once, as when the host's daemon is killed.
+          if (opens === dropAt) throw new Error("Disconnected from outpostd: outpostd closed the event stream");
+          return JSON.stringify({ lsp: 0, ptys: 0, commands: [] });
+        },
+      },
+    },
+  });
+
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-live-empty");
+  dropAt = 1;
+  await app.waitUntil(() => opens === 2 && app.texts().includes("Connected"), { timeout: 7000 });
+  dropAt = 2;
+  await app.waitUntil(() => opens === 3 && app.texts().includes("Connected"), { timeout: 7000 });
+});
+
 test("drags tree entries into folders, lists the tree in one request, and filters after typing pauses", async () => {
   const stubs = modules();
   const listing: Record<string, Array<{ name: string; kind: string }>> = {

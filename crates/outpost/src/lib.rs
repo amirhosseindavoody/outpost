@@ -5,6 +5,9 @@ pub mod remote;
 pub mod remotes;
 pub mod update;
 
+/// The release version shared by the client, the daemon and the Windows app.
+pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
+
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
     ClientCommand, Entry, ExtensionEntry, Request, Response, StreamEvent, VERSION, read_frame,
