@@ -552,6 +552,15 @@ function AgentTranscript(props: {
     return from ? props.store.views()[from] : undefined;
   };
   const canFork = () => agentForkAvailable() && props.connected && !props.store.busy();
+  // Another session opens on its conversation, with the side question off.
+  let shownId = "";
+  effect(() => {
+    const id = info().id;
+    if (id === shownId) return;
+    shownId = id;
+    tab.set("chat");
+    aside.set(false);
+  });
   const bannerError = () => {
     const message = info().error ?? "";
     if (!message) return "";
