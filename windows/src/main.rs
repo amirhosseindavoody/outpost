@@ -71,8 +71,50 @@ fn appearance(value: Option<&str>) -> Appearance {
     }
 }
 
+const USAGE: &str = "Usage: outpost [path]\n       outpost [user@]host:path\n       outpost ssh <[user@]host:path | name>\n       outpost --version";
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn AttachConsole(process: u32) -> i32;
+    fn GetStdHandle(kind: u32) -> *mut core::ffi::c_void;
+}
+
+/// Prints to the console or pipe that started this window-subsystem app.
+/// Windows gives such an app no console of its own, so plain `println!` is
+/// lost when it runs from a terminal; a pipe (`| Out-String`, `> file`) is
+/// inherited as stdout and works as usual.
+fn print_to_terminal(text: &str) {
+    use std::io::Write;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: plain Win32 calls with constant arguments.
+    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if !handle.is_null() && handle as isize != -1 {
+        let _ = writeln!(std::io::stdout(), "{text}");
+        return;
+    }
+    // SAFETY: as above.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0
+        && let Ok(mut console) = fs::OpenOptions::new().write(true).open("CONOUT$")
+    {
+        // The shell has already drawn its prompt, so start on a fresh line.
+        let _ = write!(console, "\r\n{}\r\n", text.replace('\n', "\r\n"));
+    }
+}
+
 fn run() -> Result<ExitCode, String> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    match args.as_slice() {
+        [flag] if flag == "--version" || flag == "-V" => {
+            print_to_terminal(&format!("outpost {}", outpost::RELEASE));
+            return Ok(ExitCode::SUCCESS);
+        }
+        [flag] if flag == "--help" || flag == "-h" => {
+            print_to_terminal(USAGE);
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => {}
+    }
     if !args.is_empty() {
         outpost_native::set_target(
             outpost::Target::from_arguments(&args).map_err(|error| format!("{error:#}"))?,

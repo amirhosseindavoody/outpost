@@ -56,7 +56,7 @@ scripts/windows-debug.sh shot app
 
 ### Connect it to a Linux daemon
 
-The runner can't reach a host outside GitHub over SSH without a tunnel, but it can run Linux in WSL2. `linux-host.ps1` imports Alpine Linux into WSL2, installs sshd, perl and the tools `outpostd` needs, makes a project at `/root/project`, and adds an SSH host named `linux` to the runner's `~/.ssh/config`. It takes about 15 seconds.
+The runner can't reach a host outside GitHub over SSH without a tunnel, but it can run Linux in WSL2. `linux-host.ps1` imports Alpine Linux into WSL2, installs sshd and the tools `outpostd` needs, makes a project at `/root/project`, and adds an SSH host named `linux` to the runner's `~/.ssh/config`. It takes about 15 seconds.
 
 ```sh
 scripts/windows-debug.sh run --timeout 300 '& "$env:DBG_TOOLS/linux-host.ps1"'
@@ -65,7 +65,7 @@ scripts/windows-debug.sh shot connected
 scripts/windows-debug.sh run 'ssh linux "ps -ef | grep outpostd"'
 ```
 
-The client installs `outpostd` into `~/.local/share/outpost/bin` on the host the first time it connects. The host needs `perl` with `Fcntl` and a readable `/proc/locks`, so WSL1 does not work.
+The client installs `outpostd` into `~/.local/share/outpost/bin` on the host the first time it connects. The host needs a readable `/proc/locks`, so WSL1 does not work.
 
 ## Ending a session
 

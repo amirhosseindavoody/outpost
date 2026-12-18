@@ -17,6 +17,8 @@ mod git;
 #[cfg(unix)]
 mod graph;
 #[cfg(unix)]
+mod install;
+#[cfg(unix)]
 mod large;
 #[cfg(unix)]
 mod lsp;
@@ -49,6 +51,9 @@ fn main() -> anyhow::Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args.first().map(String::as_str) == Some("--agent-mock") {
         return agent::mock_main(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("--install-into") {
+        return install::main(&args[1..]);
     }
     if let Some((subcommand, rest)) = args.split_first()
         && let Some(result) = cli::run(subcommand, rest)

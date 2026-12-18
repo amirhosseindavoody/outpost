@@ -73,7 +73,6 @@ approved_version=$4
 approved_start=$5
 case "$tmp" in "$HOME"/.local/share/outpost/bin/.outpostd.*) ;; *) exit 2;; esac
 trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
-perl -MFcntl=:DEFAULT,:flock -e 'defined O_NOFOLLOW or exit 1' || { echo "Perl with Fcntl is required for daemon installation" >&2; exit 1; }
 chmod 700 "$tmp"
 actual=$("$tmp" --version)
 [ "$actual" = "$expected" ] || { echo "Uploaded daemon version is $actual, expected $expected" >&2; exit 1; }
@@ -109,13 +108,7 @@ if [ -f "$lock" ]; then
     done
   done
 fi
-perl -MFcntl=:DEFAULT,:flock -e '
-  my ($lock, $source, $destination) = @ARGV;
-  sysopen(my $fd, $lock, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600) or die "Cannot open daemon lock: $!\n";
-  -f $fd && -o $fd or die "Daemon lock must be a regular file owned by the daemon user\n";
-  flock($fd, LOCK_EX | LOCK_NB) or die "Daemon started during installation; confirmation required\n";
-  rename($source, $destination) or die "Cannot install daemon: $!\n";
-' "$lock" "$tmp" "$HOME/.local/share/outpost/bin/outpostd"
+"$tmp" --install-into "$lock" "$tmp" "$HOME/.local/share/outpost/bin/outpostd"
 "#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -418,6 +411,11 @@ fn upload_and_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stands in for the uploaded daemon. Its `--install-into` step uses
+    /// flock(1) in place of the real binary's own lock-then-rename, which
+    /// outpostd's `install` tests cover.
+    const INSTALL_STUB: &str = "#!/bin/sh\nif [ \"$1\" = --install-into ]; then [ ! -L \"$2\" ] || exit 1; exec flock -n \"$2\" mv -- \"$3\" \"$4\"; fi\n";
     #[test]
     fn parses_remote_platform_and_running_daemon() {
         let probe = parse_probe(
@@ -474,7 +472,7 @@ mod tests {
         let write_upload = |version: &str| {
             std::fs::write(
                 &uploaded,
-                format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", version),
+                format!("{INSTALL_STUB}printf '%s\\n' '{}'\n", version),
             )
             .unwrap();
             std::fs::set_permissions(&uploaded, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -572,7 +570,7 @@ mod tests {
         let write_upload = || {
             std::fs::write(
                 &uploaded,
-                format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", expected_version()),
+                format!("{INSTALL_STUB}printf '%s\\n' '{}'\n", expected_version()),
             )
             .unwrap();
             std::fs::set_permissions(&uploaded, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -644,7 +642,7 @@ mod tests {
         let uploaded = bin.join(".outpostd.test");
         std::fs::write(
             &uploaded,
-            format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", expected_version()),
+            format!("{INSTALL_STUB}printf '%s\\n' '{}'\n", expected_version()),
         )
         .unwrap();
         std::fs::set_permissions(&uploaded, std::fs::Permissions::from_mode(0o700)).unwrap();

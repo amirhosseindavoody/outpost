@@ -30,7 +30,7 @@ if (-not ((wsl --list --quiet) -contains $distro)) {
 
 $setup = @"
 set -e
-apk add --no-cache openssh-server perl bash curl tar gzip unzip git >/dev/null
+apk add --no-cache openssh-server bash curl tar gzip unzip git >/dev/null
 ssh-keygen -A >/dev/null
 sed -i 's/^#\?Port .*/Port $Port/; s/^#\?PermitRootLogin .*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config
 mkdir -p /root/.ssh /root/project
