@@ -37,19 +37,35 @@ Each command runs in a new `pwsh`, so variables don't carry over, but files do. 
 | --- | --- |
 | `DBG_OUT` | Folder for files to send back, such as screenshots and logs |
 | `DBG_IN` | Folder with the files you sent with `put` |
-| `DBG_TOOLS` | `scripts/windows-debug`, with `screenshot.ps1` |
+| `DBG_TOOLS` | `scripts/windows-debug`, with `screenshot.ps1` and `linux-host.ps1` |
 | `DBG_WORK` | The work folder |
 
-To leave a GUI app running between commands, start it with `Start-Process` and return. A process that is still running when its command times out is killed.
+To leave a GUI app running between commands, start it with `Start-Process` and return. A process that is still running when its command times out is killed. The runner's screen is 1024x768. Output is plain text (`NO_COLOR=1`), and `wsl.exe` writes UTF-8 (`WSL_UTF8=1`).
+
+For longer scripts, write them to a file and send it with `-f`, so that your shell does not change their quotes.
 
 ## Try the Windows client
 
 ```sh
 scripts/windows-debug.sh run --timeout 600 'irm https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.ps1 | iex'
-scripts/windows-debug.sh run '& "$env:LOCALAPPDATA\Programs\outpost\outpost.exe" --version'
 scripts/windows-debug.sh run 'Start-Process "$env:LOCALAPPDATA\Programs\outpost\outpost.exe"; Start-Sleep 20'
 scripts/windows-debug.sh shot app
 ```
+
+`outpost.exe` is a GUI program with no console. It does not print to stdout, and an argument it doesn't accept, such as `--version`, opens a modal usage dialog that stays until someone presses OK. Start it with `Start-Process` rather than `&`, so that the command returns.
+
+### Connect it to a Linux daemon
+
+The runner can't reach a host outside GitHub over SSH without a tunnel, but it can run Linux in WSL2. `linux-host.ps1` imports Alpine Linux into WSL2, installs sshd, perl and the tools `outpostd` needs, makes a project at `/root/project`, and adds an SSH host named `linux` to the runner's `~/.ssh/config`. It takes about 15 seconds.
+
+```sh
+scripts/windows-debug.sh run --timeout 300 '& "$env:DBG_TOOLS/linux-host.ps1"'
+scripts/windows-debug.sh run 'Start-Process "$env:LOCALAPPDATA\Programs\outpost\outpost.exe" -ArgumentList "ssh","linux:/root/project"; Start-Sleep 30'
+scripts/windows-debug.sh shot connected
+scripts/windows-debug.sh run 'ssh linux "ps -ef | grep outpostd"'
+```
+
+The client installs `outpostd` into `~/.local/share/outpost/bin` on the host the first time it connects. The host needs `perl` with `Fcntl` and a readable `/proc/locks`, so WSL1 does not work.
 
 ## Ending a session
 

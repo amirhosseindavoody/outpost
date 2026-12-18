@@ -48,7 +48,7 @@ publish() {
     g commit -q -m "$1"
     local i
     for i in 1 2 3 4 5 6 7 8; do
-        g push -q "$remote" "HEAD:refs/heads/$branch" 2>/dev/null && return 0
+        g push -q "$remote" "HEAD:refs/heads/$branch" >/dev/null 2>&1 && return 0
         sleep "$i"
         sync || die "the session branch is gone; the session has ended"
     done
@@ -78,7 +78,8 @@ cmd_start() {
         '{minutes: $m, idle_minutes: $i, requested_at: $at}' >"$tree/.windows-debug/start.json"
     g add .windows-debug/start.json
     g commit -q -m "windows-debug: start a session"
-    g push -q "$remote" "HEAD:refs/heads/$branch"
+    local pushed
+    pushed=$(g push -q "$remote" "HEAD:refs/heads/$branch" 2>&1) || die "could not push $branch: $pushed"
     note "asked GitHub for a Windows runner; waiting for it to be ready"
 
     local waited=0

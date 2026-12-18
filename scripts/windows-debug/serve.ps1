@@ -102,6 +102,8 @@ function Invoke-DebugCommand([IO.FileInfo] $script) {
     $env:DBG_IN = Join-Path $io 'in'
     $env:DBG_TOOLS = $PSScriptRoot
     $env:DBG_WORK = $work
+    $env:NO_COLOR = '1'      # plain text output, no ANSI colours
+    $env:WSL_UTF8 = '1'      # wsl.exe writes UTF-8, not UTF-16
 
     Write-Host "running $id (timeout $timeout s)"
     $clock = [Diagnostics.Stopwatch]::StartNew()
