@@ -1,0 +1,51 @@
+name: Windows debug session
+
+# A live Windows runner that you drive one PowerShell command at a time, to try
+# the Windows client by hand. scripts/windows-debug.sh starts a session by
+# pushing the branch claude/windows-debug with .windows-debug/start.json, sends
+# commands as files under .windows-debug/cmd/ and reads what comes back under
+# .windows-debug/out/. See docs/windows-debug.md.
+#
+# The repository is public, so everything that goes through the branch, the
+# commands, their output and the screenshots, is public. Never send secrets.
+on:
+  push:
+    branches: ["claude/windows-debug"]
+    paths: [".windows-debug/start.json"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-debug-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  session:
+    name: Live Windows session
+    runs-on: windows-latest
+    # GitHub stops a job at 6 hours. The session's own limit is lower (at most
+    # 340 minutes) so that the steps below still run.
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Run the commands that arrive on the branch
+        shell: pwsh
+        run: ./scripts/windows-debug/serve.ps1
+      - name: Keep the session's commands and output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-debug-${{ github.run_id }}
+          path: .windows-debug/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Delete the session branch
+        if: always()
+        shell: pwsh
+        run: |
+          git push origin --delete "$env:GITHUB_REF_NAME"
+          exit 0
