@@ -1242,7 +1242,9 @@ impl Session {
             state.info.updated_ms = now_ms();
             match &body {
                 AgentEventBody::UserMessage { text }
-                    if state.info.title.is_empty() || state.info.title == "New session" =>
+                    if state.info.title.is_empty()
+                        || state.info.title == "New session"
+                        || first_own_message_of_fork(&state) =>
                 {
                     state.info.title = title_from(text);
                 }
@@ -1531,6 +1533,18 @@ fn repeated_error(events: &[AgentEvent], message: &str) -> bool {
         }
     }
     false
+}
+
+/// A fork keeps its parent's title until its own first message, which then
+/// names it, so forks of one session can be told apart.
+fn first_own_message_of_fork(state: &SessionState) -> bool {
+    let (Some(_), Some(copied)) = (&state.info.forked_from, state.info.copied_seq) else {
+        return false;
+    };
+    !state
+        .events
+        .iter()
+        .any(|event| event.seq > copied && matches!(event.body, AgentEventBody::UserMessage { .. }))
 }
 
 fn tool_status_word(status: AgentToolStatus) -> &'static str {

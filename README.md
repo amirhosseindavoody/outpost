@@ -172,7 +172,7 @@ To try another direction without losing the current one, fork the conversation:
 
 The fork starts with no agent process. Its first message starts the agent and sends the copied conversation for context, the same way a session continues after a daemon restart. A fork counts toward the limit of 8 sessions in a workspace.
 
-Forks make a tree. In the session list, each fork sits under the session it came from. A fork shows the path from the first session above its tabs; select a session in the path to go to it, or select **Open the session this was forked from** in the header to go up one level.
+Forks make a tree. A fork keeps its parent's title until you send its first message, which then names it. In the session list, each fork sits under the session it came from. A fork shows the path from the first session above its tabs; select a session in the path to go to it, or select **Open the session this was forked from** in the header to go up one level.
 
 To ask something without adding it to the conversation, select **Side question**, type the question, and select **Ask**. The answer shows in a panel above the message box. The side question runs in a separate agent process that gets a copy of the conversation so far, also while the agent is still working. Type a follow-up in the panel's own box to keep asking in the same side question. Each new **Side question** starts a separate one, and the earlier ones stay under **Artifacts**. A session keeps up to 8 side questions; a ninth closes the oldest one that is not answering. Side questions do not show in the session list and do not count toward the session limit.
 

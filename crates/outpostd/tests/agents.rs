@@ -1104,6 +1104,9 @@ fn a_fork_copies_the_conversation_and_continues_on_its_own() {
 
     // Its next prompt starts a new process that gets the copy as context.
     let forked = prompt_and_wait(&mut client, &whole.id, "skip-permission fork follow up");
+    // Its own first message names it.
+    let (renamed, _) = attached(&mut client, &whole.id);
+    assert_eq!(renamed.title, "skip-permission fork follow up");
     let reply = assistant(&forked);
     assert!(
         reply.contains(
