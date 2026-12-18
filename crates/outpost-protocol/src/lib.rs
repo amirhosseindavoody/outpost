@@ -435,7 +435,9 @@ pub enum Request {
     },
     /// Asks a question about this session in a separate side session. The side
     /// session sees a copy of the conversation, and its answer is never added
-    /// to this session. A new side question replaces the previous one.
+    /// to this session. A session keeps up to 8 side questions; a new one past
+    /// that closes the oldest one that is not answering. Follow-ups go to the
+    /// side session with `AgentPrompt`.
     AgentSideQuestion {
         id: String,
         text: String,

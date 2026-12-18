@@ -27,7 +27,7 @@ import {
   type TranscriptItem,
 } from "./agentTranscript";
 import { agentForkAvailable, type AgentView, type StructuredAgents } from "./structuredAgents";
-import { agentArtifacts, changedFiles, type AgentArtifact, type ChangedFile, type ChangeStatus } from "./agentWork";
+import { agentArtifacts, changedFiles, sessionTree, type AgentArtifact, type ChangedFile, type ChangeStatus } from "./agentWork";
 
 const STATUS_COLOR: Record<AgentStatus, string> = {
   starting: colors.info,
@@ -98,9 +98,11 @@ export function AgentSidebar(props: {
   terminal: JSX.Element;
 }) {
   const mode = signal<"sessions" | "terminal">("sessions");
-  // Side questions show inside their session, not as rows of their own.
-  const rows = () => Object.values(props.store.views()).filter((view) => !view.info.side_of).sort((left, right) =>
-    right.info.updated_ms - left.info.updated_ms || left.info.id.localeCompare(right.info.id));
+  // Forks sit under the session they came from. Side questions show inside
+  // their session, not as rows of their own.
+  const tree = () => sessionTree(Object.values(props.store.views()));
+  const rows = () => tree().map((row) => row.view);
+  const depthOf = (id: string) => tree().find((row) => row.view.info.id === id)?.depth ?? 0;
 
   return (
     <View testID="agent-manager" style={{ flex: 1, minHeight: 0 }}>
@@ -204,6 +206,7 @@ export function AgentSidebar(props: {
                       flexDirection: "row",
                       alignItems: "center",
                       paddingRight: space.tight,
+                      marginLeft: Math.min(depthOf(info().id), 4) * space.section,
                       borderRadius: radius.base,
                       backgroundColor: waiting() ? colors.warningBg : selected() ? colors.selected : "transparent",
                     }}>
@@ -542,11 +545,11 @@ function AgentTranscript(props: {
   const files = computed(() => changedFiles(items(), props.root));
   const artifacts = computed(() => agentArtifacts(items(), props.root));
   const forkPoint = computed(() => forkPointKey(items(), info().copied_seq));
-  const side = () => props.store.sideView(info().id);
-  const sideBusy = () => {
-    const open = side();
-    return open ? agentTurnBusy(open.info.status) : false;
-  };
+  const sideId = signal<string | null>(null);
+  const sides = () => props.store.sideViews(info().id);
+  const side = () => sides().find((view) => view.info.id === sideId());
+  const forks = () => props.store.forksOf(info().id);
+  const path = () => props.store.ancestors(info().id);
   const source = () => {
     const from = info().forked_from;
     return from ? props.store.views()[from] : undefined;
@@ -560,6 +563,7 @@ function AgentTranscript(props: {
     shownId = id;
     tab.set("chat");
     aside.set(false);
+    sideId.set(null);
   });
   const bannerError = () => {
     const message = info().error ?? "";
@@ -567,7 +571,7 @@ function AgentTranscript(props: {
     const shown = props.view().transcript.items.some((item) => item.kind === "error");
     return shown ? "" : message;
   };
-  const composerLocked = () => aside() ? sideBusy() || props.store.busy() : busy();
+  const composerLocked = () => aside() ? props.store.busy() : busy();
   const canSend = () => draft().trim().length > 0 && props.connected && !composerLocked();
   const expanded = (key: string, fallback: boolean) => {
     const stored = openRows()[key];
@@ -586,15 +590,28 @@ function AgentTranscript(props: {
     props.store.setDraft(id, "");
     let ok: boolean;
     if (aside()) {
-      // A follow-up goes to the open side question; otherwise ask a new one.
-      const open = side();
-      ok = open && open.info.status !== "error"
-        ? await props.store.prompt(open.info.id, text)
-        : Boolean(await props.store.askSide(id, text));
+      // Each side question starts its own side session. Follow-ups are asked
+      // in its panel.
+      const asked = await props.store.askSide(id, text);
+      ok = Boolean(asked);
+      if (asked) {
+        sideId.set(asked);
+        aside.set(false);
+      }
     } else {
       ok = await props.store.prompt(id, text);
     }
     if (!ok) props.store.setDraft(id, text);
+  }
+
+  function openSide(id: string) {
+    sideId.set(id);
+    tab.set("chat");
+  }
+
+  function deleteSide(id: string) {
+    if (sideId() === id) sideId.set(null);
+    void props.store.close(id);
   }
 
   /// A fork of a running session leaves the running turn out and puts its
@@ -609,10 +626,8 @@ function AgentTranscript(props: {
     if (canFork()) void props.store.fork(info().id, seq, text);
   }
 
-  function closeSide() {
-    const open = side();
-    aside.set(false);
-    if (open) void props.store.close(open.info.id);
+  function hideSide() {
+    sideId.set(null);
   }
 
   return (
@@ -633,6 +648,17 @@ function AgentTranscript(props: {
           >
             <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>{t("agent.stop")}</Text>
           </Button>
+        </If>
+        <If when={source()}>
+          <IconButton
+            testID="agent-open-parent"
+            icon="arrow-up"
+            label={t("agent.openParent")}
+            tooltip={t("agent.openParent")}
+            size={layout.controlSm}
+            iconSize={layout.iconSm}
+            onPress={() => { const from = info().forked_from; if (from) props.store.openSession(from); }}
+          />
         </If>
         <If when={agentForkAvailable()}>
           <IconButton
@@ -658,20 +684,32 @@ function AgentTranscript(props: {
       <View testID="agent-tabs" style={{ flexDirection: "row", gap: space.tight, paddingHorizontal: space.cozy, paddingVertical: space.tight, borderBottomWidth: 1, borderColor: colors.border }}>
         <TabButton testID="agent-tab-chat" icon="bot" label={t("agent.tab.chat")} selected={tab() === "chat"} onPress={() => tab.set("chat")} />
         <TabButton testID="agent-tab-changes" icon="file-diff" label={t("agent.tab.changes")} count={files().length} selected={tab() === "changes"} onPress={() => tab.set("changes")} />
-        <TabButton testID="agent-tab-artifacts" icon="package" label={t("agent.tab.artifacts")} count={artifacts().length} selected={tab() === "artifacts"} onPress={() => tab.set("artifacts")} />
+        <TabButton testID="agent-tab-artifacts" icon="package" label={t("agent.tab.artifacts")} count={artifacts().length + sides().length + forks().length} selected={tab() === "artifacts"} onPress={() => tab.set("artifacts")} />
       </View>
       <If when={info().forked_from}>
-        <Button
-          testID="agent-forked-from"
-          disabled={!source()}
-          onPress={() => { const from = info().forked_from; if (from && source()) props.store.openSession(from); }}
-          style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, marginHorizontal: space.section, marginTop: space.cozy, alignSelf: "flex-start" }}
-        >
+        <View testID="agent-breadcrumb" style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.snug, marginHorizontal: space.section, marginTop: space.cozy }}>
           <Icon name="git-fork" size={layout.iconXs} color={colors.muted} />
-          <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
-            {source() ? t("agent.forkedFrom", { title: sessionTitle(source()!) }) : t("agent.forkedFromClosed")}
-          </Text>
-        </Button>
+          <If when={source()} else={
+            <Text testID="agent-forked-from" style={{ color: colors.muted, fontSize: fontSize.label }}>{t("agent.forkedFromClosed")}</Text>
+          }>
+            <Each of={path()} key={(view) => view.info.id}>
+              {(view) => (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, maxWidth: 220 }}>
+                  <Button
+                    testID={"agent-crumb-" + view().info.id}
+                    onPress={() => props.store.openSession(view().info.id)}
+                    hoverStyle={{ backgroundColor: colors.accent }}
+                    style={{ paddingHorizontal: space.tight, borderRadius: radius.sm, minWidth: 0, flexShrink: 1 }}
+                  >
+                    <Text class="truncate" style={{ color: colors.primary, fontSize: fontSize.label }}>{sessionTitle(view())}</Text>
+                  </Button>
+                  <Icon name="chevron-right" size={layout.iconXs} color={colors.subtle} />
+                </View>
+              )}
+            </Each>
+          </If>
+          <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.label, fontWeight: 600, flexShrink: 1 }}>{t("agent.thisFork")}</Text>
+        </View>
       </If>
       <If when={bannerError()}>
         {(message) => (
@@ -722,7 +760,17 @@ function AgentTranscript(props: {
         <ChangesView files={files()} onOpenFile={props.onOpenFile} />
       </If>
       <If when={tab() === "artifacts"}>
-        <ArtifactsView artifacts={artifacts()} onOpenFile={props.onOpenFile} />
+        <ArtifactsView
+          artifacts={artifacts()}
+          sides={sides()}
+          forks={forks()}
+          now={props.store.now()}
+          busy={props.store.busy()}
+          onOpenFile={props.onOpenFile}
+          onOpenSide={openSide}
+          onDeleteSide={deleteSide}
+          onOpenSession={(id) => props.store.openSession(id)}
+        />
       </If>
       <If when={tab() === "chat" ? side() : undefined}>
         {(open) => (
@@ -732,7 +780,8 @@ function AgentTranscript(props: {
             onOpenFile={props.onOpenFile}
             onPermission={(requestId, optionId) => { void props.store.permission(open().info.id, requestId, optionId); }}
             onStop={() => { void props.store.cancel(open().info.id); }}
-            onClose={closeSide}
+            onSend={(text) => props.store.prompt(open().info.id, text)}
+            onClose={hideSide}
           />
         )}
       </If>
@@ -875,7 +924,17 @@ function ChangesView(props: { files: ChangedFile[]; onOpenFile: (path: string) =
   );
 }
 
-function ArtifactsView(props: { artifacts: AgentArtifact[]; onOpenFile: (path: string) => void }) {
+function ArtifactsView(props: {
+  artifacts: AgentArtifact[];
+  sides: AgentView[];
+  forks: AgentView[];
+  now: number;
+  busy: boolean;
+  onOpenFile: (path: string) => void;
+  onOpenSide: (id: string) => void;
+  onDeleteSide: (id: string) => void;
+  onOpenSession: (id: string) => void;
+}) {
   const copied = signal<string | null>(null);
   const filesOf = () => props.artifacts.flatMap((artifact) => artifact.kind === "file" ? [artifact] : []);
   const codeOf = () => props.artifacts.flatMap((artifact) => artifact.kind === "code" ? [artifact] : []);
@@ -884,10 +943,69 @@ function ArtifactsView(props: { artifacts: AgentArtifact[]; onOpenFile: (path: s
     void Clipboard.writeText(code).then(() => copied.set(key)).catch(() => {});
   }
   return (
-    <If when={props.artifacts.length > 0} else={
+    <If when={props.artifacts.length + props.sides.length + props.forks.length > 0} else={
       <EmptyNote testID="agent-artifacts-empty" icon="package" text={t("agent.artifacts.empty")} />
     }>
       <Scroll testID="agent-artifacts" style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: space.section, gap: space.section }}>
+        <If when={props.sides.length > 0}>
+          <View style={{ gap: space.cozy }}>
+            <SectionLabel text={t("agent.artifacts.sides")} />
+            <Each of={props.sides} key={(view) => view.info.id}>
+              {(view) => (
+                <View style={{ ...card, flexDirection: "row", alignItems: "center", paddingRight: space.tight }}>
+                  <Button
+                    testID={"agent-artifact-side-" + view().info.id}
+                    onPress={() => props.onOpenSide(view().info.id)}
+                    hoverStyle={{ backgroundColor: colors.accent }}
+                    style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}
+                  >
+                    <Icon name="message-circle-question-mark" size={layout.iconXs} color={colors.info} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                      <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{sessionTitle(view())}</Text>
+                      <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
+                        {agentTurnBusy(view().info.status) ? t("agent.side.answering") : sideAnswer(view()) || agentStatusLabel(view().info.status)}
+                      </Text>
+                    </View>
+                    <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{t("agent.side.turns", { count: Math.max(1, sideQuestionCount(view())) })}</Text>
+                  </Button>
+                  <IconButton
+                    testID={"agent-artifact-side-delete-" + view().info.id}
+                    icon="trash-2"
+                    label={t("agent.side.delete")}
+                    disabled={props.busy}
+                    size={layout.controlXs}
+                    iconSize={layout.iconXs}
+                    onPress={() => props.onDeleteSide(view().info.id)}
+                  />
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+        <If when={props.forks.length > 0}>
+          <View style={{ gap: space.cozy }}>
+            <SectionLabel text={t("agent.artifacts.forks")} />
+            <Each of={props.forks} key={(view) => view.info.id}>
+              {(view) => (
+                <Button
+                  testID={"agent-artifact-fork-" + view().info.id}
+                  onPress={() => props.onOpenSession(view().info.id)}
+                  hoverStyle={{ backgroundColor: colors.accent }}
+                  style={{ ...card, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}
+                >
+                  <Icon name="git-fork" size={layout.iconXs} color={colors.primary} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                    <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{sessionTitle(view())}</Text>
+                    <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
+                      {agentStatusLabel(view().info.status)} · {ageLabel(view().info.updated_ms, props.now)}
+                    </Text>
+                  </View>
+                  <Text style={{ color: colors.primary, fontSize: fontSize.label }}>{t("agent.artifacts.open")}</Text>
+                </Button>
+              )}
+            </Each>
+          </View>
+        </If>
         <If when={filesOf().length > 0}>
           <View style={{ gap: space.cozy }}>
             <SectionLabel text={t("agent.artifacts.files")} />
@@ -973,22 +1091,32 @@ function SidePanel(props: {
   onOpenFile: (path: string) => void;
   onPermission: (requestId: string, optionId?: string) => void;
   onStop: () => void;
+  onSend: (text: string) => Promise<boolean>;
   onClose: () => void;
 }) {
   const openRows = signal<Record<string, boolean>>({});
+  const draft = signal("");
   const info = () => props.view().info;
+  const answering = () => agentTurnBusy(info().status);
   const own = computed(() => itemsAfter(props.view().transcript.items, info().copied_seq));
   const expanded = (key: string, fallback: boolean) => openRows()[key] ?? fallback;
   const toggle = (key: string, fallback: boolean) => openRows.set({ ...openRows(), [key]: !(openRows()[key] ?? fallback) });
+  const canSend = () => draft().trim().length > 0 && !answering() && !props.busy;
+  async function send() {
+    const text = draft().trim();
+    if (!text || !canSend()) return;
+    draft.set("");
+    if (!await props.onSend(text)) draft.set(text);
+  }
   return (
-    <View testID="agent-side-panel" style={{ ...card, borderColor: colors.info, marginHorizontal: space.section, marginBottom: space.cozy, maxHeight: 280 }}>
+    <View testID="agent-side-panel" style={{ ...card, borderColor: colors.info, marginHorizontal: space.section, marginBottom: space.cozy, maxHeight: 340 }}>
       <View style={{ ...cardHeader, paddingRight: space.tight, borderBottomWidth: 1, borderColor: colors.border }}>
         <Icon name="message-circle-question-mark" size={layout.iconXs} color={colors.info} />
         <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.side.title")}</Text>
         <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label, flex: 1 }}>
-          {agentTurnBusy(info().status) ? t("agent.side.answering") : t("agent.side.hint")}
+          {answering() ? t("agent.side.answering") : t("agent.side.hint")}
         </Text>
-        <If when={agentTurnBusy(info().status)}>
+        <If when={answering()}>
           <Button testID="agent-side-stop" onPress={props.onStop} style={{ paddingHorizontal: space.cozy }}>
             <Text style={{ color: colors.destructive, fontSize: fontSize.label }}>{t("agent.stop")}</Text>
           </Button>
@@ -1010,8 +1138,39 @@ function SidePanel(props: {
           )}
         </Each>
       </Scroll>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.cozy, padding: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
+        <Input
+          testID="agent-side-follow-up"
+          multiline
+          submitBehavior="submit"
+          readonly={answering()}
+          value={draft()}
+          placeholder={t("agent.side.followUp")}
+          autoCorrect={false}
+          onChange={({ value }) => draft.set(value)}
+          onSubmit={() => { void send(); }}
+          style={{ ...fieldInput, flex: 1, minHeight: 36, maxHeight: 96 }}
+        />
+        <Button testID="agent-side-send" disabled={!canSend()} onPress={() => { void send(); }} style={{ ...emptyAction, backgroundColor: colors.info, opacity: canSend() ? 1 : 0.55 }}>
+          <Text style={{ color: colors.background, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.side.ask")}</Text>
+        </Button>
+      </View>
     </View>
   );
+}
+
+/** The newest answer in a side question, for its row in Artifacts. */
+function sideAnswer(view: AgentView): string {
+  const own = itemsAfter(view.transcript.items, view.info.copied_seq);
+  for (let index = own.length - 1; index >= 0; index--) {
+    const item = own[index];
+    if (item?.kind === "assistant" && item.text.trim()) return item.text.trim().split(/\r?\n/, 1)[0] ?? "";
+  }
+  return "";
+}
+
+function sideQuestionCount(view: AgentView): number {
+  return itemsAfter(view.transcript.items, view.info.copied_seq).filter((item) => item.kind === "user").length;
 }
 
 function SectionLabel(props: { text: string }) {

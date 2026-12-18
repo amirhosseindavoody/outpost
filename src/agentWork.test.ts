@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { emptyTranscript, forkPointKey, itemsAfter, lastUserMessage, reduceAgentEvents, type AgentEvent } from "./agentTranscript";
-import { agentArtifacts, changedFiles, codeBlocks, diffCreatesFile, diffStats, webLinks, workspaceRelative } from "./agentWork";
+import { agentArtifacts, changedFiles, codeBlocks, diffCreatesFile, diffStats, sessionTree, webLinks, workspaceRelative } from "./agentWork";
 
 function event(seq: number, body: AgentEvent["body"]): AgentEvent {
   return { seq, session_id: "s", body };
@@ -101,4 +101,19 @@ test("side and fork views find their own rows by sequence number", () => {
   expect(forkPointKey(items, 4)).toBe("done:4");
   expect(forkPointKey(items, undefined)).toBe(null);
   expect(lastUserMessage(items)).toEqual({ seq: 6, text: "Side question" });
+});
+
+test("sessions show as a fork tree, with side questions left out", () => {
+  const view = (id: string, updated: number, extra: { forked_from?: string; side_of?: string } = {}) =>
+    ({ info: { id, created_ms: updated, updated_ms: updated, ...extra } });
+  const rows = sessionTree([
+    view("a", 1),
+    view("b", 5),
+    view("a2", 3, { forked_from: "a" }),
+    view("a1", 2, { forked_from: "a" }),
+    view("a1x", 4, { forked_from: "a1" }),
+    view("orphan", 2, { forked_from: "closed" }),
+    view("side", 9, { side_of: "a" }),
+  ]);
+  expect(rows.map((row) => `${row.view.info.id}:${row.depth}`)).toEqual(["b:0", "orphan:0", "a:0", "a1:1", "a1x:2", "a2:1"]);
 });

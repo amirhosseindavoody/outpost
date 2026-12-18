@@ -228,3 +228,42 @@ export function agentArtifacts(items: readonly TranscriptItem[], root: string): 
   }
   return artifacts;
 }
+
+type TreeInfo = { id: string; updated_ms: number; created_ms: number; forked_from?: string; side_of?: string };
+
+/**
+ * Sessions as a fork tree: each root (newest first), then its forks under it
+ * (oldest first), with their depth. A fork whose parent is gone is a root.
+ * Side questions are left out; they show inside their session.
+ */
+export function sessionTree<T extends { info: TreeInfo }>(views: readonly T[]): { view: T; depth: number }[] {
+  const shown = views.filter((view) => !view.info.side_of);
+  const ids = new Set(shown.map((view) => view.info.id));
+  const children = new Map<string, T[]>();
+  const roots: T[] = [];
+  for (const view of shown) {
+    const parent = view.info.forked_from;
+    if (parent && ids.has(parent) && parent !== view.info.id) {
+      const list = children.get(parent) ?? [];
+      list.push(view);
+      children.set(parent, list);
+    } else {
+      roots.push(view);
+    }
+  }
+  roots.sort((left, right) => right.info.updated_ms - left.info.updated_ms || left.info.id.localeCompare(right.info.id));
+  const rows: { view: T; depth: number }[] = [];
+  const seen = new Set<string>();
+  const walk = (view: T, depth: number) => {
+    if (seen.has(view.info.id)) return;
+    seen.add(view.info.id);
+    rows.push({ view, depth });
+    const forks = (children.get(view.info.id) ?? []).slice()
+      .sort((left, right) => left.info.created_ms - right.info.created_ms || left.info.id.localeCompare(right.info.id));
+    for (const fork of forks) walk(fork, depth + 1);
+  };
+  for (const root of roots) walk(root, 0);
+  // A cycle of forks has no root; show what is left at the top level.
+  for (const view of shown) walk(view, 0);
+  return rows;
+}

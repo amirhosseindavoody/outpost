@@ -14,6 +14,7 @@ import {
 } from "./agentClient";
 import {
   agentsForPicker,
+  agentTurnBusy,
   emptyTranscript,
   parseConfiguredAgents,
   pendingPermission,
@@ -217,8 +218,9 @@ export function createStructuredAgents(host: StructuredAgentHost) {
         void refresh();
         const open = selectedId();
         if (screen() === "session" && open) await attach(open);
-        const side = open ? sideView(open) : undefined;
-        if (screen() === "session" && side) await attach(side.info.id);
+        if (screen() === "session" && open) {
+          for (const side of sideViews(open)) if (agentTurnBusy(side.info.status)) await attach(side.info.id);
+        }
         const backgroundId = host.backgroundSessionId();
         if (backgroundId && (screen() !== "session" || backgroundId !== open)) await attach(backgroundId);
         if (watching) timer = setTimeout(tick, 1500);
@@ -244,9 +246,33 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     return () => { watching = false; };
   });
 
-  /** The side question open for `id`, if any. */
-  function sideView(id: string): AgentView | undefined {
-    return Object.values(views()).find((view) => view.info.side_of === id);
+  function byAge(left: AgentView, right: AgentView) {
+    return left.info.created_ms - right.info.created_ms || left.info.id.localeCompare(right.info.id);
+  }
+
+  /** Side questions about `id`, oldest first. */
+  function sideViews(id: string): AgentView[] {
+    return Object.values(views()).filter((view) => view.info.side_of === id).sort(byAge);
+  }
+
+  /** Sessions forked from `id`, oldest first. */
+  function forksOf(id: string): AgentView[] {
+    return Object.values(views()).filter((view) => view.info.forked_from === id && !view.info.side_of).sort(byAge);
+  }
+
+  /** The sessions `id` was forked from, root first, as far as they are still open. */
+  function ancestors(id: string): AgentView[] {
+    const chain: AgentView[] = [];
+    const seen = new Set([id]);
+    let parent = views()[id]?.info.forked_from;
+    while (parent && !seen.has(parent)) {
+      const view = views()[parent];
+      if (!view) break;
+      seen.add(parent);
+      chain.unshift(view);
+      parent = view.info.forked_from;
+    }
+    return chain;
   }
 
   function setDraft(id: string, text: string) {
@@ -256,16 +282,18 @@ export function createStructuredAgents(host: StructuredAgentHost) {
 
   // A side question that was asked before this view opened (or in another
   // window) needs its own replay.
-  const openSideId = computed(() => {
+  const openSideIds = computed(() => {
     const id = selectedId();
-    if (screen() !== "session" || !id) return null;
-    return Object.values(views()).find((view) => view.info.side_of === id)?.info.id ?? null;
+    if (screen() !== "session" || !id) return "";
+    return sideViews(id).map((view) => view.info.id).join("\n");
   });
   effect(() => {
-    const side = openSideId();
-    if (!structuredAgentsAvailable() || !host.connected() || !side) return;
+    const sides = openSideIds().split("\n").filter(Boolean);
+    if (!structuredAgentsAvailable() || !host.connected() || sides.length === 0) return;
     let watching = true;
-    void Promise.resolve().then(() => { if (watching) return attach(side); });
+    void Promise.resolve().then(async () => {
+      for (const side of sides) if (watching) await attach(side);
+    });
     return () => { watching = false; };
   });
 
@@ -292,7 +320,9 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     now,
     drafts,
     setDraft,
-    sideView,
+    sideViews,
+    forksOf,
+    ancestors,
     refresh,
     openNew() {
       screen.set("new");
@@ -365,18 +395,14 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       });
       return forked;
     },
-    /** Asks `text` in a side session about `id`, replacing an earlier side question. */
+    /** Asks `text` in a new side session about `id`. Earlier side questions stay. */
     async askSide(id: string, text: string) {
       let side: string | null = null;
       await change(async () => {
         const epoch = ++listEpoch;
-        const previous = sideView(id)?.info.id;
         const session = await askAgentSideQuestion(id, text);
         if (disposed || epoch !== listEpoch || !session.id) return;
         side = session.id;
-        const next = { ...views() };
-        if (previous && previous !== session.id) delete next[previous];
-        views.set(next);
         applyEvents(session.id, [], session);
         listEpoch += 1;
         await attach(session.id);

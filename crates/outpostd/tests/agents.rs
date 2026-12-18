@@ -1216,18 +1216,39 @@ fn a_side_question_answers_without_changing_the_main_conversation() {
         Response::Error { .. }
     ));
 
-    // A new side question replaces the old one.
-    let Response::AgentStarted { session: second } = client.request(Request::AgentSideQuestion {
-        id: main.id.clone(),
-        text: "Which files changed?".into(),
-    }) else {
-        panic!("second side question failed");
+    // A new side question keeps the earlier ones, up to eight. The ninth
+    // closes the oldest one that is not answering.
+    let ask = |client: &mut StdioDaemon, text: String| {
+        let Response::AgentStarted { session } = client.request(Request::AgentSideQuestion {
+            id: main.id.clone(),
+            text,
+        }) else {
+            panic!("side question failed");
+        };
+        session
     };
-    let listed_ids = ids(&listed(&mut client));
-    assert!(listed_ids.contains(&second.id));
-    assert!(!listed_ids.contains(&side.id));
+    let second = ask(&mut client, "Which files changed?".into());
+    let sides = |client: &mut StdioDaemon| -> Vec<String> {
+        let mut found: Vec<String> = listed(client)
+            .into_iter()
+            .filter(|session| session.side_of.as_deref() == Some(main.id.as_str()))
+            .map(|session| session.id)
+            .collect();
+        found.sort();
+        found
+    };
+    let mut both = vec![side.id.clone(), second.id.clone()];
+    both.sort();
+    assert_eq!(sides(&mut client), both);
+    for index in 3..=9 {
+        ask(&mut client, format!("Side question {index}"));
+    }
+    let kept = sides(&mut client);
+    assert_eq!(kept.len(), 8);
+    assert!(!kept.contains(&side.id));
+    assert!(kept.contains(&second.id));
 
-    // Closing the main session closes its side question.
+    // Closing the main session closes its side questions.
     client.request(Request::AgentCancel {
         id: main.id.clone(),
     });

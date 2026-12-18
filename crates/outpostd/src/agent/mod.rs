@@ -32,6 +32,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) const MAX_TEXT: usize = 64 * 1024;
 const MAX_SESSIONS: usize = 32;
 const MAX_PER_WORKSPACE: usize = 8;
+/// Side questions kept per session. A new one past this closes the oldest
+/// side question that is not answering.
+const MAX_SIDE_QUESTIONS: usize = 8;
 const MAX_PROMPT: usize = 256 * 1024;
 const MAX_REPLAY: usize = 8 * 1024;
 const MAX_EVENTS: usize = 4_000;
@@ -480,7 +483,8 @@ impl Agents {
 
     /// Asks `text` in a side session that has a copy of the conversation so
     /// far, including a turn that is still running. Nothing is added to the
-    /// main session. An earlier side session of the same parent is closed.
+    /// main session. Earlier side questions stay, up to
+    /// [`MAX_SIDE_QUESTIONS`]; each takes follow-ups with [`Agents::prompt`].
     pub(crate) fn side_question(
         &self,
         workspace: &Workspace,
@@ -494,17 +498,31 @@ impl Agents {
             source.side_of.is_none(),
             "ask a follow-up in the open side question instead"
         );
-        let earlier: Vec<String> = {
+        let mut earlier: Vec<(u64, String, bool)> = {
             let inner = lock(&self.inner);
             inner
                 .sessions
                 .values()
                 .filter(|session| session.side_of.as_deref() == Some(id))
-                .map(|session| session.id.clone())
+                .map(|session| {
+                    (
+                        session.info().created_ms,
+                        session.id.clone(),
+                        session.busy.load(Ordering::SeqCst),
+                    )
+                })
                 .collect()
         };
-        for side in earlier {
-            self.drop_session(&side);
+        earlier.sort();
+        let mut extra = (earlier.len() + 1).saturating_sub(MAX_SIDE_QUESTIONS);
+        for (_, side, busy) in earlier {
+            if extra == 0 {
+                break;
+            }
+            if !busy {
+                self.drop_session(&side);
+                extra -= 1;
+            }
         }
         let (history, _) = source.history(None);
         let info = source.info();

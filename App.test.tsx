@@ -6355,6 +6355,18 @@ test("the agent panel tracks changes and artifacts, forks a conversation and ask
           sessions.push(side);
           return JSON.stringify(side);
         },
+        "WorkspaceHost.agentPrompt": (id: string, text: string) => {
+          const list = events[id] ?? [];
+          const seq = (list[list.length - 1]?.seq ?? 0) + 1;
+          list.push(
+            { seq, session_id: id, body: { type: "user_message", text } },
+            { seq: seq + 1, session_id: id, body: { type: "assistant_text", text: `Side follow-up: ${text}` } },
+          );
+          events[id] = list;
+          const session = sessions.find((item) => item.id === id)!;
+          session.seq = seq + 1;
+          return JSON.stringify(session);
+        },
         "WorkspaceHost.agentClose": (id: string) => {
           sessions.splice(0, sessions.length, ...sessions.filter((session) => session.id !== id && session.side_of !== id));
         },
@@ -6399,21 +6411,43 @@ test("the agent panel tracks changes and artifacts, forks a conversation and ask
   expect(asked[0]).toEqual(["s1", "Which files changed?"]);
   await app.waitFor("id:agent-side-panel >> text:Side answer: Which files changed?");
   expect(app.shows("id:agent-side-panel >> text:Tidy the docs")).toBe(false);
+  // A follow-up goes to the same side question.
+  await app.type("id:agent-side-follow-up", "And why?");
+  await app.press("id:agent-side-send");
+  await app.waitFor("id:agent-side-panel >> text:Side follow-up: And why?");
+  expect(asked.length).toBe(1);
   await app.press("id:agent-side-close");
   await app.waitUntil(() => !app.shows("id:agent-side-panel"));
+  // The side question stays in Artifacts and opens again from there.
+  await app.waitFor("id:agent-tab-artifacts >> text:4");
+  await app.press("id:agent-tab-artifacts");
+  await app.waitFor("id:agent-artifact-side-s3 >> text:2 questions");
+  await app.press("id:agent-artifact-side-s3");
+  await app.waitFor("id:agent-side-panel >> text:Side follow-up: And why?");
+  await app.press("id:agent-side-close");
 
   // A fork from the second message copies what came before it and offers the
   // message again to edit.
   await app.press("id:agent-fork-from-7");
   await app.waitUntil(() => forks.length === 1);
   expect(forks[0]).toEqual(["s1", 7]);
-  await app.waitFor("id:agent-forked-from >> text:Forked from Tidy the docs");
+  await app.waitFor("id:agent-breadcrumb >> text:This fork");
+  await app.waitFor("id:agent-crumb-s1");
   await app.waitFor("id:agent-fork-point");
   await app.waitUntil(() => app.value("id:agent-follow-up") === "Now add a changelog");
+
+  // The fork links back to its parent, and the parent lists the fork.
+  await app.press("id:agent-open-parent");
+  await app.waitUntil(() => !app.shows("id:agent-breadcrumb"));
+  await app.press("id:agent-tab-artifacts");
+  await app.press("id:agent-artifact-fork-s2");
+  await app.waitFor("id:agent-breadcrumb");
+  await app.press("id:agent-crumb-s1");
+  await app.waitUntil(() => !app.shows("id:agent-breadcrumb"));
   await app.press("id:agent-back");
   await app.waitFor("id:agent-row-fork-s2");
   expect(app.shows("id:agent-row-s3")).toBe(false);
-});
+}, 90_000);
 
 test("the model menu opens from a click and from Down+Enter", async () => {
   const stubs = modules();
