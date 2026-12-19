@@ -26,8 +26,8 @@ import {
   type ConfiguredAgent,
   type TranscriptItem,
 } from "./agentTranscript";
-import { agentForkAvailable, type AgentView, type StructuredAgents } from "./structuredAgents";
-import { agentArtifacts, changedFiles, sessionTree, type AgentArtifact, type ChangedFile, type ChangeStatus } from "./agentWork";
+import { agentForkAvailable, allWorkspaceAgentsAvailable, type AgentScope, type AgentView, type StructuredAgents } from "./structuredAgents";
+import { agentArtifacts, changedFiles, sessionTree, workspaceGroups, type AgentArtifact, type ChangedFile, type ChangeStatus, type TreeRow } from "./agentWork";
 
 const STATUS_COLOR: Record<AgentStatus, string> = {
   starting: colors.info,
@@ -95,20 +95,35 @@ export function AgentSidebar(props: {
   root: string;
   connected: boolean;
   onSettings: () => void;
+  /** Keeps the list's scope; without it the switch only changes the store. */
+  onScope?: (scope: AgentScope) => void;
+  /** Switches the window to `root` and opens session `id` there. */
+  onOpenInWorkspace?: (root: string, id: string) => void;
   terminal: JSX.Element;
 }) {
   const mode = signal<"sessions" | "terminal">("sessions");
   // Forks sit under the session they came from. Side questions show inside
   // their session, not as rows of their own.
   const folded = signal<ReadonlySet<string>>(new Set());
-  const tree = () => sessionTree(Object.values(props.store.views()), folded());
-  const rows = () => tree();
-  const sessionCount = () => Object.values(props.store.views()).filter((view) => !view.info.side_of).length;
+  const current = () => Object.values(props.store.views());
+  const tree = () => sessionTree(current(), folded());
+  const showAll = () => props.store.scope() === "all";
+  // In "All workspaces" each workspace on the host is a group with its own
+  // tree; the open workspace comes first.
+  const groups = () => workspaceGroups(props.root, current(), props.store.others(), folded());
+  const sessionCount = () => showAll()
+    ? groups().reduce((total, group) => total + group.count, 0)
+    : current().filter((view) => !view.info.side_of).length;
+  const hasRows = () => sessionCount() > 0;
   function toggleFold(id: string) {
     const next = new Set(folded());
     if (next.has(id)) next.delete(id);
     else next.add(id);
     folded.set(next);
+  }
+  function setScope(scope: AgentScope) {
+    if (props.onScope) props.onScope(scope);
+    else props.store.setScope(scope);
   }
   // A session opened from elsewhere (a path, Artifacts) shows in the list:
   // the sessions above it unfold.
@@ -120,6 +135,19 @@ export function AgentSidebar(props: {
     if (!above.some((ancestor) => current.has(ancestor))) return;
     folded.set(new Set([...current].filter((ancestor) => !above.includes(ancestor))));
   });
+
+  const ownRow = (treeRow: () => TreeRow<AgentView>) => (
+    <SessionRow
+      row={treeRow()}
+      root={props.root}
+      now={props.store.now()}
+      selected={props.store.screen() === "session" && props.store.selectedId() === treeRow().view.info.id}
+      busy={props.store.busy()}
+      onOpen={() => props.store.openSession(treeRow().view.info.id)}
+      onFold={() => toggleFold(treeRow().view.info.id)}
+      onDelete={() => { void props.store.close(treeRow().view.info.id); }}
+    />
+  );
 
   return (
     <View testID="agent-manager" style={{ flex: 1, minHeight: 0 }}>
@@ -182,8 +210,40 @@ export function AgentSidebar(props: {
           <Text style={{ color: colors.foreground, fontSize: fontSize.label, fontWeight: 600 }}>{t("agent.terminal")}</Text>
         </Button>
       </View>
+      <If when={mode() === "sessions" && allWorkspaceAgentsAvailable()}>
+        <View testID="agent-scope" accessibilityLabel={t("agent.scope.label")} style={{
+          flexDirection: "row",
+          gap: 2,
+          marginHorizontal: space.cozy,
+          marginTop: space.cozy,
+          padding: 2,
+          borderRadius: radius.base,
+          backgroundColor: colors.elevated,
+          borderWidth: 1,
+          borderColor: colors.border,
+        }}>
+          <Button
+            testID="agent-scope-workspace"
+            selected={!showAll()}
+            onPress={() => setScope("workspace")}
+            hoverStyle={{ backgroundColor: showAll() ? colors.accent : colors.selected }}
+            style={{ ...headerButton, flex: 1, backgroundColor: showAll() ? "transparent" : colors.selected }}
+          >
+            <Text class="truncate" style={{ color: showAll() ? colors.muted : colors.foreground, fontSize: fontSize.label, fontWeight: 600 }}>{t("agent.scope.workspace")}</Text>
+          </Button>
+          <Button
+            testID="agent-scope-all"
+            selected={showAll()}
+            onPress={() => setScope("all")}
+            hoverStyle={{ backgroundColor: showAll() ? colors.selected : colors.accent }}
+            style={{ ...headerButton, flex: 1, backgroundColor: showAll() ? colors.selected : "transparent" }}
+          >
+            <Text class="truncate" style={{ color: showAll() ? colors.foreground : colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{t("agent.scope.all")}</Text>
+          </Button>
+        </View>
+      </If>
       <If when={mode() === "terminal"} else={
-        <If when={rows().length > 0} else={
+        <If when={hasRows()} else={
           <View testID="agent-live-empty" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space.page, gap: space.comfy }}>
             <View style={{
               width: 40, height: 40, borderRadius: radius.lg, backgroundColor: colors.elevated,
@@ -193,7 +253,7 @@ export function AgentSidebar(props: {
             </View>
             <View style={{ alignItems: "center", gap: space.tight }}>
               <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500 }}>{t("agent.emptyTitle")}</Text>
-              <Text style={{ color: colors.muted, fontSize: fontSize.sm, textAlign: "center" }}>{t("agent.emptyBody")}</Text>
+              <Text style={{ color: colors.muted, fontSize: fontSize.sm, textAlign: "center" }}>{showAll() ? t("agent.emptyBodyAll") : t("agent.emptyBody")}</Text>
             </View>
             <If when={props.store.picker().length > 0} else={
               <Button testID="agent-empty-settings" onPress={props.onSettings} style={emptyAction}>
@@ -213,81 +273,149 @@ export function AgentSidebar(props: {
               <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.cozy, paddingVertical: space.tight }}>
                 {t("agent.sessionCount", { count: sessionCount() })}
               </Text>
-              <Each of={rows()} key={(row) => row.view.info.id}>
-                {(treeRow) => {
-                  const row = () => treeRow().view;
-                  const info = () => row().info;
-                  const selected = () => props.store.screen() === "session" && props.store.selectedId() === info().id;
-                  const waiting = () => info().status === "waiting_approval";
-                  return (
-                    <View testID={"agent-tree-row-" + info().id} style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      paddingRight: space.tight,
-                      borderRadius: radius.base,
-                      backgroundColor: waiting() ? colors.warningBg : selected() ? colors.selected : "transparent",
-                    }}>
-                      <TreeGuides depth={treeRow().depth} lines={treeRow().lines} last={treeRow().last} />
-                      <View style={{ width: TREE_STEP, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}>
-                        <If when={treeRow().forks > 0} else={
-                          <If when={treeRow().depth > 0}>
-                            <View style={{ alignSelf: "flex-start", width: TREE_STEP / 2, height: 1, backgroundColor: TREE_LINE }} />
-                          </If>
-                        }>
-                          <View style={{ flex: 1 }} />
-                          <IconButton
-                            testID={"agent-fold-" + info().id}
-                            icon={treeRow().folded ? "chevron-right" : "chevron-down"}
-                            label={treeRow().folded ? t("agent.unfold", { count: treeRow().forks }) : t("agent.fold")}
-                            tooltip={treeRow().folded ? t("agent.unfold", { count: treeRow().forks }) : t("agent.fold")}
-                            size={TREE_STEP}
-                            iconSize={layout.iconXs}
-                            onPress={() => toggleFold(info().id)}
-                          />
-                          <View style={{ flex: 1, width: 1, backgroundColor: treeRow().folded ? "transparent" : TREE_LINE }} />
-                        </If>
-                      </View>
-                      <Button
-                        testID={"agent-row-" + info().id}
-                        selected={selected()}
-                        onPress={() => props.store.openSession(info().id)}
-                        hoverStyle={{ backgroundColor: selected() ? colors.selected : colors.accent }}
-                        style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
-                      >
-                        <View testID={"agent-live-status-" + info().id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: STATUS_COLOR[info().status] }} />
-                        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, minWidth: 0 }}>
-                            <If when={info().forked_from}>
-                              <Icon testID={"agent-row-fork-" + info().id} name="git-fork" size={layout.iconXs} color={colors.muted} />
-                            </If>
-                            <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: selected() ? 600 : 500, flex: 1 }}>{sessionTitle(row())}</Text>
-                            <If when={treeRow().folded}>
-                              <Text testID={"agent-folded-count-" + info().id} style={{ color: colors.muted, fontSize: fontSize.label }}>+{treeRow().forks}</Text>
-                            </If>
+              <If when={showAll()} else={
+                <Each of={tree()} key={(row) => row.view.info.id}>
+                  {(treeRow) => ownRow(treeRow)}
+                </Each>
+              }>
+                <Each of={groups()} key={(group) => group.root}>
+                  {(group) => (
+                    <View testID={"agent-workspace-" + group().name} style={{ marginBottom: space.cozy }}>
+                      <View testID={"agent-workspace-header-" + group().name} style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: space.snug,
+                        paddingHorizontal: space.cozy,
+                        paddingTop: space.cozy,
+                        paddingBottom: space.tight,
+                      }}>
+                        <Icon name="folder-open" size={layout.iconXs} color={group().current ? colors.foreground : colors.muted} />
+                        <Text class="truncate" style={{ color: group().current ? colors.foreground : colors.muted, fontSize: fontSize.label, fontWeight: 600, flexShrink: 1 }}>{group().name}</Text>
+                        <If when={group().current}>
+                          <View testID="agent-workspace-current" style={{ paddingHorizontal: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+                            <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>{t("agent.workspaceCurrent")}</Text>
                           </View>
-                          <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
-                            {agentStatusLabel(info().status)} · {info().agent} · {workspaceFolderLabel(info().cwd, props.root)} · {ageLabel(info().updated_ms, props.store.now())}
-                          </Text>
-                        </View>
-                      </Button>
-                      <IconButton
-                        testID={"agent-delete-" + info().id}
-                        icon="x"
-                        label={t("agent.delete")}
-                        disabled={props.store.busy()}
-                        size={layout.controlXs}
-                        iconSize={layout.iconXs}
-                        onPress={() => { void props.store.close(info().id); }}
-                      />
+                        </If>
+                        <View style={{ flex: 1 }} />
+                        <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{t("agent.workspaceSessions", { count: group().count })}</Text>
+                      </View>
+                      <Each of={group().rows} key={(row) => row.view.info.id}>
+                        {(treeRow) => group().current ? ownRow(treeRow) : (
+                          <SessionRow
+                            row={treeRow()}
+                            root={group().root}
+                            now={props.store.now()}
+                            selected={false}
+                            busy={props.store.busy()}
+                            elsewhere={t("agent.openInWorkspace", { name: group().name })}
+                            onOpen={() => props.onOpenInWorkspace?.(group().root, treeRow().view.info.id)}
+                            onFold={() => toggleFold(treeRow().view.info.id)}
+                          />
+                        )}
+                      </Each>
                     </View>
-                  );
-                }}
-              </Each>
+                  )}
+                </Each>
+              </If>
             </View>
           </Scroll>
         </If>
       }>
         <View style={{ flex: 1, minHeight: 0 }}>{props.terminal}</View>
+      </If>
+    </View>
+  );
+}
+
+/**
+ * One session in the list. A session of another workspace (`elsewhere`, its
+ * tooltip) has no delete button: the window switches there to open it.
+ */
+function SessionRow(props: {
+  row: TreeRow<AgentView>;
+  root: string;
+  now: number;
+  selected: boolean;
+  busy: boolean;
+  elsewhere?: string;
+  onOpen: () => void;
+  onFold: () => void;
+  onDelete?: () => void;
+}) {
+  const info = () => props.row.view.info;
+  const waiting = () => info().status === "waiting_approval";
+  return (
+    <View testID={"agent-tree-row-" + info().id} style={{
+      flexDirection: "row",
+      alignItems: "center",
+      paddingRight: space.tight,
+      borderRadius: radius.base,
+      backgroundColor: waiting() ? colors.warningBg : props.selected ? colors.selected : "transparent",
+    }}>
+      <TreeGuides depth={props.row.depth} lines={props.row.lines} last={props.row.last} />
+      <View style={{ width: TREE_STEP, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}>
+        <If when={props.row.forks > 0} else={
+          <If when={props.row.depth > 0}>
+            <View style={{ alignSelf: "flex-start", width: TREE_STEP / 2, height: 1, backgroundColor: TREE_LINE }} />
+          </If>
+        }>
+          <View style={{ flex: 1 }} />
+          <IconButton
+            testID={"agent-fold-" + info().id}
+            icon={props.row.folded ? "chevron-right" : "chevron-down"}
+            label={props.row.folded ? t("agent.unfold", { count: props.row.forks }) : t("agent.fold")}
+            tooltip={props.row.folded ? t("agent.unfold", { count: props.row.forks }) : t("agent.fold")}
+            size={TREE_STEP}
+            iconSize={layout.iconXs}
+            onPress={props.onFold}
+          />
+          <View style={{ flex: 1, width: 1, backgroundColor: props.row.folded ? "transparent" : TREE_LINE }} />
+        </If>
+      </View>
+      <Button
+        testID={"agent-row-" + info().id}
+        selected={props.selected}
+        accessibilityLabel={props.elsewhere}
+        onPress={props.onOpen}
+        hoverStyle={{ backgroundColor: props.selected ? colors.selected : colors.accent }}
+        style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
+      >
+        <View testID={"agent-live-status-" + info().id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: STATUS_COLOR[info().status] }} />
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, minWidth: 0 }}>
+            <If when={info().forked_from}>
+              <Icon testID={"agent-row-fork-" + info().id} name="git-fork" size={layout.iconXs} color={colors.muted} />
+            </If>
+            <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: props.selected ? 600 : 500, flex: 1 }}>{sessionTitle(props.row.view)}</Text>
+            <If when={props.row.folded}>
+              <Text testID={"agent-folded-count-" + info().id} style={{ color: colors.muted, fontSize: fontSize.label }}>+{props.row.forks}</Text>
+            </If>
+          </View>
+          <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
+            {agentStatusLabel(info().status)} · {info().agent} · {workspaceFolderLabel(info().cwd, props.root)} · {ageLabel(info().updated_ms, props.now)}
+          </Text>
+        </View>
+      </Button>
+      <If when={props.onDelete} else={
+        <IconButton
+          testID={"agent-open-elsewhere-" + info().id}
+          icon="arrow-left-right"
+          label={props.elsewhere ?? ""}
+          tooltip={props.elsewhere}
+          size={layout.controlXs}
+          iconSize={layout.iconXs}
+          onPress={props.onOpen}
+        />
+      }>
+        <IconButton
+          testID={"agent-delete-" + info().id}
+          icon="x"
+          label={t("agent.delete")}
+          disabled={props.busy}
+          size={layout.controlXs}
+          iconSize={layout.iconXs}
+          onPress={() => props.onDelete?.()}
+        />
       </If>
     </View>
   );

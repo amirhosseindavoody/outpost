@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 38;
+pub const VERSION: u32 = 39;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -380,6 +380,10 @@ pub enum Request {
     },
     /// Lists structured agent sessions for the open workspace.
     AgentList,
+    /// Lists the structured agent sessions of every workspace on this
+    /// daemon, grouped by workspace root. Sessions can still only be attached
+    /// or changed from a connection that has their workspace open.
+    AgentListAll,
     /// Checks commands against the daemon host's PATH.
     AgentCommands {
         commands: Vec<String>,
@@ -712,6 +716,14 @@ pub struct AgentSessionInfo {
     /// Later events are this session's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copied_seq: Option<u64>,
+}
+
+/// The agent sessions of one workspace on the daemon's host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentWorkspaceSessions {
+    /// The canonical workspace root, as `Opened` reports it.
+    pub root: String,
+    pub sessions: Vec<AgentSessionInfo>,
 }
 
 /// One normalized transcript event. Assistant text and thoughts are deltas to append.
@@ -1486,6 +1498,9 @@ pub enum Response {
     AgentList {
         sessions: Vec<AgentSessionInfo>,
     },
+    AgentListAll {
+        workspaces: Vec<AgentWorkspaceSessions>,
+    },
     AgentCommands {
         found: Vec<String>,
     },
@@ -1812,6 +1827,7 @@ mod tests {
                 sidebar: "items".into(),
             },
             Request::AgentList,
+            Request::AgentListAll,
             Request::AgentStart {
                 agent: "Cursor Agent".into(),
                 model: Some("composer".into()),
@@ -2218,6 +2234,30 @@ mod tests {
                     body: AgentEventBody::AssistantText {
                         text: "Looking.".into(),
                     },
+                }],
+            },
+            Response::AgentListAll {
+                workspaces: vec![AgentWorkspaceSessions {
+                    root: "/home/dev/other".into(),
+                    sessions: vec![AgentSessionInfo {
+                        id: "abc-2".into(),
+                        agent: "Claude Code".into(),
+                        command: "claude".into(),
+                        backend: AgentBackend::Codex,
+                        model: None,
+                        available_models: Vec::new(),
+                        cwd: "/home/dev/other".into(),
+                        title: "Fix the build".into(),
+                        status: AgentStatus::Running,
+                        created_ms: 4,
+                        updated_ms: 5,
+                        seq: 6,
+                        error: None,
+                        permission_request: None,
+                        forked_from: None,
+                        side_of: None,
+                        copied_seq: None,
+                    }],
                 }],
             },
             Response::GitWorktrees {

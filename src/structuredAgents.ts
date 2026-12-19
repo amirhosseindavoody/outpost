@@ -5,8 +5,10 @@ import {
   attachAgentSession,
   cancelAgentSession,
   closeAgentSession,
+  allWorkspaceAgentsAvailable,
   forkAgentSession,
   listAgentSessions,
+  listAllAgentSessions,
   loadAgentHostInfo,
   promptAgentSession,
   startAgentSession,
@@ -28,8 +30,22 @@ import {
 } from "./agentTranscript";
 import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
 
-export { agentForkAvailable, structuredAgentsAvailable } from "./agentClient";
+export { agentForkAvailable, allWorkspaceAgentsAvailable, structuredAgentsAvailable } from "./agentClient";
 export type { AgentSessionInfo };
+
+/** Which sessions the list shows: the open workspace's, or every workspace's on the host. */
+export type AgentScope = "workspace" | "all";
+
+/** Another workspace's sessions, read-only until the window switches to it. */
+export type OtherWorkspace = {
+  root: string;
+  sessions: AgentView[];
+};
+
+function sameRoot(left: string, right: string): boolean {
+  const clean = (value: string) => value.replace(/\\/g, "/").replace(/(.)\/+$/, "$1");
+  return clean(left) === clean(right);
+}
 
 export type AgentView = {
   info: AgentSessionInfo;
@@ -50,7 +66,10 @@ export type StructuredAgentHost = {
   /// True while the agents sidebar is showing.
   listVisible(): boolean;
   backgroundSessionId(): string | null;
+  /// The open workspace as a target: its root, with the host for a remote one.
   workspaceRoot(): string;
+  /// The open workspace's root folder on its host, as the daemon names it.
+  workspacePath(): string;
   workspaceTrust(): string | undefined;
   configJson(): string;
   reportError(failure: unknown): void;
@@ -101,6 +120,10 @@ export function createStructuredAgents(host: StructuredAgentHost) {
   const now = signal(Date.now());
   /** Unsent follow-up text per session, so a fork can start with a message ready to edit. */
   const drafts = signal<Record<string, string>>({});
+  const scope = signal<AgentScope>("workspace");
+  const others = signal<OtherWorkspace[]>([]);
+  /** A session to open once the window has switched to its workspace. */
+  let pendingOpen: { root: string; id: string } | null = null;
   let disposed = false;
   let listEpoch = 0;
   // One ticket per session, so attaching a side question does not drop the
@@ -136,10 +159,25 @@ export function createStructuredAgents(host: StructuredAgentHost) {
   async function refresh() {
     if (!structuredAgentsAvailable() || !host.connected()) return;
     const epoch = listEpoch;
+    const root = host.workspaceRoot();
     try {
+      if (scope() === "all" && allWorkspaceAgentsAvailable()) {
+        const groups = await listAllAgentSessions();
+        if (disposed || epoch !== listEpoch || root !== host.workspaceRoot() || scope() !== "all") return;
+        const path = host.workspacePath();
+        applyList(groups.find((group) => sameRoot(group.root, path))?.sessions ?? []);
+        others.set(groups
+          .filter((group) => !sameRoot(group.root, path))
+          .map((group) => ({
+            root: group.root,
+            sessions: group.sessions.map((info) => ({ info, transcript: emptyTranscript() })),
+          })));
+        return;
+      }
       const listed = await listAgentSessions();
       if (disposed || epoch !== listEpoch) return;
       applyList(listed);
+      if (scope() === "workspace") others.set([]);
     } catch (failure) {
       if (!disposed && epoch === listEpoch) host.reportError(failure);
     }
@@ -198,8 +236,17 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     if (root !== seenRoot) {
       seenRoot = root;
       views.set({});
+      others.set([]);
       selectedId.set(null);
       if (screen() === "session" || screen() === "new") screen.set("list");
+      // A session opened from another workspace's group opens once the
+      // window is in that workspace.
+      const pending = pendingOpen;
+      if (pending && root && sameRoot(pending.root, host.workspacePath())) {
+        pendingOpen = null;
+        selectedId.set(pending.id);
+        screen.set("session");
+      }
     }
     if (!structuredAgentsAvailable() || !connected || !visible) return;
     let watching = true;
@@ -313,6 +360,27 @@ export function createStructuredAgents(host: StructuredAgentHost) {
 
   return {
     views,
+    others,
+    scope,
+    /** Shows the open workspace's sessions or every workspace's, and reloads the list. */
+    setScope(next: AgentScope) {
+      const allowed: AgentScope = next === "all" && allWorkspaceAgentsAvailable() ? "all" : "workspace";
+      if (scope() === allowed) return;
+      scope.set(allowed);
+      if (allowed === "workspace") others.set([]);
+      void refresh();
+    },
+    /**
+     * Remembers a session in another workspace to open after the window
+     * switches there. The caller does the switch.
+     */
+    openAfterSwitch(root: string, id: string) {
+      pendingOpen = { root, id };
+    },
+    /** Forgets a session waiting on a workspace switch that did not happen. */
+    cancelOpenAfterSwitch() {
+      pendingOpen = null;
+    },
     picker,
     selectedId,
     screen,
@@ -431,6 +499,7 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       attachEpoch += 1;
       attachTickets.clear();
       views.set({});
+      others.set([]);
       selectedId.set(null);
       screen.set("list");
     },

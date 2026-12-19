@@ -295,3 +295,53 @@ export function sessionTree<T extends { info: TreeInfo }>(
   for (const view of shown) walk(view, 0, [], true);
   return rows;
 }
+
+/** The sessions of one workspace in the all-workspaces list. */
+export type WorkspaceGroup<T> = {
+  root: string;
+  /** The folder name shown as the group's title. */
+  name: string;
+  /** The workspace that is open in this window. */
+  current: boolean;
+  /** Sessions in the group, side questions not counted. */
+  count: number;
+  rows: TreeRow<T>[];
+};
+
+function sameRoot(left: string, right: string): boolean {
+  const clean = (value: string) => value.replace(/\\/g, "/").replace(/(.)\/+$/, "$1");
+  return clean(left) === clean(right);
+}
+
+/** The last folder of a workspace root, which names its group. */
+export function workspaceRootName(root: string): string {
+  const parts = root.replace(/\\/g, "/").split("/").filter(Boolean);
+  return parts.pop() || root || "/";
+}
+
+/**
+ * The all-workspaces session list: the open workspace first, even with no
+ * sessions, then every other workspace that has sessions, by folder name.
+ * Each group is its own fork tree. `others` may repeat the open workspace;
+ * its sessions come from `current` instead.
+ */
+export function workspaceGroups<T extends { info: TreeInfo }>(
+  root: string,
+  current: readonly T[],
+  others: readonly { root: string; sessions: readonly T[] }[],
+  folded: ReadonlySet<string> = new Set(),
+): WorkspaceGroup<T>[] {
+  const group = (groupRoot: string, views: readonly T[], isCurrent: boolean): WorkspaceGroup<T> => ({
+    root: groupRoot,
+    name: workspaceRootName(groupRoot),
+    current: isCurrent,
+    count: views.filter((view) => !view.info.side_of).length,
+    rows: sessionTree(views, folded),
+  });
+  const rest = others
+    .filter((other) => !sameRoot(other.root, root))
+    .map((other) => group(other.root, other.sessions, false))
+    .filter((other) => other.count > 0)
+    .sort((left, right) => left.name.localeCompare(right.name) || left.root.localeCompare(right.root));
+  return [group(root, current, true), ...rest];
+}
