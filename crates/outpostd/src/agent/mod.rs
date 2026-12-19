@@ -20,7 +20,7 @@ use outpost_protocol::{
 use process::lock;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, DirBuilder, File};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
@@ -32,9 +32,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) const MAX_TEXT: usize = 64 * 1024;
 const MAX_SESSIONS: usize = 32;
 const MAX_PER_WORKSPACE: usize = 8;
+/// Side questions kept per session. A new one past this closes the oldest
+/// side question that is not answering.
+const MAX_SIDE_QUESTIONS: usize = 8;
 const MAX_PROMPT: usize = 256 * 1024;
 const MAX_REPLAY: usize = 8 * 1024;
 const MAX_EVENTS: usize = 4_000;
+/// At most this many events are copied into a fork or side question, so the
+/// copy keeps room for its own turns under [`MAX_EVENTS`].
+const MAX_COPIED_EVENTS: usize = 3_000;
+const SIDE_NOTE: &str = "You are answering a side question about the conversation below. \
+It is separate from the main conversation, which keeps going without your answer. \
+Answer briefly from what you already know. Do not edit files or run commands that change anything.";
 const STREAM_BATCH: usize = 32;
 const OLD_RESTART_ERROR: &str = "The daemon restarted and this agent process is gone.";
 
@@ -181,6 +190,9 @@ struct SessionState {
 struct Session {
     id: String,
     root: PathBuf,
+    /// The session a side question is about. Side sessions do not count
+    /// toward the per-workspace limit and close with their parent.
+    side_of: Option<String>,
     dir: PathBuf,
     launch: Launch,
     actions: Mutex<()>,
@@ -319,7 +331,8 @@ impl Agents {
             backend,
             trust_workspace: crate::trust::is_trusted(workspace.path()),
         };
-        let session = self.make_session(workspace, agent, launch)?;
+        let session =
+            self.make_session(workspace, &agent.name, agent.models.clone(), launch, None)?;
         let env = env.to_vec();
         let action = lock(&session.actions);
         let started = match session.launch.backend {
@@ -428,6 +441,116 @@ impl Agents {
         Ok(())
     }
 
+    /// Starts an idle copy of a conversation. The copy runs the same agent
+    /// command in the same folder. Its first prompt starts a new process and
+    /// sends the copied conversation as context, the same way a session
+    /// continues after the daemon restarts.
+    ///
+    /// A fork of a session that is mid-turn leaves out the running turn, so
+    /// the copy never holds a half-finished tool call.
+    pub(crate) fn fork(
+        &self,
+        workspace: &Workspace,
+        id: &str,
+        before_seq: Option<u64>,
+    ) -> Result<AgentSessionInfo> {
+        let source = self.get(workspace, id)?;
+        ensure!(
+            source.side_of.is_none(),
+            "a side question cannot be forked; fork the main conversation instead"
+        );
+        let cut = before_seq.or_else(|| {
+            source
+                .busy
+                .load(Ordering::SeqCst)
+                .then(|| source.last_user_seq())
+                .flatten()
+        });
+        let (history, title) = source.history(cut);
+        let info = source.info();
+        let session = self.make_session(
+            workspace,
+            &info.agent,
+            info.available_models.clone(),
+            source.copied_launch(),
+            None,
+        )?;
+        session.copy_history(history, title, Some(source.id.clone()));
+        session.set_status(AgentStatus::Done);
+        self.bump();
+        Ok(session.info())
+    }
+
+    /// Asks `text` in a side session that has a copy of the conversation so
+    /// far, including a turn that is still running. Nothing is added to the
+    /// main session. Earlier side questions stay, up to
+    /// [`MAX_SIDE_QUESTIONS`]; each takes follow-ups with [`Agents::prompt`].
+    pub(crate) fn side_question(
+        &self,
+        workspace: &Workspace,
+        id: &str,
+        text: String,
+        env: &[(String, String)],
+    ) -> Result<AgentSessionInfo> {
+        let text = checked_prompt(&text)?;
+        let source = self.get(workspace, id)?;
+        ensure!(
+            source.side_of.is_none(),
+            "ask a follow-up in the open side question instead"
+        );
+        let mut earlier: Vec<(u64, String, bool)> = {
+            let inner = lock(&self.inner);
+            inner
+                .sessions
+                .values()
+                .filter(|session| session.side_of.as_deref() == Some(id))
+                .map(|session| {
+                    (
+                        session.info().created_ms,
+                        session.id.clone(),
+                        session.busy.load(Ordering::SeqCst),
+                    )
+                })
+                .collect()
+        };
+        earlier.sort();
+        let mut extra = (earlier.len() + 1).saturating_sub(MAX_SIDE_QUESTIONS);
+        for (_, side, busy) in earlier {
+            if extra == 0 {
+                break;
+            }
+            if !busy {
+                self.drop_session(&side);
+                extra -= 1;
+            }
+        }
+        let (history, _) = source.history(None);
+        let info = source.info();
+        let session = self.make_session(
+            workspace,
+            &info.agent,
+            info.available_models.clone(),
+            source.copied_launch(),
+            Some(source.id.clone()),
+        )?;
+        session.copy_history(history, title_from(&text), None);
+        let action = lock(&session.actions);
+        // A side session has no agent-side id yet, so a follow-up start replays
+        // the copied conversation with the side-question note.
+        let started = match session.launch.backend {
+            AgentBackend::Acp => acp::start(Arc::clone(&session), text, env.to_vec(), true),
+            AgentBackend::Cursor | AgentBackend::Codex | AgentBackend::Claude => {
+                jsonl::start(Arc::clone(&session), text, env.to_vec(), true)
+            }
+        };
+        drop(action);
+        if let Err(error) = started {
+            self.drop_session(&session.id);
+            return Err(error);
+        }
+        Ok(session.info())
+    }
+
     /// Events the stream has not pushed yet. The first look at a session
     /// replays its transcript so a subscriber cannot miss the turn that
     /// started it.
@@ -472,8 +595,10 @@ impl Agents {
     fn make_session(
         &self,
         workspace: &Workspace,
-        agent: &AgentConfig,
+        name: &str,
+        models: Vec<String>,
         launch: Launch,
+        side_of: Option<String>,
     ) -> Result<Arc<Session>> {
         let id = format!(
             "{:x}-{}",
@@ -481,12 +606,15 @@ impl Agents {
             self.next.fetch_add(1, Ordering::Relaxed)
         );
         let dir = lock(&self.inner).dir.join(&id);
+        let side = side_of.is_some();
         let session = Session::create(
             id,
             workspace.path().to_owned(),
             dir,
-            agent,
+            name,
+            models,
             launch,
+            side_of,
             Arc::clone(&self.generation),
         )?;
         {
@@ -494,9 +622,10 @@ impl Agents {
             let in_workspace = inner
                 .sessions
                 .values()
-                .filter(|existing| existing.root == workspace.path())
+                .filter(|existing| existing.root == workspace.path() && existing.side_of.is_none())
                 .count();
-            if inner.sessions.len() >= MAX_SESSIONS || in_workspace >= MAX_PER_WORKSPACE {
+            if inner.sessions.len() >= MAX_SESSIONS || (!side && in_workspace >= MAX_PER_WORKSPACE)
+            {
                 drop(inner);
                 session.delete_files();
                 bail!("agent session limit reached; close an existing session");
@@ -509,17 +638,30 @@ impl Agents {
         Ok(session)
     }
 
+    /// Drops a session and every side question about it.
     fn drop_session(&self, id: &str) {
-        let session = {
+        let removed: Vec<_> = {
             let mut inner = lock(&self.inner);
-            inner.sessions.remove(id)
+            let sides: Vec<String> = inner
+                .sessions
+                .values()
+                .filter(|session| session.side_of.as_deref() == Some(id))
+                .map(|session| session.id.clone())
+                .collect();
+            std::iter::once(id.to_owned())
+                .chain(sides)
+                .filter_map(|id| inner.sessions.remove(&id))
+                .collect()
         };
-        if let Some(session) = session {
+        if removed.is_empty() {
+            return;
+        }
+        for session in removed {
             let _action = lock(&session.actions);
             session.stop_process();
             session.delete_files();
-            self.bump();
         }
+        self.bump();
     }
 
     fn get(&self, workspace: &Workspace, id: &str) -> Result<Arc<Session>> {
@@ -542,12 +684,15 @@ impl Agents {
 }
 
 impl Session {
+    #[allow(clippy::too_many_arguments)]
     fn create(
         id: String,
         root: PathBuf,
         dir: PathBuf,
-        agent: &AgentConfig,
+        name: &str,
+        models: Vec<String>,
         launch: Launch,
+        side_of: Option<String>,
         generation: Arc<AtomicU64>,
     ) -> Result<Arc<Self>> {
         DirBuilder::new()
@@ -564,11 +709,11 @@ impl Session {
             .to_owned();
         let info = AgentSessionInfo {
             id: id.clone(),
-            agent: agent.name.clone(),
+            agent: name.to_owned(),
             command: launch.program.clone(),
             backend: launch.backend,
             model: launch.model.clone(),
-            available_models: agent.models.clone(),
+            available_models: models,
             cwd,
             title: title_from(""),
             status: AgentStatus::Starting,
@@ -577,10 +722,14 @@ impl Session {
             seq: 0,
             error: None,
             permission_request: None,
+            forked_from: None,
+            side_of: side_of.clone(),
+            copied_seq: None,
         };
         let session = Arc::new(Self {
             id,
             root,
+            side_of,
             dir,
             launch,
             actions: Mutex::new(()),
@@ -654,6 +803,7 @@ impl Session {
         Some(Arc::new(Self {
             id: id.to_owned(),
             root,
+            side_of: info.side_of.clone(),
             dir: dir.to_owned(),
             launch: Launch {
                 program: meta.program,
@@ -716,6 +866,92 @@ impl Session {
         (state.info.clone(), events)
     }
 
+    fn last_user_seq(&self) -> Option<u64> {
+        lock(&self.state)
+            .events
+            .iter()
+            .rev()
+            .find(|event| matches!(event.body, AgentEventBody::UserMessage { .. }))
+            .map(|event| event.seq)
+    }
+
+    /// The conversation a fork or side question copies: messages, thoughts,
+    /// tool calls, plans and turn ends before `before`. Status, permission and
+    /// error events belong to this session's process and are left out.
+    /// Returns the bodies and the title the copy should use.
+    fn history(&self, before: Option<u64>) -> (Vec<AgentEventBody>, String) {
+        let state = lock(&self.state);
+        let mut bodies: Vec<AgentEventBody> = state
+            .events
+            .iter()
+            .filter(|event| before.is_none_or(|before| event.seq < before))
+            .filter(|event| {
+                matches!(
+                    event.body,
+                    AgentEventBody::UserMessage { .. }
+                        | AgentEventBody::AssistantText { .. }
+                        | AgentEventBody::Thought { .. }
+                        | AgentEventBody::ToolCall { .. }
+                        | AgentEventBody::Plan { .. }
+                        | AgentEventBody::Done { .. }
+                )
+            })
+            .map(|event| event.body.clone())
+            .collect();
+        if bodies.len() > MAX_COPIED_EVENTS {
+            bodies.drain(..bodies.len() - MAX_COPIED_EVENTS);
+        }
+        let title = if bodies
+            .iter()
+            .any(|body| matches!(body, AgentEventBody::UserMessage { .. }))
+        {
+            state.info.title.clone()
+        } else {
+            title_from("")
+        };
+        (bodies, title)
+    }
+
+    /// The launch for a fork or side question of this session. The workspace
+    /// trust is checked again when the copy starts its process.
+    fn copied_launch(&self) -> Launch {
+        Launch {
+            trust_workspace: crate::trust::is_trusted(&self.root),
+            ..self.launch.clone()
+        }
+    }
+
+    /// Writes copied events into a new session and records where they came from.
+    fn copy_history(
+        &self,
+        history: Vec<AgentEventBody>,
+        title: String,
+        forked_from: Option<String>,
+    ) {
+        let mut written = Vec::with_capacity(history.len());
+        {
+            let mut state = lock(&self.state);
+            for body in history {
+                state.info.seq += 1;
+                let event = AgentEvent {
+                    seq: state.info.seq,
+                    session_id: state.info.id.clone(),
+                    body,
+                };
+                state.events.push(event.clone());
+                written.push(event);
+            }
+            state.info.title = title;
+            state.info.forked_from = forked_from;
+            state.info.copied_seq = (state.info.seq > 0).then_some(state.info.seq);
+            state.info.updated_ms = now_ms();
+        }
+        for event in &written {
+            self.write_event(event);
+        }
+        self.persist_meta();
+    }
+
     fn resume_id(&self) -> Option<String> {
         let state = lock(&self.state);
         state.resume_id.clone().or_else(|| state.remote_id.clone())
@@ -723,16 +959,28 @@ impl Session {
 
     fn prompt_with_replay(&self, prompt: &str) -> String {
         let state = lock(&self.state);
-        let mut sections: Vec<(&str, Vec<&str>)> = Vec::new();
+        let mut sections: Vec<(&str, Vec<std::borrow::Cow<'_, str>>)> = Vec::new();
         let mut remaining = MAX_REPLAY;
+        let mut tools_seen = HashSet::new();
         for event in state.events.iter().rev() {
-            let (role, text) = match &event.body {
-                AgentEventBody::UserMessage { text } => ("User", text),
-                AgentEventBody::AssistantText { text } => ("Assistant", text),
+            let (role, text): (&str, std::borrow::Cow<'_, str>) = match &event.body {
+                AgentEventBody::UserMessage { text } => ("User", text.as_str().into()),
+                AgentEventBody::AssistantText { text } => ("Assistant", text.as_str().into()),
+                // Each tool call is a full snapshot. The newest one names the outcome.
+                AgentEventBody::ToolCall {
+                    id, title, status, ..
+                } if tools_seen.insert(id.as_str()) => (
+                    "Tool",
+                    format!("{} ({})", clip(title, 200), tool_status_word(*status)).into(),
+                ),
                 _ => continue,
             };
             let start = text.ceil_char_boundary(text.len().saturating_sub(remaining));
-            let text = &text[start..];
+            let text: std::borrow::Cow<'_, str> = match text {
+                std::borrow::Cow::Borrowed(text) => text[start..].into(),
+                std::borrow::Cow::Owned(text) => text[start..].to_owned().into(),
+            };
+            let used = role.len() + text.len() + 4;
             if let Some((last_role, chunks)) = sections.last_mut()
                 && *last_role == role
                 && role == "Assistant"
@@ -741,20 +989,30 @@ impl Session {
             } else {
                 sections.push((role, vec![text]));
             }
-            remaining = remaining.saturating_sub(role.len() + text.len() + 4);
+            remaining = remaining.saturating_sub(used);
             if remaining == 0 {
                 break;
             }
         }
+        let side = self.side_of.is_some();
         if sections.is_empty() {
-            return prompt.to_owned();
+            return if side {
+                format!("{SIDE_NOTE}\n\nSide question:\n{prompt}")
+            } else {
+                prompt.to_owned()
+            };
         }
-        let mut replay = String::from("Earlier conversation (context only):\n");
+        let mut replay = String::new();
+        if side {
+            replay.push_str(SIDE_NOTE);
+            replay.push_str("\n\n");
+        }
+        replay.push_str("Earlier conversation (context only):\n");
         for (role, chunks) in sections.into_iter().rev() {
             replay.push_str(role);
             replay.push_str(": ");
             for chunk in chunks.into_iter().rev() {
-                replay.push_str(chunk);
+                replay.push_str(&chunk);
             }
             replay.push('\n');
         }
@@ -984,7 +1242,9 @@ impl Session {
             state.info.updated_ms = now_ms();
             match &body {
                 AgentEventBody::UserMessage { text }
-                    if state.info.title.is_empty() || state.info.title == "New session" =>
+                    if state.info.title.is_empty()
+                        || state.info.title == "New session"
+                        || first_own_message_of_fork(&state) =>
                 {
                     state.info.title = title_from(text);
                 }
@@ -1057,13 +1317,8 @@ impl Session {
                 .entry(patch.id.clone())
                 .or_insert_with(|| ToolSnap::new(&patch.id));
             if let Some(update) = acp_update {
-                tool.acp_title.apply(
-                    &mut patch,
-                    update,
-                    tool.kind,
-                    &self.root,
-                    &self.launch.cwd,
-                );
+                tool.acp_title
+                    .apply(&mut patch, update, tool.kind, &self.root, &self.launch.cwd);
             }
             tool.merge(patch);
             tool.event()
@@ -1280,6 +1535,27 @@ fn repeated_error(events: &[AgentEvent], message: &str) -> bool {
     false
 }
 
+/// A fork keeps its parent's title until its own first message, which then
+/// names it, so forks of one session can be told apart.
+fn first_own_message_of_fork(state: &SessionState) -> bool {
+    let (Some(_), Some(copied)) = (&state.info.forked_from, state.info.copied_seq) else {
+        return false;
+    };
+    !state
+        .events
+        .iter()
+        .any(|event| event.seq > copied && matches!(event.body, AgentEventBody::UserMessage { .. }))
+}
+
+fn tool_status_word(status: AgentToolStatus) -> &'static str {
+    match status {
+        AgentToolStatus::Pending => "pending",
+        AgentToolStatus::InProgress => "running",
+        AgentToolStatus::Completed => "done",
+        AgentToolStatus::Failed => "failed",
+    }
+}
+
 fn title_from(prompt: &str) -> String {
     let line = prompt.lines().next().unwrap_or("").trim();
     if line.is_empty() {
@@ -1383,6 +1659,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_side_question_replays_tool_calls_and_its_note() {
+        let temp = tempfile::tempdir().unwrap();
+        let agent = AgentConfig {
+            name: "Mock ACP".into(),
+            command: "outpostd".into(),
+            args: Vec::new(),
+            backend: Some(AgentBackend::Acp),
+            models: Vec::new(),
+        };
+        let session = Session::create(
+            "side".into(),
+            temp.path().to_owned(),
+            temp.path().join("side"),
+            &agent.name,
+            Vec::new(),
+            launch_of(&agent, None),
+            Some("main".into()),
+            Arc::new(AtomicU64::new(0)),
+        )
+        .unwrap();
+        assert_eq!(
+            session.prompt_with_replay("What changed?"),
+            format!("{SIDE_NOTE}\n\nSide question:\nWhat changed?")
+        );
+        let tool = |status| AgentEventBody::ToolCall {
+            id: "edit-1".into(),
+            title: "Edit README.md".into(),
+            kind: AgentToolKind::Edit,
+            status,
+            command: None,
+            diff: None,
+            locations: vec!["README.md".into()],
+            output: None,
+            raw_input: None,
+        };
+        session.copy_history(
+            vec![
+                AgentEventBody::UserMessage {
+                    text: "Tidy the docs".into(),
+                },
+                tool(AgentToolStatus::InProgress),
+                tool(AgentToolStatus::Completed),
+                AgentEventBody::AssistantText {
+                    text: "Done.".into(),
+                },
+            ],
+            "Tidy the docs".into(),
+            None,
+        );
+        let info = session.info();
+        assert_eq!(info.side_of.as_deref(), Some("main"));
+        assert_eq!(info.copied_seq, Some(4));
+        assert_eq!(
+            session.prompt_with_replay("What changed?"),
+            format!(
+                "{SIDE_NOTE}\n\nEarlier conversation (context only):\nUser: Tidy the docs\n\
+                 Tool: Edit README.md (done)\nAssistant: Done.\n\nCurrent user message:\nWhat changed?"
+            )
+        );
+    }
+
+    #[test]
     fn a_turn_ended_by_the_agent_retires_pending_approval() {
         let temp = tempfile::tempdir().unwrap();
         let agent = AgentConfig {
@@ -1396,8 +1734,10 @@ mod tests {
             "session".into(),
             temp.path().to_owned(),
             temp.path().join("session"),
-            &agent,
+            &agent.name,
+            Vec::new(),
             launch_of(&agent, None),
+            None,
             Arc::new(AtomicU64::new(0)),
         )
         .unwrap();
@@ -1420,7 +1760,11 @@ mod tests {
 
         session.finish_turn(Some("cancelled".into()));
 
-        assert!(session.take_permission("50000", Some("allow-once")).is_err());
+        assert!(
+            session
+                .take_permission("50000", Some("allow-once"))
+                .is_err()
+        );
         let (info, events) = session.snapshot(0);
         assert_eq!(info.status, AgentStatus::Canceled);
         assert!(info.permission_request.is_none());

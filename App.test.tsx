@@ -6299,6 +6299,163 @@ test("updates mounted agent cards from live tool events", async () => {
   await app.waitUntil(() => app.shows(diff) && !app.shows(`${diff} >> text:+revised preview`));
 });
 
+test("the agent panel tracks changes and artifacts, forks a conversation and asks a side question", async () => {
+  const root = "/home/dev/project";
+  type Session = Record<string, unknown> & { id: string };
+  const base = {
+    agent: "Mock", command: "outpostd", backend: "acp", cwd: root, created_ms: 1, updated_ms: 2,
+  };
+  const main: Session = { ...base, id: "s1", title: "Tidy the docs", status: "idle", seq: 7 };
+  const work: AgentEvent["body"][] = [
+    { type: "user_message", text: "Tidy the docs" },
+    { type: "tool_call", id: "edit-readme", title: "Edit README.md", kind: "edit", status: "completed", locations: [`${root}/README.md`], diff: "--- a/README.md\n+++ b/README.md\n# Demo\nOld intro.\n\n---\n# Demo\nNew intro.\nSecond line.\n" },
+    { type: "tool_call", id: "write-notes", title: "Write docs/notes.md", kind: "edit", status: "completed", locations: ["docs/notes.md"], diff: "--- a/docs/notes.md\n+++ b/docs/notes.md\n\n---\n# Notes\n" },
+    { type: "tool_call", id: "remove-old", title: "Delete old.txt", kind: "delete", status: "completed", locations: ["old.txt"] },
+    { type: "assistant_text", text: "I wrote [the notes](docs/notes.md).\n\n```sh\ncargo run -- --demo\n```\n\nMore at https://example.com/demo." },
+    { type: "done", stop_reason: "end_turn" },
+    { type: "user_message", text: "Now add a changelog" },
+  ];
+  const sessions: Session[] = [main];
+  const events: Record<string, AgentEvent[]> = {
+    s1: work.map((body, index) => ({ seq: index + 1, session_id: "s1", body })),
+  };
+  const forks: Array<[string, number]> = [];
+  const asked: Array<[string, string]> = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.agentList": () => JSON.stringify(sessions),
+        "WorkspaceHost.agentAttach": (id: string, after: number) => JSON.stringify({
+          session: sessions.find((session) => session.id === id),
+          events: (events[id] ?? []).filter((event) => event.seq > after),
+        }),
+        "WorkspaceHost.agentFork": (id: string, beforeSeq: number) => {
+          forks.push([id, beforeSeq]);
+          const copied = (events[id] ?? []).filter((event) => !beforeSeq || event.seq < beforeSeq);
+          const fork: Session = { ...base, id: "s2", title: "Tidy the docs", status: "done", seq: copied.length + 1, forked_from: id, copied_seq: copied.length };
+          events.s2 = [
+            ...copied.map((event, index) => ({ ...event, seq: index + 1, session_id: "s2" })),
+            { seq: copied.length + 1, session_id: "s2", body: { type: "status", status: "done" } },
+          ];
+          sessions.push(fork);
+          return JSON.stringify(fork);
+        },
+        "WorkspaceHost.agentSideQuestion": (id: string, text: string) => {
+          asked.push([id, text]);
+          const copied = events[id] ?? [];
+          const side: Session = { ...base, id: "s3", title: text, status: "idle", seq: copied.length + 2, side_of: id, copied_seq: copied.length };
+          events.s3 = [
+            ...copied.map((event) => ({ ...event, session_id: "s3" })),
+            { seq: copied.length + 1, session_id: "s3", body: { type: "user_message", text } },
+            { seq: copied.length + 2, session_id: "s3", body: { type: "assistant_text", text: `Side answer: ${text}` } },
+          ];
+          sessions.push(side);
+          return JSON.stringify(side);
+        },
+        "WorkspaceHost.agentPrompt": (id: string, text: string) => {
+          const list = events[id] ?? [];
+          const seq = (list[list.length - 1]?.seq ?? 0) + 1;
+          list.push(
+            { seq, session_id: id, body: { type: "user_message", text } },
+            { seq: seq + 1, session_id: id, body: { type: "assistant_text", text: `Side follow-up: ${text}` } },
+          );
+          events[id] = list;
+          const session = sessions.find((item) => item.id === id)!;
+          session.seq = seq + 1;
+          return JSON.stringify(session);
+        },
+        "WorkspaceHost.agentClose": (id: string) => {
+          sessions.splice(0, sessions.length, ...sessions.filter((session) => session.id !== id && session.side_of !== id));
+        },
+        "WorkspaceHost.workspaceEventsNext": async () => {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agent_events: [] });
+        },
+      },
+    },
+  });
+  await app.press("id:tab-agents");
+  await app.press("id:agent-row-s1");
+  await app.waitFor("id:agent-session-view");
+  await app.waitFor("id:agent-tab-changes >> text:3");
+  await app.waitFor("id:agent-tab-artifacts >> text:3");
+
+  // Changes: each file once, with its status, and its diff on demand.
+  await app.press("id:agent-tab-changes");
+  await app.waitFor("text:3 files changed");
+  await app.waitFor("id:agent-change-README.md >> text:Modified");
+  await app.waitFor("id:agent-change-docs/notes.md >> text:Added");
+  await app.waitFor("id:agent-change-old.txt >> text:Deleted");
+  expect(app.shows("id:agent-change-diff-write-notes")).toBe(false);
+  await app.press("id:agent-change-toggle-docs/notes.md");
+  await app.waitFor("id:agent-change-diff-write-notes");
+
+  // Artifacts: the new file, the code block and the link.
+  await app.press("id:agent-tab-artifacts");
+  await app.waitFor("id:agent-artifact-file-docs/notes.md");
+  await app.waitFor("text:cargo run -- --demo");
+  await app.waitFor("text:https://example.com/demo");
+  await app.press("id:agent-artifact-copy");
+  await app.waitUntil(() => app.clipboard() === "cargo run -- --demo");
+  await app.waitFor("id:agent-artifact-copied");
+
+  // A side question answers in its own panel and never becomes a session row.
+  await app.press("id:agent-tab-chat");
+  await app.press("id:agent-side-toggle");
+  await app.type("id:agent-follow-up", "Which files changed?");
+  await app.press("id:agent-send");
+  await app.waitUntil(() => asked.length === 1);
+  expect(asked[0]).toEqual(["s1", "Which files changed?"]);
+  await app.waitFor("id:agent-side-panel >> text:Side answer: Which files changed?");
+  expect(app.shows("id:agent-side-panel >> text:Tidy the docs")).toBe(false);
+  // A follow-up goes to the same side question.
+  await app.type("id:agent-side-follow-up", "And why?");
+  await app.press("id:agent-side-send");
+  await app.waitFor("id:agent-side-panel >> text:Side follow-up: And why?");
+  expect(asked.length).toBe(1);
+  await app.press("id:agent-side-close");
+  await app.waitUntil(() => !app.shows("id:agent-side-panel"));
+  // The side question stays in Artifacts and opens again from there.
+  await app.waitFor("id:agent-tab-artifacts >> text:4");
+  await app.press("id:agent-tab-artifacts");
+  await app.waitFor("id:agent-artifact-side-s3 >> text:2 questions");
+  await app.press("id:agent-artifact-side-s3");
+  await app.waitFor("id:agent-side-panel >> text:Side follow-up: And why?");
+  await app.press("id:agent-side-close");
+
+  // A fork from the second message copies what came before it and offers the
+  // message again to edit.
+  await app.press("id:agent-fork-from-7");
+  await app.waitUntil(() => forks.length === 1);
+  expect(forks[0]).toEqual(["s1", 7]);
+  await app.waitFor("id:agent-breadcrumb >> text:This fork");
+  await app.waitFor("id:agent-crumb-s1");
+  await app.waitFor("id:agent-fork-point");
+  await app.waitUntil(() => app.value("id:agent-follow-up") === "Now add a changelog");
+
+  // The fork links back to its parent, and the parent lists the fork.
+  await app.press("id:agent-open-parent");
+  await app.waitUntil(() => !app.shows("id:agent-breadcrumb"));
+  await app.press("id:agent-tab-artifacts");
+  await app.press("id:agent-artifact-fork-s2");
+  await app.waitFor("id:agent-breadcrumb");
+  await app.press("id:agent-crumb-s1");
+  await app.waitUntil(() => !app.shows("id:agent-breadcrumb"));
+  await app.press("id:agent-back");
+  await app.waitFor("id:agent-row-fork-s2");
+  expect(app.shows("id:agent-row-s3")).toBe(false);
+  // The list draws the fork tree like a file tree, and a session folds its forks.
+  await app.waitFor("id:agent-tree-row-s2 >> id:agent-tree-guide-0");
+  await app.press("id:agent-fold-s1");
+  await app.waitUntil(() => !app.shows("id:agent-row-s2"));
+  await app.waitFor("id:agent-folded-count-s1");
+  await app.press("id:agent-fold-s1");
+  await app.waitFor("id:agent-row-s2");
+}, 90_000);
+
 test("the model menu opens from a click and from Down+Enter", async () => {
   const stubs = modules();
   let startedModel: string | null = "unset";

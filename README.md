@@ -157,6 +157,25 @@ Select **End agent session** on a session row to end that session.
 The daemon keeps the session running when you close the view or disconnect. Open the session again to read the transcript.
 A daemon restart stops the agent and keeps the transcript. Send a follow-up to restart the agent. The daemon resumes the saved agent session when it can. If it starts a new agent session, it sends a short part of the saved conversation for context.
 
+A session has three tabs:
+
+- **Conversation** shows the transcript.
+- **Changes** lists each file that the agent added, changed, moved, or deleted, with line counts. Select a file to see each of its diffs. Select **Open file** to open it in the editor.
+- **Artifacts** lists what the agent made: new files, code blocks from its replies (select **Copy code**), web links, the side questions you asked, and the forks of the session. Select a side question or a fork to open it.
+
+The lists come from the tool calls in the transcript, so they work with every agent that reports its file edits.
+
+To try another direction without losing the current one, fork the conversation:
+
+- Select **Fork conversation** in the session header to copy the whole conversation into a new session. If the agent is still working, the copy leaves out the running turn and puts its message in the new session's message box.
+- Select **Fork from here** under one of your messages to copy only what came before it. That message goes into the new session's message box, so you can change it and send it again.
+
+The fork starts with no agent process. Its first message starts the agent and sends the copied conversation for context, the same way a session continues after a daemon restart. A fork counts toward the limit of 8 sessions in a workspace.
+
+Forks make a tree. A fork keeps its parent's title until you send its first message, which then names it. In the session list, each fork sits under the session it came from, with guide lines as in the file explorer. Select the arrow beside a session to hide or show its forks. A fork shows the path from the first session above its tabs; select a session in the path to go to it, or select **Open the session this was forked from** in the header to go up one level.
+
+To ask something without adding it to the conversation, select **Side question**, type the question, and select **Ask**. The answer shows in a panel above the message box. The side question runs in a separate agent process that gets a copy of the conversation so far, also while the agent is still working. Type a follow-up in the panel's own box to keep asking in the same side question. Each new **Side question** starts a separate one, and the earlier ones stay under **Artifacts**. A session keeps up to 8 side questions; a ninth closes the oldest one that is not answering. Side questions do not show in the session list and do not count toward the session limit.
+
 To ask about a file in the editor, do these steps.
 
 1. Open **Ask agent** from the command palette.

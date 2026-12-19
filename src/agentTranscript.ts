@@ -52,6 +52,12 @@ export type AgentSessionInfo = {
   seq: number;
   error?: string;
   permission_request?: string;
+  /** The session this one was forked from. */
+  forked_from?: string;
+  /** The session this side question is about. */
+  side_of?: string;
+  /** The last event copied from another session by a fork or side question. */
+  copied_seq?: number;
 };
 
 export type AgentEventBody =
@@ -330,6 +336,46 @@ export function pendingPermission(transcript: Transcript): Extract<TranscriptIte
 
 export function agentTurnBusy(status: AgentStatus | null | undefined): boolean {
   return status === "starting" || status === "resuming" || status === "running" || status === "waiting_approval";
+}
+
+/** The event sequence number in a transcript row key such as `user:12`. */
+export function itemSeq(item: TranscriptItem): number | null {
+  const match = /:(\d+)$/.exec(item.key);
+  return match ? Number(match[1]) : null;
+}
+
+/** Rows that started after `seq`: a side session's own question and answer. */
+export function itemsAfter(items: readonly TranscriptItem[], seq: number | undefined): TranscriptItem[] {
+  if (!seq) return items.slice();
+  const start = items.findIndex((item) => {
+    const at = itemSeq(item);
+    return at !== null && at > seq;
+  });
+  return start < 0 ? [] : items.slice(start);
+}
+
+/** The key of the last row copied into a fork, where its own turns begin. */
+export function forkPointKey(items: readonly TranscriptItem[], copiedSeq: number | undefined): string | null {
+  if (!copiedSeq) return null;
+  let key: string | null = null;
+  for (const item of items) {
+    const at = itemSeq(item);
+    if (at === null) continue;
+    if (at > copiedSeq) break;
+    key = item.key;
+  }
+  return key;
+}
+
+/** The newest user message, for a fork that leaves out the running turn. */
+export function lastUserMessage(items: readonly TranscriptItem[]): { seq: number; text: string } | null {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item?.kind !== "user") continue;
+    const seq = itemSeq(item);
+    if (seq !== null) return { seq, text: item.text };
+  }
+  return null;
 }
 
 const UNTITLED_SESSION = "New session";

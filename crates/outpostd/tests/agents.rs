@@ -172,7 +172,11 @@ fn copilot_default_uses_recorded_acp_sessions() {
     let temp = tempfile::tempdir().unwrap();
     let bin = temp.path().join("bin");
     fs::create_dir(&bin).unwrap();
-    fs::write(bin.join("copilot-acp.json"), include_str!("fixtures/copilot-acp.json")).unwrap();
+    fs::write(
+        bin.join("copilot-acp.json"),
+        include_str!("fixtures/copilot-acp.json"),
+    )
+    .unwrap();
     let program = bin.join("copilot");
     fs::write(
         &program,
@@ -208,8 +212,12 @@ for line in sys.stdin:
     let mut client = daemon.stdio();
     client.open(&workspace);
     assert_eq!(
-        client.request(Request::AgentCommands { commands: vec!["copilot".into()] }),
-        Response::AgentCommands { found: vec!["copilot".into()] }
+        client.request(Request::AgentCommands {
+            commands: vec!["copilot".into()]
+        }),
+        Response::AgentCommands {
+            found: vec!["copilot".into()]
+        }
     );
 
     let prompt = "Reply only with LIVE_OK.";
@@ -241,7 +249,10 @@ for line in sys.stdin:
         session.status == AgentStatus::Error
     });
     let error = failed.error.unwrap();
-    assert!(error.contains("copilot login") && error.contains("Authentication required"), "{error}");
+    assert!(
+        error.contains("copilot login") && error.contains("Authentication required"),
+        "{error}"
+    );
     fs::remove_file(signed_out).unwrap();
 
     let session = start_copilot(&mut client);
@@ -258,7 +269,10 @@ for line in sys.stdin:
     client.open(&workspace);
     let follow_up = "Reply again.";
     assert!(matches!(
-        client.request(Request::AgentPrompt { id: session.id.clone(), text: follow_up.into() }),
+        client.request(Request::AgentPrompt {
+            id: session.id.clone(),
+            text: follow_up.into()
+        }),
         Response::AgentUpdated { .. }
     ));
     let (resumed, events) = wait_until(&mut client, &session.id, |session, _| {
@@ -273,8 +287,14 @@ for line in sys.stdin:
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(sent[sent.len() - 2]["method"], "session/load");
-    assert_eq!(sent.last().unwrap()["params"]["prompt"][0]["text"], follow_up);
-    assert_eq!(client.request(Request::AgentClose { id: session.id }), Response::Ok);
+    assert_eq!(
+        sent.last().unwrap()["params"]["prompt"][0]["text"],
+        follow_up
+    );
+    assert_eq!(
+        client.request(Request::AgentClose { id: session.id }),
+        Response::Ok
+    );
 }
 
 #[test]
@@ -1012,4 +1032,234 @@ fn each_workspace_lists_all_of_its_agents_and_no_others() {
     wait_until(&mut b, &b1.id, |s, _| s.status == AgentStatus::Idle);
     assert_eq!(ids(&listed(&mut a)), first_ids);
     assert_eq!(ids(&listed(&mut b)), second_ids);
+}
+
+fn user_seqs(events: &[AgentEvent]) -> Vec<u64> {
+    events
+        .iter()
+        .filter(|event| matches!(event.body, AgentEventBody::UserMessage { .. }))
+        .map(|event| event.seq)
+        .collect()
+}
+
+fn fork(client: &mut StdioDaemon, id: &str, before_seq: Option<u64>) -> AgentSessionInfo {
+    match client.request(Request::AgentFork {
+        id: id.into(),
+        before_seq,
+    }) {
+        Response::AgentStarted { session } => session,
+        other => panic!("fork of {id} failed: {other:?}"),
+    }
+}
+
+fn prompt_and_wait(client: &mut StdioDaemon, id: &str, text: &str) -> Vec<AgentEvent> {
+    assert!(matches!(
+        client.request(Request::AgentPrompt {
+            id: id.into(),
+            text: text.into()
+        }),
+        Response::AgentUpdated { .. }
+    ));
+    let (_, events) = wait_until(client, id, |session, events| {
+        session.status == AgentStatus::Idle
+            && user_text(events).last().map(String::as_str) == Some(text)
+    });
+    events
+}
+
+#[test]
+fn a_fork_copies_the_conversation_and_continues_on_its_own() {
+    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let source = start(&mut client, "Mock ACP", "skip-permission first question");
+    wait_until(&mut client, &source.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    let source_events = prompt_and_wait(&mut client, &source.id, "skip-permission second question");
+
+    // A fork of the whole conversation is idle, keeps the title and has both turns.
+    let whole = fork(&mut client, &source.id, None);
+    assert_ne!(whole.id, source.id);
+    assert_eq!(whole.forked_from.as_deref(), Some(source.id.as_str()));
+    assert_eq!(whole.side_of, None);
+    assert_eq!(whole.status, AgentStatus::Done);
+    assert_eq!(whole.title, "skip-permission first question");
+    assert_eq!(whole.agent, "Mock ACP");
+    let (_, copied) = attached(&mut client, &whole.id);
+    assert_eq!(user_text(&copied), user_text(&source_events));
+    assert_eq!(assistant(&copied), assistant(&source_events));
+    assert!(copied.iter().all(|event| event.session_id == whole.id));
+    let copied_seq = whole.copied_seq.expect("copied events");
+    assert!(
+        copied
+            .iter()
+            .filter(|event| event.seq <= copied_seq)
+            .all(|event| !matches!(
+                event.body,
+                AgentEventBody::Status { .. } | AgentEventBody::PermissionRequest { .. }
+            ))
+    );
+
+    // Its next prompt starts a new process that gets the copy as context.
+    let forked = prompt_and_wait(&mut client, &whole.id, "skip-permission fork follow up");
+    // Its own first message names it.
+    let (renamed, _) = attached(&mut client, &whole.id);
+    assert_eq!(renamed.title, "skip-permission fork follow up");
+    let reply = assistant(&forked);
+    assert!(
+        reply.contains(
+            "Earlier conversation (context only):\nUser: skip-permission first question\n"
+        )
+    );
+    assert!(reply.contains("Current user message:\nskip-permission fork follow up"));
+    // The original conversation is unchanged.
+    let (_, original) = attached(&mut client, &source.id);
+    assert_eq!(
+        user_text(&original),
+        [
+            "skip-permission first question",
+            "skip-permission second question"
+        ]
+    );
+    assert!(!assistant(&original).contains("fork follow up"));
+
+    // A fork from the second question keeps only what came before it.
+    let second_seq = user_seqs(&source_events)[1];
+    let earlier = fork(&mut client, &source.id, Some(second_seq));
+    let (_, copied) = attached(&mut client, &earlier.id);
+    assert_eq!(user_text(&copied), ["skip-permission first question"]);
+
+    // A fork of a turn that is still running leaves the running turn out.
+    assert!(matches!(
+        client.request(Request::AgentPrompt {
+            id: source.id.clone(),
+            text: "slow third question".into()
+        }),
+        Response::AgentUpdated { .. }
+    ));
+    wait_until(&mut client, &source.id, |_, events| {
+        assistant(events).contains("Working.")
+    });
+    let running = fork(&mut client, &source.id, None);
+    let (_, copied) = attached(&mut client, &running.id);
+    assert_eq!(
+        user_text(&copied),
+        [
+            "skip-permission first question",
+            "skip-permission second question"
+        ]
+    );
+    client.request(Request::AgentCancel {
+        id: source.id.clone(),
+    });
+
+    let mut listed_ids = ids(&listed(&mut client));
+    listed_ids.retain(|id| id != &source.id);
+    let mut forks = vec![whole.id, earlier.id, running.id];
+    forks.sort();
+    assert_eq!(listed_ids, forks);
+}
+
+#[test]
+fn a_side_question_answers_without_changing_the_main_conversation() {
+    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let workspace = daemon.workspace();
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    let main = start(&mut client, "Mock ACP", "slow refactor the parser");
+    wait_until(&mut client, &main.id, |_, events| {
+        assistant(events).contains("Working.")
+    });
+
+    // The side question runs while the main turn keeps going.
+    let Response::AgentStarted { session: side } = client.request(Request::AgentSideQuestion {
+        id: main.id.clone(),
+        text: "What are you working on?".into(),
+    }) else {
+        panic!("side question failed");
+    };
+    assert_eq!(side.side_of.as_deref(), Some(main.id.as_str()));
+    assert_eq!(side.forked_from, None);
+    let copied_seq = side
+        .copied_seq
+        .expect("the side question copies the conversation");
+    let (_, events) = wait_until(&mut client, &side.id, |session, _| {
+        session.status == AgentStatus::Idle
+    });
+    let own: Vec<AgentEvent> = events
+        .into_iter()
+        .filter(|event| event.seq > copied_seq)
+        .collect();
+    assert_eq!(user_text(&own), ["What are you working on?"]);
+    let answer = assistant(&own);
+    assert!(
+        answer.contains("Side answer: What are you working on?"),
+        "{answer}"
+    );
+
+    let (main_now, main_events) = attached(&mut client, &main.id);
+    assert_eq!(main_now.status, AgentStatus::Running);
+    assert_eq!(user_text(&main_events), ["slow refactor the parser"]);
+    assert!(!assistant(&main_events).contains("Side answer"));
+
+    // A side session can take a follow-up, cannot be forked, and does not
+    // count toward the workspace limit.
+    let follow = prompt_and_wait(&mut client, &side.id, "skip-permission and after that?");
+    assert_eq!(
+        user_text(&follow).last().map(String::as_str),
+        Some("skip-permission and after that?")
+    );
+    assert!(matches!(
+        client.request(Request::AgentFork {
+            id: side.id.clone(),
+            before_seq: None
+        }),
+        Response::Error { .. }
+    ));
+
+    // A new side question keeps the earlier ones, up to eight. The ninth
+    // closes the oldest one that is not answering.
+    let ask = |client: &mut StdioDaemon, text: String| {
+        let Response::AgentStarted { session } = client.request(Request::AgentSideQuestion {
+            id: main.id.clone(),
+            text,
+        }) else {
+            panic!("side question failed");
+        };
+        session
+    };
+    let second = ask(&mut client, "Which files changed?".into());
+    let sides = |client: &mut StdioDaemon| -> Vec<String> {
+        let mut found: Vec<String> = listed(client)
+            .into_iter()
+            .filter(|session| session.side_of.as_deref() == Some(main.id.as_str()))
+            .map(|session| session.id)
+            .collect();
+        found.sort();
+        found
+    };
+    let mut both = vec![side.id.clone(), second.id.clone()];
+    both.sort();
+    assert_eq!(sides(&mut client), both);
+    for index in 3..=9 {
+        ask(&mut client, format!("Side question {index}"));
+    }
+    let kept = sides(&mut client);
+    assert_eq!(kept.len(), 8);
+    assert!(!kept.contains(&side.id));
+    assert!(kept.contains(&second.id));
+
+    // Closing the main session closes its side questions.
+    client.request(Request::AgentCancel {
+        id: main.id.clone(),
+    });
+    assert!(matches!(
+        client.request(Request::AgentClose {
+            id: main.id.clone()
+        }),
+        Response::Ok
+    ));
+    assert!(listed(&mut client).is_empty());
 }

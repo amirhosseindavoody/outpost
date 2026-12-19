@@ -248,6 +248,19 @@ fn run_turn(mock: &Mock, id: Value, text: String, restored: Option<&str>) {
             thread::sleep(Duration::from_millis(20));
         }
     }
+    if text.starts_with("You are answering a side question") {
+        mock.notify(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": format!("Side answer: {current}")}
+        }));
+        mock.result(&id, json!({"stopReason": "end_turn"}));
+        return;
+    }
+    if current.contains("make-changes") {
+        make_changes(mock);
+        mock.result(&id, json!({"stopReason": "end_turn"}));
+        return;
+    }
     if current.contains("skip-permission") {
         let prefix = match restored {
             Some("session/load") => "Loaded: ",
@@ -358,6 +371,54 @@ fn run_turn(mock: &Mock, id: Value, text: String, restored: Option<&str>) {
         "content": {"type": "text", "text": "Done."}
     }));
     mock.result(&id, json!({"stopReason": "end_turn"}));
+}
+
+/// Edits one file, creates one and deletes one, then replies with a code
+/// block and a link, so clients can show changed files and artifacts.
+fn make_changes(mock: &Mock) {
+    for (id, title, kind, content, locations) in [
+        (
+            "edit-readme",
+            "Edit README.md",
+            "edit",
+            json!([{"type": "diff", "path": "README.md", "oldText": "# Demo\nOld intro.\n", "newText": "# Demo\nNew intro.\nSecond line.\n"}]),
+            json!([{"path": "README.md"}]),
+        ),
+        (
+            "write-notes",
+            "Write docs/notes.md",
+            "edit",
+            json!([{"type": "diff", "path": "docs/notes.md", "oldText": null, "newText": "# Notes\n\nWritten by the mock agent.\n"}]),
+            json!([{"path": "docs/notes.md"}]),
+        ),
+        (
+            "remove-old",
+            "Delete old.txt",
+            "delete",
+            json!([]),
+            json!([{"path": "old.txt"}]),
+        ),
+    ] {
+        mock.notify(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": id,
+            "title": title,
+            "kind": kind,
+            "status": "in_progress",
+            "locations": locations
+        }));
+        mock.notify(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": id,
+            "status": "completed",
+            "content": content,
+            "locations": locations
+        }));
+    }
+    mock.notify(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": {"type": "text", "text": "I updated the readme and wrote [the notes](docs/notes.md). Run it with:\n\n```sh\ncargo run -- --demo\n```\n\nMore at https://example.com/demo."}
+    }));
 }
 
 fn prompt_text(params: Option<&Value>) -> String {
