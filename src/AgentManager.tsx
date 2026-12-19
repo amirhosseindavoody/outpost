@@ -295,11 +295,13 @@ export function AgentSidebar(props: {
 
 const TREE_STEP = 16;
 const TREE_LINE = colors.subtle;
+const TREE_CORNER = 6;
 
 /**
  * The guide lines of a file tree, one column per level above the row: a line
  * passes through where an ancestor has more forks below, and the row's own
- * column has an elbow to the row, which stops halfway on a parent's last fork.
+ * column has an elbow with a rounded corner to the row. Below the elbow the
+ * line goes on to the next fork, and stops on a parent's last fork.
  */
 function TreeGuides(props: { depth: number; lines: boolean[]; last: boolean }) {
   const levels = () => Array.from({ length: props.depth }, (_, level) => level);
@@ -314,8 +316,17 @@ function TreeGuides(props: { depth: number; lines: boolean[]; last: boolean }) {
             const line = (shown: boolean) => ({ marginLeft: TREE_STEP / 2, width: 1, flex: 1, backgroundColor: shown ? TREE_LINE : "transparent" });
             return (
               <View testID={"agent-tree-guide-" + level()} style={{ width: TREE_STEP, alignSelf: "stretch" }}>
-                <View style={line(top())} />
-                <View style={{ marginLeft: TREE_STEP / 2, width: TREE_STEP / 2, height: 1, backgroundColor: own() ? TREE_LINE : "transparent" }} />
+                <If when={own()} else={<View style={line(top())} />}>
+                  {/* The elbow to the row bends on a rounded corner. */}
+                  <View testID={"agent-tree-elbow-" + level()} style={{
+                    flex: 1,
+                    marginLeft: TREE_STEP / 2,
+                    borderLeftWidth: 1,
+                    borderBottomWidth: 1,
+                    borderColor: TREE_LINE,
+                    borderBottomLeftRadius: TREE_CORNER,
+                  }} />
+                </If>
                 <View style={line(bottom())} />
               </View>
             );
