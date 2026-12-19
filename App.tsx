@@ -2180,11 +2180,15 @@ function App() {
     }
   }
 
-  function revealEditorSurface() {
+  function clearCenterOverlays() {
     settingsOpen.set(null);
     historyOpen.set(false);
     activeDiffId.set(null);
     searchReplacePreview.set(null);
+  }
+
+  function revealEditorSurface() {
+    clearCenterOverlays();
     dashboardPinned.set(false);
   }
 
@@ -3431,7 +3435,14 @@ function App() {
             status={agentStatusLabel(askView()?.info.status ?? "starting")}
             onAsk={(name, question) => { void askAgent(name, question); }}
             onAskTerminal={(name, question) => { void askTerminalAgent(name, question); }}
-            onOpenSession={() => { const id = askSessionId(); if (id) { structuredAgents.openSession(id); askOpen.set(false); switchSidebar("agents"); } }}
+            onOpenSession={() => {
+              const id = askSessionId();
+              if (!id) return;
+              clearCenterOverlays();
+              structuredAgents.openSession(id);
+              askOpen.set(false);
+              switchSidebar("agents");
+            }}
             onInsert={() => { insertAgentAnswer(); askOpen.set(false); }}
             onConfigure={() => { askOpen.set(false); openSettings("daemon", "agents"); }}
             onClose={() => askOpen.set(false)}
@@ -3992,6 +4003,7 @@ function App() {
                   root={workspace()?.root ?? ""}
                   connected={connectionState() === "connected"}
                   onSettings={() => openSettings("daemon", "agents")}
+                  onShowChat={clearCenterOverlays}
                   terminal={
                     <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
                       selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}

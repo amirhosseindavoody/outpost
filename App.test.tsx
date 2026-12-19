@@ -6148,6 +6148,47 @@ test("streams terminal output, client commands and agent changes over the event 
   expect(polled).toEqual([]);
 });
 
+test("Windows: New session takes focus from settings and source-control diffs", async () => {
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    platform: "windows",
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.daemonConfig": () => JSON.stringify({
+          path: "/home/dev/.config/outpost/config.json",
+          json: JSON.stringify({ agents: [{ name: "Mock", command: "outpostd", args: ["--agent-mock", "acp"] }] }),
+        }),
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["outpostd"], mock: true, local: false }),
+        "WorkspaceHost.agentList": () => "[]",
+        "WorkspaceHost.agentAttach": () => "{}",
+        "WorkspaceHost.gitStatus": () => JSON.stringify({
+          repo: true,
+          branch: "main",
+          entries: [{ path: "README.md", staged: " ", unstaged: "M", original_path: null }],
+        }),
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:tab-agents");
+  await app.press("id:agent-settings");
+  await app.waitFor("id:settings-view");
+  await app.press("id:agent-new-session");
+  await app.waitFor("id:agent-prompt");
+  expect(app.shows("id:settings-view")).toBe(false);
+  await app.press("id:agent-form-back");
+
+  await app.press("id:tab-source-control");
+  await app.press("id:sc-open-changes:file:README.md");
+  await app.waitFor("id:diff-pane");
+  await app.press("id:tab-agents");
+  await app.press("id:agent-empty-new");
+  await app.waitFor("id:agent-prompt");
+  expect(app.shows("id:diff-pane")).toBe(false);
+});
+
 test("starts a structured agent session and answers a permission", async () => {
   const stubs = modules();
   const sessions: Array<Record<string, unknown>> = [];
