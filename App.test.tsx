@@ -6447,6 +6447,13 @@ test("the agent panel tracks changes and artifacts, forks a conversation and ask
   await app.press("id:agent-back");
   await app.waitFor("id:agent-row-fork-s2");
   expect(app.shows("id:agent-row-s3")).toBe(false);
+  // The list draws the fork tree like a file tree, and a session folds its forks.
+  await app.waitFor("id:agent-tree-row-s2 >> id:agent-tree-guide-0");
+  await app.press("id:agent-fold-s1");
+  await app.waitUntil(() => !app.shows("id:agent-row-s2"));
+  await app.waitFor("id:agent-folded-count-s1");
+  await app.press("id:agent-fold-s1");
+  await app.waitFor("id:agent-row-s2");
 }, 90_000);
 
 test("the model menu opens from a click and from Down+Enter", async () => {

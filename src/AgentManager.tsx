@@ -100,9 +100,26 @@ export function AgentSidebar(props: {
   const mode = signal<"sessions" | "terminal">("sessions");
   // Forks sit under the session they came from. Side questions show inside
   // their session, not as rows of their own.
-  const tree = () => sessionTree(Object.values(props.store.views()));
-  const rows = () => tree().map((row) => row.view);
-  const depthOf = (id: string) => tree().find((row) => row.view.info.id === id)?.depth ?? 0;
+  const folded = signal<ReadonlySet<string>>(new Set());
+  const tree = () => sessionTree(Object.values(props.store.views()), folded());
+  const rows = () => tree();
+  const sessionCount = () => Object.values(props.store.views()).filter((view) => !view.info.side_of).length;
+  function toggleFold(id: string) {
+    const next = new Set(folded());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    folded.set(next);
+  }
+  // A session opened from elsewhere (a path, Artifacts) shows in the list:
+  // the sessions above it unfold.
+  effect(() => {
+    const id = props.store.selectedId();
+    if (!id || props.store.screen() !== "session") return;
+    const above = props.store.ancestors(id).map((view) => view.info.id);
+    const current = folded();
+    if (!above.some((ancestor) => current.has(ancestor))) return;
+    folded.set(new Set([...current].filter((ancestor) => !above.includes(ancestor))));
+  });
 
   return (
     <View testID="agent-manager" style={{ flex: 1, minHeight: 0 }}>
@@ -192,30 +209,50 @@ export function AgentSidebar(props: {
           </View>
         }>
           <Scroll testID="agent-live-list" style={{ flex: 1, minHeight: 0 }}>
-            <View style={{ padding: space.cozy, gap: space.tight }}>
+            <View style={{ padding: space.cozy }}>
               <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.cozy, paddingVertical: space.tight }}>
-                {t("agent.sessionCount", { count: rows().length })}
+                {t("agent.sessionCount", { count: sessionCount() })}
               </Text>
-              <Each of={rows()} key={(row) => row.info.id}>
-                {(row) => {
+              <Each of={rows()} key={(row) => row.view.info.id}>
+                {(treeRow) => {
+                  const row = () => treeRow().view;
                   const info = () => row().info;
                   const selected = () => props.store.screen() === "session" && props.store.selectedId() === info().id;
                   const waiting = () => info().status === "waiting_approval";
                   return (
-                    <View style={{
+                    <View testID={"agent-tree-row-" + info().id} style={{
                       flexDirection: "row",
                       alignItems: "center",
                       paddingRight: space.tight,
-                      marginLeft: Math.min(depthOf(info().id), 4) * space.section,
                       borderRadius: radius.base,
                       backgroundColor: waiting() ? colors.warningBg : selected() ? colors.selected : "transparent",
                     }}>
+                      <TreeGuides depth={treeRow().depth} lines={treeRow().lines} last={treeRow().last} />
+                      <View style={{ width: TREE_STEP, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}>
+                        <If when={treeRow().forks > 0} else={
+                          <If when={treeRow().depth > 0}>
+                            <View style={{ alignSelf: "flex-start", width: TREE_STEP / 2, height: 1, backgroundColor: TREE_LINE }} />
+                          </If>
+                        }>
+                          <View style={{ flex: 1 }} />
+                          <IconButton
+                            testID={"agent-fold-" + info().id}
+                            icon={treeRow().folded ? "chevron-right" : "chevron-down"}
+                            label={treeRow().folded ? t("agent.unfold", { count: treeRow().forks }) : t("agent.fold")}
+                            tooltip={treeRow().folded ? t("agent.unfold", { count: treeRow().forks }) : t("agent.fold")}
+                            size={TREE_STEP}
+                            iconSize={layout.iconXs}
+                            onPress={() => toggleFold(info().id)}
+                          />
+                          <View style={{ flex: 1, width: 1, backgroundColor: treeRow().folded ? "transparent" : TREE_LINE }} />
+                        </If>
+                      </View>
                       <Button
                         testID={"agent-row-" + info().id}
                         selected={selected()}
                         onPress={() => props.store.openSession(info().id)}
                         hoverStyle={{ backgroundColor: selected() ? colors.selected : colors.accent }}
-                        style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
+                        style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
                       >
                         <View testID={"agent-live-status-" + info().id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: STATUS_COLOR[info().status] }} />
                         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -224,6 +261,9 @@ export function AgentSidebar(props: {
                               <Icon testID={"agent-row-fork-" + info().id} name="git-fork" size={layout.iconXs} color={colors.muted} />
                             </If>
                             <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: selected() ? 600 : 500, flex: 1 }}>{sessionTitle(row())}</Text>
+                            <If when={treeRow().folded}>
+                              <Text testID={"agent-folded-count-" + info().id} style={{ color: colors.muted, fontSize: fontSize.label }}>+{treeRow().forks}</Text>
+                            </If>
                           </View>
                           <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
                             {agentStatusLabel(info().status)} · {info().agent} · {workspaceFolderLabel(info().cwd, props.root)} · {ageLabel(info().updated_ms, props.store.now())}
@@ -250,6 +290,39 @@ export function AgentSidebar(props: {
         <View style={{ flex: 1, minHeight: 0 }}>{props.terminal}</View>
       </If>
     </View>
+  );
+}
+
+const TREE_STEP = 16;
+const TREE_LINE = colors.subtle;
+
+/**
+ * The guide lines of a file tree, one column per level above the row: a line
+ * passes through where an ancestor has more forks below, and the row's own
+ * column has an elbow to the row, which stops halfway on a parent's last fork.
+ */
+function TreeGuides(props: { depth: number; lines: boolean[]; last: boolean }) {
+  const levels = () => Array.from({ length: props.depth }, (_, level) => level);
+  return (
+    <If when={props.depth > 0}>
+      <View style={{ flexDirection: "row", alignSelf: "stretch" }}>
+        <Each of={levels()} key={(level) => String(level)}>
+          {(level) => {
+            const own = () => level() === props.depth - 1;
+            const top = () => own() || props.lines[level()] === true;
+            const bottom = () => own() ? !props.last : props.lines[level()] === true;
+            const line = (shown: boolean) => ({ marginLeft: TREE_STEP / 2, width: 1, flex: 1, backgroundColor: shown ? TREE_LINE : "transparent" });
+            return (
+              <View testID={"agent-tree-guide-" + level()} style={{ width: TREE_STEP, alignSelf: "stretch" }}>
+                <View style={line(top())} />
+                <View style={{ marginLeft: TREE_STEP / 2, width: TREE_STEP / 2, height: 1, backgroundColor: own() ? TREE_LINE : "transparent" }} />
+                <View style={line(bottom())} />
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+    </If>
   );
 }
 

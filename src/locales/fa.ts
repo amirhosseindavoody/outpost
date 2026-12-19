@@ -485,6 +485,8 @@ export const fa: Catalog = {
   "agent.artifacts.copied": "کپی شد",
   "agent.artifacts.open": "باز کردن",
   "agent.thisFork": "این انشعاب",
+  "agent.fold": "پنهان کردن انشعاب‌ها",
+  "agent.unfold": { one: "نمایش {count} انشعاب", other: "نمایش {count} انشعاب" },
   "agent.openParent": "باز کردن نشستی که از آن انشعاب گرفته شد",
   "agent.side.followUp": "پرسش بعدی…",
   "agent.side.delete": "حذف پرسش جانبی",

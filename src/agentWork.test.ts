@@ -116,4 +116,16 @@ test("sessions show as a fork tree, with side questions left out", () => {
     view("side", 9, { side_of: "a" }),
   ]);
   expect(rows.map((row) => `${row.view.info.id}:${row.depth}`)).toEqual(["b:0", "orphan:0", "a:0", "a1:1", "a1x:2", "a2:1"]);
+  // Guide lines: a1 is not the last fork of a, so the line passes beside a1x.
+  expect(rows.map((row) => [row.view.info.id, row.lines, row.last, row.forks])).toEqual([
+    ["b", [], true, 0],
+    ["orphan", [], true, 0],
+    ["a", [], true, 2],
+    ["a1", [], false, 1],
+    ["a1x", [true], true, 0],
+    ["a2", [], true, 0],
+  ]);
+  // A folded session hides every fork under it.
+  const folded = sessionTree(rows.map((row) => row.view), new Set(["a"]));
+  expect(folded.map((row) => `${row.view.info.id}:${row.folded}`)).toEqual(["b:false", "orphan:false", "a:true"]);
 });

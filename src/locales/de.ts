@@ -485,6 +485,8 @@ export const de: Catalog = {
   "agent.artifacts.copied": "Kopiert",
   "agent.artifacts.open": "Öffnen",
   "agent.thisFork": "Diese Abzweigung",
+  "agent.fold": "Abzweigungen ausblenden",
+  "agent.unfold": { one: "{count} Abzweigung zeigen", other: "{count} Abzweigungen zeigen" },
   "agent.openParent": "Sitzung öffnen, von der abgezweigt wurde",
   "agent.side.followUp": "Nachfrage stellen…",
   "agent.side.delete": "Nebenfrage löschen",

@@ -485,6 +485,8 @@ export const en: Catalog = {
   "agent.artifacts.copied": "Copied",
   "agent.artifacts.open": "Open",
   "agent.thisFork": "This fork",
+  "agent.fold": "Hide forks",
+  "agent.unfold": { one: "Show {count} fork", other: "Show {count} forks" },
   "agent.openParent": "Open the session this was forked from",
   "agent.side.followUp": "Ask a follow-up…",
   "agent.side.delete": "Delete side question",
