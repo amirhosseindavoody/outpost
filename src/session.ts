@@ -200,6 +200,32 @@ export function updateWorkspaceRailDoc(baseJson: string, rail: NamedWorkspace[])
   return JSON.stringify(doc);
 }
 
+/** Which agent sessions the Agent Manager lists: the open workspace's, or every workspace's on the host. */
+export type AgentListScope = "workspace" | "all";
+
+/** The saved agent list scope. It applies to every workspace, so it is not in a workspace's state. */
+export function extractAgentScope(json: string): AgentListScope {
+  try {
+    const parsed: unknown = JSON.parse(json || "{}");
+    return isRecord(parsed) && parsed.agentScope === "all" ? "all" : "workspace";
+  } catch {
+    return "workspace";
+  }
+}
+
+export function updateAgentScopeDoc(baseJson: string, scope: AgentListScope): string {
+  let doc: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(baseJson || "{}");
+    if (isRecord(parsed)) doc = { ...parsed };
+  } catch {
+    doc = {};
+  }
+  if (scope === "all") doc.agentScope = "all";
+  else delete doc.agentScope;
+  return JSON.stringify(doc);
+}
+
 function extractEditorSearchOptions(value: unknown): EditorSearchOptions | undefined {
   if (!isRecord(value)) return undefined;
   return {

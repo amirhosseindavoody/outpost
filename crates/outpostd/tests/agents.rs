@@ -7,7 +7,7 @@ mod support;
 
 use outpost_protocol::{
     AgentBackend, AgentEvent, AgentEventBody, AgentSessionInfo, AgentStatus, AgentToolKind,
-    AgentToolStatus, Request, Response, StreamEvent, TerminalSize,
+    AgentToolStatus, AgentWorkspaceSessions, Request, Response, StreamEvent, TerminalSize, VERSION,
 };
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -1032,6 +1032,113 @@ fn each_workspace_lists_all_of_its_agents_and_no_others() {
     wait_until(&mut b, &b1.id, |s, _| s.status == AgentStatus::Idle);
     assert_eq!(ids(&listed(&mut a)), first_ids);
     assert_eq!(ids(&listed(&mut b)), second_ids);
+}
+
+fn listed_all(client: &mut StdioDaemon) -> Vec<AgentWorkspaceSessions> {
+    let Response::AgentListAll { workspaces } = client.request(Request::AgentListAll) else {
+        panic!("expected agent list for every workspace");
+    };
+    workspaces
+}
+
+#[test]
+fn every_workspace_lists_together_on_request() {
+    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let first = daemon.workspace();
+    let second = first.parent().unwrap().join("second project");
+    fs::create_dir(&second).unwrap();
+    let empty = first.parent().unwrap().join("empty project");
+    fs::create_dir(&empty).unwrap();
+
+    // Listing needs an open workspace, like every agent request.
+    let mut closed = daemon.stdio();
+    assert_eq!(
+        closed.request(Request::Hello { version: VERSION }),
+        Response::Hello { version: VERSION }
+    );
+    assert!(matches!(
+        closed.request(Request::AgentListAll),
+        Response::Error { .. }
+    ));
+
+    let mut a = daemon.stdio();
+    a.open(&first);
+    let mut b = daemon.stdio();
+    b.open(&second);
+    let mut c = daemon.stdio();
+    c.open(&empty);
+    assert!(listed_all(&mut c).is_empty());
+
+    let a1 = start(&mut a, "Mock ACP", "skip-permission one");
+    let a2 = start(&mut a, "Mock Cursor", "two");
+    let b1 = start(&mut b, "Mock ACP", "skip-permission three");
+
+    // Every connection sees every workspace's sessions, grouped by root and
+    // sorted by root, oldest session first, whichever workspace it opened.
+    let mut roots = vec![
+        first.to_str().unwrap().to_owned(),
+        second.to_str().unwrap().to_owned(),
+    ];
+    roots.sort();
+    for client in [&mut a, &mut b, &mut c] {
+        let all = listed_all(client);
+        let listed_roots: Vec<&str> = all.iter().map(|group| group.root.as_str()).collect();
+        assert_eq!(listed_roots, roots);
+        let group = |root: &Path| {
+            all.iter()
+                .find(|group| group.root == root.to_str().unwrap())
+                .unwrap()
+                .sessions
+                .iter()
+                .map(|session| session.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(group(&first), vec![a1.id.clone(), a2.id.clone()]);
+        assert_eq!(group(&second), vec![b1.id.clone()]);
+    }
+    // The workspace list is unchanged.
+    assert_eq!(ids(&listed(&mut c)), Vec::<String>::new());
+
+    // A session stays tied to its own workspace: listing it elsewhere does
+    // not let another workspace attach to, prompt or close it.
+    assert!(matches!(
+        c.request(Request::AgentAttach {
+            id: a1.id.clone(),
+            after: 0
+        }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        c.request(Request::AgentPrompt {
+            id: a1.id.clone(),
+            text: "hello".into()
+        }),
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        c.request(Request::AgentClose { id: b1.id.clone() }),
+        Response::Error { .. }
+    ));
+
+    // Status changes in another workspace show in the next list.
+    wait_until(&mut b, &b1.id, |s, _| s.status == AgentStatus::Idle);
+    let all = listed_all(&mut a);
+    let status = all
+        .iter()
+        .flat_map(|group| group.sessions.iter())
+        .find(|session| session.id == b1.id)
+        .unwrap()
+        .status;
+    assert_eq!(status, AgentStatus::Idle);
+
+    // A closed session leaves the list, and so does a workspace with none.
+    assert_eq!(
+        b.request(Request::AgentClose { id: b1.id.clone() }),
+        Response::Ok
+    );
+    let all = listed_all(&mut c);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].root, first.to_str().unwrap());
 }
 
 fn user_seqs(events: &[AgentEvent]) -> Vec<u64> {

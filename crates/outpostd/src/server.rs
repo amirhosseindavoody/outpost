@@ -1116,6 +1116,14 @@ impl Session {
             Request::AgentList => Response::AgentList {
                 sessions: state.agents.list(self.workspace()?)?,
             },
+            Request::AgentListAll => {
+                // Like every agent request, this needs an open workspace, but
+                // it lists the sessions of every workspace on this daemon.
+                self.workspace()?;
+                Response::AgentListAll {
+                    workspaces: state.agents.list_all(),
+                }
+            }
             Request::AgentCommands { commands } => {
                 let workspace = self.workspace()?;
                 ensure!(commands.len() <= 256, "too many agent commands");

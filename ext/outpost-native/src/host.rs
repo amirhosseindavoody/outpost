@@ -1336,6 +1336,21 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// List the structured agent sessions of every workspace on the
+    /// connected daemon, as `[{root, sessions}]` sorted by root.
+    pub async fn agent_list_all() -> Result<String, String> {
+        blocking(|| {
+            with_client_request(Request::AgentListAll, |response| match response {
+                Response::AgentListAll { workspaces } => {
+                    serde_json::to_string(&workspaces).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected agent list response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Start a structured agent session and send its first prompt.
     /// `model`, `cwd`, and `backend` are omitted when blank.
     pub async fn agent_start(
