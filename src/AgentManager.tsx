@@ -95,9 +95,15 @@ export function AgentSidebar(props: {
   root: string;
   connected: boolean;
   onSettings: () => void;
+  onShowChat: () => void;
   terminal: JSX.Element;
 }) {
   const mode = signal<"sessions" | "terminal">("sessions");
+  function openNew() {
+    mode.set("sessions");
+    props.onShowChat();
+    props.store.openNew();
+  }
   // Forks sit under the session they came from. Side questions show inside
   // their session, not as rows of their own.
   const folded = signal<ReadonlySet<string>>(new Set());
@@ -141,7 +147,7 @@ export function AgentSidebar(props: {
             disabled={!props.connected || props.store.busy()}
             size={layout.controlXs}
             iconSize={layout.iconSm}
-            onPress={() => { mode.set("sessions"); props.store.openNew(); }}
+            onPress={openNew}
           />
           <IconButton
             testID="agent-refresh"
@@ -201,7 +207,7 @@ export function AgentSidebar(props: {
                 <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 500 }}>{t("agent.configure")}</Text>
               </Button>
             }>
-              <Button testID="agent-empty-new" disabled={!props.connected} onPress={() => props.store.openNew()} style={emptyAction}>
+              <Button testID="agent-empty-new" disabled={!props.connected} onPress={openNew} style={emptyAction}>
                 <Icon name="plus" size={layout.iconXs} color={colors.foreground} />
                 <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 500 }}>{t("agent.new")}</Text>
               </Button>
@@ -250,7 +256,7 @@ export function AgentSidebar(props: {
                       <Button
                         testID={"agent-row-" + info().id}
                         selected={selected()}
-                        onPress={() => props.store.openSession(info().id)}
+                        onPress={() => { props.onShowChat(); props.store.openSession(info().id); }}
                         hoverStyle={{ backgroundColor: selected() ? colors.selected : colors.accent }}
                         style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
                       >
