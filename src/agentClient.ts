@@ -3,6 +3,7 @@ import type { AgentBackend, AgentEvent, AgentSessionInfo } from "./agentTranscri
 
 type AgentHost = {
   agentList?: () => Promise<string>;
+  agentListAll?: () => Promise<string>;
   agentStart?: (
     agent: string,
     model: string | null,
@@ -34,6 +35,28 @@ export async function listAgentSessions(): Promise<AgentSessionInfo[]> {
   const raw = await host().agentList?.();
   const parsed: unknown = JSON.parse(raw || "[]");
   return Array.isArray(parsed) ? parsed as AgentSessionInfo[] : [];
+}
+
+/** The agent sessions of one workspace on the connected host. */
+export type AgentWorkspaceSessions = {
+  root: string;
+  sessions: AgentSessionInfo[];
+};
+
+/** True when the daemon bridge can list the sessions of every workspace. */
+export function allWorkspaceAgentsAvailable(): boolean {
+  return typeof host().agentListAll === "function";
+}
+
+/** Every workspace on the connected host that has agent sessions, sorted by root. */
+export async function listAllAgentSessions(): Promise<AgentWorkspaceSessions[]> {
+  const list = host().agentListAll;
+  if (typeof list !== "function") throw new Error("This build cannot list sessions from other workspaces");
+  const parsed: unknown = JSON.parse(await list() || "[]");
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((group): group is AgentWorkspaceSessions => (
+    typeof group?.root === "string" && Array.isArray(group?.sessions)
+  ));
 }
 
 export async function startAgentSession(input: {

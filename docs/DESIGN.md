@@ -107,6 +107,8 @@ The daemon starts Copilot with `--acp`. Copilot loads repository instructions in
 
 The daemon keeps the session running when the view closes or the client disconnects. The app shows the saved transcript when the view opens again.
 
+Each session belongs to the workspace it started in. `agent_list` returns the open workspace's sessions. `agent_list_all` returns every session on the daemon, grouped by workspace root, for the **All workspaces** list. Attaching, prompting, and closing still need the session's own workspace, so the app switches the window to that workspace before it opens the session. The list reloads on `agents_changed`, which the daemon sends for status changes in any workspace.
+
 After a restart, the daemon marks the session as stopped. The next prompt starts an agent process. The daemon stores the agent's session ID with the transcript. ACP uses `session/resume` or `session/load` when the agent supports it. Codex and Claude Code use their resume options. A fresh session gets a short part of the saved conversation for context. The app shows the follow-up as one user message.
 
 The daemon checks which commands it can run in SSH and container workspaces. The new session form shows only agents it finds on that host.

@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { emptyTranscript, forkPointKey, itemsAfter, lastUserMessage, reduceAgentEvents, type AgentEvent } from "./agentTranscript";
-import { agentArtifacts, changedFiles, codeBlocks, diffCreatesFile, diffStats, sessionTree, webLinks, workspaceRelative } from "./agentWork";
+import { agentArtifacts, changedFiles, codeBlocks, diffCreatesFile, diffStats, sessionTree, webLinks, workspaceGroups, workspaceRelative, workspaceRootName } from "./agentWork";
 
 function event(seq: number, body: AgentEvent["body"]): AgentEvent {
   return { seq, session_id: "s", body };
@@ -128,4 +128,32 @@ test("sessions show as a fork tree, with side questions left out", () => {
   // A folded session hides every fork under it.
   const folded = sessionTree(rows.map((row) => row.view), new Set(["a"]));
   expect(folded.map((row) => `${row.view.info.id}:${row.folded}`)).toEqual(["b:false", "orphan:false", "a:true"]);
+});
+
+test("all workspaces list the open one first, then the others with sessions by name", () => {
+  const view = (id: string, updated: number, extra: { forked_from?: string; side_of?: string } = {}) =>
+    ({ info: { id, created_ms: updated, updated_ms: updated, ...extra } });
+  const groups = workspaceGroups(
+    "/home/dev/web",
+    [],
+    [
+      { root: "/home/dev/zeta", sessions: [view("z1", 1)] },
+      { root: "/home/dev/web/", sessions: [view("stale", 1)] },
+      { root: "/home/dev/api", sessions: [view("a1", 1), view("a2", 3, { forked_from: "a1" }), view("aside", 4, { side_of: "a1" })] },
+      { root: "/srv/only-sides", sessions: [view("s", 2, { side_of: "gone" })] },
+    ],
+  );
+  // The open workspace stays first with no sessions; its listed copy is
+  // ignored. A workspace with only side questions has nothing to show.
+  expect(groups.map((group) => [group.name, group.current, group.count])).toEqual([
+    ["web", true, 0],
+    ["api", false, 2],
+    ["zeta", false, 1],
+  ]);
+  expect(groups[1].rows.map((row) => `${row.view.info.id}:${row.depth}`)).toEqual(["a1:0", "a2:1"]);
+  expect(workspaceGroups("/w", [], [{ root: "/home/dev/api", sessions: [view("a1", 1), view("a2", 3, { forked_from: "a1" })] }], new Set(["a1"]))[1].rows
+    .map((row) => `${row.view.info.id}:${row.folded}`)).toEqual(["a1:true"]);
+  expect(workspaceRootName("/home/dev/api/")).toBe("api");
+  expect(workspaceRootName("C:\\work\\site")).toBe("site");
+  expect(workspaceRootName("/")).toBe("/");
 });

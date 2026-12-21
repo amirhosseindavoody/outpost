@@ -15,7 +15,7 @@ use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
     AgentBackend, AgentEvent, AgentEventBody, AgentPermissionOption, AgentSessionInfo, AgentStatus,
-    AgentToolKind, AgentToolStatus,
+    AgentToolKind, AgentToolStatus, AgentWorkspaceSessions,
 };
 use process::lock;
 use serde::Serialize;
@@ -291,6 +291,34 @@ impl Agents {
                 .then(left.id.cmp(&right.id))
         });
         Ok(sessions)
+    }
+
+    /// Every session on this daemon, grouped by workspace root. Roots are
+    /// sorted, and sessions in each root are oldest first like `list`.
+    pub(crate) fn list_all(&self) -> Vec<AgentWorkspaceSessions> {
+        let inner = lock(&self.inner);
+        let mut groups: BTreeMap<String, Vec<AgentSessionInfo>> = BTreeMap::new();
+        for session in inner.sessions.values() {
+            // The client names workspaces by UTF-8 roots; `Open` rejects others.
+            let Some(root) = session.root.to_str() else {
+                continue;
+            };
+            groups
+                .entry(root.to_owned())
+                .or_default()
+                .push(session.info());
+        }
+        groups
+            .into_iter()
+            .map(|(root, mut sessions)| {
+                sessions.sort_by(|left, right| {
+                    left.created_ms
+                        .cmp(&right.created_ms)
+                        .then(left.id.cmp(&right.id))
+                });
+                AgentWorkspaceSessions { root, sessions }
+            })
+            .collect()
     }
 
     pub(crate) fn attach(

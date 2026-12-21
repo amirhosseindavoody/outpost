@@ -12,7 +12,8 @@ import { AgentChat, AgentSidebar, agentStatusLabel } from "./src/AgentManager";
 import { createStructuredAgents, structuredAgentsAvailable } from "./src/structuredAgents";
 import { AskOverlay } from "./src/AskOverlay";
 import { askAnswer, askMessage, editorAskContext, insertAnswer } from "./src/askContext";
-import type { Sidebar } from "./src/session";
+import type { AgentListScope, Sidebar } from "./src/session";
+import { workspaceRootName } from "./src/agentWork";
 import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
 import { editorActions } from "./src/editorCommands";
 import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem } from "./src/CommandPalette";
@@ -76,6 +77,7 @@ import {
   type KeyAction,
 } from "./src/keybindings";
 import {
+  extractAgentScope,
   extractWorkspaceRail,
   extractWorkspaceState,
   formatWorkspaceTarget,
@@ -88,6 +90,7 @@ import {
   formatServerStatus,
   isDisconnectError,
   reconnectDelayMs,
+  updateAgentScopeDoc,
   updateWorkspaceRailDoc,
   updateWorkspaceStateDoc,
   workspaceStateKey,
@@ -507,6 +510,7 @@ function App() {
       cachedClientState = "{}";
     }
     try {
+      structuredAgents.setScope(extractAgentScope(cachedClientState));
       workspaces.set(extractWorkspaceRail(cachedClientState, opened));
       refreshDevcontainerLink(opened.host);
       const saved = extractWorkspaceState(cachedClientState, workspaceStateKey(opened.root, opened.host));
@@ -1236,6 +1240,37 @@ function App() {
     await write;
   }
 
+  /** Lists the open workspace's agent sessions or every workspace's, and keeps the choice. */
+  function setAgentScope(scope: AgentListScope) {
+    structuredAgents.setScope(scope);
+    const saved = structuredAgents.scope();
+    stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
+      if (disposed) return;
+      cachedClientState = updateAgentScopeDoc(cachedClientState, saved);
+      await WorkspaceHost.clientStateUpdate(cachedClientState);
+    }).catch(() => {});
+  }
+
+  /**
+   * Opens an agent session that belongs to another workspace on this host:
+   * the window switches to that workspace, then shows the session.
+   */
+  async function openAgentInWorkspace(root: string, id: string) {
+    const current = workspace();
+    if (!current || busy() || switchingWorkspace()) return;
+    const target = workspaceTargetString(root, current.host);
+    const known = workspaces().find((entry) => normalizeTargetString(entry.target) === normalizeTargetString(target));
+    const item = known ?? { name: workspaceRootName(root), target };
+    structuredAgents.openAfterSwitch(root, id);
+    if (!known) await rememberWorkspace(item);
+    await switchWorkspace(item);
+    if (normalizeTargetString(workspace()?.root ?? "") !== normalizeTargetString(root)) {
+      structuredAgents.cancelOpenAfterSwitch();
+      return;
+    }
+    switchSidebar("agents");
+  }
+
   function railEntryForPath(path: string, host: string | null, label: string): NamedWorkspace {
     const target = workspaceTargetString(path, host);
     const existing = workspaces().find((entry) => normalizeTargetString(entry.target) === normalizeTargetString(target));
@@ -1347,6 +1382,7 @@ function App() {
       const current = workspace();
       return current ? workspaceTargetString(current.root, current.host) : "";
     },
+    workspacePath: () => workspace()?.root ?? "",
     workspaceTrust: () => workspaceTrust()?.choice,
     configJson: () => daemonConfig().json,
     reportError,
@@ -4002,6 +4038,8 @@ function App() {
                   store={structuredAgents}
                   root={workspace()?.root ?? ""}
                   connected={connectionState() === "connected"}
+                  onScope={setAgentScope}
+                  onOpenInWorkspace={(root, id) => { void openAgentInWorkspace(root, id); }}
                   onSettings={() => openSettings("daemon", "agents")}
                   onShowChat={clearCenterOverlays}
                   terminal={

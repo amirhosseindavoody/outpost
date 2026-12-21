@@ -6189,6 +6189,103 @@ test("Windows: New session takes focus from settings and source-control diffs", 
   expect(app.shows("id:diff-pane")).toBe(false);
 });
 
+test("lists agent sessions from every workspace and opens one in its own workspace", async () => {
+  const stubs = modules();
+  let currentTarget = "/home/dev/project";
+  let stateJson = "{}";
+  const info = (id: string, cwd: string, title: string, extra: Record<string, unknown> = {}) => ({
+    id, agent: "Mock ACP", command: "outpostd", backend: "acp", cwd, title,
+    status: "idle", created_ms: 1, updated_ms: 2, seq: 1, ...extra,
+  });
+  const byRoot: Record<string, ReturnType<typeof info>[]> = {
+    "/home/dev/project": [info("s1", "/home/dev/project", "Tidy the README")],
+    "/home/dev/other": [
+      info("o1", "/home/dev/other", "Fix the build", { status: "running" }),
+      info("o2", "/home/dev/other", "Try a smaller fix", { forked_from: "o1", created_ms: 3, updated_ms: 4 }),
+    ],
+    "/home/dev/empty": [],
+  };
+  const attached: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: currentTarget, host: null, entries: [] }),
+        "WorkspaceHost.openTarget": (next: string) => {
+          currentTarget = next;
+          return JSON.stringify({ root: currentTarget, host: null, entries: [] });
+        },
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => {
+          stateJson = json;
+          return stateJson;
+        },
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
+        "WorkspaceHost.agentList": () => JSON.stringify(byRoot[currentTarget] ?? []),
+        "WorkspaceHost.agentListAll": () => JSON.stringify(Object.entries(byRoot)
+          .filter(([, sessions]) => sessions.length > 0)
+          .map(([root, sessions]) => ({ root, sessions }))),
+        "WorkspaceHost.agentAttach": (id: string) => {
+          // Like the daemon, a session attaches only from its own workspace.
+          const session = (byRoot[currentTarget] ?? []).find((item) => item.id === id);
+          if (!session) throw new Error(`unknown agent session ${id}`);
+          attached.push(`${currentTarget}:${id}`);
+          return JSON.stringify({
+            session,
+            events: [{ seq: 1, session_id: id, body: { type: "user_message", text: session.title } }],
+          });
+        },
+      },
+    },
+  });
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-row-s1");
+  // "This workspace" lists only the open workspace, with no groups.
+  expect(app.shows("id:agent-scope-workspace")).toBe(true);
+  expect(app.shows("id:agent-row-o1")).toBe(false);
+  expect(app.shows("id:agent-workspace-header-project")).toBe(false);
+
+  await app.press("id:agent-scope-all");
+  await app.waitFor("id:agent-workspace-header-other");
+  await app.waitFor("id:agent-row-o2");
+  // The open workspace comes first and is marked; a workspace with no
+  // sessions has no group. Forks stay under their session.
+  expect(app.shows("id:agent-workspace-header-project >> id:agent-workspace-current")).toBe(true);
+  expect(app.shows("id:agent-workspace-header-other >> id:agent-workspace-current")).toBe(false);
+  expect(app.shows("id:agent-workspace-header-empty")).toBe(false);
+  expect(app.shows("id:agent-workspace-other >> id:agent-tree-row-o2 >> id:agent-tree-guide-0")).toBe(true);
+  // Another workspace's sessions switch the window there instead of closing.
+  expect(app.shows("id:agent-delete-o1")).toBe(false);
+  expect(app.shows("id:agent-open-elsewhere-o1")).toBe(true);
+  expect(app.shows("id:agent-delete-s1")).toBe(true);
+  await app.waitUntil(() => stateJson.includes("\"agentScope\":\"all\""));
+
+  await app.press("id:agent-row-o1");
+  await app.waitUntil(() => currentTarget === "/home/dev/other");
+  await app.waitFor("id:agent-session-view");
+  await app.waitFor("text:Fix the build");
+  expect(attached).toContain("/home/dev/other:o1");
+  expect(attached.some((entry) => entry.startsWith("/home/dev/project:o"))).toBe(false);
+
+  // Back in the list, the new workspace is the current group and the old one
+  // is listed below it. The choice of scope is kept.
+  await app.press("id:agent-back");
+  await app.waitFor("id:agent-workspace-header-project");
+  expect(app.shows("id:agent-workspace-header-other >> id:agent-workspace-current")).toBe(true);
+  expect(app.shows("id:agent-delete-o1")).toBe(true);
+  expect(app.shows("id:agent-open-elsewhere-s1")).toBe(true);
+  // The workspace it switched to is on the rail.
+  expect(stateJson.includes("/home/dev/other")).toBe(true);
+
+  await app.press("id:agent-scope-workspace");
+  await app.waitUntil(() => !app.shows("id:agent-row-s1"));
+  expect(app.shows("id:agent-row-o1")).toBe(true);
+  await app.waitUntil(() => !stateJson.includes("agentScope"));
+});
+
 test("starts a structured agent session and answers a permission", async () => {
   const stubs = modules();
   const sessions: Array<Record<string, unknown>> = [];

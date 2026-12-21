@@ -1,5 +1,7 @@
 import { expect, test } from "nsh/test";
 import {
+  extractAgentScope,
+  updateAgentScopeDoc,
   RECENT_FILE_LIMIT,
   extractWorkspaceState,
   pushRecentFile,
@@ -47,4 +49,16 @@ test("sanitizes recent files and seeds them from open tabs", () => {
     folder: "",
   });
   expect(extractWorkspaceState(cleared, "local:/repo")?.recentFiles).toBeUndefined();
+});
+
+test("the agent list scope is kept for every workspace and defaults to the open one", () => {
+  expect(extractAgentScope("{}")).toBe("workspace");
+  expect(extractAgentScope("not json")).toBe("workspace");
+  expect(extractAgentScope(JSON.stringify({ agentScope: "everything" }))).toBe("workspace");
+  const saved = updateAgentScopeDoc(JSON.stringify({ workspaceRail: [{ name: "a", target: "/a" }] }), "all");
+  expect(extractAgentScope(saved)).toBe("all");
+  expect(JSON.parse(saved).workspaceRail).toEqual([{ name: "a", target: "/a" }]);
+  const cleared = updateAgentScopeDoc(saved, "workspace");
+  expect(extractAgentScope(cleared)).toBe("workspace");
+  expect("agentScope" in JSON.parse(cleared)).toBe(false);
 });

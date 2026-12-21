@@ -142,6 +142,8 @@ Start a session:
 3. Select an agent. Install its command on the workspace host. For SSH and container workspaces, the list shows only commands that the remote daemon can run.
 4. Type a prompt. Select **Start**.
 
+The session list shows the sessions of the open workspace. Select **All workspaces** above the list to also see the sessions of every other workspace on the same host, grouped by workspace. Select a session from another workspace to switch the window to that workspace and open it. The app keeps your choice.
+
 To set up GitHub Copilot, do these steps.
 
 1. Run `npm install -g @github/copilot` on the workspace host.
