@@ -3374,13 +3374,11 @@ function App() {
     }
   }
 
-  // Look for new ports while terminals run: every 3 seconds, cheap on the daemon.
+  // Look for new ports every 3 seconds. Any terminal of the workspace counts,
+  // also one started from the CLI or another window; with none, the daemon
+  // answers at once without scanning.
   effect(() => {
     if (connectionState() !== "connected" || !workspace()) return;
-    if (!panelTerminals().length && !Object.keys(terminalBlocks()).length) {
-      untracked(() => { if (ports().length) ports.set([]); });
-      return;
-    }
     void refreshPorts();
     const timer = setInterval(() => { void refreshPorts(); }, 3000);
     return () => clearInterval(timer);

@@ -7352,8 +7352,7 @@ test("a port a terminal's program listens on shows in the status bar and opens t
       },
     },
   });
-  await app.press("id:new-terminal");
-  await app.waitFor("id:terminal-tab-label-1");
+  await app.waitFor("id:entry-src");
   expect(app.shows("id:status-ports")).toBe(false);
   listening = [{ port: 5173, address: "127.0.0.1", pid: 42, command: "node", pty: "1" }];
   await app.waitFor("id:status-ports", { timeout: 8000 });
