@@ -1,7 +1,7 @@
 // Form controls on their nsh/base counterparts: a switch whose knob slides
 // (a spring under Natural), and a segmented control whose fills ease.
 
-import { Each, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { Button, Switch as BaseSwitch } from "nsh/base";
 import { rtlLabel } from "../i18n";
 import { colorTransition, colors, fontSize, radius, shadow, size, slideTransition, space } from "./tokens";

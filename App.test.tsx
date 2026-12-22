@@ -5146,7 +5146,8 @@ test("scales motion by the animation setting", () => {
 
 test("opens the command palette with Animation off and still runs a command", async () => {
   const app = await open("App.tsx", {
-    size: { width: 1100, height: 700 },
+    width: 1100,
+    height: 700,
     modules: {
       "outpost-native": {
         ...modules()["outpost-native"],

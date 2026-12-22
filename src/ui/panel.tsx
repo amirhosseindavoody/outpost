@@ -3,7 +3,7 @@
 // the scrim behind it that fades in, rows with eased hover fills, and key
 // chips.
 
-import { createMotion, motions, Text, View, type JSX } from "nsh";
+import { createMotion, motions, Text, View, type DimensionValue, type JSX, type LengthValue } from "nsh";
 import { Button } from "nsh/base";
 import { colorTransition, colors, duration, font, fontSize, motion, radius, scrim, shadow, space } from "./tokens";
 
@@ -19,8 +19,8 @@ export function useEnter(enter: Enter = "zoomIn", ms: number = motion.popover) {
 
 export function PanelFrame(props: {
   testID?: string;
-  width?: number | string;
-  maxWidth?: number | string;
+  width?: DimensionValue;
+  maxWidth?: LengthValue;
   maxHeight?: number;
   /** How it appears: a quick zoom by default. */
   enter?: Enter;

@@ -1,7 +1,7 @@
 // Small marks that show state: a status dot that pulses while working, and
 // three stepping dots for an empty view that is loading.
 
-import { Each, View } from "nsh";
+import { View } from "nsh";
 import { animationStyle, colors, duration, motion } from "./tokens";
 
 export type Activity = "idle" | "working" | "blocked" | "error" | "done";
