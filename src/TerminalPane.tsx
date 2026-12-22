@@ -1,9 +1,11 @@
 import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, platform, signal } from "nsh";
+import { Menu } from "nsh/desktop";
 import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
 import { Button, Input, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { isDisconnectError, type TerminalAxis, type TerminalLayout } from "./session";
 import { scanTerminalOsc, type OscAction } from "./terminalOsc";
+import type { Activity } from "./state/activity";
 import {
   findInScrollback,
   lastScrollbackLine,
@@ -294,6 +296,12 @@ export function TerminalPane(props: {
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
   onOpenChange?: (open: boolean) => void;
+  /** A shell reported what it is doing (OSC 7501). */
+  onActivity?: (id: string, activity: Activity, message?: string) => void;
+  /** The panel's shells and their titles, whenever they change. */
+  onSessions?: (sessions: Array<{ id: string; title: string }>) => void;
+  /** The user moved a shell out of the panel, into the editor's dock. */
+  onMoveToDock?: (session: PtySession, title: string) => void;
   onActionsReady?: (actions: {
     spawn: () => Promise<void>;
     runLine: (line: string) => Promise<void>;
@@ -304,9 +312,14 @@ export function TerminalPane(props: {
     sendSelection: () => void;
     toggleFollow: () => void;
     restartFocused: () => Promise<void>;
+    activate: (id: string) => void;
+    /** Takes a shell back from the dock into the panel. */
+    adopt: (session: PtySession) => void;
   }) => void;
 }) {
   const panes = signal<ShellPane[]>([{ key: 1, tabs: [], active: null }]);
+  /** Shells that live in the editor's dock now: the panel leaves them out. */
+  const docked = new Set<string>();
   const axis = signal<TerminalAxis>("row");
   const focused = signal<string | null>(null);
   const spawning = signal(false);
@@ -401,7 +414,7 @@ export function TerminalPane(props: {
   function shellSessions(sessions: PtySession[]) {
     const byId = new Map(
       sessions
-        .filter((session) => session.agent == null && !closedLocally.has(session.id))
+        .filter((session) => session.agent == null && !closedLocally.has(session.id) && !docked.has(session.id))
         .map((session) => [session.id, session]),
     );
     for (const pane of panes()) {
@@ -709,6 +722,53 @@ export function TerminalPane(props: {
     }
   }
 
+  /** Moves shell `id` out of the panel without ending it: the dock shows it now. */
+  function moveToDock(id: string) {
+    const tab = panes().flatMap((pane) => pane.tabs).find((item) => item.id === id);
+    if (!tab) return;
+    const title = tabLabel(tab);
+    docked.add(id);
+    setInputFocus(id, false);
+    history = history.filter((item) => item !== id);
+    let next = panes()
+      .map((pane) => {
+        if (!pane.tabs.some((item) => item.id === id)) return pane;
+        const tabs = pane.tabs.filter((item) => item.id !== id);
+        return { ...pane, tabs, active: pane.active === id ? mruCandidate(tabs) : pane.active };
+      })
+      .filter((pane) => pane.tabs.length);
+    if (!next.length) next = [{ key: ++paneKey, tabs: [], active: null }];
+    panes.set(next);
+    if (focused() === id) remember(mruCandidate(next.flatMap((pane) => pane.tabs)));
+    props.onMoveToDock?.(tab, title);
+  }
+
+  function adopt(session: PtySession) {
+    docked.delete(session.id);
+    if (panes().some((pane) => pane.tabs.some((tab) => tab.id === session.id))) {
+      activate(session.id);
+      return;
+    }
+    const current = panes();
+    const target = current.findIndex((pane) => pane.tabs.some((tab) => tab.id === focused())) ;
+    const index = target < 0 ? 0 : target;
+    panes.set(current.map((pane, idx) => idx === index ? { ...pane, tabs: [...pane.tabs, session], active: session.id } : pane));
+    remember(session.id);
+  }
+
+  function openTabMenu(id: string, at?: { x: number; y: number }) {
+    void Menu.popup([
+      { label: "Move to Editor Area", onSelect: () => moveToDock(id) },
+      { type: "separator" },
+      { label: "Close terminal", onSelect: () => { void close(id); } },
+    ], at).catch(props.onError);
+  }
+
+  effect(() => {
+    const list = panes().flatMap((pane) => pane.tabs).map((tab) => ({ id: tab.id, title: tabLabel(tab) }));
+    props.onSessions?.(list);
+  });
+
   function terminalDirectory(id: string, cwd: string) {
     rememberRecord(id, { cwd });
     if (directories.get(id) !== cwd) {
@@ -755,6 +815,8 @@ export function TerminalPane(props: {
       const id = focused();
       if (id) await restart(id);
     },
+    activate,
+    adopt,
   });
 
   return (
@@ -808,7 +870,8 @@ export function TerminalPane(props: {
                     <Each of={pane().tabs} key={(tab) => tab.id}>
                       {(tab) => (
                         <View style={{ flexDirection: "row", alignItems: "center", paddingRight: space.tight, borderRadius: radius.base, backgroundColor: pane().active === tab().id ? colors.selected : "transparent" }}>
-                          <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)} style={buttonStyle}>
+                          <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)}
+                            onContextMenu={(event) => openTabMenu(tab().id, event.pagePosition)} style={buttonStyle}>
                             <Text testID={"terminal-tab-label-" + tab().id} style={{ color: pane().active === tab().id ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{tabLabel(tab())}</Text>
                           </Button>
                           <IconButton testID={"close-terminal-" + tab().id} icon="x" label="Close terminal" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void close(tab().id); }} />
@@ -831,6 +894,7 @@ export function TerminalPane(props: {
                       onRestart={() => { void restart(tab().id); }}
                       onFocusChange={(isFocused) => setInputFocus(tab().id, isFocused)}
                       onTitle={(title) => terminalTitle(tab().id, title)}
+                      onActivity={(activity, message) => props.onActivity?.(tab().id, activity, message)}
                       onDirectory={(cwd) => terminalDirectory(tab().id, cwd)}
                       onTranscript={(text) => rememberRecord(tab().id, { text })}
                       onPolicy={(policy) => rememberRecord(tab().id, { policy })}
@@ -869,7 +933,7 @@ export function TerminalPane(props: {
   );
 }
 
-function TerminalSession(props: {
+export function TerminalSession(props: {
   id: string;
   visible: boolean;
   focused: boolean;
@@ -879,6 +943,7 @@ function TerminalSession(props: {
   onRestart?: () => void;
   onFocusChange?: (focused: boolean) => void;
   onTitle?: (title: string) => void;
+  onActivity?: (activity: Activity, message?: string) => void;
   onDirectory: (cwd: string) => void;
   onTranscript?: (text: string) => void;
   onPolicy?: (policy: ScrollPolicy) => void;
@@ -1130,6 +1195,7 @@ function TerminalSession(props: {
 
   function applyOsc(action: OscAction) {
     if (action.type === "title") props.onTitle?.(action.title);
+    else if (action.type === "activity") props.onActivity?.(action.activity, action.message);
     else if (action.type === "cwd") {
       oscDirectory = action.path;
       props.onDirectory(action.path);

@@ -6,7 +6,7 @@ import { createClientCommandRunner } from "./src/clientCommandRunner";
 import { createAgentSessions } from "./src/agentSessions";
 import { createGitHistory } from "./src/gitHistoryState";
 import { WorkspaceHost } from "outpost-native";
-import { TerminalPane, type FileLocation } from "./src/TerminalPane";
+import { TerminalPane, TerminalSession, type FileLocation, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import { AgentChat, AgentSidebar, agentStatusLabel, sessionTitle } from "./src/AgentManager";
 import { createStructuredAgents, structuredAgentsAvailable } from "./src/structuredAgents";
@@ -113,12 +113,14 @@ import {
 import { rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
-import { Appear, popoverStyle, setAnimationStyle } from "./src/ui";
+import { Appear, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
 import { isViewerPath, viewerTarget } from "./src/blocks/openers";
 import { blockId, isBlockPath, parseBlockId } from "./src/blocks/registry";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
 import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
 import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
+import { ActivityList } from "./src/workspace/ActivityList";
+import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
 import { createFileTree, type FileTree } from "./src/state/fileTree";
 import {
   adjacentWorkspaceIndex,
@@ -357,6 +359,8 @@ function App() {
         sendSelection: () => void;
         toggleFollow: () => void;
         restartFocused: () => Promise<void>;
+        activate: (id: string) => void;
+        adopt: (session: PtySession) => void;
       }
     | undefined;
   let editorToolActions:
@@ -3220,6 +3224,56 @@ function App() {
       if (structuredAgents.selectedId() !== key || structuredAgents.screen() !== "session") structuredAgents.openSession(key);
     });
   });
+  // Shells moved from the terminal panel into the dock, by PTY id.
+  const terminalBlocks = signal<Record<string, { session: PtySession; title: string }>>({});
+  const panelTerminals = signal<Array<{ id: string; title: string }>>([]);
+  const terminalActivity = signal<Record<string, { activity: Activity; message?: string; updatedMs: number }>>({});
+  const activityOpen = signal(false);
+
+  function moveTerminalToDock(session: PtySession, title: string) {
+    terminalBlocks.set({ ...terminalBlocks(), [session.id]: { session, title } });
+    editor.openBlock(blockId("terminal", session.id), { title, icon: "terminal" });
+  }
+
+  /** Puts a docked shell back in the terminal panel. */
+  function moveTerminalToPanel(id: string) {
+    const entry = terminalBlocks()[id];
+    if (!entry) return;
+    const next = { ...terminalBlocks() };
+    delete next[id];
+    terminalBlocks.set(next);
+    editor.closeBlock(blockId("terminal", id));
+    terminalActions?.adopt(entry.session);
+  }
+
+  function recordActivity(id: string, activity: Activity, message?: string) {
+    terminalActivity.set({ ...terminalActivity(), [id]: { activity, message, updatedMs: Date.now() } });
+  }
+
+  /** Terminals that reported an activity and every structured agent session, waiting ones first. */
+  const activityItems = (): ActivityItem[] => {
+    const titles = new Map<string, string>(panelTerminals().map((item) => [item.id, item.title]));
+    for (const [id, entry] of Object.entries(terminalBlocks())) titles.set(id, entry.title);
+    const terminals: ActivityItem[] = Object.entries(terminalActivity())
+      .filter(([id]) => titles.has(id))
+      .map(([id, entry]) => ({ id, kind: "terminal", title: titles.get(id)!, activity: entry.activity, message: entry.message, updatedMs: entry.updatedMs }));
+    const sessions: ActivityItem[] = Object.values(structuredAgents.views())
+      .filter((view) => !view.info.side_of)
+      .map((view) => ({ id: view.info.id, kind: "agent", title: sessionTitle(view), activity: agentActivity(view.info.status), updatedMs: view.info.updated_ms }));
+    return sortActivity([...terminals, ...sessions]);
+  };
+
+  function openActivityItem(item: ActivityItem) {
+    activityOpen.set(false);
+    if (item.kind === "agent") {
+      clearCenterOverlays();
+      structuredAgents.openSession(item.id);
+      return;
+    }
+    if (terminalBlocks()[item.id]) editor.select(blockId("terminal", item.id));
+    else terminalActions?.activate(item.id);
+  }
+
   // Explorer blocks in the dock (src/workspace/ExplorerBlock.tsx), by block id.
   const explorerBlocks = new Map<string, FileTree>();
   let explorerBlockCount = 0;
@@ -3266,6 +3320,7 @@ function App() {
     else if (parsed.kind === "agent" && !parsed.key && structuredAgents.screen() === "new") structuredAgents.closeView();
     else if (parsed.kind === "agent" && parsed.key && structuredAgents.screen() === "session" && structuredAgents.selectedId() === parsed.key) structuredAgents.closeView();
     else if (parsed.kind === "files") explorerBlocks.delete(id);
+    else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]) moveTerminalToPanel(parsed.key);
     else if (parsed.kind === "diff" && parsed.key && diffTabs().some((tab) => tab.id === parsed.key)) {
       const remaining = diffTabs().filter((tab) => tab.id !== parsed.key);
       diffTabs.set(remaining);
@@ -3291,6 +3346,40 @@ function App() {
                   onSettings={() => openSettings("daemon", "agents")}
                   onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
                 />
+        </View>
+      );
+    }
+    if (parsed.kind === "terminal" && parsed.key) {
+      const key = parsed.key;
+      return (
+        <View testID={"block-terminal-" + key} style={{ flex: 1, minHeight: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, height: 30, paddingHorizontal: space.base, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+            <Icon name="terminal" size={layout.iconSm} color={colors.muted} />
+            <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm }}>{terminalBlocks()[key]?.title ?? key}</Text>
+            <If when={terminalActivity()[key]}>
+              <StatusDot activity={terminalActivity()[key]!.activity} testID={"block-terminal-activity-" + key} />
+            </If>
+            <IconButton testID={"terminal-block-to-panel-" + key} icon="rows-2" label={t("terminal.moveToPanel")} tooltip={t("terminal.moveToPanel")} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => moveTerminalToPanel(key)} />
+          </View>
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <TerminalSession
+              id={key}
+              visible
+              focused={editor.selected() === id}
+              fontSize={() => effective().terminalFontSize}
+              connected={() => connectionState() === "connected"}
+              onTitle={(title) => {
+                const entry = terminalBlocks()[key];
+                if (!entry || !title || entry.title === title) return;
+                terminalBlocks.set({ ...terminalBlocks(), [key]: { ...entry, title } });
+                editor.openBlock(id, { title, icon: "terminal" }, false);
+              }}
+              onActivity={(activity, message) => recordActivity(key, activity, message)}
+              onDirectory={followDirectory}
+              onFile={(location) => openFile(location.path, location)}
+              onError={reportError}
+            />
+          </View>
         </View>
       );
     }
@@ -4481,6 +4570,9 @@ function App() {
                   onAgentTranscript={agents.rememberAnswer} onInsertAnswer={insertAgentAnswer}
                   onHideAgent={() => agents.selected.set(null)}
                   onFocusChange={(focused) => terminalFocused.set(focused)}
+                  onActivity={recordActivity}
+                  onSessions={panelTerminals.set}
+                  onMoveToDock={moveTerminalToDock}
                   onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
                   onFile={(location) => openFile(location.path, location)} />
               )}
@@ -4588,6 +4680,25 @@ function App() {
                 <Text style={{ color: colors.warning, fontSize: fontSize.sm }}>{t(workspaceTrust()!.choice === "blocked" ? "trust.blocked" : "trust.restricted")}</Text>
               </Button>
             </If>
+            <View>
+              <Button
+                testID="status-activity"
+                accessibilityLabel={t("activity.title")}
+                onPress={() => activityOpen.set(!activityOpen())}
+                hoverStyle={{ backgroundColor: colors.accent }}
+                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
+              >
+                <StatusDot activity={sortActivity(activityItems())[0]?.activity ?? "idle"} />
+                <Text testID="status-activity-count" style={{ color: attentionCount(activityItems()) ? colors.warning : colors.muted, fontSize: fontSize.sm }}>
+                  {attentionCount(activityItems()) ? t("activity.waiting", { count: attentionCount(activityItems()) }) : t("activity.title")}
+                </Text>
+              </Button>
+              <If when={activityOpen()}>
+                <Appear style={{ ...popoverStyle, position: "absolute", bottom: 24, left: 0, width: 320, maxHeight: 360, zIndex: 20 }}>
+                  <ActivityList items={activityItems()} onOpen={openActivityItem} onClose={() => activityOpen.set(false)} />
+                </Appear>
+              </If>
+            </View>
             <Button
               testID="status-problems"
               accessibilityLabel={t("status.problemsAccessible", { counts: problemSummary() })}
