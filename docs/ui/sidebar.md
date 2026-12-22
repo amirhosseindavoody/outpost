@@ -1,6 +1,6 @@
 # Sidebar views
 
-The activity bar on the far left picks what the sidebar shows. Clicking the selected icon again hides the sidebar; `Ctrl+B` toggles the Explorer and `Ctrl+Shift+G` Source Control.
+The activity bar on the far left picks what the sidebar shows. The button at the top left of the title bar hides or shows the sidebar; `Ctrl+B` opens the Explorer and `Ctrl+Shift+G` Source Control.
 
 | Icon | View | Badge |
 | --- | --- | --- |

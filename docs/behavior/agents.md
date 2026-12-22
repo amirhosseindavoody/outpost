@@ -18,7 +18,7 @@ A workspace holds at most **8 sessions**, forks included. Side questions don't c
 When an agent asks before a step, the session's state becomes **blocked**, and:
 
 - the session shows the request with the agent's options (for example **Allow once** and **Reject**);
-- every window of the workspace shows a bar at the top with the request and its options, even if the session isn't open;
+- every other window and view of the workspace shows a bar at the top with the request and its options (a window that is showing the session shows the request there instead);
 - the Agents icon in the activity bar gets a dot;
 - `outpost block call workspace prompts` lists it, and `outpost block call agent:<id> answer` can answer it.
 

@@ -29,7 +29,7 @@ Install the agent's CLI on the workspace host and sign in there; outpost runs it
 ## Parts of a session
 
 - **Transcript**: your prompts, the agent's replies and thoughts, its plan, and **tool calls** (reads, edits, commands) with their diffs and output.
-- **Permission requests**: when the agent asks before a step, the session waits as *blocked* until someone picks an option. Every window of the workspace shows the request in a bar at the top, and any of them (or `outpost block call agent:<id> answer`) can answer it.
+- **Permission requests**: when the agent asks before a step, the session waits as *blocked* until someone picks an option. Every window of the workspace shows the request, in the session or in a bar at the top, and any of them (or `outpost block call agent:<id> answer`) can answer it.
 - **Changes** and **Artifacts**: lists built from the tool calls: every file the agent added, changed, moved or deleted, and what it made (new files, code blocks, links, side questions, forks).
 
 ## Forks and side questions
