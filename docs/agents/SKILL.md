@@ -1,0 +1,61 @@
+---
+name: outpost-blocks
+description: Drive an outpost workspace from a terminal it started: list its terminals and agent sessions, read what a terminal shows, type into it, read files, and open files or run palette commands in the outpost window.
+---
+
+# Working with outpost blocks
+
+Every terminal outpost starts has `outpost` on its `PATH`, pointed at the
+workspace (`OUTPOST_ROOT`). The workspace is made of blocks: its terminals,
+its agent sessions, its files and the outpost window. Each block has methods
+with JSON schemas for what they take and return.
+
+## Look first
+
+```sh
+outpost api list                # every kind of block and its methods
+outpost api describe terminal   # one kind, with input and output schemas
+outpost block list              # the blocks open now: id, activity, title
+```
+
+Activity is `idle`, `working`, `blocked`, `error` or `done`. A `blocked`
+agent session is waiting for someone to approve a step.
+
+## Terminals
+
+```sh
+id=$(outpost block new terminal '{"rows":30,"cols":100}')
+outpost block call "$id" send '{"text":"cargo test\r"}'
+outpost block call "$id" snapshot '{"lines":40}' --raw   # what it shows, as plain text
+outpost block call "$id" read '{"offset":0}'             # raw output and the next offset
+outpost block call "$id" close
+```
+
+A program in a terminal can report its own state with OSC 7501, which the
+outpost window shows in its Activity list:
+
+```sh
+printf '\033]7501;working\007'
+printf '\033]7501;blocked;Approve the migration?\007'
+printf '\033]7501;done;All tests pass\007'
+```
+
+## Agent sessions
+
+```sh
+id=$(outpost block new agent '{"agent":"Claude Code","prompt":"Tidy the README"}')
+outpost block call "$id" status
+outpost block call "$id" transcript '{"after":0}'
+outpost block call "$id" prompt '{"text":"Now add a changelog"}'
+```
+
+## Files and the window
+
+```sh
+outpost block call files list '{"path":"src"}'
+outpost block call files read '{"path":"README.md"}'
+outpost block call workspace open '{"path":"src/main.rs","line":12}'
+outpost block call workspace run '{"action":"open-settings"}'
+```
+
+`workspace run` takes the id of a command in the window's palette.

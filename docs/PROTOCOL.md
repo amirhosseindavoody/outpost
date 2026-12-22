@@ -1,4 +1,4 @@
-# Protocol v40
+# Protocol v41
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":40}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":41}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -16,6 +16,13 @@ The client sends one request at a time and receives one reply before it sends th
 | `read` | `path` | `file` with `text` |
 | `fs_stat` | `path` | `fs_stat` with `path`, `kind` (`file`, `directory`, `broken_link` or `other`), `size`, and optional `modified_ms`, `symlink_target`, `mime`, `encoding` and `escapes`, and `content` (`empty`, `text`, `image`, `archive` or `binary`), sniffed from the first 4 KiB, so magic bytes win over the file name. A broken symlink is reported, not an error. |
 | `fs_read_range` | `path`, `offset`, `len` | `fs_range` with `offset`, `data` (base64), `size` and `eof`. It reads at most 1 MiB, binary-safe: the page a viewer shows. |
+| `block_kinds` | none | `block_kinds` with `kinds`: each kind's `kind`, `title`, `description`, `creatable` and `methods` (`name`, `description`, `input_schema`, `output_schema`, JSON Schema). Kinds: `terminal`, `agent`, `files`, `workspace`. |
+| `block_list` | none | `blocks` with each instance's `id` (`terminal:<pty>`, `agent:<session>`, `files`, `workspace`), `kind`, `title` and `activity` (`idle`, `working`, `blocked`, `error`, `done`) when known. |
+| `block_describe` | `id` | `block_description` with the `block` and the methods it takes. |
+| `block_new` | `kind`, `args` | `block_result` with `value: {id}`: a new terminal (`rows`, `cols`) or agent session (`agent`, `prompt`, `model`, `cwd`). |
+| `block_call` | `id`, `method`, `args` | `block_result` with `value`, shaped as the method's output schema. Arguments are checked against the input schema first. |
+| `layout_get` | none | `layout` with the workspace's dock layout as a client last saved it, or `null`. |
+| `layout_set` | `layout` | `ok`. At most 1 MiB; kept in memory for every client of the workspace. |
 | `explorer_rename` | `from`, `to`, optional `overwrite` | `ok` |
 | `explorer_delete` | `path` | `ok` |
 | `explorer_create` | `path`, optional `directory` | `ok`. It creates missing parent folders and fails when `path` exists. |

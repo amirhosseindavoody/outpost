@@ -19,7 +19,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <path[:line[:col]]>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]\n       outpost devcontainer open [path]"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <path[:line[:col]]>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]\n       outpost devcontainer open [path]\n       outpost block kinds | list | describe <id> | new <kind> [json] | call <id> <method> [json]\n       outpost api list | describe <kind>\n       outpost layout"
         );
         return Ok(());
     }
@@ -48,6 +48,7 @@ fn main() -> Result<()> {
                 return handle_daemon_command(subcommand, &args[1..]);
             }
             "devcontainer" => return devcontainer_command(&args[1..]),
+            "block" | "api" | "layout" => return block_command(subcommand, &args[1..]),
             _ => {}
         }
     }
@@ -196,6 +197,20 @@ fn handle_daemon_command(subcommand: &str, args: &[String]) -> Result<()> {
         }
         _ => unreachable!(),
     }
+    Ok(())
+}
+
+/// `outpost block | api | layout` in the workspace of `OUTPOST_ROOT` (and
+/// `OUTPOST_HOST`), or the current folder.
+fn block_command(command: &str, args: &[String]) -> Result<()> {
+    let mut client = Client::connect(Target::from_env()?)?;
+    let output = outpost_protocol::blockcli::run(command, args, &mut |request| {
+        client
+            .request(request)
+            .map_err(|error| format!("{error:#}"))
+    })
+    .map_err(|message| anyhow!(message))?;
+    println!("{output}");
     Ok(())
 }
 

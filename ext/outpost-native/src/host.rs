@@ -376,6 +376,33 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// A block request (`block_kinds`, `block_list`, `block_describe`,
+    /// `block_new`, `block_call`, `layout_get`, `layout_set`) as JSON, and the
+    /// daemon's answer as JSON. Other requests are refused.
+    pub async fn block_request(request_json: String) -> Result<String, String> {
+        blocking(move || {
+            let request: Request =
+                serde_json::from_str(&request_json).map_err(|error| error.to_string())?;
+            if !matches!(
+                request,
+                Request::BlockKinds
+                    | Request::BlockList
+                    | Request::BlockDescribe { .. }
+                    | Request::BlockNew { .. }
+                    | Request::BlockCall { .. }
+                    | Request::LayoutGet
+                    | Request::LayoutSet { .. }
+            ) {
+                return Err("only block requests go through block_request".into());
+            }
+            with_client_request(request, |response| {
+                serde_json::to_string(&response).map_err(|error| error.to_string())
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Stat a workspace file and sniff what it holds (`FsStat` as JSON).
     pub async fn fs_stat(path: String) -> Result<String, String> {
         blocking(move || {

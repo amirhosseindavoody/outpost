@@ -1,6 +1,8 @@
 #[cfg(unix)]
 mod agent;
 #[cfg(unix)]
+mod blocks;
+#[cfg(unix)]
 mod buffer;
 #[cfg(unix)]
 mod checkpoint;

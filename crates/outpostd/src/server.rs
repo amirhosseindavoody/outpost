@@ -30,6 +30,8 @@ struct ServerState {
     searches: crate::search::SearchRegistry,
     memory: Arc<crate::memory::MemoryMonitor>,
     lsp: crate::lsp::Pool,
+    /// Each workspace's dock layout as a client last saved it, by root.
+    layouts: Mutex<HashMap<String, serde_json::Value>>,
 }
 
 impl ServerState {
@@ -107,6 +109,7 @@ pub fn listen() -> Result<()> {
         searches: crate::search::SearchRegistry::default(),
         memory: crate::memory::MemoryMonitor::start(dir.join("memory.log")),
         lsp: crate::lsp::Pool::default(),
+        layouts: Mutex::new(HashMap::new()),
     });
     let signal_state = Arc::clone(&state);
     thread::spawn(move || {
@@ -317,6 +320,314 @@ fn agent_command_visible(
 }
 
 impl Session {
+    fn root(&self) -> Result<String> {
+        Ok(self
+            .workspace()?
+            .path()
+            .to_str()
+            .context("workspace path must be UTF-8")?
+            .to_owned())
+    }
+
+    /// The open workspace's block instances (see blocks.rs).
+    fn block_list(
+        &mut self,
+        config: &Arc<Mutex<ConfigState>>,
+        buffers: &Mutex<Buffers>,
+        state: &ServerState,
+    ) -> Result<Vec<outpost_protocol::BlockInstance>> {
+        use outpost_protocol::{BlockInstance, PtyStatus};
+        let mut blocks = vec![
+            BlockInstance {
+                id: "workspace".into(),
+                kind: "workspace".into(),
+                title: self.root()?,
+                activity: None,
+            },
+            BlockInstance {
+                id: "files".into(),
+                kind: "files".into(),
+                title: "Files".into(),
+                activity: None,
+            },
+        ];
+        if let Response::PtyList { sessions } =
+            self.request(Request::PtyList, config, buffers, state)?
+        {
+            for session in sessions {
+                let name = session
+                    .command
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&session.command)
+                    .to_owned();
+                blocks.push(BlockInstance {
+                    id: format!("terminal:{}", session.id),
+                    kind: "terminal".into(),
+                    title: match &session.agent {
+                        Some(agent) => format!("{agent} {}", session.id),
+                        None => format!("{name} {}", session.id),
+                    },
+                    activity: (session.status == PtyStatus::Exited).then(|| "done".to_owned()),
+                });
+            }
+        }
+        for session in state.agents.list(self.workspace()?)? {
+            blocks.push(BlockInstance {
+                id: format!("agent:{}", session.id),
+                kind: "agent".into(),
+                title: if session.title.is_empty() {
+                    session.agent.clone()
+                } else {
+                    session.title.clone()
+                },
+                activity: Some(crate::blocks::agent_activity(session.status).to_owned()),
+            });
+        }
+        Ok(blocks)
+    }
+
+    fn block_new(
+        &mut self,
+        kind: &str,
+        args: serde_json::Value,
+        config: &Arc<Mutex<ConfigState>>,
+        buffers: &Mutex<Buffers>,
+        state: &ServerState,
+    ) -> Result<serde_json::Value> {
+        crate::blocks::check_args(kind, "new", &args)?;
+        let text = |name: &str| {
+            args.get(name)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let number = |name: &str, default: u16| {
+            args.get(name)
+                .and_then(serde_json::Value::as_u64)
+                .map_or(default, |value| value.min(1000) as u16)
+        };
+        Ok(match kind {
+            "terminal" => {
+                let size = outpost_protocol::TerminalSize {
+                    rows: number("rows", 24),
+                    cols: number("cols", 80),
+                };
+                match self.request(
+                    Request::PtySpawn { agent: None, size },
+                    config,
+                    buffers,
+                    state,
+                )? {
+                    Response::PtySpawned { session } => {
+                        serde_json::json!({ "id": format!("terminal:{}", session.id) })
+                    }
+                    _ => bail!("unexpected terminal response"),
+                }
+            }
+            "agent" => {
+                let request = Request::AgentStart {
+                    agent: text("agent").unwrap_or_default(),
+                    model: text("model"),
+                    cwd: text("cwd"),
+                    prompt: text("prompt").unwrap_or_default(),
+                    backend: None,
+                };
+                match self.request(request, config, buffers, state)? {
+                    Response::AgentStarted { session } => {
+                        serde_json::json!({ "id": format!("agent:{}", session.id) })
+                    }
+                    _ => bail!("unexpected agent response"),
+                }
+            }
+            other => bail!("{other} blocks are not created with block_new"),
+        })
+    }
+
+    fn block_call(
+        &mut self,
+        id: &str,
+        method: &str,
+        args: serde_json::Value,
+        config: &Arc<Mutex<ConfigState>>,
+        buffers: &Mutex<Buffers>,
+        state: &ServerState,
+    ) -> Result<serde_json::Value> {
+        use serde_json::{Value, json};
+        let (kind, key) = crate::blocks::split_id(id)?;
+        ensure!(method != "new", "use block_new to create a block");
+        crate::blocks::check_args(kind, method, &args)?;
+        let text = |name: &str| {
+            args.get(name)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let number = |name: &str| args.get(name).and_then(Value::as_u64);
+        let call =
+            |session: &mut Self, request: Request| session.request(request, config, buffers, state);
+        Ok(match (kind, method) {
+            ("terminal", "snapshot" | "read") => {
+                let offset = if method == "read" {
+                    number("offset").unwrap_or(0)
+                } else {
+                    0
+                };
+                match call(
+                    self,
+                    Request::PtyExchange {
+                        id: key.to_owned(),
+                        offset,
+                        data: Vec::new(),
+                        size: None,
+                    },
+                )? {
+                    Response::PtyUpdate {
+                        data, offset, eof, ..
+                    } => {
+                        let raw = String::from_utf8_lossy(&data);
+                        if method == "read" {
+                            json!({ "text": raw, "offset": offset, "eof": eof })
+                        } else {
+                            let lines = number("lines").unwrap_or(50) as usize;
+                            json!({ "text": crate::blocks::last_lines(&crate::blocks::plain_text(&raw), lines), "offset": offset })
+                        }
+                    }
+                    _ => bail!("unexpected terminal response"),
+                }
+            }
+            ("terminal", "send") => {
+                call(
+                    self,
+                    Request::PtyExchange {
+                        id: key.to_owned(),
+                        offset: 0,
+                        data: text("text").into_bytes(),
+                        size: None,
+                    },
+                )?;
+                json!({})
+            }
+            ("terminal", "format") => json!({ "text": crate::blocks::plain_text(&text("text")) }),
+            ("terminal", "close") => {
+                call(self, Request::PtyClose { id: key.to_owned() })?;
+                json!({})
+            }
+            ("agent", "status") => {
+                let session = state
+                    .agents
+                    .list(self.workspace()?)?
+                    .into_iter()
+                    .find(|session| session.id == key)
+                    .with_context(|| format!("unknown agent session {key}"))?;
+                serde_json::to_value(session)?
+            }
+            ("agent", "prompt") => match call(
+                self,
+                Request::AgentPrompt {
+                    id: key.to_owned(),
+                    text: text("text"),
+                },
+            )? {
+                Response::AgentUpdated { session } => serde_json::to_value(session)?,
+                _ => bail!("unexpected agent response"),
+            },
+            ("agent", "cancel") => match call(self, Request::AgentCancel { id: key.to_owned() })? {
+                Response::AgentUpdated { session } => serde_json::to_value(session)?,
+                _ => bail!("unexpected agent response"),
+            },
+            ("agent", "transcript") => match call(
+                self,
+                Request::AgentAttach {
+                    id: key.to_owned(),
+                    after: number("after").unwrap_or(0),
+                },
+            )? {
+                Response::AgentAttached { session, events } => {
+                    json!({ "session": session, "events": events })
+                }
+                _ => bail!("unexpected agent response"),
+            },
+            ("agent", "close") => {
+                call(self, Request::AgentClose { id: key.to_owned() })?;
+                json!({})
+            }
+            ("files", "list") => {
+                let path = match text("path").as_str() {
+                    "" => ".".to_owned(),
+                    other => other.to_owned(),
+                };
+                match call(self, Request::List { path })? {
+                    Response::Listed { entries } => json!({ "entries": entries }),
+                    _ => bail!("unexpected list response"),
+                }
+            }
+            ("files", "stat") => match call(self, Request::FsStat { path: text("path") })? {
+                Response::FsStat(stat) => serde_json::to_value(stat)?,
+                _ => bail!("unexpected stat response"),
+            },
+            ("files", "read") => {
+                let len = number("len")
+                    .unwrap_or(outpost_protocol::FS_RANGE_LIMIT)
+                    .min(outpost_protocol::FS_RANGE_LIMIT);
+                match call(
+                    self,
+                    Request::FsReadRange {
+                        path: text("path"),
+                        offset: number("offset").unwrap_or(0),
+                        len,
+                    },
+                )? {
+                    Response::FsRange {
+                        data, size, eof, ..
+                    } => match String::from_utf8(data) {
+                        Ok(text) => json!({ "text": text, "size": size, "eof": eof }),
+                        Err(error) => {
+                            json!({ "base64": crate::blocks::base64(error.as_bytes()), "size": size, "eof": eof })
+                        }
+                    },
+                    _ => bail!("unexpected read response"),
+                }
+            }
+            ("workspace", "open" | "run" | "show") => {
+                let root = self.root()?;
+                let command = match method {
+                    "open" => {
+                        let path = text("path");
+                        let absolute = if path.starts_with('/') {
+                            path
+                        } else {
+                            format!("{}/{}", root.trim_end_matches('/'), path)
+                        };
+                        outpost_protocol::ClientCommand::Open {
+                            path: absolute,
+                            line: number("line").map(|value| value as u32),
+                            column: number("column").map(|value| value as u32),
+                            wait: false,
+                        }
+                    }
+                    "run" => outpost_protocol::ClientCommand::RunAction {
+                        action: text("action"),
+                    },
+                    _ => outpost_protocol::ClientCommand::ShowBuffer {
+                        title: text("title"),
+                        text: text("text"),
+                    },
+                };
+                match call(
+                    self,
+                    Request::ClientCommandPost {
+                        root: Some(root),
+                        command,
+                    },
+                )? {
+                    Response::ClientCommandQueued { id } => json!({ "queued": id }),
+                    _ => bail!("unexpected client command response"),
+                }
+            }
+            _ => bail!("{kind} blocks have no method {method}"),
+        })
+    }
+
     fn workspace(&self) -> Result<&Workspace> {
         self.workspace.as_ref().context("open a workspace first")
     }
@@ -396,6 +707,53 @@ impl Session {
                     size,
                     eof,
                 }
+            }
+            Request::BlockKinds => Response::BlockKinds {
+                kinds: crate::blocks::kinds(),
+            },
+            Request::BlockList => Response::Blocks {
+                blocks: self.block_list(config, buffers, state)?,
+            },
+            Request::BlockDescribe { id } => {
+                let block = self
+                    .block_list(config, buffers, state)?
+                    .into_iter()
+                    .find(|block| block.id == id)
+                    .with_context(|| format!("no block {id} in this workspace"))?;
+                let methods = crate::blocks::methods_of(&block.kind)?
+                    .into_iter()
+                    .filter(|method| method.name != "new")
+                    .collect();
+                Response::BlockDescription { block, methods }
+            }
+            Request::BlockNew { kind, args } => Response::BlockResult {
+                value: self.block_new(&kind, args, config, buffers, state)?,
+            },
+            Request::BlockCall { id, method, args } => Response::BlockResult {
+                value: self.block_call(&id, &method, args, config, buffers, state)?,
+            },
+            Request::LayoutGet => {
+                let root = self.root()?;
+                let layouts = state
+                    .layouts
+                    .lock()
+                    .map_err(|_| anyhow!("layout state unavailable"))?;
+                Response::Layout {
+                    layout: layouts.get(&root).cloned(),
+                }
+            }
+            Request::LayoutSet { layout } => {
+                ensure!(
+                    serde_json::to_vec(&layout)?.len() <= 1 << 20,
+                    "a layout must fit in 1 MiB"
+                );
+                let root = self.root()?;
+                state
+                    .layouts
+                    .lock()
+                    .map_err(|_| anyhow!("layout state unavailable"))?
+                    .insert(root, layout);
+                Response::Ok
             }
             Request::ExplorerRename {
                 from,
