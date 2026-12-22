@@ -230,7 +230,7 @@ export function createFileEditor(
         encoding: "utf-8",
         bom: false,
         eol: "lf",
-        readOnly: true,
+        readOnly: false,
         lossy: false,
       });
     }
