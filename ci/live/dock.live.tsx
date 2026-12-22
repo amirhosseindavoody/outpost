@@ -16,17 +16,25 @@ test("dock: blocks as tabs, pane cards, drag to dock", async () => {
   await app.wait(300);
   await app.screenshot(`${out}/30-settings-as-tab.png`);
 
-  await app.dragAndHold("id:editor-tab-block:settings", { x: 520, y: 260 });
+  // Into the middle of the editor group: one group, settings as its tab.
+  await app.dragAndHold("id:editor-tab-block:settings", { x: -280, y: 300 });
   await app.wait(250);
-  await app.screenshot(`${out}/31-drop-highlight.png`);
+  await app.screenshot(`${out}/31-drop-highlight-centre.png`);
   await app.drop();
   await app.wait(400);
-  await app.screenshot(`${out}/32-split.png`);
+  await app.screenshot(`${out}/32-merged.png`);
+  // Then to the right edge: a split, settings on the right.
+  await app.dragAndHold("id:editor-tab-block:settings", { x: 560, y: 300 });
+  await app.wait(250);
+  await app.screenshot(`${out}/33-drop-highlight-right.png`);
+  await app.drop();
+  await app.wait(400);
+  await app.screenshot(`${out}/34-split.png`);
 
   await app.press("id:settings-category-interface");
   await app.press("id:settings-local-panes-compact");
   await app.wait(400);
-  await app.screenshot(`${out}/33-compact-panes.png`);
+  await app.screenshot(`${out}/35-compact-panes.png`);
   await app.press("id:settings-local-panes-comfortable");
 
   await app.press("id:editor-tab-src/main.rs");

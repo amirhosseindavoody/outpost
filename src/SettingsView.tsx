@@ -110,9 +110,11 @@ function SettingRow(props: {
       testID={props.testID}
       style={{
         flexDirection: "row",
+        flexWrap: "wrap",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: space.wide,
+        columnGap: space.wide,
+        rowGap: space.base,
         paddingHorizontal: space.section,
         paddingVertical: space.comfy,
         minHeight: 48,
@@ -120,7 +122,7 @@ function SettingRow(props: {
         borderColor: colors.border,
       }}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0, gap: 2 }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500, ...rtlLabel }}>{props.label}</Text>
         <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{props.description}</Text>
       </View>
@@ -163,6 +165,9 @@ export function SettingsView(props: {
     : SCOPE_CATEGORIES[initialScope][0]!.id;
   const category = signal<string>(validInitialCategory);
   const rawMode = signal(false);
+  // Settings is a dock tab now, so it can sit in a narrow split: under this
+  // width the categories become a column of icons.
+  const narrow = signal(false);
   const rawText = signal("{}");
   const busy = signal(false);
   const status = signal("");
@@ -588,11 +593,11 @@ export function SettingsView(props: {
       </If>
 
       <If when={rawMode()} else={
-        <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+        <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }} onLayout={({ bounds }) => narrow.set(bounds.size.width < 640)}>
           <View
             testID="settings-categories"
             style={{
-              width: 196,
+              width: narrow() ? 48 : 196,
               backgroundColor: colors.surface,
               borderRightWidth: 1,
               borderColor: colors.border,
@@ -600,15 +605,18 @@ export function SettingsView(props: {
               gap: space.tight,
             }}
           >
-            <Text style={{ ...sectionHeaderStyle, paddingHorizontal: space.base, paddingVertical: space.snug }}>
-              {t("settings.section.categories")}
-            </Text>
+            <If when={!narrow()}>
+              <Text style={{ ...sectionHeaderStyle, paddingHorizontal: space.base, paddingVertical: space.snug }}>
+                {t("settings.section.categories")}
+              </Text>
+            </If>
             <Each of={SCOPE_CATEGORIES[scope()]} key={(item) => `${scope()}:${item.id}`}>
               {(item) => {
                 const active = () => category() === item().id;
                 return (
                   <Button
                     testID={"settings-category-" + item().id}
+                    accessibilityLabel={item().label}
                     selected={active()}
                     onPress={() => category.set(item().id)}
                     hoverStyle={{ backgroundColor: colors.accent }}
@@ -624,16 +632,18 @@ export function SettingsView(props: {
                     }}
                   >
                     <Icon name={item().icon} size={layout.iconSm} color={active() ? colors.foreground : colors.muted} />
-                    <Text class="truncate" style={{ color: active() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: active() ? 500 : 400, ...rtlLabel }}>
-                      {item().label}
-                    </Text>
+                    <If when={!narrow()}>
+                      <Text class="truncate" style={{ color: active() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: active() ? 500 : 400, ...rtlLabel }}>
+                        {item().label}
+                      </Text>
+                    </If>
                   </Button>
                 );
               }}
             </Each>
           </View>
           <Scroll testID="settings-form" style={{ flex: 1, minHeight: 0 }}>
-            <View style={{ padding: space.page, gap: space.group, maxWidth: 780, width: "100%" }}>
+            <View style={{ padding: narrow() ? space.section : space.page, gap: space.group, maxWidth: 780, width: "100%" }}>
               <If when={scope() === "local" && category() === "editor"}>
                 <View style={{ gap: space.cozy }}>
                   <Text style={sectionHeaderStyle}>{t("settings.section.editor")}</Text>
