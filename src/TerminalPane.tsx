@@ -301,10 +301,12 @@ export function TerminalPane(props: {
   /** The panel's shells and their titles, whenever they change. */
   onSessions?: (sessions: Array<{ id: string; title: string }>) => void;
   /** The user moved a shell out of the panel, into the editor's dock. */
-  onMoveToDock?: (session: PtySession, title: string, scrollback: string) => void;
+  onMoveToDock?: (session: PtySession, title: string, scrollback: string, startupLine?: string) => void;
   onActionsReady?: (actions: {
     spawn: () => Promise<void>;
     runLine: (line: string) => Promise<void>;
+    /** Opens a shell straight into the dock and runs `line` in it. */
+    runInDock: (line: string, title: string) => Promise<void>;
     splitRight: () => Promise<void>;
     splitDown: () => Promise<void>;
     findScrollback: () => void;
@@ -592,6 +594,13 @@ export function TerminalPane(props: {
     attachSession(session);
   }
 
+  async function runInDock(line: string, title: string) {
+    const session = await createShell();
+    if (!session) throw new Error("Could not open a terminal");
+    docked.add(session.id);
+    props.onMoveToDock?.(session, title, "", line);
+  }
+
   function focusedId(): string | null {
     return focused();
   }
@@ -805,6 +814,7 @@ export function TerminalPane(props: {
   props.onActionsReady?.({
     spawn,
     runLine,
+    runInDock,
     splitRight: () => split("row"),
     splitDown: () => split("column"),
     findScrollback: () => runSessionAction("find"),

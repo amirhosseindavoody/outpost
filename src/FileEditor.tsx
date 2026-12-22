@@ -34,6 +34,7 @@ import {
   LARGE_OPENER,
   MARKDOWN_OPENER,
   rankOpeners,
+  isExtensionOpener,
   resourceFromOpenError,
   VIEWER_OPENERS,
   viewerPath,
@@ -200,6 +201,10 @@ export function createFileEditor(
   const connected = signal(true);
   const languageContext = signal<LanguageContext>({ associations: {}, extensionLanguages: [], overrides: {} });
   const openerOverrides = signal<OpenerOverrides>({});
+  /** Openers extensions contribute (contributes.openers), each showing a file in one of their blocks. */
+  const extraOpeners = signal<Opener[]>([]);
+  /** Opens a file with an extension's opener; set by the app. */
+  let extensionOpenHandler: ((openerId: string, path: string) => void) | null = null;
   /** Viewer tabs (`view:<path>`): the opener each shows and its file's stat. */
   const viewers = signal<Record<string, { opener: string; stat: FileStat }>>({});
   /** Block tabs (`block:<kind>`, see src/blocks/registry.ts): their titles. */
@@ -521,7 +526,7 @@ export function createFileEditor(
 
   /** The openers that can show `path`, the one `open` would use first. */
   function openersFor(path: string, resource?: Resource): Opener[] {
-    return rankOpeners(resource ?? { path }, BUILT_IN_OPENERS, openerOverrides());
+    return rankOpeners(resource ?? { path }, [...BUILT_IN_OPENERS, ...extraOpeners()], openerOverrides());
   }
 
   /** Opens `path` through the opener registry (src/blocks/openers.ts), or
@@ -594,6 +599,10 @@ export function createFileEditor(
     }
     if (opener?.id === LARGE_OPENER) {
       await openLarge(path);
+      return;
+    }
+    if (opener && isExtensionOpener(opener.id) && extensionOpenHandler) {
+      extensionOpenHandler(opener.id, path);
       return;
     }
     if (!targetPath) {
@@ -1637,6 +1646,8 @@ export function createFileEditor(
     languageContext,
     setLanguageContext: (ctx: LanguageContext) => languageContext.set(ctx),
     setOpenerOverrides: (next: OpenerOverrides) => openerOverrides.set(next),
+    setExtraOpeners: (next: Opener[]) => extraOpeners.set(next),
+    onExtensionOpen: (handler: (openerId: string, path: string) => void) => { extensionOpenHandler = handler; },
     openersFor,
     viewerOf: (path: string) => viewers()[path] ?? null,
     openBlock,

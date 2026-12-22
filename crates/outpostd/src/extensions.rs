@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
-    ExtensionCommand, ExtensionContributes, ExtensionEntry, ExtensionHighlighter,
+    ExtensionBlock, ExtensionCommand, ExtensionContributes, ExtensionEntry, ExtensionHighlighter,
     ExtensionLanguage, ExtensionSidebar, ExtensionSource,
 };
 use regex::Regex;
@@ -411,12 +411,134 @@ fn validate_contributes(
             problems.push(format!("duplicate language id {}", language.id));
         }
     }
+    let mut blocks = Vec::new();
+    let mut block_ids = BTreeSet::new();
+    for block in contributes.blocks {
+        if validate_block(&block, problems) && block_ids.insert(block.id.clone()) {
+            blocks.push(block);
+        } else if !block.id.is_empty() && !block_ids.insert(block.id.clone()) {
+            problems.push(format!("duplicate block id {}", block.id));
+        }
+    }
+    let mut openers = Vec::new();
+    let mut opener_ids = BTreeSet::new();
+    for opener in contributes.openers {
+        let before = problems.len();
+        check_id("opener", &opener.id, problems);
+        if opener.title.is_empty() || opener.title.contains('\0') {
+            problems.push("opener title must be a non-empty string".into());
+        }
+        if !block_ids.contains(&opener.block) {
+            problems.push(format!(
+                "opener {} names no block of this extension",
+                opener.id
+            ));
+        }
+        if opener.extensions.is_empty() && opener.globs.is_empty() {
+            problems.push(format!("opener {} needs extensions or globs", opener.id));
+        }
+        if !(-1000..=1000).contains(&opener.priority) {
+            problems.push(format!(
+                "opener {} priority must be from -1000 to 1000",
+                opener.id
+            ));
+        }
+        if problems.len() == before && opener_ids.insert(opener.id.clone()) {
+            openers.push(opener);
+        }
+    }
     ExtensionContributes {
         commands,
         highlighters,
         sidebar,
         languages,
+        blocks,
+        openers,
     }
+}
+
+fn validate_block(block: &ExtensionBlock, problems: &mut Vec<String>) -> bool {
+    let before = problems.len();
+    check_id("block", &block.id, problems);
+    if block.title.is_empty() || block.title.contains('\0') {
+        problems.push("block title must be a non-empty string".into());
+    }
+    check_argv("block", &block.run, problems);
+    if block.view != "form" && block.view != "tui" {
+        problems.push(format!(
+            "block {} view must be \"form\" or \"tui\"",
+            block.id
+        ));
+    }
+    let mut names = BTreeSet::new();
+    for method in &block.methods {
+        if method.name.is_empty() || method.name == "new" || !names.insert(method.name.clone()) {
+            problems.push(format!(
+                "block {} has a bad or repeated method name",
+                block.id
+            ));
+        }
+    }
+    problems.len() == before
+}
+
+/// Calls `method` on extension block `block` of `extension`: runs its program
+/// with `{"method", "args"}` on stdin and reads one JSON value from stdout.
+/// Only in a trusted workspace, for an enabled extension.
+pub fn call_block(
+    workspace: &Path,
+    extension: &str,
+    block: &str,
+    method: &str,
+    args: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let trusted = crate::trust::is_trusted(workspace);
+    ensure!(trusted, "extension blocks run only in a trusted workspace");
+    let argv = {
+        let _guard = lock();
+        let entries = list_locked(&resolve(workspace)?, trusted)?;
+        let entry = runnable(&entries, extension, trusted)?;
+        entry
+            .contributes
+            .blocks
+            .iter()
+            .find(|item| item.id == block)
+            .with_context(|| format!("unknown block {block}"))?
+            .run
+            .clone()
+    };
+    let input = serde_json::to_vec(&serde_json::json!({ "method": method, "args": args }))?;
+    let output = run_argv_with_input(workspace, &argv, Some(input), COMMAND_TIMEOUT, OUTPUT_LIMIT)?;
+    ensure!(
+        output.exit_code == 0,
+        "block {extension}/{block} failed ({}): {}",
+        output.exit_code,
+        output.stderr.trim()
+    );
+    serde_json::from_str(output.stdout.trim())
+        .with_context(|| format!("block {extension}/{block} printed no JSON"))
+}
+
+/// The enabled extension blocks a trusted workspace can run, as
+/// `(extension, block)`.
+pub fn blocks(workspace: &Path) -> Result<Vec<(String, ExtensionBlock)>> {
+    let trusted = crate::trust::is_trusted(workspace);
+    if !trusted {
+        return Ok(Vec::new());
+    }
+    let _guard = lock();
+    Ok(list_locked(&resolve(workspace)?, trusted)?
+        .into_iter()
+        .filter(|entry| is_runnable(entry, trusted))
+        .flat_map(|entry| {
+            let id = entry.id.clone();
+            entry
+                .contributes
+                .blocks
+                .into_iter()
+                .map(move |block| (id.clone(), block))
+        })
+        .collect())
 }
 
 fn validate_command(command: &ExtensionCommand, problems: &mut Vec<String>) -> bool {
@@ -605,16 +727,37 @@ fn run_argv(
     timeout: Duration,
     output_limit: usize,
 ) -> Result<RunOutput> {
+    run_argv_with_input(root, argv, None, timeout, output_limit)
+}
+
+fn run_argv_with_input(
+    root: &Path,
+    argv: &[String],
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    output_limit: usize,
+) -> Result<RunOutput> {
     ensure!(!argv.is_empty(), "command argv must not be empty");
     let program = command_program(root, &argv[0])?;
     let mut child = Command::new(&program)
         .args(&argv[1..])
         .current_dir(root)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("run {}", program.display()))?;
+    if let Some(input) = input {
+        let mut stdin = child.stdin.take().context("open command stdin")?;
+        thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&input);
+        });
+    }
     let stdout = child.stdout.take().context("open command stdout")?;
     let stderr = child.stderr.take().context("open command stderr")?;
     let exceeded = AtomicBool::new(false);
