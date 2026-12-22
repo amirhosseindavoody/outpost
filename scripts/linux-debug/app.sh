@@ -68,7 +68,7 @@ case ${1:-} in
         shift
         dir=${1:-$work/demo}
         [ -d "$dir" ] || demo "$dir" >/dev/null
-        pkill -f "nsh run $repo" 2>/dev/null || true
+        "$0" stop
         nohup dbus-run-session -- ./target/debug/outpost "$dir" >"$work/app.log" 2>&1 &
         echo $! >"$work/app.pid"
         for i in $(seq 1 1800); do
@@ -102,8 +102,10 @@ case ${1:-} in
         ;;
     stop)
         if [ -f "$work/app.pid" ]; then kill "$(cat "$work/app.pid")" 2>/dev/null || true; fi
-        pkill -f "nsh run $repo" 2>/dev/null || true
+        pkill -f "nsh run" 2>/dev/null || true
+        pkill -f "target/debug/outpost " 2>/dev/null || true
         pkill -x outpostd 2>/dev/null || true
+        for i in $(seq 1 20); do xdotool search --onlyvisible --name outpost >/dev/null 2>&1 || break; sleep 0.5; done
         ;;
     *)
         sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
