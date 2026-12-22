@@ -13,6 +13,7 @@ export const en: Catalog = {
   "command.newExplorer": "Open a new explorer",
   "menu.openInNewExplorer": "Open in New Explorer",
   "blocks.explorer": "Explorer",
+  "blocks.open": "Open {title}",
   "command.searchInFiles": "Search in files",
   "command.searchInWorkspace": "Search in workspace",
   "command.replaceInFiles": "Replace in files",

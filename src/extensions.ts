@@ -32,6 +32,25 @@ export type ExtensionLanguageSpec = {
   mapsTo?: string;
 };
 
+export type ExtensionBlockSpec = {
+  id: string;
+  title: string;
+  /** The program the daemon runs for each method; a tui block runs it in a terminal. */
+  run: string[];
+  view: "form" | "tui";
+  icon?: string;
+  methods: Array<{ name: string; description: string }>;
+};
+
+export type ExtensionOpenerSpec = {
+  id: string;
+  title: string;
+  block: string;
+  extensions: string[];
+  globs: string[];
+  priority: number;
+};
+
 export type ExtensionEntry = {
   id: string;
   name: string;
@@ -46,6 +65,8 @@ export type ExtensionEntry = {
     highlighters: ExtensionHighlighterSpec[];
     sidebar: ExtensionSidebarSpec[];
     languages: ExtensionLanguageSpec[];
+    blocks: ExtensionBlockSpec[];
+    openers: ExtensionOpenerSpec[];
   };
 };
 
@@ -217,6 +238,32 @@ function parseSidebar(value: unknown): ExtensionSidebarSpec | null {
   return sidebar;
 }
 
+function parseBlock(value: unknown): ExtensionBlockSpec | null {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string") return null;
+  if (value.view !== "form" && value.view !== "tui") return null;
+  const methods = Array.isArray(value.methods)
+    ? value.methods.filter(isRecord).filter((item) => typeof item.name === "string")
+      .map((item) => ({ name: item.name as string, description: typeof item.description === "string" ? item.description : "" }))
+    : [];
+  const run = parseStringList(value.run) ?? [];
+  if (!run.length) return null;
+  const block: ExtensionBlockSpec = { id: value.id, title: value.title, run, view: value.view, methods };
+  if (typeof value.icon === "string") block.icon = value.icon;
+  return block;
+}
+
+function parseOpener(value: unknown): ExtensionOpenerSpec | null {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string" || typeof value.block !== "string") return null;
+  return {
+    id: value.id,
+    title: value.title,
+    block: value.block,
+    extensions: parseStringList(value.extensions) ?? [],
+    globs: parseStringList(value.globs) ?? [],
+    priority: typeof value.priority === "number" ? value.priority : 0,
+  };
+}
+
 function parseList<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
   if (!Array.isArray(value)) return [];
   const items: T[] = [];
@@ -247,6 +294,8 @@ function parseEntry(value: unknown): ExtensionEntry | null {
       highlighters: parseList(contributes.highlighters, parseHighlighter),
       sidebar: parseList(contributes.sidebar, parseSidebar),
       languages: parseList(contributes.languages, parseLanguage),
+      blocks: parseList(contributes.blocks, parseBlock),
+      openers: parseList(contributes.openers, parseOpener),
     },
   };
   if (typeof value.error === "string" && value.error) entry.error = value.error;
@@ -556,4 +605,28 @@ export function highlighterDecorations(
     }
   }
   return decorations;
+}
+
+/** The block id `ext:<extension>/<block>` the daemon calls. */
+export function extensionBlockId(extension: string, block: string): string {
+  return `ext:${extension}/${block}`;
+}
+
+/** Extension blocks that can run: enabled, without an error, in a trusted workspace. */
+export function runnableExtensionBlocks(entries: readonly ExtensionEntry[], trusted: boolean): Array<{ extension: ExtensionEntry; block: ExtensionBlockSpec }> {
+  if (!trusted) return [];
+  return entries
+    .filter((entry) => entry.enabled && !entry.error)
+    .flatMap((entry) => entry.contributes.blocks.map((block) => ({ extension: entry, block })));
+}
+
+/** Extension openers whose block can run, as `(extension, opener, block)`. */
+export function runnableExtensionOpeners(entries: readonly ExtensionEntry[], trusted: boolean): Array<{ extension: ExtensionEntry; opener: ExtensionOpenerSpec; block: ExtensionBlockSpec }> {
+  const out: Array<{ extension: ExtensionEntry; opener: ExtensionOpenerSpec; block: ExtensionBlockSpec }> = [];
+  for (const { extension, block } of runnableExtensionBlocks(entries, trusted)) {
+    for (const opener of extension.contributes.openers) {
+      if (opener.block === block.id) out.push({ extension, opener, block });
+    }
+  }
+  return out;
 }

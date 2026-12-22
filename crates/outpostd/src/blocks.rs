@@ -7,7 +7,7 @@
 //! `Session::block_call` in server.rs), so a block method can do nothing a
 //! client could not.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{AgentStatus, BlockKindInfo, BlockMethod};
 use serde_json::{Value, json};
 
@@ -203,6 +203,36 @@ pub fn kinds() -> Vec<BlockKindInfo> {
     ]
 }
 
+/// An extension block as a kind: `ext:<extension>/<block>`, with `render`
+/// and the methods its manifest lists.
+pub fn extension_kind(extension: &str, block: &outpost_protocol::ExtensionBlock) -> BlockKindInfo {
+    let mut methods = vec![method(
+        "render",
+        &format!("Draws the block: a {} view.", block.view),
+        object(json!({ "path": { "type": "string" } }), &[]),
+        json!({ "type": "object", "description": "A form tree or tui text." }),
+    )];
+    for item in &block.methods {
+        methods.push(method(
+            &item.name,
+            &item.description,
+            item.input_schema
+                .clone()
+                .unwrap_or_else(|| json!({ "type": "object" })),
+            item.output_schema
+                .clone()
+                .unwrap_or_else(|| json!({ "type": "object" })),
+        ));
+    }
+    BlockKindInfo {
+        kind: format!("ext:{extension}/{}", block.id),
+        title: block.title.clone(),
+        description: format!("From the {extension} extension ({} view).", block.view),
+        creatable: false,
+        methods,
+    }
+}
+
 pub fn methods_of(kind: &str) -> Result<Vec<BlockMethod>> {
     kinds()
         .into_iter()
@@ -223,6 +253,14 @@ pub fn split_id(id: &str) -> Result<(&str, &str)> {
 /// Checks `args` against the method's input schema's required fields and
 /// property types, so a bad call fails with a message and not halfway.
 pub fn check_args(kind: &str, method: &str, args: &Value) -> Result<()> {
+    if kind == "ext" {
+        // The extension checks its own arguments; they only have to be an object.
+        ensure!(
+            matches!(args, Value::Null | Value::Object(_)),
+            "arguments must be a JSON object"
+        );
+        return Ok(());
+    }
     let methods = methods_of(kind)?;
     let found = methods
         .iter()

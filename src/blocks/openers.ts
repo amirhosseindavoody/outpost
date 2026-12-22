@@ -247,3 +247,31 @@ export function resourceFromOpenError(path: string, message: string): Resource |
   if (/binary files cannot be viewed|NUL byte|not valid UTF-8/i.test(message)) return { path, kind: "binary" };
   return null;
 }
+
+/** Opener ids from extensions start with this: `ext:<extension>/<opener>`. */
+export const EXTENSION_OPENER_PREFIX = "ext:";
+
+export function isExtensionOpener(id: string): boolean {
+  return id.startsWith(EXTENSION_OPENER_PREFIX);
+}
+
+/** Openers for an extension's `contributes.openers`, each showing a file in
+ * one of its blocks. Extensions are matched like a built-in by name. */
+export function extensionOpeners(
+  items: ReadonlyArray<{ extension: { id: string; name: string }; opener: { id: string; title: string; extensions: readonly string[]; globs: readonly string[]; priority: number } }>,
+): Opener[] {
+  return items.map(({ extension, opener }) => {
+    const match: OpenerMatch = {};
+    const extensions = opener.extensions.map((ext) => ext.replace(/^\./, "").toLowerCase()).filter(Boolean);
+    if (extensions.length) match.extensions = extensions;
+    if (opener.globs.length) match.globs = opener.globs;
+    return {
+      id: `${EXTENSION_OPENER_PREFIX}${extension.id}/${opener.id}`,
+      label: opener.title,
+      detail: extension.name,
+      icon: "package",
+      priority: opener.priority,
+      match,
+    };
+  });
+}

@@ -13,6 +13,7 @@ export const fa: Catalog = {
   "command.newExplorer": "باز کردن کاوشگر تازه",
   "menu.openInNewExplorer": "باز کردن در کاوشگر تازه",
   "blocks.explorer": "کاوشگر",
+  "blocks.open": "باز کردن {title}",
   "command.searchInFiles": "جستجو در فایل‌ها",
   "command.searchInWorkspace": "جستجو در فضای کار",
   "command.replaceInFiles": "جایگزینی در فایل‌ها",

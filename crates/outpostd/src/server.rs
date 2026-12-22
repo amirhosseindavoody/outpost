@@ -372,6 +372,14 @@ impl Session {
                 });
             }
         }
+        for (extension, block) in crate::extensions::blocks(self.workspace()?.path())? {
+            blocks.push(BlockInstance {
+                id: format!("ext:{extension}/{}", block.id),
+                kind: "ext".into(),
+                title: block.title,
+                activity: None,
+            });
+        }
         for session in state.agents.list(self.workspace()?)? {
             blocks.push(BlockInstance {
                 id: format!("agent:{}", session.id),
@@ -466,6 +474,18 @@ impl Session {
         let call =
             |session: &mut Self, request: Request| session.request(request, config, buffers, state);
         Ok(match (kind, method) {
+            ("ext", _) => {
+                let (extension, block) = key
+                    .split_once('/')
+                    .context("extension block ids look like ext:<extension>/<block>")?;
+                crate::extensions::call_block(
+                    self.workspace()?.path(),
+                    extension,
+                    block,
+                    method,
+                    &args,
+                )?
+            }
             ("terminal", "snapshot" | "read") => {
                 let offset = if method == "read" {
                     number("offset").unwrap_or(0)
@@ -708,9 +728,15 @@ impl Session {
                     eof,
                 }
             }
-            Request::BlockKinds => Response::BlockKinds {
-                kinds: crate::blocks::kinds(),
-            },
+            Request::BlockKinds => {
+                let mut kinds = crate::blocks::kinds();
+                if let Ok(workspace) = self.workspace() {
+                    for (extension, block) in crate::extensions::blocks(workspace.path())? {
+                        kinds.push(crate::blocks::extension_kind(&extension, &block));
+                    }
+                }
+                Response::BlockKinds { kinds }
+            }
             Request::BlockList => Response::Blocks {
                 blocks: self.block_list(config, buffers, state)?,
             },
@@ -720,7 +746,17 @@ impl Session {
                     .into_iter()
                     .find(|block| block.id == id)
                     .with_context(|| format!("no block {id} in this workspace"))?;
-                let methods = crate::blocks::methods_of(&block.kind)?
+                let methods = if block.kind == "ext" {
+                    crate::extensions::blocks(self.workspace()?.path())?
+                        .into_iter()
+                        .map(|(extension, item)| crate::blocks::extension_kind(&extension, &item))
+                        .find(|kind| kind.kind == id)
+                        .map(|kind| kind.methods)
+                        .unwrap_or_default()
+                } else {
+                    crate::blocks::methods_of(&block.kind)?
+                };
+                let methods = methods
                     .into_iter()
                     .filter(|method| method.name != "new")
                     .collect();

@@ -7112,3 +7112,75 @@ test("moves a terminal into the dock and back, and lists its OSC 7501 activity",
   await app.waitFor("id:terminal-tab-1");
   expect(closed).toEqual([]);
 });
+
+test("an extension's opener shows a .note file in its form block, and a button calls a method", async () => {
+  const notesExtension = {
+    id: "user.notes",
+    name: "Notes",
+    version: "1.0.0",
+    description: "",
+    source: "user",
+    enabled: true,
+    trusted_required: false,
+    contributes: {
+      commands: [],
+      blocks: [{ id: "board", title: "Board", run: ["./board"], view: "form", methods: [{ name: "add", description: "Adds a note" }] }],
+      openers: [{ id: "note", title: "Notes board", block: "board", extensions: ["note"], globs: [], priority: 80 }],
+    },
+  };
+  const notes = ["first"];
+  const calls: Array<{ id: string; method: string; args: Record<string, unknown> }> = [];
+  const render = (path?: string) => ({
+    title: path ? `Board for ${path}` : "Board",
+    items: [
+      { type: "text", text: `${notes.length} notes`, style: "heading" },
+      { type: "list", items: notes },
+      { type: "input", name: "note", label: "New note" },
+      { type: "button", label: "Add", method: "add", primary: true },
+    ],
+  });
+  const app = await open("App.tsx", {
+    platform: "linux",
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? [{ name: "main.rs", kind: "file" }, { name: "todo.note", kind: "file" }] : root),
+        "WorkspaceHost.fsStat": (path: string) => JSON.stringify({ path, kind: "file", size: 20, content: "text", encoding: "utf-8" }),
+        "WorkspaceHost.listExtensions": () => JSON.stringify({ type: "extensions", entries: [notesExtension] }),
+        "WorkspaceHost.blockRequest": (json: string) => {
+          const request = JSON.parse(json) as { type: string; id: string; method: string; args: Record<string, unknown> };
+          if (request.type !== "block_call") return JSON.stringify({ type: "error", message: "unexpected" });
+          calls.push({ id: request.id, method: request.method, args: request.args });
+          if (request.method === "add") {
+            notes.push(String((request.args.inputs as Record<string, string>).note));
+            return JSON.stringify({ type: "block_result", value: null });
+          }
+          return JSON.stringify({ type: "block_result", value: render(request.args.path as string | undefined) });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-src/todo.note");
+  await app.press("id:entry-src/todo.note");
+  const block = "id:ext-block-user-notes-board-src-todo-note";
+  await app.waitFor(block);
+  await app.waitUntil(() => app.texts().includes("Board for src/todo.note"));
+  expect(calls[0]).toEqual({ id: "ext:user.notes/board", method: "render", args: { path: "src/todo.note" } });
+  expect(app.texts()).toContain("1 notes");
+
+  await app.type("id:ext-block-user-notes-board-src-todo-note-input-note", "buy milk");
+  await app.press("id:ext-block-user-notes-board-src-todo-note-button-add");
+  await app.waitUntil(() => app.texts().includes("2 notes"));
+  expect(app.texts()).toContain("buy milk");
+  expect(calls.find((call) => call.method === "add")?.args).toEqual({ inputs: { note: "buy milk" }, path: "src/todo.note" });
+
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Open Board");
+  await app.press("id:palette-extension-block-user.notes-board");
+  await app.waitFor("id:ext-block-user-notes-board");
+  expect(app.shows("id:editor-tab-block:ext:user.notes/board")).toBe(true);
+});

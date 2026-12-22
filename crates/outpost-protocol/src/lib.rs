@@ -1444,6 +1444,55 @@ pub struct ExtensionContributes {
     pub sidebar: Vec<ExtensionSidebar>,
     #[serde(default)]
     pub languages: Vec<ExtensionLanguage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<ExtensionBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openers: Vec<ExtensionOpener>,
+}
+
+/// A block kind an extension adds: a program the daemon runs for each call,
+/// with the call as JSON on stdin (`{"method", "args"}`) and the result as
+/// JSON on stdout. `render` draws it: a `form` tree of widgets, or `tui`
+/// text with escape sequences for a terminal surface. Only in trusted
+/// workspaces.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionBlock {
+    pub id: String,
+    pub title: String,
+    pub run: Vec<String>,
+    /// `form` or `tui`.
+    pub view: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<ExtensionBlockMethod>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionBlockMethod {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
+}
+
+/// Opens files in one of the extension's blocks: by extension or glob, with
+/// a priority against the built-in openers (the text editor is 0).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionOpener {
+    pub id: String,
+    pub title: String,
+    /// The id of a block in the same extension.
+    pub block: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub globs: Vec<String>,
+    #[serde(default)]
+    pub priority: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2433,6 +2482,27 @@ mod tests {
                             refresh: Some(true),
                         }],
                         languages: vec![],
+                        blocks: vec![ExtensionBlock {
+                            id: "notes".into(),
+                            title: "Notes".into(),
+                            run: vec!["./notes".into()],
+                            view: "form".into(),
+                            icon: None,
+                            methods: vec![ExtensionBlockMethod {
+                                name: "add".into(),
+                                description: "Adds a note".into(),
+                                input_schema: None,
+                                output_schema: None,
+                            }],
+                        }],
+                        openers: vec![ExtensionOpener {
+                            id: "notes".into(),
+                            title: "Notes".into(),
+                            block: "notes".into(),
+                            extensions: vec!["note".into()],
+                            globs: vec![],
+                            priority: 50,
+                        }],
                     },
                 }],
             },

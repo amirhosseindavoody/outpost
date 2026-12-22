@@ -34,7 +34,7 @@ function entry(patch: Partial<ExtensionEntry> & Pick<ExtensionEntry, "id" | "nam
     description: "",
     source: "user",
     trustedRequired: false,
-    contributes: { commands: [], highlighters: [], sidebar: [], languages: [] },
+    contributes: { commands: [], highlighters: [], sidebar: [], languages: [], blocks: [], openers: [] },
     ...patch,
   };
 }
@@ -53,6 +53,8 @@ test("maps enabled extension commands to palette labels", () => {
         highlighters: [],
         sidebar: [],
         languages: [],
+        blocks: [],
+        openers: [],
       },
     }),
     entry({
@@ -64,6 +66,8 @@ test("maps enabled extension commands to palette labels", () => {
         highlighters: [],
         sidebar: [],
         languages: [],
+        blocks: [],
+        openers: [],
       },
     }),
     entry({
@@ -78,6 +82,8 @@ test("maps enabled extension commands to palette labels", () => {
         highlighters: [],
         sidebar: [],
         languages: [],
+        blocks: [],
+        openers: [],
       },
     }),
   ], true);
@@ -101,6 +107,8 @@ test("maps enabled extension commands to palette labels", () => {
         highlighters: [],
         sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"] }],
         languages: [],
+        blocks: [],
+        openers: [],
       },
     }),
   ], false)[0]).toMatchObject({
@@ -142,6 +150,8 @@ test("parses extension list and run payloads", () => {
       highlighters: [{ id: "todo", pattern: "TODO", scope: "*.rs", color: "keyword" }],
       sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"], refresh: true }],
       languages: [{ id: "wgsl", extensions: [".wgsl"], filenames: ["shader.wgsl"], mapsTo: "rust" }],
+      blocks: [],
+      openers: [],
     },
   }]);
   expect(parseExtensionList("")).toEqual([]);
@@ -211,6 +221,8 @@ test("compiles highlighter patterns without throwing and resolves colors", () =>
         ],
         sidebar: [],
         languages: [],
+        blocks: [],
+        openers: [],
       },
     }),
     entry({
@@ -222,6 +234,8 @@ test("compiles highlighter patterns without throwing and resolves colors", () =>
         highlighters: [{ id: "skip", pattern: "(", color: "#ff0000" }],
         sidebar: [],
         languages: [],
+        blocks: [],
+        openers: [],
       },
     }),
   ], tokens);
