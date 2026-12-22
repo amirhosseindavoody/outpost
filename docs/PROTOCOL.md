@@ -1,4 +1,4 @@
-# Protocol v43
+# Protocol v44
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":43}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":44}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -17,6 +17,9 @@ The client sends one request at a time and receives one reply before it sends th
 | `fs_stat` | `path` | `fs_stat` with `path`, `kind` (`file`, `directory`, `broken_link` or `other`), `size`, and optional `modified_ms`, `symlink_target`, `mime`, `encoding` and `escapes`, and `content` (`empty`, `text`, `image`, `archive` or `binary`), sniffed from the first 4 KiB, so magic bytes win over the file name. A broken symlink is reported, not an error. |
 | `fs_read_range` | `path`, `offset`, `len` | `fs_range` with `offset`, `data` (base64), `size` and `eof`. It reads at most 1 MiB, binary-safe: the page a viewer shows. |
 | `fs_write` | `path`, `offset`, `data` (base64), optional `create` | `ok`. Writes at most 1 MiB into a regular file at `offset`. With `create` it makes a new file and the folders above it, and fails when the path exists; without it the file must exist. It does not follow a symlink. A copy from another host arrives this way, a page at a time. |
+| `archive_list` | `path` | `archive_entries` with `entries` (each `path`, `kind` of `file` or `directory`, and uncompressed `size`) and `truncated`. Lists a zip (also `.jar`, `.whl`, `.apk`, `.vsix`, `.nupkg`, `.epub`), `.tar`, `.tar.gz` or `.tgz` without extracting it. Member names are cleaned: no leading `/`, no `..`. A folder that only shows up as a file's parent is listed too. It stops at 10,000 members. |
+| `archive_read` | `path`, `member`, `offset`, `len` | `fs_range` with the member's bytes from `offset` (at most 1 MiB) and the member's uncompressed `size`. A tar stream is read through at most 1 GiB to find the member. |
+| `archive_extract` | `path`, `member`, `dest` | `ok`. Copies the member to the new workspace file `dest`, which must not exist. |
 | `block_kinds` | none | `block_kinds` with `kinds`: each kind's `kind`, `title`, `description`, `creatable` and `methods` (`name`, `description`, `input_schema`, `output_schema`, JSON Schema). Kinds: `terminal`, `agent`, `files`, `workspace`. |
 | `block_list` | none | `blocks` with each instance's `id` (`terminal:<pty>`, `agent:<session>`, `files`, `workspace`), `kind`, `title` and `activity` (`idle`, `working`, `blocked`, `error`, `done`) when known. |
 | `block_describe` | `id` | `block_description` with the `block` and the methods it takes. |

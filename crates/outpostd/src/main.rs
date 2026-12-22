@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod agent;
+mod archive;
 #[cfg(unix)]
 mod blocks;
 #[cfg(unix)]

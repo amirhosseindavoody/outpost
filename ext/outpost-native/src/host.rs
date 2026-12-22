@@ -478,6 +478,65 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// List a zip or tar archive's members: `{entries: [{path, kind, size}], truncated}`.
+    pub async fn fs_archive_list(path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::ArchiveList { path }, |response| match response {
+                Response::ArchiveEntries { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected archive response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read a page of an archive member, as `fs_read_range` does for a file.
+    pub async fn fs_archive_read(
+        path: String,
+        member: String,
+        offset: u64,
+        len: u64,
+    ) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::ArchiveRead {
+                    path,
+                    member,
+                    offset,
+                    len,
+                },
+                |response| match response {
+                    Response::FsRange { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected read response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Copy an archive member to a new workspace file.
+    pub async fn fs_archive_extract(
+        path: String,
+        member: String,
+        dest: String,
+    ) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(Request::ArchiveExtract { path, member, dest }, |response| {
+                match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected extract response".into()),
+                }
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Stat a workspace file and sniff what it holds (`FsStat` as JSON).
     pub async fn fs_stat(path: String) -> Result<String, String> {
         blocking(move || {

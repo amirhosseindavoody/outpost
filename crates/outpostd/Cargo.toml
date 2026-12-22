@@ -7,6 +7,7 @@ license.workspace = true
 [target.'cfg(unix)'.dependencies]
 anyhow.workspace = true
 cap-std = "4"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 globset = "0.4"
 ignore = "0.4"
 memchr = "2"
@@ -17,5 +18,7 @@ rustix = { version = "1", features = ["fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
 signal-hook = "0.3"
 tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }

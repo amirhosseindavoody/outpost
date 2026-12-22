@@ -8,8 +8,11 @@ import { Input } from "nsh/base";
 import { Icon } from "../Icon";
 import { Button, Kbd, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
 import { WorkspaceHost } from "outpost-native";
-import { fsHex, fsImage, fsTable, formatBytes, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
-import { ANSI_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, TABLE_OPENER } from "./openers";
+import { archiveChildren, fsArchiveExtract, fsArchiveList, fsArchiveRead, fsHex, fsImage, fsTable, formatBytes, type ArchiveEntry, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
+import { ANSI_OPENER, ARCHIVE_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, TABLE_OPENER } from "./openers";
+import { createFileTree } from "../state/fileTree";
+import { ExplorerBlock } from "../workspace/ExplorerBlock";
+import { Menu } from "nsh/desktop";
 import { parseAnsi, type AnsiLine, type AnsiStyle } from "./ansi";
 import { decodeBase64 } from "../terminalOsc";
 
@@ -399,6 +402,89 @@ export function AnsiViewer(props: { path: string; stat: FileStat; onOpenWith?: (
   );
 }
 
+/** What the archive viewer asks of the editor around it. */
+export type ArchiveActions = {
+  /** Shows a member's text in a read-only tab. */
+  showText: (title: string, text: string) => void;
+  /** A member was copied into the workspace. */
+  extracted: (path: string) => void;
+  onError: (failure: unknown) => void;
+};
+
+/** A zip or tar file browsed as a folder: its members in a tree, a click shows
+ * a text member, and Extract copies one next to the archive. */
+export function ArchiveViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void; actions?: ArchiveActions }) {
+  const listing = signal<{ entries: ArchiveEntry[]; truncated: boolean } | null>(null);
+  const failure = signal("");
+  const archiveName = props.path.split("/").pop() ?? props.path;
+  const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+  const tree = createFileTree({
+    list: async (folder) => archiveChildren((listing() ?? (await load()))!.entries, folder),
+    view: () => ({ showHidden: true, showIgnored: true, foldersFirst: true, patterns: [] }),
+    hidden: () => false,
+    root: "",
+    onError: (error) => failure.set(errorText(error)),
+  });
+  let loading: Promise<{ entries: ArchiveEntry[]; truncated: boolean }> | null = null;
+  function load() {
+    loading ??= fsArchiveList(props.path).then((value) => {
+      listing.set(value);
+      return value;
+    });
+    return loading;
+  }
+  void load().catch((error) => failure.set(errorText(error)));
+  async function preview(member: string) {
+    const entry = listing()?.entries.find((item) => item.path === member);
+    const page = await fsArchiveRead(props.path, member, 0, 1024 * 1024);
+    if (page.bytes.includes(0)) {
+      props.actions?.onError(new Error(`${member} is not text: Extract it to open it`));
+      return;
+    }
+    const text = new TextDecoder().decode(page.bytes);
+    props.actions?.showText(`${member.split("/").pop()} · ${archiveName}`, page.eof ? text : `${text}\n… (${formatBytes(entry?.size ?? page.size)} in all)`);
+  }
+  async function extract(member: string) {
+    const name = member.split("/").pop() ?? member;
+    const folder = folderOf(props.path);
+    const dest = folder ? `${folder}/${name}` : name;
+    await fsArchiveExtract(props.path, member, dest);
+    props.actions?.extracted(dest);
+  }
+  const range = () => {
+    const value = listing();
+    if (!value) return formatBytes(props.stat.size);
+    const files = value.entries.filter((entry) => entry.kind === "file");
+    const total = files.reduce((sum, entry) => sum + entry.size, 0);
+    return `${files.length} files · ${formatBytes(total)} unpacked · ${formatBytes(props.stat.size)} on disk${value.truncated ? " · first 10,000 only" : ""}`;
+  };
+  return (
+    <View testID="archive-viewer" style={{ flex: 1, minHeight: 0 }}>
+      <ViewerBar testID="archive-viewer-bar" mode="archive" range={range()} onOpenWith={props.onOpenWith} />
+      <If when={!failure()} else={<Failure testID="archive-viewer-error" text={failure()} />}>
+        <If when={listing()} else={<Loading testID="archive-viewer-loading" />}>
+          <ExplorerBlock
+            id="archive"
+            tree={tree}
+            workspaceName={archiveName}
+            activePath={() => null}
+            gitStatus={() => null}
+            onOpen={(member) => { void preview(member).catch((error) => props.actions?.onError(error)); }}
+            onEntryMenu={(member, folder, at) => {
+              if (folder) return;
+              void Menu.popup([
+                { label: "Show", onSelect: () => { void preview(member).catch((error) => props.actions?.onError(error)); } },
+                { label: "Extract next to the archive", onSelect: () => { void extract(member).catch((error) => props.actions?.onError(error)); } },
+              ], at);
+            }}
+            onError={(error) => props.actions?.onError(error)}
+          />
+        </If>
+      </If>
+    </View>
+  );
+}
+
 /** A symlink whose target is missing: say where it points instead of failing. */
 export function BrokenLinkView(props: { path: string; stat: FileStat }) {
   return (
@@ -410,7 +496,7 @@ export function BrokenLinkView(props: { path: string; stat: FileStat }) {
 }
 
 /** The viewer an opener names. */
-export function FileViewer(props: { opener: string; path: string; stat: FileStat; onOpenWith?: () => void }) {
+export function FileViewer(props: { opener: string; path: string; stat: FileStat; onOpenWith?: () => void; archive?: ArchiveActions }) {
   return (
     <View testID="file-viewer" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
       <If when={props.stat.kind !== "broken_link"} else={<BrokenLinkView path={props.path} stat={props.stat} />}>
@@ -419,6 +505,9 @@ export function FileViewer(props: { opener: string; path: string; stat: FileStat
         </If>
         <If when={props.opener === TABLE_OPENER}>
           <TableViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} />
+        </If>
+        <If when={props.opener === ARCHIVE_OPENER}>
+          <ArchiveViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} actions={props.archive} />
         </If>
         <If when={props.opener === ANSI_OPENER}>
           <AnsiViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} />

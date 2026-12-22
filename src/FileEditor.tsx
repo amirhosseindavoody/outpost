@@ -1744,6 +1744,8 @@ export function FileEditor(props: {
   liveBaseText?: (path: string) => string | null | undefined;
   mergeStages?: (path: string) => { base: string | null; current: string | null; incoming: string | null } | null;
   onError: (failure: unknown) => void;
+  /** An archive member was copied into the workspace. */
+  onExtracted?: (path: string) => void;
   languageToolsEnabled?: () => boolean;
   dashboardOpen?: () => boolean;
   /** Draws a block tab's content (settings, a diff, history...). */
@@ -2387,6 +2389,14 @@ export function FileEditor(props: {
                       path={viewerTarget(panel.id)}
                       stat={viewer()!.stat}
                       onOpenWith={() => openWithMenu(viewerTarget(panel.id), viewer()!.stat)}
+                      archive={{
+                        showText: (title, text) => editor.showVirtual(title, text),
+                        extracted: (path) => {
+                          props.onExtracted?.(path);
+                          perform(editor.open(path));
+                        },
+                        onError: props.onError,
+                      }}
                     />
                   </View>
                 </If>

@@ -409,11 +409,15 @@ pub(crate) fn workspace_next(
     AGENTS_SEEN.store(agents, Ordering::Relaxed);
     Ok(WorkspaceEvents {
         lsp: inbox.lsp,
-        lsp_installs: std::mem::take(&mut inbox.lsp_installs).into_values().collect(),
+        lsp_installs: std::mem::take(&mut inbox.lsp_installs)
+            .into_values()
+            .collect(),
         ptys: inbox.roster,
         commands: std::mem::take(&mut inbox.commands),
         agents,
-        agent_events: std::mem::take(&mut inbox.agent_events).into_iter().collect(),
+        agent_events: std::mem::take(&mut inbox.agent_events)
+            .into_iter()
+            .collect(),
     })
 }
 

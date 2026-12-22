@@ -62,9 +62,13 @@ export const IMAGE_OPENER = "dev.outpost.image";
 export const TABLE_OPENER = "dev.outpost.table";
 export const HEX_OPENER = "dev.outpost.hex";
 export const ANSI_OPENER = "dev.outpost.ansi";
+export const ARCHIVE_OPENER = "dev.outpost.archive";
+
+/** Archives the daemon can list and read without extracting. */
+export const BROWSABLE_ARCHIVES = ["zip", "jar", "whl", "apk", "vsix", "nupkg", "epub", "tar", "tar.gz", "tgz"];
 
 /** Openers that show a file in a viewer tab instead of a text buffer. */
-export const VIEWER_OPENERS: readonly string[] = [IMAGE_OPENER, TABLE_OPENER, HEX_OPENER, ANSI_OPENER];
+export const VIEWER_OPENERS: readonly string[] = [IMAGE_OPENER, TABLE_OPENER, HEX_OPENER, ANSI_OPENER, ARCHIVE_OPENER];
 
 /** A viewer tab's path: `view:` and the file's path. Viewer tabs hold no
  * daemon buffer, so the editor leaves them out of buffer sync. */
@@ -126,6 +130,14 @@ export const BUILT_IN_OPENERS: readonly Opener[] = [
     // Above the editor and the large-file view, below a table: a log with colors reads best this way.
     priority: 55,
     match: { kinds: ["text"], escapes: true },
+  },
+  {
+    id: ARCHIVE_OPENER,
+    label: "Archive",
+    detail: "Browse the files inside as a folder",
+    icon: "package",
+    priority: 70,
+    match: { extensions: BROWSABLE_ARCHIVES, kinds: ["archive", "binary", "unknown"] },
   },
   {
     id: IMAGE_OPENER,

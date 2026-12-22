@@ -4769,6 +4769,7 @@ function App() {
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
+                    onExtracted={() => { void refreshExplorer().catch(reportError); }}
                     languageToolsEnabled={() => !workspaceTrust() || workspaceTrust()!.choice === "trusted"}
                     liveBaseText={(path) => {
                       const bases = liveBases();
