@@ -34,6 +34,8 @@ test("a second workspace beside this one: preview, copy by menu and by drag", as
   await app.dragAndHold("id:editor-tab-block:files:2", { x: 560, y: 300 });
   await app.wait(300);
   await app.drop();
+  // The left half shows the tab used last there: bring the host's explorer forward.
+  await app.press("id:editor-tab-block:files:host-1");
   await app.waitFor("id:files-host-1");
   await app.wait(500);
   await app.screenshot(`${out}/91-host-side-by-side.png`);
