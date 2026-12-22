@@ -59,6 +59,9 @@ export type ExtensionSettingSpec = {
   default?: string | boolean;
 };
 
+export type ExtensionKeybindingSpec = { key: string; command: string };
+export type ExtensionEventSpec = { id: string; on: string[]; run: string[] };
+
 export type ExtensionEntry = {
   id: string;
   name: string;
@@ -75,8 +78,10 @@ export type ExtensionEntry = {
     languages: ExtensionLanguageSpec[];
     blocks: ExtensionBlockSpec[];
     openers: ExtensionOpenerSpec[];
-    /** Missing from older daemons. */
+    /** These three are missing from older daemons. */
     settings?: ExtensionSettingSpec[];
+    keybindings?: ExtensionKeybindingSpec[];
+    events?: ExtensionEventSpec[];
   };
   /** The Git URL a user extension was installed from. */
   installedFrom?: string;
@@ -289,6 +294,16 @@ function parseSetting(value: unknown): ExtensionSettingSpec | null {
   return setting;
 }
 
+function parseKeybinding(value: unknown): ExtensionKeybindingSpec | null {
+  if (!isRecord(value) || typeof value.key !== "string" || typeof value.command !== "string") return null;
+  return { key: value.key, command: value.command };
+}
+
+function parseEventHandler(value: unknown): ExtensionEventSpec | null {
+  if (!isRecord(value) || typeof value.id !== "string") return null;
+  return { id: value.id, on: parseStringList(value.on) ?? [], run: parseStringList(value.run) ?? [] };
+}
+
 function parseList<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
   if (!Array.isArray(value)) return [];
   const items: T[] = [];
@@ -322,6 +337,8 @@ function parseEntry(value: unknown): ExtensionEntry | null {
       blocks: parseList(contributes.blocks, parseBlock),
       openers: parseList(contributes.openers, parseOpener),
       settings: parseList(contributes.settings, parseSetting),
+      keybindings: parseList(contributes.keybindings, parseKeybinding),
+      events: parseList(contributes.events, parseEventHandler),
     },
   };
   if (typeof value.error === "string" && value.error) entry.error = value.error;
@@ -689,4 +706,29 @@ export function isGitUrl(url: string): boolean {
   if (!text || text.startsWith("-") || /\s/.test(text)) return false;
   if (/^(https|ssh):\/\/[^/]/.test(text)) return true;
   return /^[^/:\s]+@[^/:\s]+:(?!\/\/).+$/.test(text);
+}
+
+/** A key an extension binds, with the palette command it runs. */
+export type ExtensionKeyBinding = { key: string; command: ExtensionPaletteCommand };
+
+/**
+ * The keys of enabled, runnable extensions. A key that outpost or the user
+ * already binds stays theirs, and the first extension to bind a key wins.
+ */
+export function extensionKeyBindings(entries: readonly ExtensionEntry[], trusted: boolean, taken: ReadonlySet<string>, normalize: (key: string) => string): ExtensionKeyBinding[] {
+  const commands = extensionPaletteCommands(entries, trusted);
+  const bindings: ExtensionKeyBinding[] = [];
+  const used = new Set(taken);
+  for (const entry of entries) {
+    if (!entry.enabled || entry.error) continue;
+    for (const binding of entry.contributes.keybindings ?? []) {
+      const key = normalize(binding.key);
+      if (!key || used.has(key)) continue;
+      const command = commands.find((item) => item.extensionId === entry.id && item.commandId === binding.command && !item.disabled);
+      if (!command) continue;
+      used.add(key);
+      bindings.push({ key, command });
+    }
+  }
+  return bindings;
 }

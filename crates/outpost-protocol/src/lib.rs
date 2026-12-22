@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 50;
+pub const VERSION: u32 = 51;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -1580,6 +1580,30 @@ pub struct ExtensionContributes {
     /// `OUTPOST_SETTING_<KEY>` environment variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<ExtensionSetting>,
+    /// Keys that run one of the extension's commands in the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keybindings: Vec<ExtensionKeybinding>,
+    /// Programs the daemon runs when something happens in the workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<ExtensionEventHandler>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionKeybinding {
+    /// Such as `mod+shift+n` or `f6`.
+    pub key: String,
+    /// The id of one of the extension's commands.
+    pub command: String,
+}
+
+/// Runs `run` in the workspace root with the event as JSON on stdin
+/// (`{"event", ...}`), for each event named in `on`: `agent_status`,
+/// `terminal_activity`, `terminal_exit` or `file_saved`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionEventHandler {
+    pub id: String,
+    pub on: Vec<String>,
+    pub run: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2794,6 +2818,15 @@ mod tests {
                             description: String::new(),
                             kind: "secret".into(),
                             default: None,
+                        }],
+                        keybindings: vec![ExtensionKeybinding {
+                            key: "mod+shift+e".into(),
+                            command: "echo".into(),
+                        }],
+                        events: vec![ExtensionEventHandler {
+                            id: "log".into(),
+                            on: vec!["agent_status".into()],
+                            run: vec!["./log".into()],
                         }],
                     },
                     installed_from: Some("https://example.com/notes.git".into()),

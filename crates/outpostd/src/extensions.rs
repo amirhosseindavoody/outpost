@@ -916,6 +916,48 @@ fn validate_contributes(
     if settings.len() > 64 {
         problems.push("an extension has at most 64 settings".into());
     }
+    let mut keybindings = Vec::new();
+    for binding in contributes.keybindings {
+        let key = binding.key.trim().to_ascii_lowercase();
+        if !valid_key(&key) {
+            problems.push(format!(
+                "keybinding {} is not a key such as mod+shift+n",
+                binding.key
+            ));
+        } else if !command_ids.contains(&binding.command) {
+            problems.push(format!(
+                "keybinding {} names no command of this extension",
+                binding.key
+            ));
+        } else {
+            keybindings.push(outpost_protocol::ExtensionKeybinding {
+                key,
+                command: binding.command,
+            });
+        }
+    }
+    let mut events = Vec::new();
+    let mut event_ids = BTreeSet::new();
+    for handler in contributes.events {
+        let before = problems.len();
+        check_id("event handler", &handler.id, problems);
+        check_argv("event handler", &handler.run, problems);
+        if handler.on.is_empty() {
+            problems.push(format!("event handler {} names no event", handler.id));
+        }
+        for kind in &handler.on {
+            if !EVENT_KINDS.contains(&kind.as_str()) {
+                problems.push(format!(
+                    "event handler {} listens for unknown event {kind} (use {})",
+                    handler.id,
+                    EVENT_KINDS.join(", ")
+                ));
+            }
+        }
+        if problems.len() == before && event_ids.insert(handler.id.clone()) {
+            events.push(handler);
+        }
+    }
     ExtensionContributes {
         commands,
         highlighters,
@@ -924,6 +966,155 @@ fn validate_contributes(
         blocks,
         openers,
         settings,
+        keybindings,
+        events,
+    }
+}
+
+/// The events an extension's handlers can listen for.
+pub const EVENT_KINDS: &[&str] = &[
+    "agent_status",
+    "terminal_activity",
+    "terminal_exit",
+    "file_saved",
+];
+const MAX_RUNNING_HANDLERS: usize = 8;
+static RUNNING_HANDLERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A key such as `mod+shift+n`: modifiers, then one key.
+fn valid_key(key: &str) -> bool {
+    let parts: Vec<&str> = key.split('+').collect();
+    let Some((main, mods)) = parts.split_last() else {
+        return false;
+    };
+    let named = matches!(
+        *main,
+        "enter"
+            | "escape"
+            | "tab"
+            | "space"
+            | "backspace"
+            | "delete"
+            | "home"
+            | "end"
+            | "pageup"
+            | "pagedown"
+            | "up"
+            | "down"
+            | "left"
+            | "right"
+            | "arrowup"
+            | "arrowdown"
+            | "arrowleft"
+            | "arrowright"
+            | "comma"
+            | "period"
+            | "slash"
+            | "backslash"
+            | "minus"
+            | "equal"
+            | "semicolon"
+            | "quote"
+            | "bracketleft"
+            | "bracketright"
+            | "backquote"
+    );
+    let function = main
+        .strip_prefix('f')
+        .and_then(|number| number.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number));
+    let single = main.len() == 1
+        && main
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ",./;'[]\\`-=".contains(ch));
+    (named || function || single)
+        && mods.len() <= 4
+        && mods
+            .iter()
+            .all(|part| matches!(*part, "mod" | "cmd" | "ctrl" | "alt" | "shift" | "meta"))
+}
+
+/// Something happened in a workspace: runs the matching event handlers of
+/// its runnable extensions on another thread, with `{"event": kind, ...}`
+/// on stdin. At most 8 run at once; more are dropped.
+pub fn emit(root: &Path, kind: &'static str, payload: serde_json::Value) {
+    let root = root.to_path_buf();
+    let _ = thread::Builder::new()
+        .name("outpost-ext-event".into())
+        .spawn(move || run_handlers(&root, kind, payload));
+}
+
+fn run_handlers(root: &Path, kind: &str, payload: serde_json::Value) {
+    let trusted = crate::trust::is_trusted(root);
+    let Ok(roots) = resolve(root) else { return };
+    run_handlers_in(&roots, trusted, kind, payload);
+}
+
+/// An event handler ready to run: extension, handler id, argv and environment.
+type Handler = (String, String, Vec<String>, Vec<(String, String)>);
+
+fn run_handlers_in(roots: &Resolved, trusted: bool, kind: &str, payload: serde_json::Value) {
+    let root = roots.workspace.as_path();
+    let handlers: Vec<Handler> = {
+        let _guard = lock();
+        let Ok(entries) = list_locked(roots, trusted) else {
+            return;
+        };
+        let mut seen = BTreeSet::new();
+        let mut handlers = Vec::new();
+        for entry in &entries {
+            let Ok(entry) = runnable(&entries, &entry.id, trusted) else {
+                continue;
+            };
+            if !seen.insert(entry.id.clone()) {
+                continue;
+            }
+            for handler in &entry.contributes.events {
+                if handler.on.iter().any(|on| on == kind) {
+                    let (argv, env) = prepare(roots, entry, &handler.run);
+                    handlers.push((entry.id.clone(), handler.id.clone(), argv, env));
+                }
+            }
+        }
+        handlers
+    };
+    if handlers.is_empty() {
+        return;
+    }
+    let mut input = match payload {
+        serde_json::Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    input.insert("event".into(), serde_json::Value::String(kind.to_owned()));
+    let input = serde_json::Value::Object(input).to_string().into_bytes();
+    for (extension, handler, argv, env) in handlers {
+        if RUNNING_HANDLERS.fetch_add(1, Ordering::AcqRel) >= MAX_RUNNING_HANDLERS {
+            RUNNING_HANDLERS.fetch_sub(1, Ordering::AcqRel);
+            eprintln!(
+                "extension {extension}: too many event handlers running; skipped {handler} for {kind}"
+            );
+            continue;
+        }
+        let result = run_argv_with_input(
+            root,
+            &argv,
+            Some(input.clone()),
+            &env,
+            COMMAND_TIMEOUT,
+            64 * 1024,
+        );
+        RUNNING_HANDLERS.fetch_sub(1, Ordering::AcqRel);
+        match result {
+            Ok(output) if output.exit_code != 0 => eprintln!(
+                "extension {extension}: event handler {handler} for {kind} exited {}: {}",
+                output.exit_code,
+                output.stderr.trim()
+            ),
+            Err(error) => {
+                eprintln!("extension {extension}: event handler {handler} for {kind}: {error:#}")
+            }
+            Ok(_) => {}
+        }
     }
 }
 
@@ -1967,5 +2158,65 @@ mod tests {
         let checked = validate_contributes(contributes, &mut problems);
         assert_eq!(checked.settings.len(), 1);
         assert_eq!(problems.len(), 3, "{problems:?}");
+    }
+
+    #[test]
+    fn keybindings_and_event_handlers_are_checked_and_run() {
+        assert!(valid_key("mod+shift+n"));
+        assert!(valid_key("f6"));
+        assert!(valid_key("ctrl+alt+arrowup"));
+        assert!(!valid_key("hyper+x"));
+        assert!(!valid_key("mod+"));
+        assert!(!valid_key("mod+shift+ctrl+alt+cmd+x"));
+
+        let dir = temp_tree();
+        let roots = roots(&dir);
+        fs::create_dir_all(&roots.workspace).unwrap();
+        write_manifest(
+            &roots.user_dir,
+            "me.hooks",
+            r#"{"outpost":1,"id":"me.hooks","name":"Hooks","version":"1","description":"","contributes":{
+                "commands":[{"id":"hi","title":"Hi","run":["true"],"output":"none"}],
+                "keybindings":[{"key":"Mod+Shift+H","command":"hi"},{"key":"mod+h","command":"missing"}],
+                "events":[{"id":"log","on":["file_saved","agent_status"],"run":["sh","-c","cat >> events.log; echo >> events.log"]}]}}"#,
+        );
+        let entries = list_locked(&roots, true).unwrap();
+        let entry = entries.iter().find(|entry| entry.id == "me.hooks").unwrap();
+        assert!(
+            entry
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("names no command"),
+            "{entry:?}"
+        );
+
+        write_manifest(
+            &roots.user_dir,
+            "me.hooks",
+            r#"{"outpost":1,"id":"me.hooks","name":"Hooks","version":"1","description":"","contributes":{
+                "commands":[{"id":"hi","title":"Hi","run":["true"],"output":"none"}],
+                "keybindings":[{"key":"Mod+Shift+H","command":"hi"}],
+                "events":[{"id":"log","on":["file_saved","agent_status"],"run":["sh","-c","cat >> events.log; echo >> events.log"]}]}}"#,
+        );
+        let entries = list_locked(&roots, true).unwrap();
+        let entry = entries.iter().find(|entry| entry.id == "me.hooks").unwrap();
+        assert_eq!(entry.error, None);
+        assert_eq!(entry.contributes.keybindings[0].key, "mod+shift+h");
+        run_handlers_in(
+            &roots,
+            true,
+            "file_saved",
+            serde_json::json!({ "path": "a.txt" }),
+        );
+        run_handlers_in(
+            &roots,
+            true,
+            "terminal_exit",
+            serde_json::json!({ "block": "terminal:1" }),
+        );
+        let log = fs::read_to_string(roots.workspace.join("events.log")).unwrap();
+        assert_eq!(log.trim(), r#"{"event":"file_saved","path":"a.txt"}"#);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

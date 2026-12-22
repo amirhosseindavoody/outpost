@@ -517,6 +517,12 @@ impl Shell {
 
         let output = Arc::new(Mutex::new(Output::default()));
         let buffer = Arc::clone(&output);
+        // Extension event handlers hear about this terminal's state and exit.
+        let root = workspace.path().to_owned();
+        let block = extra_env
+            .iter()
+            .find(|(key, _)| key == "OUTPOST_BLOCK")
+            .map(|(_, value)| value.clone());
         let shell = Self {
             child,
             master: pair.master,
@@ -539,12 +545,23 @@ impl Shell {
                             output.start += excess as u64;
                             output.bytes.extend(&chunk[..count]);
                             let mut carry = std::mem::take(&mut output.osc_carry);
+                            let mut changed = None;
                             if let Some(report) = scan_activity(&mut carry, &chunk[..count]) {
+                                if output.activity.as_ref() != Some(&report) {
+                                    changed = Some(report.clone());
+                                }
                                 output.activity = Some(report);
                             }
                             output.osc_carry = carry;
                             drop(output);
                             crate::events::pulse();
+                            if let (Some((state, message)), Some(block)) = (changed, &block) {
+                                crate::extensions::emit(
+                                    &root,
+                                    "terminal_activity",
+                                    serde_json::json!({ "block": block, "state": state, "message": message }),
+                                );
+                            }
                         }
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
@@ -552,6 +569,9 @@ impl Shell {
                 }
                 buffer.lock().unwrap().eof = true;
                 crate::events::pulse();
+                if let Some(block) = &block {
+                    crate::extensions::emit(&root, "terminal_exit", serde_json::json!({ "block": block }));
+                }
             })?;
         Ok((shell, program))
     }
