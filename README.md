@@ -262,7 +262,7 @@ In the client config, `locale` is `auto` or a locale tag (`en`, `de`, `fa`, or a
 Windows, a blank value, `C`, `POSIX`, and a language with no catalog use English.
 
 - You can develop on a remote host over SSH.
-- CLI automation includes `outpost open --wait`, `outpost run`, and `outpost show`, plus workspace commands, code tours, and a start dashboard. They also work in a terminal on an SSH or WSL host, where outpost puts `outpost` on PATH.
+- CLI automation includes `outpost open --wait`, `outpost run`, `outpost show`, `outpost open <url>` (also `$BROWSER` in outpost terminals, so a sign-in link from a remote CLI shows in the window with Open in browser and Copy link), and `outpost events` (daemon events as JSON lines), plus workspace commands, code tours, and a start dashboard. They also work in a terminal on an SSH or WSL host, where outpost puts `outpost` on PATH.
 - You can create, switch, and safely remove Git worktree workspaces from the project switcher.
 - A new workspace stays restricted until you trust it.
 - Release scripts write checksums and install or remove the binaries.
