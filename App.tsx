@@ -117,6 +117,7 @@ import { Appear, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
 import { isViewerPath, viewerTarget } from "./src/blocks/openers";
 import { blockId, isBlockPath, parseBlockId } from "./src/blocks/registry";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
+import { daemonLayout, saveDaemonLayout } from "./src/blocks/daemon";
 import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
 import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
 import { ActivityList } from "./src/workspace/ActivityList";
@@ -562,7 +563,14 @@ function App() {
           // Skip files that no longer exist or cannot be viewed.
         }
       }
-      editor.restoreLayout(saved.editorLayout, saved.pinnedTabs, saved.activeFile);
+      // A window with no layout of its own for this workspace starts from
+      // the one the daemon keeps (another window's).
+      let editorLayout = saved.editorLayout;
+      if (!editorLayout) {
+        const shared = await daemonLayout().catch(() => null) as { editor?: PersistedEditorLayout | null } | null;
+        if (shared?.editor) editorLayout = shared.editor;
+      }
+      editor.restoreLayout(editorLayout, saved.pinnedTabs, saved.activeFile);
       editor.applyPersistedSearchOptions(saved.editorSearch);
       if (saved.diffTabs?.length) {
         const restoredTabs: DiffTabItem[] = [];
@@ -641,6 +649,7 @@ function App() {
     const storedGraphCollapsed = graphCollapsed() ? true : undefined;
     const rail = workspaces();
     if (!ws || restoring || !restored()) return;
+    if (connectionState() === "connected") saveDaemonLayout({ editor: editorLayout ?? null, pinned: pinnedTabs, active: activeFile });
     persistWorkspaceState(ws, {
       tabs,
       activeFile,

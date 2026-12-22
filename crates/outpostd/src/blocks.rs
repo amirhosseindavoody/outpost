@@ -1,0 +1,406 @@
+//! Blocks the daemon serves, in Rex's shape: every kind lists its methods
+//! with a description and JSON schemas for their input and output, every
+//! instance has an id (`<kind>:<key>`) and an activity, and a call names an
+//! instance, a method and its arguments. Terminals and agent sessions are the
+//! daemon's own resources; `files` and `workspace` are one instance per
+//! workspace. The calls map onto the requests the daemon already serves (see
+//! `Session::block_call` in server.rs), so a block method can do nothing a
+//! client could not.
+
+use anyhow::{Context, Result, bail};
+use outpost_protocol::{AgentStatus, BlockKindInfo, BlockMethod};
+use serde_json::{Value, json};
+
+fn method(name: &str, description: &str, input: Value, output: Value) -> BlockMethod {
+    BlockMethod {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        input_schema: input,
+        output_schema: output,
+    }
+}
+
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false })
+}
+
+fn empty() -> Value {
+    object(json!({}), &[])
+}
+
+fn session_schema() -> Value {
+    json!({ "type": "object", "description": "An agent session: id, agent, title, status and times." })
+}
+
+pub fn kinds() -> Vec<BlockKindInfo> {
+    vec![
+        BlockKindInfo {
+            kind: "terminal".into(),
+            title: "Terminal".into(),
+            description: "A shell the daemon runs in the workspace.".into(),
+            creatable: true,
+            methods: vec![
+                method(
+                    "new",
+                    "Starts a shell in the workspace root.",
+                    object(
+                        json!({ "rows": { "type": "integer", "minimum": 2 }, "cols": { "type": "integer", "minimum": 2 } }),
+                        &[],
+                    ),
+                    object(json!({ "id": { "type": "string" } }), &["id"]),
+                ),
+                method(
+                    "snapshot",
+                    "What the terminal shows now: the end of its output as plain text, without escape sequences.",
+                    object(
+                        json!({ "lines": { "type": "integer", "minimum": 1, "maximum": 2000, "description": "How many lines from the end (default 50)." } }),
+                        &[],
+                    ),
+                    object(
+                        json!({ "text": { "type": "string" }, "offset": { "type": "integer" } }),
+                        &["text", "offset"],
+                    ),
+                ),
+                method(
+                    "read",
+                    "Raw output from byte `offset` (0 for all the daemon kept), and the offset to read from next.",
+                    object(
+                        json!({ "offset": { "type": "integer", "minimum": 0 } }),
+                        &[],
+                    ),
+                    object(
+                        json!({ "text": { "type": "string" }, "offset": { "type": "integer" }, "eof": { "type": "boolean" } }),
+                        &["text", "offset", "eof"],
+                    ),
+                ),
+                method(
+                    "send",
+                    "Types `text` into the shell. End it with \\r to run a line.",
+                    object(
+                        json!({ "text": { "type": "string", "maxLength": 65536 } }),
+                        &["text"],
+                    ),
+                    empty(),
+                ),
+                method(
+                    "format",
+                    "Turns raw terminal output into plain text: escape sequences out, carriage returns applied.",
+                    object(json!({ "text": { "type": "string" } }), &["text"]),
+                    object(json!({ "text": { "type": "string" } }), &["text"]),
+                ),
+                method("close", "Ends the shell.", empty(), empty()),
+            ],
+        },
+        BlockKindInfo {
+            kind: "agent".into(),
+            title: "Agent session".into(),
+            description: "A structured agent session (ACP or Cursor) in the workspace.".into(),
+            creatable: true,
+            methods: vec![
+                method(
+                    "new",
+                    "Starts a session of a configured agent with a first prompt.",
+                    object(
+                        json!({
+                            "agent": { "type": "string", "description": "The agent's name in the daemon configuration." },
+                            "prompt": { "type": "string" },
+                            "model": { "type": "string" },
+                            "cwd": { "type": "string", "description": "A folder inside the workspace." }
+                        }),
+                        &["agent", "prompt"],
+                    ),
+                    object(json!({ "id": { "type": "string" } }), &["id"]),
+                ),
+                method("status", "The session's state.", empty(), session_schema()),
+                method(
+                    "prompt",
+                    "Sends a follow-up message.",
+                    object(json!({ "text": { "type": "string" } }), &["text"]),
+                    session_schema(),
+                ),
+                method(
+                    "transcript",
+                    "The session's events after sequence number `after` (0 for all).",
+                    object(json!({ "after": { "type": "integer", "minimum": 0 } }), &[]),
+                    object(
+                        json!({ "session": session_schema(), "events": { "type": "array" } }),
+                        &["session", "events"],
+                    ),
+                ),
+                method(
+                    "cancel",
+                    "Stops the turn under way.",
+                    empty(),
+                    session_schema(),
+                ),
+                method("close", "Ends the session.", empty(), empty()),
+            ],
+        },
+        BlockKindInfo {
+            kind: "files".into(),
+            title: "Files".into(),
+            description: "The workspace's files: list, inspect and read them.".into(),
+            creatable: false,
+            methods: vec![
+                method(
+                    "list",
+                    "The entries of a folder (\"\" or \".\" for the root).",
+                    object(json!({ "path": { "type": "string" } }), &[]),
+                    object(json!({ "entries": { "type": "array" } }), &["entries"]),
+                ),
+                method(
+                    "stat",
+                    "What a path is: kind, size, modified time, symlink target and sniffed content kind.",
+                    object(json!({ "path": { "type": "string" } }), &["path"]),
+                    json!({ "type": "object" }),
+                ),
+                method(
+                    "read",
+                    "Up to 1 MiB from `offset`. Text comes as `text`; anything else as base64 in `base64`.",
+                    object(
+                        json!({ "path": { "type": "string" }, "offset": { "type": "integer", "minimum": 0 }, "len": { "type": "integer", "minimum": 1 } }),
+                        &["path"],
+                    ),
+                    object(
+                        json!({ "text": { "type": "string" }, "base64": { "type": "string" }, "size": { "type": "integer" }, "eof": { "type": "boolean" } }),
+                        &["size", "eof"],
+                    ),
+                ),
+            ],
+        },
+        BlockKindInfo {
+            kind: "workspace".into(),
+            title: "Workspace window".into(),
+            description: "The outpost windows showing this workspace.".into(),
+            creatable: false,
+            methods: vec![
+                method(
+                    "open",
+                    "Opens a file at an optional line and column in the window.",
+                    object(
+                        json!({ "path": { "type": "string" }, "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1 } }),
+                        &["path"],
+                    ),
+                    object(json!({ "queued": { "type": "integer" } }), &["queued"]),
+                ),
+                method(
+                    "run",
+                    "Runs a command from the window's palette by its id (see `outpost api list`).",
+                    object(json!({ "action": { "type": "string" } }), &["action"]),
+                    object(json!({ "queued": { "type": "integer" } }), &["queued"]),
+                ),
+                method(
+                    "show",
+                    "Shows text in a read-only tab.",
+                    object(
+                        json!({ "title": { "type": "string" }, "text": { "type": "string" } }),
+                        &["title", "text"],
+                    ),
+                    object(json!({ "queued": { "type": "integer" } }), &["queued"]),
+                ),
+            ],
+        },
+    ]
+}
+
+pub fn methods_of(kind: &str) -> Result<Vec<BlockMethod>> {
+    kinds()
+        .into_iter()
+        .find(|info| info.kind == kind)
+        .map(|info| info.methods)
+        .with_context(|| format!("unknown block kind {kind}"))
+}
+
+/// Splits `<kind>:<key>`; `files` and `workspace` have no key.
+pub fn split_id(id: &str) -> Result<(&str, &str)> {
+    match id.split_once(':') {
+        Some((kind, key)) if !key.is_empty() => Ok((kind, key)),
+        None if id == "files" || id == "workspace" => Ok((id, "")),
+        _ => bail!("block ids look like terminal:<id>, agent:<id>, files or workspace"),
+    }
+}
+
+/// Checks `args` against the method's input schema's required fields and
+/// property types, so a bad call fails with a message and not halfway.
+pub fn check_args(kind: &str, method: &str, args: &Value) -> Result<()> {
+    let methods = methods_of(kind)?;
+    let found = methods
+        .iter()
+        .find(|item| item.name == method)
+        .with_context(|| format!("{kind} blocks have no method {method}"))?;
+    let schema = &found.input_schema;
+    let empty = serde_json::Map::new();
+    let given = match args {
+        Value::Null => &empty,
+        Value::Object(map) => map,
+        _ => bail!("arguments must be a JSON object"),
+    };
+    for name in schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !given.contains_key(name) {
+            bail!("{kind}.{method} needs {name}");
+        }
+    }
+    let properties = schema["properties"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    for (name, value) in given {
+        let Some(property) = properties.get(name) else {
+            bail!("{kind}.{method} takes no argument {name}");
+        };
+        let ok = match property["type"].as_str() {
+            Some("string") => value.is_string(),
+            Some("integer") => value.as_u64().is_some(),
+            Some("boolean") => value.is_boolean(),
+            _ => true,
+        };
+        if !ok {
+            bail!(
+                "{kind}.{method}: {name} must be {}",
+                property["type"].as_str().unwrap_or("valid")
+            );
+        }
+    }
+    Ok(())
+}
+
+/// An agent session's status as a block activity.
+pub fn agent_activity(status: AgentStatus) -> &'static str {
+    match status {
+        AgentStatus::Starting | AgentStatus::Resuming | AgentStatus::Running => "working",
+        AgentStatus::WaitingApproval => "blocked",
+        AgentStatus::Error => "error",
+        AgentStatus::Done | AgentStatus::Canceled => "done",
+        AgentStatus::Idle => "idle",
+    }
+}
+
+/// Plain text from raw terminal output: CSI, OSC and other escape sequences
+/// are dropped, a carriage return goes back to the start of the line, a
+/// backspace removes a character.
+pub fn plain_text(raw: &str) -> String {
+    let mut lines: Vec<String> = vec![String::new()];
+    let mut column = 0usize;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => match chars.next() {
+                Some('[') => {
+                    for next in chars.by_ref() {
+                        if ('\x40'..='\x7e').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') | Some('P') | Some('_') | Some('^') => {
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\r' => column = 0,
+            '\n' => {
+                lines.push(String::new());
+                column = 0;
+            }
+            '\x08' => column = column.saturating_sub(1),
+            c if c.is_control() && c != '\t' => {}
+            c => {
+                let line = lines.last_mut().expect("at least one line");
+                let mut cells: Vec<char> = line.chars().collect();
+                if column < cells.len() {
+                    cells[column] = c;
+                } else {
+                    cells.resize(column, ' ');
+                    cells.push(c);
+                }
+                *line = cells.into_iter().collect();
+                column += 1;
+            }
+        }
+    }
+    lines
+        .iter()
+        .map(|line| line.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Standard base64, for file bytes that are not text.
+pub fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for index in 0..4 {
+            if index <= chunk.len() {
+                out.push(TABLE[((group >> (18 - 6 * index)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The last `count` lines of `text`, without trailing empty lines.
+pub fn last_lines(text: &str, count: usize) -> String {
+    let trimmed = text.trim_end_matches('\n');
+    let lines: Vec<&str> = trimmed.lines().collect();
+    lines[lines.len().saturating_sub(count)..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_drops_escapes_and_applies_carriage_returns() {
+        let raw =
+            "\x1b]0;title\x07\x1b[1;32mok\x1b[0m done\r\nprogress 10%\rprogress 100%\nab\x08c";
+        assert_eq!(plain_text(raw), "ok done\nprogress 100%\nac");
+        assert_eq!(last_lines("a\nb\nc\n\n", 2), "b\nc");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"Man!"), "TWFuIQ==");
+    }
+
+    #[test]
+    fn ids_and_arguments_are_checked_against_the_schemas() {
+        assert_eq!(split_id("terminal:3").unwrap(), ("terminal", "3"));
+        assert_eq!(split_id("files").unwrap(), ("files", ""));
+        assert!(split_id("terminal:").is_err());
+        assert!(check_args("terminal", "send", &json!({ "text": "ls\r" })).is_ok());
+        assert!(
+            check_args("terminal", "send", &json!({}))
+                .unwrap_err()
+                .to_string()
+                .contains("needs text")
+        );
+        assert!(check_args("terminal", "snapshot", &json!({ "lines": "x" })).is_err());
+        assert!(check_args("terminal", "snapshot", &json!({ "rows": 2 })).is_err());
+        assert!(check_args("terminal", "dance", &Value::Null).is_err());
+        for kind in kinds() {
+            for method in kind.methods {
+                assert_eq!(
+                    method.input_schema["type"], "object",
+                    "{}.{}",
+                    kind.kind, method.name
+                );
+            }
+        }
+    }
+}

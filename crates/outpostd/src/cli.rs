@@ -1,4 +1,4 @@
-//! `outpostd open | run | show`: the window commands of `outpost`, for hosts that
+//! `outpostd open | run | show | block | api | layout`: the window and block commands of `outpost`, for hosts that
 //! have only the daemon (a host the Windows client or an SSH connection set up).
 //! Terminals the daemon starts find them as `outpost` on PATH.
 
@@ -22,6 +22,7 @@ pub fn run(subcommand: &str, args: &[String]) -> Option<Result<()>> {
         "open" => open(args),
         "run" => run_action(args),
         "show" => show(args),
+        "block" | "api" | "layout" => blocks(subcommand, args),
         _ => return None,
     })
 }
@@ -53,6 +54,29 @@ fn show(args: &[String]) -> Result<()> {
         "buffer text must be at most 1 MiB"
     );
     Daemon::connect()?.post(ClientCommand::ShowBuffer { title, text })?;
+    Ok(())
+}
+
+/// `outpost block | api | layout` in the workspace a terminal runs in
+/// (`OUTPOST_ROOT`), or the current folder.
+fn blocks(command: &str, args: &[String]) -> Result<()> {
+    let root = match std::env::var("OUTPOST_ROOT") {
+        Ok(root) if !root.is_empty() => PathBuf::from(root),
+        _ => std::env::current_dir()?,
+    };
+    let mut daemon = Daemon::connect()?;
+    let path = absolute_path(&root)?
+        .to_str()
+        .context("path must be UTF-8")?
+        .to_owned();
+    daemon.request(Request::Open { path })?;
+    let output = outpost_protocol::blockcli::run(command, args, &mut |request| {
+        daemon
+            .request(request)
+            .map_err(|error| format!("{error:#}"))
+    })
+    .map_err(|message| anyhow!(message))?;
+    println!("{output}");
     Ok(())
 }
 

@@ -4,12 +4,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 
 pub mod base64;
+pub mod blockcli;
 #[cfg(unix)]
 pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 40;
+pub const VERSION: u32 = 41;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -60,6 +61,37 @@ pub enum Request {
         path: String,
         offset: u64,
         len: u64,
+    },
+    /// The block kinds the daemon serves, each with its methods.
+    BlockKinds,
+    /// The block instances of the open workspace: its terminals, agent
+    /// sessions and the workspace's own blocks.
+    BlockList,
+    /// One instance and the methods it takes, with their input and output
+    /// JSON schemas.
+    BlockDescribe {
+        id: String,
+    },
+    /// Creates an instance of `kind` (a terminal, an agent session) from
+    /// `args`, which follow the kind's `new` method's input schema.
+    BlockNew {
+        kind: String,
+        #[serde(default)]
+        args: serde_json::Value,
+    },
+    /// Calls `method` on instance `id` with `args` (an object that follows
+    /// the method's input schema); the result follows its output schema.
+    BlockCall {
+        id: String,
+        method: String,
+        #[serde(default)]
+        args: serde_json::Value,
+    },
+    /// The open workspace's dock layout, as the last client saved it.
+    LayoutGet,
+    /// Saves the open workspace's dock layout, for every client to read.
+    LayoutSet {
+        layout: serde_json::Value,
     },
     ExplorerRename {
         from: String,
@@ -1009,6 +1041,38 @@ pub struct FsStat {
     pub escapes: bool,
 }
 
+/// A kind of block the daemon serves, as `block_kinds` lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockKindInfo {
+    pub kind: String,
+    pub title: String,
+    pub description: String,
+    /// Whether `block_new` makes instances of it.
+    pub creatable: bool,
+    pub methods: Vec<BlockMethod>,
+}
+
+/// A method of a block kind: what it does and the JSON schemas of its
+/// arguments and its result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockMethod {
+    pub name: String,
+    pub description: String,
+    pub input_schema: serde_json::Value,
+    pub output_schema: serde_json::Value,
+}
+
+/// One block instance: `<kind>:<key>`, a title, and what it is doing
+/// (idle, working, blocked, error or done) when it knows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockInstance {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+}
+
 /// What `bytes`, the start of a file, holds, and the MIME type and encoding
 /// the bytes name. Magic bytes win over the file name, so a `.txt` that is a
 /// JPEG is an image.
@@ -1426,6 +1490,22 @@ pub enum Response {
         text: String,
     },
     FsStat(FsStat),
+    BlockKinds {
+        kinds: Vec<BlockKindInfo>,
+    },
+    Blocks {
+        blocks: Vec<BlockInstance>,
+    },
+    BlockDescription {
+        block: BlockInstance,
+        methods: Vec<BlockMethod>,
+    },
+    BlockResult {
+        value: serde_json::Value,
+    },
+    Layout {
+        layout: Option<serde_json::Value>,
+    },
     FsRange {
         offset: u64,
         #[serde(with = "base64")]
