@@ -17,7 +17,7 @@ import { workspaceRootName } from "./src/agentWork";
 import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
 import { editorActions } from "./src/editorCommands";
 import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem } from "./src/CommandPalette";
-import { FileIcon, isMutedDirectory } from "./src/fileIcons";
+import { isMutedDirectory } from "./src/fileIcons";
 import { Icon, IconButton, type IconName } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
 import { Dashboard, type DashboardShortcut } from "./src/Dashboard";
@@ -117,6 +117,9 @@ import { Appear, popoverStyle, setAnimationStyle } from "./src/ui";
 import { viewerTarget } from "./src/blocks/openers";
 import { blockId, isBlockPath, parseBlockId } from "./src/blocks/registry";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
+import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
+import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
+import { createFileTree, type FileTree } from "./src/state/fileTree";
 import {
   adjacentWorkspaceIndex,
   canRemoveWorktree,
@@ -168,17 +171,8 @@ import {
 } from "./src/panelSize";
 
 type Entry = ExplorerEntry;
-/** Explorer tree: indent per level, and the width of the disclosure chevron. */
-const TREE_INDENT = 12;
 const EXPLORER_FILTER_DELAY_MS = 150;
-const TREE_CHEVRON = 12;
 /** Panel resize handles: a hairline that takes the accent color while hovered or dragged. */
-/** The letter a changed file shows at the end of its Explorer row. */
-function gitBadge(code: string): string {
-  if (code === "?") return "U";
-  if (code === "U") return "!";
-  return code;
-}
 const RESIZE_HANDLE_CLASS = "bg-border group-hover:bg-primary group-active:bg-primary";
 type Workspace = { root: string; host: string | null; entries: Entry[] };
 type RemoteUpgrade = { host: string; pid: number; version: string };
@@ -1975,6 +1969,8 @@ function App() {
         })),
       },
       !isDirectory && openers.length > 0 && { type: "separator" as const },
+      isDirectory && { label: t("menu.openInNewExplorer"), onSelect: () => { openExplorerBlock(path); } },
+      isDirectory && { type: "separator" as const },
       { label: t("menu.newFile"), onSelect: () => startCreating(false, here) },
       { label: t("menu.newFolder"), onSelect: () => startCreating(true, here) },
       { type: "separator" },
@@ -2964,6 +2960,7 @@ function App() {
     "refresh": () => run(() => refreshExplorer()),
     "explorer-cut": cutExplorerSelection,
     "explorer-paste": () => { void pasteCutEntries(); },
+    "new-explorer": () => { openExplorerBlock(folder(), editor.selected() && !isBlockPath(editor.selected()!) ? viewerTarget(editor.selected()!) : undefined); },
     "reveal-active-file": () => { void revealActiveFile(); },
     "open-with": () => openActiveWithMenu(),
     "filter-explorer": () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); },
@@ -3179,6 +3176,43 @@ function App() {
     structuredAgents.selectedId();
     untracked(() => open ? editor.openBlock(AGENT_BLOCK, { title, icon: "bot" }) : editor.closeBlock(AGENT_BLOCK));
   });
+  // Explorer blocks in the dock (src/workspace/ExplorerBlock.tsx), by block id.
+  const explorerBlocks = new Map<string, FileTree>();
+  let explorerBlockCount = 0;
+
+  function folderTitle(path: string): string {
+    if (path) return path.slice(path.lastIndexOf("/") + 1);
+    const root = workspace()?.root ?? "";
+    return root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || t("blocks.explorer");
+  }
+
+  /** Opens a new explorer in the dock, starting at `path` (a folder, "" for the workspace root). */
+  function openExplorerBlock(path: string, reveal?: string) {
+    explorerBlockCount += 1;
+    const id = blockId("files", String(explorerBlockCount));
+    const tree = createFileTree({
+      list: async (folder) => JSON.parse(await WorkspaceHost.list(folder || ".")) as Entry[],
+      view: explorerOptions,
+      hidden: isHiddenEntry,
+      root: path,
+      onError: reportError,
+    });
+    explorerBlocks.set(id, tree);
+    editor.openBlock(id, { title: folderTitle(path), icon: "folder-open", detail: path || undefined });
+    if (reveal) void tree.reveal(reveal).catch(reportError);
+    return id;
+  }
+
+  // An explorer block's tab follows the folder it shows.
+  effect(() => {
+    for (const [id, tree] of explorerBlocks) {
+      const root = tree.root();
+      untracked(() => {
+        if (editor.blockInfo(id)) editor.openBlock(id, { title: folderTitle(root), icon: "folder-open", detail: root || undefined }, false);
+      });
+    }
+  });
+
   editor.onBlockClosed((id) => {
     const parsed = parseBlockId(id);
     if (!parsed) return;
@@ -3186,6 +3220,7 @@ function App() {
     else if (parsed.kind === "history" && historyOpen()) historyOpen.set(false);
     else if (parsed.kind === "replace" && searchReplacePreview()) searchReplacePreview.set(null);
     else if (parsed.kind === "agent" && structuredAgents.screen() !== "list") structuredAgents.closeView();
+    else if (parsed.kind === "files") explorerBlocks.delete(id);
     else if (parsed.kind === "diff" && parsed.key && diffTabs().some((tab) => tab.id === parsed.key)) {
       const remaining = diffTabs().filter((tab) => tab.id !== parsed.key);
       diffTabs.set(remaining);
@@ -3210,6 +3245,24 @@ function App() {
                   onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
                 />
         </View>
+      );
+    }
+    if (parsed.kind === "files") {
+      const tree = explorerBlocks.get(id);
+      if (!tree) return null;
+      return (
+        <ExplorerBlock
+          id={parsed.key ?? "0"}
+          tree={tree}
+          workspaceName={folderTitle("")}
+          activePath={() => {
+            const selected = editor.selected();
+            return selected && !isBlockPath(selected) ? viewerTarget(selected) : null;
+          }}
+          gitStatus={(path, folder) => gitEntryStatus(gitStatus()?.entries ?? [], path, folder)}
+          onOpen={(path, preview) => { void openFile(path, undefined, preview); }}
+          onError={reportError}
+        />
       );
     }
     if (parsed.kind === "settings") {
@@ -4095,27 +4148,7 @@ function App() {
                             hoverStyle={{ backgroundColor: colors.accent }}
                             selectedStyle={{ backgroundColor: colors.selected }}
                           >
-                            <Each of={Array.from({ length: depth() }, (_, level) => level)} key={(level) => String(level)}>
-                              {(level) => (
-                                <View style={{ position: "absolute", top: 0, bottom: 0, left: space.snug + level() * TREE_INDENT + TREE_CHEVRON / 2, width: 1, backgroundColor: colors.border }} />
-                              )}
-                            </Each>
-                            <View style={{ width: TREE_CHEVRON, alignItems: "center", justifyContent: "center" }}>
-                              <If when={isFolder()}>
-                                <Icon name={row().open ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.subtle} />
-                              </If>
-                            </View>
-                            <FileIcon testID={"entry-icon-" + path()} name={entry().name} kind={entry().kind} open={row().open} size={layout.icon} />
-                            <Text class="truncate" style={{ flex: 1, marginLeft: space.tight, color: nameColor(), fontSize: fontSize.base }}>{entry().name}</Text>
-                            <If when={gitMatch()}>
-                              <If when={isFolder()} else={
-                                <Text testID={"entry-git-" + path()} style={{ color: nameColor(), fontSize: fontSize.label, fontFamily: "Geist Mono", fontWeight: 600, minWidth: 12, textAlign: "center" }}>
-                                  {gitBadge(gitMatch()!.code)}
-                                </Text>
-                              }>
-                                <View testID={"entry-git-" + path()} style={{ width: 6, height: 6, marginHorizontal: 3, borderRadius: 3, backgroundColor: nameColor() }} />
-                              </If>
-                            </If>
+                            <TreeRowContent row={row()} nameColor={nameColor()} git={gitMatch()?.code ?? null} testID={path()} />
                           </View>
                         </View>
                       );
