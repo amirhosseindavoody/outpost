@@ -8,7 +8,7 @@ import { createGitHistory } from "./src/gitHistoryState";
 import { WorkspaceHost } from "outpost-native";
 import { TerminalPane, type FileLocation } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
-import { AgentChat, AgentSidebar, agentStatusLabel } from "./src/AgentManager";
+import { AgentChat, AgentSidebar, agentStatusLabel, sessionTitle } from "./src/AgentManager";
 import { createStructuredAgents, structuredAgentsAvailable } from "./src/structuredAgents";
 import { AskOverlay } from "./src/AskOverlay";
 import { askAnswer, askMessage, editorAskContext, insertAnswer } from "./src/askContext";
@@ -3174,11 +3174,51 @@ function App() {
     const parsed = selected ? parseBlockId(selected) : null;
     if (parsed?.kind === "diff" && parsed.key && untracked(() => activeDiffId()) !== parsed.key) activeDiffId.set(parsed.key);
   });
+  // The new-session form is one block; every session, side question and fork
+  // opened from the list or a transcript gets a block of its own
+  // (block:agent:<id>), so two sessions can sit side by side.
   effect(() => {
-    const open = structuredAgentsAvailable() && structuredAgents.screen() !== "list" && !switchingWorkspace();
-    const title = structuredAgents.screen() === "new" ? "New agent session" : "Agent";
-    structuredAgents.selectedId();
-    untracked(() => open ? editor.openBlock(AGENT_BLOCK, { title, icon: "bot" }) : editor.closeBlock(AGENT_BLOCK));
+    const available = structuredAgentsAvailable() && !switchingWorkspace();
+    const screen = structuredAgents.screen();
+    const id = structuredAgents.selectedId();
+    untracked(() => {
+      if (available && screen === "new") editor.openBlock(AGENT_BLOCK, { title: t("agent.newSession"), icon: "bot" });
+      else editor.closeBlock(AGENT_BLOCK);
+      if (available && screen === "session" && id) {
+        const view = structuredAgents.views()[id];
+        editor.openBlock(blockId("agent", id), { title: view ? sessionTitle(view) : t("agent.untitled"), icon: "bot" });
+      }
+    });
+  });
+  /** Opens session `id` in its own block, in a group to the right of the dock. */
+  function openAgentToSide(id: string) {
+    clearCenterOverlays();
+    structuredAgents.openSession(id);
+    editor.split("right", blockId("agent", id));
+  }
+
+  // A session block's title follows the session, and closes when the session does.
+  effect(() => {
+    const views = structuredAgents.views();
+    untracked(() => {
+      for (const id of editor.openBlocks()) {
+        const parsed = parseBlockId(id);
+        if (parsed?.kind !== "agent" || !parsed.key) continue;
+        const view = views[parsed.key];
+        if (!view) editor.closeBlock(id);
+        else editor.openBlock(id, { title: sessionTitle(view), icon: "bot" }, false);
+      }
+    });
+  });
+  // Choosing a session's tab selects it in the session list.
+  effect(() => {
+    const selected = editor.selected();
+    const parsed = selected ? parseBlockId(selected) : null;
+    if (parsed?.kind !== "agent" || !parsed.key) return;
+    const key = parsed.key;
+    untracked(() => {
+      if (structuredAgents.selectedId() !== key || structuredAgents.screen() !== "session") structuredAgents.openSession(key);
+    });
   });
   // Explorer blocks in the dock (src/workspace/ExplorerBlock.tsx), by block id.
   const explorerBlocks = new Map<string, FileTree>();
@@ -3223,7 +3263,8 @@ function App() {
     if (parsed.kind === "settings" && settingsOpen()) settingsOpen.set(null);
     else if (parsed.kind === "history" && historyOpen()) historyOpen.set(false);
     else if (parsed.kind === "replace" && searchReplacePreview()) searchReplacePreview.set(null);
-    else if (parsed.kind === "agent" && structuredAgents.screen() !== "list") structuredAgents.closeView();
+    else if (parsed.kind === "agent" && !parsed.key && structuredAgents.screen() === "new") structuredAgents.closeView();
+    else if (parsed.kind === "agent" && parsed.key && structuredAgents.screen() === "session" && structuredAgents.selectedId() === parsed.key) structuredAgents.closeView();
     else if (parsed.kind === "files") explorerBlocks.delete(id);
     else if (parsed.kind === "diff" && parsed.key && diffTabs().some((tab) => tab.id === parsed.key)) {
       const remaining = diffTabs().filter((tab) => tab.id !== parsed.key);
@@ -3238,8 +3279,10 @@ function App() {
     if (!parsed) return null;
     if (parsed.kind === "agent") {
       return (
-        <View testID="block-agent" style={{ flex: 1, minHeight: 0 }}>
+        <View testID={parsed.key ? "block-agent-" + parsed.key : "block-agent"} style={{ flex: 1, minHeight: 0 }}>
                 <AgentChat
+                  sessionId={parsed.key ?? undefined}
+                  onBack={parsed.key ? () => editor.closeBlock(id) : undefined}
                   store={structuredAgents}
                   root={workspace()?.root ?? ""}
                   connected={connectionState() === "connected"}
@@ -4275,6 +4318,12 @@ function App() {
                   connected={connectionState() === "connected"}
                   onScope={setAgentScope}
                   onOpenInWorkspace={(root, id) => { void openAgentInWorkspace(root, id); }}
+                  onSessionMenu={(id, at) => {
+                    void Menu.popup([
+                      { label: t("agent.open"), onSelect: () => { clearCenterOverlays(); structuredAgents.openSession(id); } },
+                      { label: t("agent.openToSide"), onSelect: () => openAgentToSide(id) },
+                    ], at).catch(reportError);
+                  }}
                   onSettings={() => openSettings("daemon", "agents")}
                   onShowChat={clearCenterOverlays}
                   terminal={
