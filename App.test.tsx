@@ -7255,3 +7255,33 @@ test("opens another workspace beside this one, previews its file and copies file
   await app.press("id:close-file-block:files:host-1");
   await app.waitUntil(() => !app.shows("id:files-host-1"));
 });
+
+test("a log with color codes opens in colored output", async () => {
+  const app = await open("App.tsx", {
+    platform: "linux",
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? [{ name: "build.log", kind: "file" }, { name: "cut.png", kind: "file" }] : root),
+        "WorkspaceHost.fsStat": (path: string) => JSON.stringify(path.endsWith(".log")
+          ? { path, kind: "file", size: 40, content: "text", encoding: "utf-8", escapes: true }
+          : { path, kind: "file", size: 60, content: "image", mime: "image/png" }),
+        "WorkspaceHost.fsReadRange": (_path: string, offset: number) => JSON.stringify({ offset, data: "G1sxOzMxbWVycm9yG1swbTogbWlzbWF0Y2hlZCB0eXBlcwogMTAlDTEwMCUK", size: 40, eof: true }),
+        "WorkspaceHost.fsImage": () => JSON.stringify({ uri: "data:image/png;base64,iVBORw0KGgo=", width: 16, height: 12, mime: "image/png" }),
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-src/build.log");
+  await app.press("id:entry-src/build.log");
+  await app.waitFor("id:ansi-viewer");
+  await app.waitFor("id:ansi-line-1");
+  expect(app.texts()).toContain("error");
+  expect(app.texts()).toContain(": mismatched types");
+  expect(app.texts()).toContain("100%");
+  expect(app.texts().some((text) => text.includes("\x1b") || text.includes("[1;31m"))).toBe(false);
+  expect(app.texts().some((text) => text.startsWith("2 lines"))).toBe(true);
+});

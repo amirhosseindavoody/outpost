@@ -46,7 +46,7 @@ export async function fsImage(path: string, mime: string): Promise<ImageView> {
  * the editor. */
 export function resourceFromStat(path: string, stat: FileStat): Resource {
   const kind: ResourceKind = stat.content === "empty" ? "text" : stat.content;
-  return { path, size: stat.size, kind };
+  return stat.escapes ? { path, size: stat.size, kind, escapes: true } : { path, size: stat.size, kind };
 }
 
 /** A size as people read it: 512 B, 7.5 MB. */

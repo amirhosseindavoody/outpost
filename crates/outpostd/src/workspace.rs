@@ -1196,6 +1196,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn edge_case_fixtures_are_sniffed_as_documented() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/fixtures/edge-cases");
+        let dir = tempfile::tempdir().unwrap();
+        for entry in fs::read_dir(&fixtures).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), dir.path().join(entry.file_name())).unwrap();
+        }
+        std::os::unix::fs::symlink("missing.txt", dir.path().join("dangling")).unwrap();
+        let workspace = Workspace::open(dir.path().to_str().unwrap()).unwrap();
+        let stat = |name: &str| workspace.stat(name).unwrap();
+        let summary = |name: &str| {
+            let stat = stat(name);
+            (
+                stat.content,
+                stat.mime.clone(),
+                stat.encoding.clone(),
+                stat.escapes,
+            )
+        };
+        assert_eq!(summary("photo.txt").0, ContentKind::Image);
+        assert_eq!(summary("photo.txt").1.as_deref(), Some("image/png"));
+        assert_eq!(summary("truncated.png").0, ContentKind::Image);
+        let colors = summary("colors.log");
+        assert_eq!(colors.0, ContentKind::Text);
+        assert!(colors.3, "colors.log holds escape codes");
+        assert_eq!(summary("nul-in-text.txt").0, ContentKind::Binary);
+        // Not UTF-8 and no BOM: outpost does not guess a legacy encoding.
+        assert_eq!(summary("latin1.txt").0, ContentKind::Binary);
+        for name in ["crlf.txt", "bom.txt"] {
+            let (content, _, _, escapes) = summary(name);
+            assert_eq!(content, ContentKind::Text, "{name}");
+            assert!(!escapes, "{name}");
+        }
+        assert_eq!(summary("empty.txt").0, ContentKind::Empty);
+        let dangling = stat("dangling");
+        assert_eq!(dangling.kind, FsKind::BrokenLink);
+        assert_eq!(dangling.symlink_target.as_deref(), Some("missing.txt"));
+    }
+
+    #[test]
     fn stat_sniffs_content_over_the_file_name() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

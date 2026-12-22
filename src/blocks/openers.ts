@@ -22,6 +22,8 @@ export type Resource = {
   /** Size in bytes when known. */
   size?: number;
   kind?: ResourceKind;
+  /** Text that holds terminal escape codes (colors from a build log). */
+  escapes?: boolean;
 };
 
 export type OpenerMatch = {
@@ -36,6 +38,8 @@ export type OpenerMatch = {
   maxSize?: number;
   /** Path prefixes before `:` (`untitled`); a plain path has none. */
   schemes?: readonly string[];
+  /** Matches only text known to hold terminal escape codes. */
+  escapes?: boolean;
 };
 
 export type Opener = {
@@ -57,9 +61,10 @@ export const LARGE_OPENER = "dev.outpost.large";
 export const IMAGE_OPENER = "dev.outpost.image";
 export const TABLE_OPENER = "dev.outpost.table";
 export const HEX_OPENER = "dev.outpost.hex";
+export const ANSI_OPENER = "dev.outpost.ansi";
 
 /** Openers that show a file in a viewer tab instead of a text buffer. */
-export const VIEWER_OPENERS: readonly string[] = [IMAGE_OPENER, TABLE_OPENER, HEX_OPENER];
+export const VIEWER_OPENERS: readonly string[] = [IMAGE_OPENER, TABLE_OPENER, HEX_OPENER, ANSI_OPENER];
 
 /** A viewer tab's path: `view:` and the file's path. Viewer tabs hold no
  * daemon buffer, so the editor leaves them out of buffer sync. */
@@ -112,6 +117,15 @@ export const BUILT_IN_OPENERS: readonly Opener[] = [
     icon: "rows-2",
     priority: 60,
     match: { extensions: ["csv", "tsv", "tab", "psv"], kinds: ["text", "unknown"] },
+  },
+  {
+    id: ANSI_OPENER,
+    label: "Colored output",
+    detail: "Terminal colors drawn, other escape codes left out",
+    icon: "terminal",
+    // Above the editor and the large-file view, below a table: a log with colors reads best this way.
+    priority: 55,
+    match: { kinds: ["text"], escapes: true },
   },
   {
     id: IMAGE_OPENER,
@@ -175,6 +189,7 @@ export function openerMatches(opener: Opener, resource: Resource): boolean {
   if (rule.schemes ? !scheme || !rule.schemes.includes(scheme) : scheme !== null && scheme !== "untitled") return false;
   const kind = resource.kind ?? guessKind(resource.path);
   if (rule.kinds && !rule.kinds.includes(kind)) return false;
+  if (rule.escapes && !resource.escapes) return false;
   if (rule.minSize !== undefined && (resource.size === undefined || resource.size < rule.minSize)) return false;
   if (rule.maxSize !== undefined && resource.size !== undefined && resource.size >= rule.maxSize) return false;
   const exts = extensionsOf(resource.path);
