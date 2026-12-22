@@ -321,8 +321,10 @@ mod tests {
         let view = image(br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#, "image/svg+xml").unwrap();
         assert!(view.uri.starts_with("data:image/png;base64,iVBORw0KGgo"));
         assert_eq!((view.width, view.height), (Some(40.0), Some(20.0)));
-        let png = image(b"\x89PNG\r\n\x1a\n", "image/png").unwrap();
-        assert_eq!(png.uri, "data:image/png;base64,iVBORw0KGgo=");
+        let whole = b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xae\x42\x60\x82";
+        let png = image(whole, "image/png").unwrap();
+        assert_eq!(png.uri, "data:image/png;base64,iVBORw0KGgoAAAAASUVORK5CYII=");
+        assert!(image(b"\x89PNG\r\n\x1a\n", "image/png").is_err());
         assert!(image(b"<svg", "image/svg+xml").is_err());
     }
 }
