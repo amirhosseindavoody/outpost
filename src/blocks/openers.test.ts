@@ -12,6 +12,12 @@ import {
   parseOpenerOverrides,
   rankOpeners,
   resourceFromOpenError,
+  HEX_OPENER,
+  IMAGE_OPENER,
+  isViewerPath,
+  TABLE_OPENER,
+  viewerPath,
+  viewerTarget,
   type Opener,
 } from "./openers";
 
@@ -34,13 +40,17 @@ test("opens text in the editor and a large file in the large view", () => {
   expect(chooseOpener({ path: "README.md" })?.id).toBe(EDITOR_OPENER);
   expect(chooseOpener({ path: "huge.log", size: LARGE_FILE_BYTES + 1 })?.id).toBe(LARGE_OPENER);
   expect(chooseOpener({ path: "small.log", size: 10 })?.id).toBe(EDITOR_OPENER);
-  expect(chooseOpener({ path: "dunes.png" })).toBeNull();
+  expect(chooseOpener({ path: "dunes.png" })?.id).toBe(IMAGE_OPENER);
+  expect(chooseOpener({ path: "notes.txt", kind: "image" })?.id).toBe(IMAGE_OPENER);
+  expect(chooseOpener({ path: "firmware.bin", kind: "binary" })?.id).toBe(HEX_OPENER);
+  expect(chooseOpener({ path: "cities.csv", kind: "text", size: 7_500_000 })?.id).toBe(TABLE_OPENER);
   expect(chooseOpener({ path: "untitled:1" })?.id).toBe(EDITOR_OPENER);
 });
 
 test("lists Markdown preview after the editor for a Markdown file", () => {
-  expect(rankOpeners({ path: "docs/guide.md" }).map((opener) => opener.id)).toEqual([EDITOR_OPENER, MARKDOWN_OPENER]);
-  expect(rankOpeners({ path: "notes.txt" }).map((opener) => opener.id)).toEqual([EDITOR_OPENER]);
+  expect(rankOpeners({ path: "docs/guide.md" }).map((opener) => opener.id)).toEqual([EDITOR_OPENER, MARKDOWN_OPENER, HEX_OPENER]);
+  expect(rankOpeners({ path: "notes.txt" }).map((opener) => opener.id)).toEqual([EDITOR_OPENER, HEX_OPENER]);
+  expect(rankOpeners({ path: "cities.csv" }).map((opener) => opener.id)).toEqual([TABLE_OPENER, EDITOR_OPENER, HEX_OPENER]);
 });
 
 test("a setting picks the opener, the client's over the workspace's", () => {
@@ -66,4 +76,11 @@ test("reads what a failed buffer open says about the file", () => {
   expect(resourceFromOpenError("big.log", "file is larger than 1 MiB")?.kind).toBe("text");
   expect(resourceFromOpenError("a.bin", "binary files cannot be viewed")?.kind).toBe("binary");
   expect(resourceFromOpenError("a.rs", "permission denied")).toBeNull();
+});
+
+test("names viewer tabs by the file they show", () => {
+  expect(viewerPath("data/cities.csv")).toBe("view:data/cities.csv");
+  expect(isViewerPath("view:data/cities.csv")).toBe(true);
+  expect(viewerTarget("view:data/cities.csv")).toBe("data/cities.csv");
+  expect(viewerTarget("src/main.rs")).toBe("src/main.rs");
 });

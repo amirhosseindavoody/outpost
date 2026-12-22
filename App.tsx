@@ -114,6 +114,7 @@ import { localizeCommand, rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, popoverStyle, setAnimationStyle } from "./src/ui";
+import { viewerTarget } from "./src/blocks/openers";
 import {
   adjacentWorkspaceIndex,
   canRemoveWorktree,
@@ -1918,7 +1919,8 @@ function App() {
   /** Opens the tree down to the active file, without switching the sidebar. */
   let revealedPath = "";
   effect(() => {
-    const path = editor.selected();
+    const selectedPath = editor.selected();
+    const path = selectedPath ? viewerTarget(selectedPath) : null;
     if (!path || path === revealedPath || path.startsWith("untitled:") || isVirtualBufferPath(path) || !workspace()) return;
     revealedPath = path;
     void Promise.resolve().then(async () => {

@@ -396,8 +396,8 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str, replay: Option<&st
     let (remote, settings, prompt) = if let Some((id, settings)) = restored {
         (id, settings, prompt)
     } else {
-        let created = rpc(acp, "session/new", json!({"cwd": cwd, "mcpServers": []}))
-            .map_err(|error| {
+        let created =
+            rpc(acp, "session/new", json!({"cwd": cwd, "mcpServers": []})).map_err(|error| {
                 if copilot && error.to_string().contains("Authentication required") {
                     error.context("Run `copilot login` on the workspace host")
                 } else {

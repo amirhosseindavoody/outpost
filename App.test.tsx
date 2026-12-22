@@ -5208,6 +5208,87 @@ test("an openers setting opens Markdown in the preview", async () => {
   await app.waitFor("id:markdown-preview");
 });
 
+test("opens images, binary files, tables and broken links in viewers", async () => {
+  const stats: Record<string, Record<string, unknown>> = {
+    "data/dunes.txt": { kind: "file", size: 2048, content: "image", mime: "image/png" },
+    "data/firmware.bin": { kind: "file", size: 40, content: "binary" },
+    "data/cities.csv": { kind: "file", size: 7_500_000, content: "text", encoding: "utf-8" },
+    "data/dangling": { kind: "broken_link", size: 0, content: "empty", symlink_target: "missing.txt" },
+    "src/main.rs": { kind: "file", size: 12, content: "text", encoding: "utf-8" },
+  };
+  const tableCalls: number[] = [];
+  const app = await open("App.tsx", {
+    platform: "linux",
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: [{ name: "data", kind: "directory" }, ...root] }),
+        "WorkspaceHost.openTarget": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: [{ name: "data", kind: "directory" }, ...root] }),
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "data" ? [
+          { name: "cities.csv", kind: "file" },
+          { name: "dangling", kind: "file" },
+          { name: "dunes.txt", kind: "file" },
+          { name: "firmware.bin", kind: "file" },
+        ] : path === "src" ? [{ name: "main.rs", kind: "file" }] : [{ name: "data", kind: "directory" }, ...root]),
+        "WorkspaceHost.fsStat": (path: string) => {
+          const stat = stats[path];
+          if (!stat) throw new Error("No such file or directory (os error 2)");
+          return JSON.stringify({ path, ...stat });
+        },
+        "WorkspaceHost.fsImage": () => JSON.stringify({ uri: "data:image/png;base64,iVBORw0KGgo=", width: 160, height: 100, mime: "image/png" }),
+        "WorkspaceHost.fsHex": (_path: string, offset: number) => JSON.stringify({
+          offset, size: 40, eof: true,
+          lines: [
+            { offset: 0, hex: "48 65 6c 6c 6f 00 01 02  03 04 05 06 07 08 09 0a", ascii: "Hello..........." },
+            { offset: 16, hex: "00 00", ascii: ".." },
+          ],
+        }),
+        "WorkspaceHost.fsTable": (_path: string, offset: number, rows: number) => {
+          tableCalls.push(offset);
+          const body = Array.from({ length: rows - (offset === 0 ? 1 : 0) }, (_, i) => [`City ${offset + i}`, "Country", String(1000 + i)]);
+          return JSON.stringify({ offset, next: offset + 10_000, size: 7_500_000, eof: false, rows: offset === 0 ? [["city", "country", "population"], ...body] : body });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-data");
+  await app.press("id:entry-data");
+  await app.waitFor("id:entry-data/cities.csv");
+
+  await app.press("id:entry-data/cities.csv");
+  await app.waitFor("id:table-viewer");
+  await app.waitFor("id:table-row-1");
+  expect(app.texts()).toContain("population");
+  expect(app.texts()).toContain("City 0");
+  expect(app.texts().some((text) => text.startsWith("rows 1–200"))).toBe(true);
+  await app.press("id:table-viewer-bar-forward");
+  await app.waitFor("id:table-row-201");
+  expect(tableCalls).toEqual([0, 10_000]);
+  await app.press("id:table-viewer-bar-back");
+  await app.waitFor("id:table-row-1");
+
+  await app.press("id:entry-data/dunes.txt");
+  await app.waitFor("id:image-viewer-image");
+  expect(app.texts().some((text) => text.startsWith("160 × 100"))).toBe(true);
+
+  await app.press("id:entry-data/firmware.bin");
+  await app.waitFor("id:hex-viewer");
+  await app.waitFor("id:hex-line-0");
+  expect(app.texts()).toContain("Hello...........");
+
+  await app.press("id:entry-data/dangling");
+  await app.waitFor("id:broken-link-view");
+  expect(app.texts().some((text) => text.includes("missing.txt"))).toBe(true);
+
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-src/main.rs");
+  await app.press("id:entry-src/main.rs");
+  await app.waitFor("id:file-view");
+  expect(app.value("id:file-view")).toBe("fn main() {}");
+});
+
 test("keeps UI zoom separate from content zoom", async () => {
   const stubs = modules();
   let clientJson = JSON.stringify({ appearance: { uiZoom: 120, contentZoom: 150 } });

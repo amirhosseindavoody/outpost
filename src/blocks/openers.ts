@@ -54,6 +54,29 @@ export const LARGE_FILE_BYTES = 1024 * 1024;
 export const EDITOR_OPENER = "dev.outpost.editor";
 export const MARKDOWN_OPENER = "dev.outpost.markdown";
 export const LARGE_OPENER = "dev.outpost.large";
+export const IMAGE_OPENER = "dev.outpost.image";
+export const TABLE_OPENER = "dev.outpost.table";
+export const HEX_OPENER = "dev.outpost.hex";
+
+/** Openers that show a file in a viewer tab instead of a text buffer. */
+export const VIEWER_OPENERS: readonly string[] = [IMAGE_OPENER, TABLE_OPENER, HEX_OPENER];
+
+/** A viewer tab's path: `view:` and the file's path. Viewer tabs hold no
+ * daemon buffer, so the editor leaves them out of buffer sync. */
+export const VIEWER_PREFIX = "view:";
+
+export function viewerPath(path: string): string {
+  return VIEWER_PREFIX + path;
+}
+
+export function isViewerPath(path: string): boolean {
+  return path.startsWith(VIEWER_PREFIX);
+}
+
+/** The file a viewer tab shows. */
+export function viewerTarget(path: string): string {
+  return isViewerPath(path) ? path.slice(VIEWER_PREFIX.length) : path;
+}
 
 const MARKDOWN_EXTENSIONS = ["md", "markdown", "mdown", "mkd", "mdx"];
 
@@ -82,6 +105,31 @@ export const BUILT_IN_OPENERS: readonly Opener[] = [
     priority: 50,
     match: { kinds: ["text", "unknown"], minSize: LARGE_FILE_BYTES },
   },
+  {
+    id: TABLE_OPENER,
+    label: "Table",
+    detail: "Rows and columns, a page at a time",
+    icon: "rows-2",
+    priority: 60,
+    match: { extensions: ["csv", "tsv", "tab", "psv"], kinds: ["text", "unknown"] },
+  },
+  {
+    id: IMAGE_OPENER,
+    label: "Image",
+    detail: "Show the picture",
+    icon: "eye",
+    priority: 70,
+    match: { kinds: ["image"] },
+  },
+  {
+    id: HEX_OPENER,
+    label: "Hex",
+    detail: "Bytes as hex and ASCII",
+    icon: "code",
+    // Any file can be shown as hex; for text it is only an Open With choice.
+    priority: -50,
+    match: { kinds: ["text", "unknown", "image", "archive", "binary"] },
+  },
 ];
 
 /** The file name of a path. */
@@ -107,7 +155,7 @@ function schemeOf(path: string): string | null {
   return match[1]!.toLowerCase();
 }
 
-const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "avif", "tif", "tiff"];
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
 const ARCHIVE_EXTENSIONS = ["zip", "tar", "tar.gz", "tgz", "tar.bz2", "tar.xz", "gz", "7z", "rar", "jar"];
 const BINARY_EXTENSIONS = ["bin", "exe", "dll", "so", "dylib", "o", "a", "class", "wasm", "pdf", "woff", "woff2", "ttf", "otf", "sqlite", "db", "pyc"];
 

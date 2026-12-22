@@ -29,14 +29,21 @@ import { LargeFileView, openLargeFile, type LargeFile } from "./LargeFile";
 import {
   BUILT_IN_OPENERS,
   EDITOR_OPENER,
+  HEX_OPENER,
+  isViewerPath,
   LARGE_OPENER,
   MARKDOWN_OPENER,
   rankOpeners,
   resourceFromOpenError,
+  VIEWER_OPENERS,
+  viewerPath,
+  viewerTarget,
   type Opener,
   type OpenerOverrides,
   type Resource,
 } from "./blocks/openers";
+import { fsStat, resourceFromStat, type FileStat } from "./blocks/fs";
+import { FileViewer } from "./blocks/viewers";
 import {
   bookmarkDecorations,
   nextBookmark,
@@ -86,6 +93,11 @@ type Snapshot = {
   readOnly: boolean;
   lossy: boolean;
 };
+
+/** Tabs with no daemon buffer behind them: virtual buffers and viewers. */
+function notBuffer(path: string): boolean {
+  return isVirtualBufferPath(path) || isViewerPath(path);
+}
 
 export function encodingLabel(encoding: string, bom: boolean): string {
   if (encoding === "utf-16le") return "UTF-16 LE";
@@ -157,6 +169,7 @@ export function bufferLabel(path: string): string {
 
 export function tabLabel(path: string): string {
   if (isVirtualBufferPath(path)) return path;
+  if (isViewerPath(path)) return tabLabel(viewerTarget(path));
   return isUntitledPath(path) ? bufferLabel(path) : path.split("/").pop() ?? path;
 }
 
@@ -184,6 +197,8 @@ export function createFileEditor(
   const connected = signal(true);
   const languageContext = signal<LanguageContext>({ associations: {}, extensionLanguages: [], overrides: {} });
   const openerOverrides = signal<OpenerOverrides>({});
+  /** Viewer tabs (`view:<path>`): the opener each shows and its file's stat. */
+  const viewers = signal<Record<string, { opener: string; stat: FileStat }>>({});
   const refs = new Map<string, EditorRef>();
   const timers = new Map<string, number>();
   const nav = createNavigationHistory();
@@ -465,15 +480,72 @@ export function createFileEditor(
 
   /** Opens `path` through the opener registry (src/blocks/openers.ts), or
    * with the opener `openerId` names ("Open With…"). */
+  /** Shows `path` in a viewer tab with the opener `opener` names. */
+  function openViewer(path: string, opener: string, stat: FileStat) {
+    const tab = viewerPath(path);
+    viewers.set({ ...viewers(), [tab]: { opener, stat } });
+    if (!find(tab)) {
+      store({
+        path: tab,
+        text: "",
+        value: "",
+        revision: 0,
+        dirty: false,
+        conflict: false,
+        exists: true,
+        encoding: "utf-8",
+        bom: false,
+        eol: "lf",
+        readOnly: false,
+        lossy: false,
+      });
+    }
+    return tab;
+  }
+
+  /** Stats `path` on the daemon; null for a path it cannot stat (an
+   * untitled buffer, an older daemon). */
+  async function statOf(path: string): Promise<FileStat | null> {
+    if (isUntitledPath(path) || notBuffer(path)) return null;
+    try {
+      return await fsStat(path);
+    } catch (failure) {
+      if (isDisconnectError(failure)) throw failure;
+      const message = failure instanceof Error ? failure.message : String(failure);
+      if (/no such file|not found|os error 2/i.test(message)) throw failure;
+      return null;
+    }
+  }
+
+  /** Opens `path` through the opener registry (src/blocks/openers.ts), or
+   * with the opener `openerId` names ("Open With…"). */
   async function open(path: string, location?: FileLocation, recordHistory = true, preview = false, openerId?: string) {
+    if (isViewerPath(path)) {
+      const shown = viewers()[path];
+      if (shown && find(path) && !openerId) {
+        select(path);
+        return;
+      }
+      return open(viewerTarget(path), location, recordHistory, preview, openerId ?? shown?.opener);
+    }
     const origin = recordHistory ? await currentLocation() : null;
-    const existing = find(path);
+    const existing = openerId && openerId !== EDITOR_OPENER && openerId !== MARKDOWN_OPENER ? undefined : find(path);
     let targetPath = existing?.path;
     const pick = (resource: Resource) => {
       const ranked = openersFor(path, resource);
       return (openerId ? ranked.find((opener) => opener.id === openerId) : undefined) ?? ranked[0] ?? null;
     };
-    let opener = existing ? null : pick({ path });
+    let opener: Opener | null = null;
+    if (!existing) {
+      const stat = await statOf(path);
+      if (stat?.kind === "directory") throw new Error(`${path} is a folder`);
+      if (stat?.kind === "broken_link") {
+        targetPath = openViewer(path, HEX_OPENER, stat);
+      } else {
+        opener = pick(stat ? resourceFromStat(path, stat) : { path });
+        if (opener && VIEWER_OPENERS.includes(opener.id) && stat) targetPath = openViewer(path, opener.id, stat);
+      }
+    }
     if (opener?.id === LARGE_OPENER) {
       await openLarge(path);
       return;
@@ -497,7 +569,7 @@ export function createFileEditor(
       targetPath = snapshot.path;
     }
     if (opener?.id === MARKDOWN_OPENER || (existing && openerId === MARKDOWN_OPENER)) setMarkdownMode("preview", targetPath);
-    else if (openerId === EDITOR_OPENER) setMarkdownMode("source", targetPath);
+    else if (openerId === EDITOR_OPENER && !isViewerPath(targetPath)) setMarkdownMode("source", targetPath);
     if (recordHistory && origin && (origin.path !== targetPath || location?.line !== undefined)) {
       const destLine = location?.line ?? cursors()[targetPath]?.line ?? 1;
       const destCol = location?.column ?? cursors()[targetPath]?.column ?? 1;
@@ -812,7 +884,7 @@ export function createFileEditor(
   }
 
   function format(path = selected()) {
-    if (path && isVirtualBufferPath(path)) return Promise.resolve();
+    if (path && notBuffer(path)) return Promise.resolve();
     return path ? enqueue(path, async () => {
       await flush(path);
       await formatNow(path, false);
@@ -820,7 +892,7 @@ export function createFileEditor(
   }
 
   async function saveNow(path: string) {
-    if (isVirtualBufferPath(path)) return;
+    if (notBuffer(path)) return;
     clearTimeout(timers.get(path));
     timers.delete(path);
     clearTimeout(autoSaveTimers.get(path));
@@ -1097,7 +1169,7 @@ export function createFileEditor(
   async function checkActive() {
     if (!connected()) return;
     const file = active();
-    if (!file || isVirtualBufferPath(file.path) || file.stale || operations.has(file.path) || timers.has(file.path)) return;
+    if (!file || notBuffer(file.path) || file.stale || operations.has(file.path) || timers.has(file.path)) return;
     await enqueue(file.path, async () => {
       if (!connected()) return;
       const next = await refresh(file, "check");
@@ -1123,7 +1195,7 @@ export function createFileEditor(
 
   async function reconnectSync() {
     for (const file of [...files()]) {
-      if (isVirtualBufferPath(file.path)) continue;
+      if (notBuffer(file.path)) continue;
       clearTimeout(timers.get(file.path));
       timers.delete(file.path);
       await enqueue(file.path, async () => {
@@ -1146,7 +1218,7 @@ export function createFileEditor(
 
   async function syncExternal(paths: string[]) {
     for (const path of paths) {
-      if (isVirtualBufferPath(path) || !find(path)) continue;
+      if (notBuffer(path) || !find(path)) continue;
       await enqueue(path, async () => {
         const current = find(path);
         if (!current) return;
@@ -1165,7 +1237,7 @@ export function createFileEditor(
 
   async function prepareWorkspaceSwitch() {
     for (const file of [...files()]) {
-      if (isVirtualBufferPath(file.path)) continue;
+      if (notBuffer(file.path)) continue;
       const synchronized = await synchronize(file.path);
       if (!synchronized) throw new Error("Resolve conflicting edits before switching workspaces");
     }
@@ -1402,7 +1474,7 @@ export function createFileEditor(
   async function knownRevisions(): Promise<BufferRevision[]> {
     const out: BufferRevision[] = [];
     for (const entry of [...files()]) {
-      if (isUntitledPath(entry.path) || isVirtualBufferPath(entry.path)) continue;
+      if (isUntitledPath(entry.path) || notBuffer(entry.path)) continue;
       const synced = await synchronize(entry.path);
       if (!synced) {
         throw new Error(`Resolve conflicting or unsynchronized changes in ${entry.path} before editing`);
@@ -1451,7 +1523,7 @@ export function createFileEditor(
   }
 
   async function reloadAs(encoding: TextEncoding, path = selected()) {
-    if (!path || isUntitledPath(path) || isVirtualBufferPath(path)) throw new Error("Open a file before changing its encoding");
+    if (!path || isUntitledPath(path) || notBuffer(path)) throw new Error("Open a file before changing its encoding");
     const file = find(path);
     if (!file) return;
     const snapshot = parseSnapshot(await WorkspaceHost.bufferReloadAs(path, file.revision, encoding));
@@ -1459,7 +1531,7 @@ export function createFileEditor(
   }
 
   async function saveWithFormat(encoding: TextEncoding | null, bom: boolean | null, eol: LineEnding | null, path = selected()) {
-    if (!path || isVirtualBufferPath(path)) return;
+    if (!path || notBuffer(path)) return;
     await flush(path);
     const file = find(path);
     if (!file) return;
@@ -1504,10 +1576,11 @@ export function createFileEditor(
     setLanguageContext: (ctx: LanguageContext) => languageContext.set(ctx),
     setOpenerOverrides: (next: OpenerOverrides) => openerOverrides.set(next),
     openersFor,
+    viewerOf: (path: string) => viewers()[path] ?? null,
     languageHint: (path: string) => {
       const hint = editorLanguageHint(path, languageContext());
       const name = path.split("/").pop() ?? path;
-      if (hint === name && (isUntitledPath(path) || isVirtualBufferPath(path))) return "plaintext";
+      if (hint === name && (isUntitledPath(path) || notBuffer(path))) return "plaintext";
       return hint;
     },
     setSavePolicy: (policy: { autoSave: boolean; trimTrailingWhitespace: boolean; insertFinalNewline: boolean }) => {
@@ -1810,6 +1883,14 @@ export function FileEditor(props: {
   }
 
   /** The tab row's More menu: the editor actions that have no button of their own. */
+  /** "Open With…" from a viewer's bar: every opener for the file. */
+  function openWithMenu(path: string, stat?: FileStat) {
+    void Menu.popup(editor.openersFor(path, stat ? resourceFromStat(path, stat) : undefined).map((opener, index) => ({
+      label: index === 0 ? t("menu.openWithDefault", { name: opener.label }) : opener.label,
+      onSelect: () => perform(editor.open(path, undefined, true, false, opener.id)),
+    }))).catch(props.onError);
+  }
+
   function openMoreMenu(path: string) {
     if (editor.selected() !== path) editor.select(path);
     void Menu.popup([
@@ -2191,6 +2272,21 @@ export function FileEditor(props: {
             const mode = () => isMarkdownFile(panel.id) ? editor.markdownMode(panel.id) : "source";
             const isSelected = () => editor.selected() === panel.id;
             const segments = () => pathBreadcrumbSegments(panel.id);
+            const viewer = () => editor.viewerOf(panel.id);
+            if (isViewerPath(panel.id)) {
+              return (
+                <If when={viewer()}>
+                  <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "column", minHeight: 0, minWidth: 0 }}>
+                    <FileViewer
+                      opener={viewer()!.opener}
+                      path={viewerTarget(panel.id)}
+                      stat={viewer()!.stat}
+                      onOpenWith={() => openWithMenu(viewerTarget(panel.id), viewer()!.stat)}
+                    />
+                  </View>
+                </If>
+              );
+            }
             return (
               <If when={file()}>
                 <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "column", minHeight: 0, minWidth: 0 }}>
@@ -2256,7 +2352,7 @@ export function FileEditor(props: {
                           size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("split", panel.id)} />
                       </View>
                     </If>
-                    <If when={!isUntitledPath(panel.id) && !isVirtualBufferPath(panel.id)}>
+                    <If when={!isUntitledPath(panel.id) && !notBuffer(panel.id)}>
                       <IconButton testID={isSelected() ? "lsp-format" : "lsp-format-" + panel.id} icon="sparkles" label={t("command.formatDocument")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format(panel.id))} />
                     </If>
                   </View>

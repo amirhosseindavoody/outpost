@@ -4,7 +4,9 @@ use cap_std::{
     fs::{Dir, OpenOptions, OpenOptionsExt, Permissions, PermissionsExt},
 };
 use ignore::gitignore::GitignoreBuilder;
-use outpost_protocol::{Entry, EntryKind};
+use outpost_protocol::{
+    ContentKind, Entry, EntryKind, FS_RANGE_LIMIT, FS_SNIFF_BYTES, FsKind, FsStat, sniff,
+};
 use rustix::fs::OFlags;
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStringExt;
@@ -410,6 +412,107 @@ impl Workspace {
         ensure!(bytes.len() <= FILE_LIMIT, "file is larger than 1 MiB");
         ensure!(!bytes.contains(&0), "binary files cannot be viewed");
         String::from_utf8(bytes).context("file is not UTF-8")
+    }
+
+    /// Stats `path` and sniffs its first bytes. Follows a symlink that stays in
+    /// the workspace, and reports one whose target is missing or outside it
+    /// as a broken link instead of failing.
+    pub fn stat(&self, path: &str) -> Result<FsStat> {
+        let rel = file_path(path)?;
+        let link = self
+            .dir
+            .symlink_metadata(rel)
+            .with_context(|| format!("stat {}", rel.display()))?;
+        let symlink_target = if link.file_type().is_symlink() {
+            self.dir
+                .read_link_contents(rel)
+                .ok()
+                .map(|target| target.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        let metadata = match self.dir.metadata(rel) {
+            Ok(metadata) => metadata,
+            Err(_) if symlink_target.is_some() => {
+                return Ok(FsStat {
+                    path: path.to_owned(),
+                    kind: FsKind::BrokenLink,
+                    size: 0,
+                    modified_ms: None,
+                    symlink_target,
+                    content: ContentKind::Empty,
+                    mime: None,
+                    encoding: None,
+                    escapes: false,
+                });
+            }
+            Err(error) => return Err(error).with_context(|| format!("stat {}", rel.display())),
+        };
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .map(|time| time.into_std())
+            .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map(|elapsed| elapsed.as_millis() as u64);
+        let kind = if metadata.is_dir() {
+            FsKind::Directory
+        } else if metadata.is_file() {
+            FsKind::File
+        } else {
+            FsKind::Other
+        };
+        let (content, mime, encoding, escapes) = if kind == FsKind::File {
+            let head = self.read_range(path, 0, FS_SNIFF_BYTES as u64)?.0;
+            let (content, mime, encoding) = sniff(&head);
+            let escapes = content == ContentKind::Text && head.contains(&0x1b);
+            (content, mime, encoding, escapes)
+        } else {
+            (ContentKind::Empty, None, None, false)
+        };
+        Ok(FsStat {
+            path: path.to_owned(),
+            kind,
+            size: metadata.len(),
+            modified_ms,
+            symlink_target,
+            content,
+            mime: mime.map(str::to_owned),
+            encoding: encoding.map(str::to_owned),
+            escapes,
+        })
+    }
+
+    /// Reads at most `len` bytes (and at most `FS_RANGE_LIMIT`) of a regular
+    /// file from `offset`; returns them, the file's size, and whether the read
+    /// reached its end.
+    pub fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<(Vec<u8>, u64, bool)> {
+        use std::io::{Seek, SeekFrom};
+        let rel = file_path(path)?;
+        ensure!(
+            rel != Path::new("."),
+            "expected a workspace-relative file path"
+        );
+        let mut file = self
+            .dir
+            .open_with(
+                rel,
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .with_context(|| format!("open {}", rel.display()))?;
+        let metadata = file.metadata()?;
+        ensure!(metadata.is_file(), "only regular files can be read");
+        let size = metadata.len();
+        let len = len.min(FS_RANGE_LIMIT);
+        if offset >= size || len == 0 {
+            return Ok((Vec::new(), size, offset >= size));
+        }
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::with_capacity(len.min(size - offset) as usize);
+        file.take(len).read_to_end(&mut bytes)?;
+        let eof = offset + bytes.len() as u64 >= size;
+        Ok((bytes, size, eof))
     }
 
     pub fn read_diff_bytes(&self, path: &str, limit: usize) -> Result<Option<(Vec<u8>, bool)>> {
@@ -1056,6 +1159,70 @@ fn validate_workspace_config(json: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stat_sniffs_content_over_the_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("notes.txt"), "hello\n").unwrap();
+        fs::write(root.join("picture.txt"), b"\xff\xd8\xff\xe0\x00\x10JFIF").unwrap();
+        fs::write(root.join("firmware.bin"), [0u8, 1, 2, 3, 0xfe]).unwrap();
+        fs::write(root.join("colors.log"), "\x1b[31mred\x1b[0m\n").unwrap();
+        fs::write(root.join("empty"), "").unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        std::os::unix::fs::symlink("missing.txt", root.join("dangling")).unwrap();
+        std::os::unix::fs::symlink("notes.txt", root.join("alias")).unwrap();
+        let workspace = Workspace::open(root.to_str().unwrap()).unwrap();
+
+        let text = workspace.stat("notes.txt").unwrap();
+        assert_eq!(
+            (text.kind, text.content, text.size),
+            (FsKind::File, ContentKind::Text, 6)
+        );
+        assert_eq!(text.encoding.as_deref(), Some("utf-8"));
+        assert!(text.modified_ms.is_some());
+        let image = workspace.stat("picture.txt").unwrap();
+        assert_eq!(
+            (image.content, image.mime.as_deref()),
+            (ContentKind::Image, Some("image/jpeg"))
+        );
+        assert_eq!(
+            workspace.stat("firmware.bin").unwrap().content,
+            ContentKind::Binary
+        );
+        let escapes = workspace.stat("colors.log").unwrap();
+        assert_eq!(escapes.content, ContentKind::Text);
+        assert!(escapes.escapes);
+        assert_eq!(workspace.stat("empty").unwrap().content, ContentKind::Empty);
+        assert_eq!(workspace.stat("src").unwrap().kind, FsKind::Directory);
+        let dangling = workspace.stat("dangling").unwrap();
+        assert_eq!(dangling.kind, FsKind::BrokenLink);
+        assert_eq!(dangling.symlink_target.as_deref(), Some("missing.txt"));
+        let alias = workspace.stat("alias").unwrap();
+        assert_eq!(
+            (alias.kind, alias.content),
+            (FsKind::File, ContentKind::Text)
+        );
+        assert_eq!(alias.symlink_target.as_deref(), Some("notes.txt"));
+        assert!(workspace.stat("../etc/passwd").is_err());
+    }
+
+    #[test]
+    fn read_range_pages_through_a_binary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+        fs::write(dir.path().join("data.bin"), &bytes).unwrap();
+        let workspace = Workspace::open(dir.path().to_str().unwrap()).unwrap();
+        let (first, size, eof) = workspace.read_range("data.bin", 0, 16).unwrap();
+        assert_eq!((first.as_slice(), size, eof), (&bytes[..16], 1000, false));
+        let (last, _, eof) = workspace.read_range("data.bin", 990, 64).unwrap();
+        assert_eq!((last.as_slice(), eof), (&bytes[990..], true));
+        let (past, _, eof) = workspace.read_range("data.bin", 5000, 10).unwrap();
+        assert!(past.is_empty() && eof);
+        assert!(workspace.read_range(".", 0, 10).is_err());
+        let (capped, _, _) = workspace.read_range("data.bin", 0, u64::MAX).unwrap();
+        assert_eq!(capped.len(), 1000);
+    }
 
     #[test]
     fn create_only_save_preserves_a_concurrently_created_file() {
