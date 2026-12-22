@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View, type PanEvent } from "nsh";
+import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
 import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
@@ -110,11 +110,13 @@ import {
   visibleExplorerEntries,
   type ExplorerEntry,
 } from "./src/explorerOps";
-import { localizeCommand, rtlLabel, t } from "./src/i18n";
+import { rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, popoverStyle, setAnimationStyle } from "./src/ui";
-import { viewerTarget } from "./src/blocks/openers";
+import { isViewerPath, viewerTarget } from "./src/blocks/openers";
+import { blockId, isBlockPath, parseBlockId } from "./src/blocks/registry";
+import { buildCommands, type CommandHandler } from "./src/state/commands";
 import {
   adjacentWorkspaceIndex,
   canRemoveWorktree,
@@ -388,8 +390,6 @@ function App() {
   const gitHistory = createGitHistory({
     runGit,
     beforeOpen: () => {
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
     },
     disposed: () => disposed,
   });
@@ -557,7 +557,7 @@ function App() {
       editor.applyPersistedViews(saved.editorViews);
       editor.applyPersistedExtras(saved.editorExtras);
       for (const path of saved.tabs) {
-        if (isVirtualBufferPath(path)) continue;
+        if (transientTab(path)) continue;
         try {
           await editor.open(path);
         } catch {
@@ -598,10 +598,14 @@ function App() {
     }
   }
 
+  // Tabs that are not files on disk (a virtual buffer, a block, a viewer)
+  // are not saved with the layout: nothing could reopen them as they were.
+  const transientTab = (path: string) => isVirtualBufferPath(path) || isBlockPath(path) || isViewerPath(path);
+
   effect(() => {
     const ws = workspace();
-    const hasVirtual = editor.files().some((file) => isVirtualBufferPath(file.path));
-    const tabs = editor.files().map((file) => file.path).filter((path) => !isVirtualBufferPath(path));
+    const hasVirtual = editor.files().some((file) => transientTab(file.path));
+    const tabs = editor.files().map((file) => file.path).filter((path) => !transientTab(path));
     const selectedFile = editor.selected();
     const activeFile = selectedFile && tabs.includes(selectedFile) ? selectedFile : null;
     const currentFolder = folder();
@@ -609,14 +613,14 @@ function App() {
     const activeSidebar = sidebar();
     const terminals = terminalLayout();
     const scrollback = terminalScrollback();
-    const pinnedTabs = editor.pinned().filter((path) => !isVirtualBufferPath(path));
+    const pinnedTabs = editor.pinned().filter((path) => !transientTab(path));
     const editorLayout: PersistedEditorLayout | undefined = hasVirtual
       ? serializeDockLayout(syncEditorLayout(editor.dockLayout(), tabs, activeFile, new Set(pinnedTabs)))
       : editor.persistedLayout();
     const editorSearch = editor.persistedSearchOptions();
     const rawViews = editor.persistedViews();
     const editorViews = rawViews && hasVirtual
-      ? Object.fromEntries(Object.entries(rawViews).filter(([path]) => !isVirtualBufferPath(path)))
+      ? Object.fromEntries(Object.entries(rawViews).filter(([path]) => !transientTab(path)))
       : rawViews;
     const persistedViews = editorViews && Object.keys(editorViews).length ? editorViews : undefined;
     const persistedDiffs: PersistedDiffTab[] = diffTabs().map((tab) => {
@@ -917,11 +921,6 @@ function App() {
   }
 
   function openDashboard() {
-    settingsOpen.set(null);
-    settingsCategory.set(undefined);
-    historyOpen.set(false);
-    activeDiffId.set(null);
-    searchReplacePreview.set(null);
     dashboardPinned.set(true);
   }
 
@@ -939,7 +938,9 @@ function App() {
       settingsOpen.set(initialScope);
     } else {
       settingsCategory.set(undefined);
-      settingsOpen.set(settingsOpen() === initialScope ? null : initialScope);
+      // Settings is a tab: when it is open behind another tab, bring it forward.
+      if (settingsOpen() === initialScope && editor.selected() !== blockId("settings")) editor.select(blockId("settings"));
+      else settingsOpen.set(settingsOpen() === initialScope ? null : initialScope);
     }
     if (settingsOpen()) {
       void loadClientConfig();
@@ -1017,9 +1018,7 @@ function App() {
     const kept = diffTabs().filter((tab) => tab.id !== id && tab.id !== replaceId);
     diffTabs.set([...kept, next].slice(-16));
     activeDiffId.set(id);
-    historyOpen.set(false);
-    searchReplacePreview.set(null);
-    settingsOpen.set(null);
+    editor.openBlock(blockId("diff", id), { title: diffTabLabel(spec), icon: "file-diff", detail: spec.path });
   }
 
   async function loadGitStatus() {
@@ -2075,10 +2074,6 @@ function App() {
   function openFileWith(path: string, openerId: string) {
     return run(async () => {
       await editor.open(path, undefined, true, false, openerId);
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
       dashboardPinned.set(false);
     });
   }
@@ -2086,10 +2081,6 @@ function App() {
   function openFile(path: string, location?: FileLocation, preview = false) {
     return run(async () => {
       await editor.open(path, location, true, preview);
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
       dashboardPinned.set(false);
     });
   }
@@ -2098,10 +2089,6 @@ function App() {
     if (!step.file) return;
     try {
       await editor.open(step.file, step.line ? { path: step.file, line: step.line } : undefined);
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
       dashboardPinned.set(false);
     } catch {
       // A missing file still shows the step description.
@@ -2257,10 +2244,6 @@ function App() {
   }
 
   function clearCenterOverlays() {
-    settingsOpen.set(null);
-    historyOpen.set(false);
-    activeDiffId.set(null);
-    searchReplacePreview.set(null);
   }
 
   function revealEditorSurface() {
@@ -2368,7 +2351,11 @@ function App() {
       updateDiffTab(item.id, { editable: false });
       return;
     }
-    if (!editor.files().some((file) => file.path === item.spec.path)) await editor.open(item.spec.path);
+    if (!editor.files().some((file) => file.path === item.spec.path)) {
+      // The working copy opens as a tab behind the diff, which stays in front.
+      await editor.open(item.spec.path);
+      editor.select(blockId("diff", item.id));
+    }
     const file = editor.files().find((entry) => entry.path === item.spec.path);
     updateDiffTab(item.id, { editable: true, draft: file?.value ?? item.diff.new_text });
   }
@@ -2384,7 +2371,10 @@ function App() {
     const item = activeDiffItem();
     if (!item) return;
     const text = item.draft ?? editor.files().find((file) => file.path === item.spec.path)?.value ?? item.diff.new_text;
-    if (!editor.files().some((file) => file.path === item.spec.path)) await editor.open(item.spec.path);
+    if (!editor.files().some((file) => file.path === item.spec.path)) {
+      await editor.open(item.spec.path);
+      editor.select(blockId("diff", item.id));
+    }
     editor.edit(item.spec.path, text);
     await editor.save(item.spec.path);
     const diff = await fetchDiff(item.spec);
@@ -2622,17 +2612,11 @@ function App() {
         break;
       case "navigateBack":
         void run(async () => {
-          activeDiffId.set(null);
-          historyOpen.set(false);
-          settingsOpen.set(null);
           await editor.goBack();
         });
         break;
       case "navigateForward":
         void run(async () => {
-          activeDiffId.set(null);
-          historyOpen.set(false);
-          settingsOpen.set(null);
           await editor.goForward();
         });
         break;
@@ -2668,10 +2652,6 @@ function App() {
     const open = editor.files().some((file) => file.path === path);
     if (!focus && !open) return;
     if (focus) {
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
       dashboardPinned.set(false);
     }
     editor.showVirtual(DEVCONTAINER_LOG_TITLE, devcontainerLogDocument(devcontainerLog), focus);
@@ -2895,177 +2875,178 @@ function App() {
     }));
   }
 
-  const localizeBuiltin = (list: Command[]): Command[] => list.map(localizeCommand);
+  const commandHandlers: Record<string, CommandHandler> = {
+    "quick-open": () => showPalette("files"),
+    "search": () => showPalette("search"),
+    "workspace-search": () => openSearchSidebar(false),
+    "workspace-replace": () => openSearchSidebar(true),
+    "editor-find": () => editor.openFind("find"),
+    "editor-replace": () => editor.openFind("replace"),
+    "editor-query-replace": () => editor.openFind("queryReplace"),
+    "settings": () => openSettings("local"),
+    "server-status": checkServerStatus,
+    "server-stop": stopServer,
+    "server-restart": restartServer,
+    "daemon-reload": reloadDaemonConfig,
+    "save": () => editor.save(),
+    "save-all": editor.saveAll,
+    "new-untitled": () => editor.newUntitled(),
+    "format": () => editor.format(),
+    "organize-imports": async () => {
+        organizeImportsStatus.set("");
+        const message = await editorToolActions?.organizeImports();
+        if (message) organizeImportsStatus.set(message);
+      },
+    "editor-bookmark": () => editor.toggleBookmarkAtCaret(),
+    "editor-bookmark-next": () => editor.jumpBookmark(1),
+    "editor-bookmark-previous": () => editor.jumpBookmark(-1),
+    "editor-macro-start": () => editor.startMacro(),
+    "editor-macro-stop": () => editor.stopMacro(),
+    "editor-macro-play": () => editor.playMacro(),
+    "editor-toggle-whitespace": () => editor.toggleWhitespace(),
+    "editor-toggle-guides": () => editor.toggleIndentGuides(),
+    "editor-toggle-active-line": () => editor.toggleActiveLine(),
+    "editor-toggle-ruler": () => editor.toggleRuler(),
+    "editor-toggle-readonly": () => editor.toggleViewReadOnly(),
+    "editor-reload-utf8": () => { void editor.reloadAs("utf-8").catch(reportError); },
+    "editor-reload-utf16le": () => { void editor.reloadAs("utf-16le").catch(reportError); },
+    "editor-reload-utf16be": () => { void editor.reloadAs("utf-16be").catch(reportError); },
+    "editor-reload-latin1": () => { void editor.reloadAs("latin1").catch(reportError); },
+    "editor-save-utf8": () => { void editor.saveWithFormat("utf-8", false, null).catch(reportError); },
+    "editor-save-utf8-bom": () => { void editor.saveWithFormat("utf-8", true, null).catch(reportError); },
+    "editor-save-utf16le": () => { void editor.saveWithFormat("utf-16le", true, null).catch(reportError); },
+    "editor-save-utf16be": () => { void editor.saveWithFormat("utf-16be", true, null).catch(reportError); },
+    "editor-save-latin1": () => { void editor.saveWithFormat("latin1", false, null).catch(reportError); },
+    "editor-eol-lf": () => { void editor.saveWithFormat(null, null, "lf").catch(reportError); },
+    "editor-eol-crlf": () => { void editor.saveWithFormat(null, null, "crlf").catch(reportError); },
+    "editor-eol-cr": () => { void editor.saveWithFormat(null, null, "cr").catch(reportError); },
+    "rename": () => editorToolActions?.renameSymbol(),
+    "code-actions": () => editorToolActions?.showCodeActions(),
+    "signature-help": () => editorToolActions?.showSignatureHelp(),
+    "references": () => editorToolActions?.findReferences(),
+    "definition": () => editorToolActions?.goToDefinition(),
+    "implementation": () => editorToolActions?.findImplementations(),
+    "document-symbols": () => showPalette("documentSymbols"),
+    "workspace-symbols": () => showPalette("workspaceSymbols"),
+    "navigate-back": () => {
+        return editor.goBack();
+      },
+    "navigate-forward": () => {
+        return editor.goForward();
+      },
+    "problems": () => editorToolActions?.toggleProblems(),
+    "lsp-servers": () => editorToolActions?.toggleServers(),
+    "lsp-restart": () => editorToolActions?.restartLanguageServers(),
+    "wrap": editor.toggleWrap,
+    "markdown-preview": () => editor.toggleMarkdownPreview("preview"),
+    "markdown-split": () => editor.toggleMarkdownPreview("split"),
+    "markdown-contents": () => { markdownContents.set(!markdownContents()); switchSidebar("explorer"); },
+    "zoom-content-in": () => { void bumpZoom("contentZoom", 10).catch(reportError); },
+    "zoom-content-out": () => { void bumpZoom("contentZoom", -10).catch(reportError); },
+    "zoom-ui-in": () => { void bumpZoom("uiZoom", 10).catch(reportError); },
+    "zoom-ui-out": () => { void bumpZoom("uiZoom", -10).catch(reportError); },
+    "zoom-reset": () => { void bumpZoom("contentZoom", 100 - effective().contentZoom).then(() => bumpZoom("uiZoom", 100 - effective().uiZoom)).catch(reportError); },
+    "select-theme": () => { palette.set("themes"); },
+    "select-display-language": () => { palette.set("displayLanguages"); },
+    "change-language-mode": () => { palette.set("languages"); },
+    "pin-tab": () => editor.togglePin(),
+    "editor-split-right": () => editor.split("right"),
+    "editor-split-down": () => editor.split("bottom"),
+    "close-other-tabs": () => editor.closeBulk("others"),
+    "close-tabs-right": () => editor.closeBulk("right"),
+    "close-saved-tabs": () => editor.closeBulk("saved"),
+    "close-all-tabs": () => editor.closeBulk("all"),
+    "extensions": () => openSettings("local", "extensions"),
+    "terminal": () => terminalActions?.spawn(),
+    "terminal-split-right": () => terminalActions?.splitRight(),
+    "terminal-split-down": () => terminalActions?.splitDown(),
+    "terminal-find": () => terminalActions?.findScrollback(),
+    "terminal-capture": () => terminalActions?.toggleCapture(),
+    "terminal-send": () => terminalActions?.sendSelection(),
+    "terminal-follow": () => terminalActions?.toggleFollow(),
+    "terminal-restart": () => terminalActions?.restartFocused(),
+    "refresh": () => run(() => refreshExplorer()),
+    "explorer-cut": cutExplorerSelection,
+    "explorer-paste": () => { void pasteCutEntries(); },
+    "reveal-active-file": () => { void revealActiveFile(); },
+    "open-with": () => openActiveWithMenu(),
+    "filter-explorer": () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); },
+    "explorer": () => switchSidebar("explorer"),
+    "source-control": () => switchSidebar("git"),
+    "agents": () => switchSidebar("agents"),
+    "tours-open": () => switchSidebar("tours"),
+    "dashboard-open": () => openDashboard(),
+    "ask-agent": () => askOpen.set(true),
+    "insert-answer": () => insertAgentAnswer(),
+    "git-refresh": () => runGit(loadGitStatus),
+    "git-new-worktree": openWorktreeForm,
+    "workspace-next": () => stepWorkspace(1),
+    "workspace-previous": () => stepWorkspace(-1),
+    "git-pull": pullRepo,
+    "git-push": pushRepo,
+    "git-history": () => openHistory(null),
+    "git-file-history": () => openHistory(activeDiffItem()?.spec.path ?? editor.selected()),
+  };
 
-  const commands = (): Command[] => palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : localizeBuiltin([
-    { id: "quick-open", label: "Quick open", detail: "Navigation", icon: "folder-open", shortcut: shortcut("quickOpen"), run: () => showPalette("files") },
-    { id: "search", label: "Search in files", detail: "Search", icon: "search", run: () => showPalette("search") },
-    { id: "workspace-search", label: "Search in workspace", detail: "Search", icon: "search", shortcut: shortcut("search"), run: () => openSearchSidebar(false) },
-    { id: "workspace-replace", label: "Replace in files", detail: "Search", icon: "search", shortcut: shortcut("replaceInFiles"), run: () => openSearchSidebar(true) },
-    { id: "editor-find", label: "Find in file", detail: "Search", icon: "search", shortcut: shortcut("find"), run: () => editor.openFind("find") },
-    { id: "editor-replace", label: "Replace in file", detail: "Search", icon: "search", shortcut: shortcut("replace"), run: () => editor.openFind("replace") },
-    { id: "editor-query-replace", label: "Query replace in file", detail: "Search", icon: "search", shortcut: shortcut("queryReplace"), run: () => editor.openFind("queryReplace") },
-    { id: "settings", label: "Open Settings", detail: "Preferences", icon: "settings", shortcut: shortcut("settings"), run: () => openSettings("local") },
-    ...devcontainerCommandSpecs(
-      devcontainerWorkspaceKind(workspace()?.host, workspace() !== null),
-      devcontainerDetection()?.found === true,
-    ).map((spec) => ({
-      id: spec.id,
-      label: spec.label,
-      detail: "Dev Container",
-      icon: devcontainerIcon[spec.action],
-      run: () => runDevcontainerCommand(spec.action),
-    })),
-    { id: "server-status", label: "Server status", detail: "Daemon", icon: "server", run: checkServerStatus },
-    { id: "server-stop", label: "Stop server", detail: "Daemon", icon: "server", run: stopServer },
-    { id: "server-restart", label: "Restart server", detail: "Daemon", icon: "refresh-cw", run: restartServer },
-    { id: "daemon-reload", label: "Reload daemon config", detail: "Daemon", icon: "refresh-cw", run: reloadDaemonConfig },
-    { id: "save", label: "Save file", detail: "File", icon: "save", shortcut: shortcut("save"), run: () => editor.save() },
-    { id: "save-all", label: "Save all files", detail: "File", icon: "save", shortcut: shortcut("saveAll"), run: editor.saveAll },
-    { id: "new-untitled", label: "New untitled file", detail: "File", icon: "file-plus", shortcut: shortcut("newUntitled"), run: () => editor.newUntitled() },
-    { id: "format", label: "Format Document", detail: "Editor", icon: "sparkles", shortcut: shortcut("format"), run: () => editor.format() },
-    { id: "organize-imports", label: "Organize Imports", detail: "Editor", icon: "sparkles", run: async () => {
-      organizeImportsStatus.set("");
-      const message = await editorToolActions?.organizeImports();
-      if (message) organizeImportsStatus.set(message);
-    } },
-    ...editorActions.map((action) => ({
-      id: action.id,
-      label: action.label,
-      detail: "Editor",
-      icon: "code" as const,
-      run: () => editor.runCommand(action.command),
-    })),
-    { id: "editor-bookmark", label: "Toggle bookmark", detail: "Editor", icon: "pin", run: () => editor.toggleBookmarkAtCaret() },
-    { id: "editor-bookmark-next", label: "Next bookmark", detail: "Editor", icon: "chevron-down", run: () => editor.jumpBookmark(1) },
-    { id: "editor-bookmark-previous", label: "Previous bookmark", detail: "Editor", icon: "chevron-up", run: () => editor.jumpBookmark(-1) },
-    { id: "editor-macro-start", label: "Start macro recording", detail: "Editor", icon: "code", run: () => editor.startMacro() },
-    { id: "editor-macro-stop", label: "Stop macro recording", detail: "Editor", icon: "code", run: () => editor.stopMacro() },
-    { id: "editor-macro-play", label: "Play macro", detail: "Editor", icon: "code", run: () => editor.playMacro() },
-    ...emacsBindings.map((item) => ({
-      id: "emacs-" + item.command,
-      label: item.label,
-      detail: "Emacs",
-      icon: "code" as const,
-      run: () => editor.runCommand(item.command),
-    })),
-    ...vimNormalBindings.map((item) => ({
-      id: "vim-" + item.command,
-      label: item.label,
-      detail: "Vim",
-      icon: "code" as const,
-      run: () => editor.runCommand(item.command),
-    })),
-    { id: "editor-toggle-whitespace", label: "Toggle whitespace", detail: "Editor", icon: "eye", run: () => editor.toggleWhitespace() },
-    { id: "editor-toggle-guides", label: "Toggle indent guides", detail: "Editor", icon: "code", run: () => editor.toggleIndentGuides() },
-    { id: "editor-toggle-active-line", label: "Toggle current line highlight", detail: "Editor", icon: "code", run: () => editor.toggleActiveLine() },
-    { id: "editor-toggle-ruler", label: "Toggle ruler at column 80", detail: "Editor", icon: "columns-2", run: () => editor.toggleRuler() },
-    { id: "editor-toggle-readonly", label: "Toggle read-only view", detail: "Editor", icon: "eye", run: () => editor.toggleViewReadOnly() },
-    { id: "editor-reload-utf8", label: "Reload as UTF-8", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-8").catch(reportError); } },
-    { id: "editor-reload-utf16le", label: "Reload as UTF-16 LE", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-16le").catch(reportError); } },
-    { id: "editor-reload-utf16be", label: "Reload as UTF-16 BE", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("utf-16be").catch(reportError); } },
-    { id: "editor-reload-latin1", label: "Reload as Latin-1", detail: "Encoding", icon: "file-text", run: () => { void editor.reloadAs("latin1").catch(reportError); } },
-    { id: "editor-save-utf8", label: "Save as UTF-8", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("utf-8", false, null).catch(reportError); } },
-    { id: "editor-save-utf8-bom", label: "Save as UTF-8 with BOM", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("utf-8", true, null).catch(reportError); } },
-    { id: "editor-save-utf16le", label: "Save as UTF-16 LE", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("utf-16le", true, null).catch(reportError); } },
-    { id: "editor-save-utf16be", label: "Save as UTF-16 BE", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("utf-16be", true, null).catch(reportError); } },
-    { id: "editor-save-latin1", label: "Save as Latin-1", detail: "Encoding", icon: "save", run: () => { void editor.saveWithFormat("latin1", false, null).catch(reportError); } },
-    { id: "editor-eol-lf", label: "Set line ending to LF", detail: "Encoding", icon: "file-text", run: () => { void editor.saveWithFormat(null, null, "lf").catch(reportError); } },
-    { id: "editor-eol-crlf", label: "Set line ending to CRLF", detail: "Encoding", icon: "file-text", run: () => { void editor.saveWithFormat(null, null, "crlf").catch(reportError); } },
-    { id: "editor-eol-cr", label: "Set line ending to CR", detail: "Encoding", icon: "file-text", run: () => { void editor.saveWithFormat(null, null, "cr").catch(reportError); } },
-    { id: "rename", label: "Rename symbol", detail: "Editor", icon: "pencil", shortcut: shortcut("rename"), run: () => editorToolActions?.renameSymbol() },
-    { id: "code-actions", label: "Show code actions", detail: "Editor", icon: "sparkles", shortcut: "Ctrl+.", run: () => editorToolActions?.showCodeActions() },
-    { id: "signature-help", label: "Show signature help", detail: "Editor", icon: "info", shortcut: shortcut("signatureHelp"), run: () => editorToolActions?.showSignatureHelp() },
-    { id: "references", label: "Find references", detail: "Navigation", icon: "search", shortcut: shortcut("references"), run: () => editorToolActions?.findReferences() },
-    { id: "definition", label: "Go to Definition", detail: "Navigation", icon: "code", shortcut: "F12", run: () => editorToolActions?.goToDefinition() },
-    { id: "implementation", label: "Go to implementation", detail: "Navigation", icon: "code", shortcut: shortcut("implementation"), run: () => editorToolActions?.findImplementations() },
-    { id: "document-symbols", label: "Go to symbol in editor", detail: "Navigation", icon: "code", shortcut: shortcut("documentSymbols"), run: () => showPalette("documentSymbols") },
-    { id: "workspace-symbols", label: "Go to symbol in workspace", detail: "Navigation", icon: "search", shortcut: shortcut("workspaceSymbols"), run: () => showPalette("workspaceSymbols") },
-    { id: "navigate-back", label: "Navigate back", detail: "Navigation", icon: "chevron-left", shortcut: shortcut("navigateBack"), run: () => {
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      settingsOpen.set(null);
-      return editor.goBack();
-    } },
-    { id: "navigate-forward", label: "Navigate forward", detail: "Navigation", icon: "chevron-right", shortcut: shortcut("navigateForward"), run: () => {
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      settingsOpen.set(null);
-      return editor.goForward();
-    } },
-    { id: "problems", label: "Toggle Problems", detail: "Diagnostics", icon: "circle-alert", run: () => editorToolActions?.toggleProblems() },
-    { id: "lsp-servers", label: "Language servers", detail: "LSP", icon: "server", run: () => editorToolActions?.toggleServers() },
-    { id: "lsp-restart", label: "Restart language server", detail: "LSP", icon: "refresh-cw", run: () => editorToolActions?.restartLanguageServers() },
-    { id: "wrap", label: "Toggle word wrap", detail: "Editor", icon: "wrap-text", shortcut: shortcut("toggleWrap"), run: editor.toggleWrap },
-    { id: "markdown-preview", label: "Toggle Markdown preview", detail: "Markdown", icon: "eye", shortcut: shortcut("toggleMarkdownPreview"), run: () => editor.toggleMarkdownPreview("preview") },
-    { id: "markdown-split", label: "Toggle Markdown split preview", detail: "Markdown", icon: "columns-2", run: () => editor.toggleMarkdownPreview("split") },
-    { id: "markdown-contents", label: "Toggle Markdown contents", detail: "Markdown", icon: "list-checks", run: () => { markdownContents.set(!markdownContents()); switchSidebar("explorer"); } },
-    { id: "zoom-content-in", label: "Increase content zoom", detail: "Appearance", icon: "chevron-up", run: () => { void bumpZoom("contentZoom", 10).catch(reportError); } },
-    { id: "zoom-content-out", label: "Decrease content zoom", detail: "Appearance", icon: "chevron-down", run: () => { void bumpZoom("contentZoom", -10).catch(reportError); } },
-    { id: "zoom-ui-in", label: "Increase UI zoom", detail: "Appearance", icon: "chevron-up", run: () => { void bumpZoom("uiZoom", 10).catch(reportError); } },
-    { id: "zoom-ui-out", label: "Decrease UI zoom", detail: "Appearance", icon: "chevron-down", run: () => { void bumpZoom("uiZoom", -10).catch(reportError); } },
-    { id: "zoom-reset", label: "Reset zoom", detail: "Appearance", icon: "rotate-ccw", run: () => { void bumpZoom("contentZoom", 100 - effective().contentZoom).then(() => bumpZoom("uiZoom", 100 - effective().uiZoom)).catch(reportError); } },
-    { id: "select-theme", label: "Select Theme", detail: "Appearance", icon: "sparkles", run: () => { palette.set("themes"); } },
-    { id: "select-display-language", label: "Select Display Language", detail: "Appearance", icon: "map", run: () => { palette.set("displayLanguages"); } },
-    { id: "change-language-mode", label: "Change Language Mode", detail: editor.selected() ? "Editor" : "Open a file first", icon: "code", disabled: !editor.selected(), run: () => { palette.set("languages"); } },
-    { id: "pin-tab", label: "Pin or unpin tab", detail: "Tabs", icon: "pin", shortcut: shortcut("pinTab"), run: () => editor.togglePin() },
-    { id: "editor-split-right", label: "Split editor right", detail: "Tabs", icon: "columns-2", shortcut: shortcut("splitEditorRight"), run: () => editor.split("right") },
-    { id: "editor-split-down", label: "Split editor down", detail: "Tabs", icon: "rows-2", shortcut: shortcut("splitEditorDown"), run: () => editor.split("bottom") },
-    { id: "close-other-tabs", label: "Close other tabs", detail: "Tabs", icon: "x", shortcut: shortcut("closeOtherTabs"), run: () => editor.closeBulk("others") },
-    { id: "close-tabs-right", label: "Close tabs to the right", detail: "Tabs", icon: "x", shortcut: shortcut("closeTabsToRight"), run: () => editor.closeBulk("right") },
-    { id: "close-saved-tabs", label: "Close saved tabs", detail: "Tabs", icon: "x", shortcut: shortcut("closeSavedTabs"), run: () => editor.closeBulk("saved") },
-    { id: "close-all-tabs", label: "Close all tabs", detail: "Tabs", icon: "x", shortcut: shortcut("closeAllTabs"), run: () => editor.closeBulk("all") },
-    ...extensionPaletteCommands(extensions(), workspaceTrust()?.choice === "trusted").map((item) => ({
-      id: item.id,
-      label: item.label,
-      detail: item.detail,
-      icon: "command" as const,
-      disabled: item.disabled,
-      run: () => runExtensionPaletteCommand(item),
-    })),
-    { id: "extensions", label: "Show Extensions", detail: "Extensions", icon: "command" as const, run: () => openSettings("local", "extensions") },
-    ...workspaceCommands().map((item) => {
-      const trusted = workspaceTrust()?.choice === "trusted";
-      return {
-        id: workspaceCommandActionId(item.id),
-        label: t("command.runWorkspace", { title: item.title }),
-        english: `Run: ${item.title}`,
-        detail: trusted ? "Workspace command" : "Trust the workspace to run commands",
-        icon: "terminal" as const,
-        disabled: !trusted,
-        run: () => runWorkspaceCommand(item),
-      };
-    }),
-    { id: "terminal", label: "New terminal", detail: "Terminal", icon: "terminal", shortcut: shortcut("newTerminal"), run: () => terminalActions?.spawn() },
-    { id: "terminal-split-right", label: "Split terminal right", detail: "Terminal", icon: "columns-2", shortcut: shortcut("splitTerminal"), run: () => terminalActions?.splitRight() },
-    { id: "terminal-split-down", label: "Split terminal down", detail: "Terminal", icon: "rows-2", shortcut: shortcut("splitTerminalDown"), run: () => terminalActions?.splitDown() },
-    { id: "terminal-find", label: "Find in terminal scrollback", detail: "Terminal", icon: "search", run: () => terminalActions?.findScrollback() },
-    { id: "terminal-capture", label: "Toggle terminal keyboard capture", detail: "Terminal", icon: "terminal", run: () => terminalActions?.toggleCapture() },
-    { id: "terminal-send", label: "Send terminal selection", detail: "Terminal", icon: "terminal", run: () => terminalActions?.sendSelection() },
-    { id: "terminal-follow", label: "Toggle terminal output follow", detail: "Terminal", icon: "chevrons-up-down", run: () => terminalActions?.toggleFollow() },
-    { id: "terminal-restart", label: "Restart terminal", detail: "Terminal", icon: "rotate-ccw", run: () => terminalActions?.restartFocused() },
-    { id: "refresh", label: "Refresh explorer", detail: "Explorer", icon: "refresh-cw", shortcut: shortcut("refreshExplorer"), run: () => run(() => refreshExplorer()) },
-    { id: "explorer-cut", label: "Cut explorer selection", detail: "Explorer", icon: "arrow-left-right", run: cutExplorerSelection },
-    { id: "explorer-paste", label: "Paste explorer cut", detail: "Explorer", icon: "save", run: () => { void pasteCutEntries(); } },
-    { id: "reveal-active-file", label: "Reveal active file", detail: "Explorer", icon: "folder-open", run: () => { void revealActiveFile(); } },
-    { id: "open-with", label: t("command.openActiveWith"), english: "Open active file with…", detail: "Editor", icon: "files", disabled: !editor.selected(), run: () => openActiveWithMenu() },
-    { id: "filter-explorer", label: "Filter explorer", detail: "Explorer", icon: "filter", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
-    { id: "explorer", label: "Show Explorer", detail: "View", icon: "files", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
-    { id: "source-control", label: "Show Source Control", detail: "View", icon: "git-branch", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },
-    { id: "agents", label: "Show Agents", detail: "View", icon: "bot", run: () => switchSidebar("agents") },
-    { id: "tours-open", label: "Tours: Open", detail: "Tours", icon: "map", run: () => switchSidebar("tours") },
-    { id: "dashboard-open", label: "Dashboard: Open", detail: "View", icon: "command", run: () => openDashboard() },
-    { id: "ask-agent", label: "Ask agent", detail: "Agents", icon: "bot", run: () => askOpen.set(true) },
-    { id: "insert-answer", label: "Insert answer", detail: "Agents", icon: "bot", run: () => insertAgentAnswer() },
-    { id: "git-refresh", label: "Refresh Source Control", detail: "Git", icon: "refresh-cw", shortcut: shortcut("gitRefresh"), run: () => runGit(loadGitStatus) },
-    { id: "git-new-worktree", label: "Git: New worktree", detail: "Git", icon: "git-branch", run: openWorktreeForm },
-    { id: "workspace-next", label: "Workspace: Next", detail: "Workspaces", icon: "chevron-down", shortcut: shortcut("workspaceNext"), run: () => stepWorkspace(1) },
-    { id: "workspace-previous", label: "Workspace: Previous", detail: "Workspaces", icon: "chevron-up", shortcut: shortcut("workspacePrevious"), run: () => stepWorkspace(-1) },
-    { id: "git-pull", label: "Git: Pull", detail: "Git", icon: "download", run: pullRepo },
-    { id: "git-push", label: "Git: Push", detail: "Git", icon: "upload", run: pushRepo },
-    { id: "git-history", label: "Git: Show history", detail: "Git", icon: "history", run: () => openHistory(null) },
-    { id: "git-file-history", label: "Git: Show file history", detail: "Git", icon: "history", run: () => openHistory(activeDiffItem()?.spec.path ?? editor.selected()) },
-  ]);
+  const commands = (): Command[] => palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : buildCommands({
+    shortcut,
+    handlers: commandHandlers,
+    detail: { "change-language-mode": editor.selected() ? "Editor" : "Open a file first" },
+    disabled: { "change-language-mode": !editor.selected(), "open-with": !editor.selected() },
+    slots: {
+      devcontainer: devcontainerCommandSpecs(
+          devcontainerWorkspaceKind(workspace()?.host, workspace() !== null),
+          devcontainerDetection()?.found === true,
+        ).map((spec) => ({
+          id: spec.id,
+          label: spec.label,
+          detail: "Dev Container",
+          icon: devcontainerIcon[spec.action],
+          run: () => runDevcontainerCommand(spec.action),
+        })),
+      editorActions: editorActions.map((action) => ({
+          id: action.id,
+          label: action.label,
+          detail: "Editor",
+          icon: "code" as const,
+          run: () => editor.runCommand(action.command),
+        })),
+      emacs: emacsBindings.map((item) => ({
+          id: "emacs-" + item.command,
+          label: item.label,
+          detail: "Emacs",
+          icon: "code" as const,
+          run: () => editor.runCommand(item.command),
+        })),
+      vim: vimNormalBindings.map((item) => ({
+          id: "vim-" + item.command,
+          label: item.label,
+          detail: "Vim",
+          icon: "code" as const,
+          run: () => editor.runCommand(item.command),
+        })),
+      extensions: extensionPaletteCommands(extensions(), workspaceTrust()?.choice === "trusted").map((item) => ({
+          id: item.id,
+          label: item.label,
+          detail: item.detail,
+          icon: "command" as const,
+          disabled: item.disabled,
+          run: () => runExtensionPaletteCommand(item),
+        })),
+      workspaceCommands: workspaceCommands().map((item) => {
+          const trusted = workspaceTrust()?.choice === "trusted";
+          return {
+            id: workspaceCommandActionId(item.id),
+            label: t("command.runWorkspace", { title: item.title }),
+            english: `Run: ${item.title}`,
+            detail: trusted ? "Workspace command" : "Trust the workspace to run commands",
+            icon: "terminal" as const,
+            disabled: !trusted,
+            run: () => runWorkspaceCommand(item),
+          };
+        }),
+    },
+  });
 
   const clientCommands = createClientCommandRunner({
     connected: () => connectionState() === "connected",
@@ -3077,10 +3058,6 @@ function App() {
     actions: () => commands(),
     showText: (title, text) => {
       editor.showVirtual(title, text);
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
     },
     focusWindow: () => {
       try {
@@ -3154,6 +3131,190 @@ function App() {
         return colors.muted;
     }
   };
+
+  // The centre dock's block tabs follow the state that opens them, and closing
+  // a tab ends that state (src/blocks/registry.ts).
+  const SETTINGS_BLOCK = blockId("settings");
+  const HISTORY_BLOCK = blockId("history");
+  const REPLACE_BLOCK = blockId("replace");
+  const AGENT_BLOCK = blockId("agent");
+  effect(() => {
+    const scope = settingsOpen();
+    untracked(() => scope ? editor.openBlock(SETTINGS_BLOCK, { title: t("settings.title"), icon: "settings" }) : editor.closeBlock(SETTINGS_BLOCK));
+  });
+  effect(() => {
+    const open = historyOpen();
+    const path = historyPath();
+    untracked(() => open
+      ? editor.openBlock(HISTORY_BLOCK, { title: path ? `History: ${path.split("/").pop()}` : "Git history", icon: "history", detail: path ?? undefined })
+      : editor.closeBlock(HISTORY_BLOCK));
+  });
+  effect(() => {
+    const preview = searchReplacePreview();
+    untracked(() => preview ? editor.openBlock(REPLACE_BLOCK, { title: "Replace preview", icon: "search" }) : editor.closeBlock(REPLACE_BLOCK));
+  });
+  let shownDiffs = new Set<string>();
+  let lastActiveDiff: string | null = null;
+  effect(() => {
+    const tabs = diffTabs();
+    const active = activeDiffId();
+    untracked(() => {
+      const ids = new Set<string>();
+      for (const tab of tabs) {
+        const id = blockId("diff", tab.id);
+        ids.add(id);
+        // A diff comes forward when it becomes the active one (shown, restored or picked).
+        const focus = tab.id === active && active !== lastActiveDiff;
+        editor.openBlock(id, { title: diffTabLabel(tab.spec), icon: "file-diff", detail: tab.spec.path }, focus);
+      }
+      for (const id of shownDiffs) if (!ids.has(id)) editor.closeBlock(id);
+      shownDiffs = ids;
+      lastActiveDiff = active;
+    });
+  });
+  effect(() => {
+    const selected = editor.selected();
+    const parsed = selected ? parseBlockId(selected) : null;
+    if (parsed?.kind === "diff" && parsed.key && untracked(() => activeDiffId()) !== parsed.key) activeDiffId.set(parsed.key);
+  });
+  effect(() => {
+    const open = structuredAgentsAvailable() && structuredAgents.screen() !== "list" && !switchingWorkspace();
+    const title = structuredAgents.screen() === "new" ? "New agent session" : "Agent";
+    structuredAgents.selectedId();
+    untracked(() => open ? editor.openBlock(AGENT_BLOCK, { title, icon: "bot" }) : editor.closeBlock(AGENT_BLOCK));
+  });
+  editor.onBlockClosed((id) => {
+    const parsed = parseBlockId(id);
+    if (!parsed) return;
+    if (parsed.kind === "settings" && settingsOpen()) settingsOpen.set(null);
+    else if (parsed.kind === "history" && historyOpen()) historyOpen.set(false);
+    else if (parsed.kind === "replace" && searchReplacePreview()) searchReplacePreview.set(null);
+    else if (parsed.kind === "agent" && structuredAgents.screen() !== "list") structuredAgents.closeView();
+    else if (parsed.kind === "diff" && parsed.key && diffTabs().some((tab) => tab.id === parsed.key)) {
+      const remaining = diffTabs().filter((tab) => tab.id !== parsed.key);
+      diffTabs.set(remaining);
+      if (activeDiffId() === parsed.key) activeDiffId.set(remaining[remaining.length - 1]?.id ?? null);
+    }
+  });
+
+  /** What a block tab in the centre dock shows (src/blocks/registry.ts). */
+  function renderCenterBlock(id: string): JSX.Element {
+    const parsed = parseBlockId(id);
+    if (!parsed) return null;
+    if (parsed.kind === "agent") {
+      return (
+        <View testID="block-agent" style={{ flex: 1, minHeight: 0 }}>
+                <AgentChat
+                  store={structuredAgents}
+                  root={workspace()?.root ?? ""}
+                  connected={connectionState() === "connected"}
+                  onOpenTerminal={(name) => { void agents.start(name); }}
+                  onOpenFile={(path) => { void openFile(path); }}
+                  onSettings={() => openSettings("daemon", "agents")}
+                  onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
+                />
+        </View>
+      );
+    }
+    if (parsed.kind === "settings") {
+      return (
+        <>
+            <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => `${scope}:${settingsCategory() ?? ""}`}>
+              {(scope) => (
+                <SettingsView initialScope={scope()} initialCategory={settingsCategory()}
+                  clientConfig={clientConfig()} daemonConfig={daemonConfig()} workspaceConfig={workspaceConfig()}
+                  hasWorkspace={workspace() !== null}
+                  extensions={extensions}
+                  extensionsBusy={extensionsBusy}
+                  onSetExtensionEnabled={(id, enabled) => { void setExtensionEnabled(id, enabled); }}
+                  onReloadExtensions={() => { void reloadExtensions(); }}
+                  onClientSaved={(payload) => {
+                    clientConfig.set(payload);
+                    syncExplicitWrap(payload.json, workspaceConfig().json);
+                  }}
+                  onDaemonSaved={(payload) => daemonConfig.set(payload)}
+                  onWorkspaceSaved={(payload) => {
+                    workspaceConfig.set(payload);
+                    syncExplicitWrap(clientConfig().json, payload.json);
+                  }}
+                  onClose={() => settingsOpen.set(null)} />
+              )}
+            </Each>
+        </>
+      );
+    }
+    if (parsed.kind === "diff") {
+      return (
+        <>
+            <Each of={diffTabs().filter((tab) => tab.id === parsed.key)} key={(item) => item.id}>
+              {(item) => (
+                <View style={{ flex: 1, minHeight: 0 }} onPressDown={() => { if (activeDiffId() !== item().id) activeDiffId.set(item().id); }}>
+                  <DiffPane
+                    item={item}
+                    fontSize={() => effective().editorFontSize}
+                    workingText={diffWorkingText}
+                    workingDirty={diffWorkingDirty}
+                    onChangeEditableText={changeDiffText}
+                    onSaveWorkingCopy={saveDiffWorkingCopy}
+                    onSetLayout={(nextLayout) => updateDiffTab(item().id, { layout: nextLayout, editable: nextLayout === "split" ? item().editable : false })}
+                    onToggleEditable={() => { void toggleDiffEditable().catch(reportError); }}
+                    onSwitchMode={(mode) => { void switchDiffMode(mode).catch(reportError); }}
+                    onSetCurrentHunk={(index) => updateDiffTab(item().id, { currentHunk: index })}
+                    onHunkAction={applyDiffHunk}
+                    onOpenFile={(path) => openFile(path)}
+                    onShowFileHistory={() => openHistory(item().spec.path)}
+                    onClose={closeActiveDiff}
+                    onError={reportError}
+                  />
+                </View>
+              )}
+            </Each>
+        </>
+      );
+    }
+    if (parsed.kind === "history") {
+      return (
+        <>
+            <Each of={historyOpen() ? [historyPath() ?? ""] : []} key={(path) => path}>
+              {() => (
+                <GitHistory
+                  title={historyPath() ? `History of ${historyPath()}` : "Git history"}
+                  entries={historyEntries()}
+                  hasMore={historyHasMore()}
+                  loading={historyLoading()}
+                  selected={historySelected()}
+                  message={historyMessage()}
+                  files={historyFiles()}
+                  onSelect={(sha) => { void selectHistoryCommit(sha).catch(reportError); }}
+                  onOpenFile={(file) => { void openHistoryFile(file); }}
+                  onLoadMore={() => { void loadHistory(historyPath(), Math.min(200, historyLimit() + 50)).catch(reportError); }}
+                  onClose={() => historyOpen.set(false)}
+                  onRefresh={() => { void loadHistory(historyPath(), historyLimit()).catch(reportError); }}
+                />
+              )}
+            </Each>
+        </>
+      );
+    }
+    return (
+      <>
+            <Each of={searchReplacePreview() ? [searchReplacePreview()!.proposal_id] : []} key={(id) => id}>
+              {() => (
+                <WorkspaceReplacePreviewView
+                  preview={() => searchReplacePreview()!}
+                  knownRevisions={() => editor.knownRevisions()}
+                  onUpdate={(next) => searchReplacePreview.set(next)}
+                  onApplied={(_appliedFiles, buffers) => {
+                    editor.applyBufferUpdates(buffers);
+                    if (workspace()) void refreshExplorer().catch(reportError);
+                    if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
+                  }}
+                />
+              )}
+            </Each>
+      </>
+    );
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -4122,9 +4283,6 @@ function App() {
                     knownRevisions={() => editor.knownRevisions()}
                     onOpenMatch={(location) => openFile(location.path, location)}
                     onPreviewReplace={(next) => {
-                      activeDiffId.set(null);
-                      historyOpen.set(false);
-                      settingsOpen.set(null);
                       searchReplacePreview.set(next);
                     }}
                     onError={reportError}
@@ -4162,7 +4320,7 @@ function App() {
                 </Button>
               </View>
             </If>
-            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || historyOpen() || activeDiffItem() || searchReplacePreview() || switchingWorkspace() || agentChatOpen() ? "none" : "flex" }}>
+            <View style={{ flex: 1, minHeight: 0, display: switchingWorkspace() ? "none" : "flex" }}>
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
@@ -4191,6 +4349,8 @@ function App() {
                     clientWaitPaths={clientCommands.waitPaths}
                     extensionDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(extensions(), flattenColorTokens(colors)))}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
+                    renderBlock={renderCenterBlock}
+                    paneStyle={() => effective().panes}
                     dashboard={
                       <Dashboard
                         name={activeWorkspaceName()}
@@ -4213,111 +4373,6 @@ function App() {
                 )}
               </Each>
             </View>
-            {structuredAgentsAvailable() ? (
-              <View style={{ flex: 1, minHeight: 0, display: agentChatOpen() ? "flex" : "none" }}>
-                <AgentChat
-                  store={structuredAgents}
-                  root={workspace()?.root ?? ""}
-                  connected={connectionState() === "connected"}
-                  onOpenTerminal={(name) => { void agents.start(name); }}
-                  onOpenFile={(path) => { void openFile(path); }}
-                  onSettings={() => openSettings("daemon", "agents")}
-                  onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
-                />
-              </View>
-            ) : null}
-            <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => `${scope}:${settingsCategory() ?? ""}`}>
-              {(scope) => (
-                <SettingsView initialScope={scope()} initialCategory={settingsCategory()}
-                  clientConfig={clientConfig()} daemonConfig={daemonConfig()} workspaceConfig={workspaceConfig()}
-                  hasWorkspace={workspace() !== null}
-                  extensions={extensions}
-                  extensionsBusy={extensionsBusy}
-                  onSetExtensionEnabled={(id, enabled) => { void setExtensionEnabled(id, enabled); }}
-                  onReloadExtensions={() => { void reloadExtensions(); }}
-                  onClientSaved={(payload) => {
-                    clientConfig.set(payload);
-                    syncExplicitWrap(payload.json, workspaceConfig().json);
-                  }}
-                  onDaemonSaved={(payload) => daemonConfig.set(payload)}
-                  onWorkspaceSaved={(payload) => {
-                    workspaceConfig.set(payload);
-                    syncExplicitWrap(clientConfig().json, payload.json);
-                  }}
-                  onClose={() => settingsOpen.set(null)} />
-              )}
-            </Each>
-            <Each of={settingsOpen() || historyOpen() || searchReplacePreview() || !activeDiffItem() ? [] : [activeDiffItem()!]} key={(item) => item.id}>
-              {(item) => (
-                <View style={{ flex: 1, minHeight: 0 }}>
-                  <If when={diffTabs().length > 1}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight, paddingHorizontal: space.cozy, paddingVertical: space.tight, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
-                      <Each of={diffTabs()} key={(tab) => tab.id}>
-                        {(tab, index) => (
-                          <Button
-                            testID={"diff-tab-" + index()}
-                            selected={tab().id === activeDiffId()}
-                            onPress={() => activeDiffId.set(tab().id)}
-                            style={{ flexDirection: "row", alignItems: "center", gap: space.tight, paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: tab().id === activeDiffId() ? colors.selected : "transparent" }}
-                          >
-                            <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, maxWidth: 180 }}>{diffTabLabel(tab().spec)}</Text>
-                          </Button>
-                        )}
-                      </Each>
-                    </View>
-                  </If>
-                  <DiffPane
-                    item={item}
-                    fontSize={() => effective().editorFontSize}
-                    workingText={diffWorkingText}
-                    workingDirty={diffWorkingDirty}
-                    onChangeEditableText={changeDiffText}
-                    onSaveWorkingCopy={saveDiffWorkingCopy}
-                    onSetLayout={(nextLayout) => updateDiffTab(item().id, { layout: nextLayout, editable: nextLayout === "split" ? item().editable : false })}
-                    onToggleEditable={() => { void toggleDiffEditable().catch(reportError); }}
-                    onSwitchMode={(mode) => { void switchDiffMode(mode).catch(reportError); }}
-                    onSetCurrentHunk={(index) => updateDiffTab(item().id, { currentHunk: index })}
-                    onHunkAction={applyDiffHunk}
-                    onOpenFile={(path) => openFile(path)}
-                    onShowFileHistory={() => openHistory(item().spec.path)}
-                    onClose={closeActiveDiff}
-                    onError={reportError}
-                  />
-                </View>
-              )}
-            </Each>
-            <Each of={!historyOpen() || settingsOpen() || searchReplacePreview() ? [] : [historyPath() ?? ""]} key={(path) => path}>
-              {() => (
-                <GitHistory
-                  title={historyPath() ? `History of ${historyPath()}` : "Git history"}
-                  entries={historyEntries()}
-                  hasMore={historyHasMore()}
-                  loading={historyLoading()}
-                  selected={historySelected()}
-                  message={historyMessage()}
-                  files={historyFiles()}
-                  onSelect={(sha) => { void selectHistoryCommit(sha).catch(reportError); }}
-                  onOpenFile={(file) => { void openHistoryFile(file); }}
-                  onLoadMore={() => { void loadHistory(historyPath(), Math.min(200, historyLimit() + 50)).catch(reportError); }}
-                  onClose={() => historyOpen.set(false)}
-                  onRefresh={() => { void loadHistory(historyPath(), historyLimit()).catch(reportError); }}
-                />
-              )}
-            </Each>
-            <Each of={settingsOpen() || !searchReplacePreview() ? [] : [searchReplacePreview()!.proposal_id]} key={(id) => id}>
-              {() => (
-                <WorkspaceReplacePreviewView
-                  preview={() => searchReplacePreview()!}
-                  knownRevisions={() => editor.knownRevisions()}
-                  onUpdate={(next) => searchReplacePreview.set(next)}
-                  onApplied={(_appliedFiles, buffers) => {
-                    editor.applyBufferUpdates(buffers);
-                    if (workspace()) void refreshExplorer().catch(reportError);
-                    if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
-                  }}
-                />
-              )}
-            </Each>
           </View>
                 </ResizablePanel>
                 <ResizablePanel

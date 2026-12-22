@@ -37,7 +37,7 @@ import {
 import { compileHighlighters, flattenColorTokens, type ExtensionEntry } from "./extensions";
 import { rtlLabel, t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
-import { parseAnimationStyle, Segmented, Switch as UiSwitch, type AnimationStyle } from "./ui";
+import { parseAnimationStyle, parsePaneStyle, Segmented, Switch as UiSwitch, type AnimationStyle, type PaneStyle } from "./ui";
 
 export type SettingsScope = "local" | "daemon" | "workspace";
 type CategoryItem = { id: string; label: string; icon: IconName };
@@ -110,9 +110,11 @@ function SettingRow(props: {
       testID={props.testID}
       style={{
         flexDirection: "row",
+        flexWrap: "wrap",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: space.wide,
+        columnGap: space.wide,
+        rowGap: space.base,
         paddingHorizontal: space.section,
         paddingVertical: space.comfy,
         minHeight: 48,
@@ -120,7 +122,7 @@ function SettingRow(props: {
         borderColor: colors.border,
       }}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0, gap: 2 }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500, ...rtlLabel }}>{props.label}</Text>
         <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{props.description}</Text>
       </View>
@@ -163,6 +165,9 @@ export function SettingsView(props: {
     : SCOPE_CATEGORIES[initialScope][0]!.id;
   const category = signal<string>(validInitialCategory);
   const rawMode = signal(false);
+  // Settings is a dock tab now, so it can sit in a narrow split: under this
+  // width the categories become a column of icons.
+  const narrow = signal(false);
   const rawText = signal("{}");
   const busy = signal(false);
   const status = signal("");
@@ -182,6 +187,7 @@ export function SettingsView(props: {
   const localHiddenPatterns = signal("");
   const localAssociations = signal("");
   const localAnimation = signal<AnimationStyle>("snappy");
+  const localPanes = signal<PaneStyle>("comfortable");
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
   const kbAction = signal<string>("commands");
@@ -228,6 +234,7 @@ export function SettingsView(props: {
     localAssociations.set(formatAssociations(associationsInDocument(doc)));
     const look = isPlainObject(doc.appearance) ? doc.appearance : {};
     localAnimation.set(parseAnimationStyle(look.animation));
+    localPanes.set(parsePaneStyle(look.panes));
     userBindings.set(parseKeybindings(doc.keybindings));
   }
 
@@ -341,6 +348,7 @@ export function SettingsView(props: {
 
       const look = ensureNestedObject(doc, "appearance");
       setOrDelete(look, "animation", localAnimation() === "snappy" ? undefined : localAnimation());
+      setOrDelete(look, "panes", localPanes() === "comfortable" ? undefined : localPanes());
       pruneEmptySection(doc, "appearance");
 
       const bindings = userBindings();
@@ -523,8 +531,10 @@ export function SettingsView(props: {
     <View testID="settings-view" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
       <View style={{
         flexDirection: "row",
+        flexWrap: "wrap",
         alignItems: "center",
         paddingHorizontal: space.comfy,
+        paddingVertical: space.tight,
         minHeight: 40,
         gap: space.base,
         backgroundColor: colors.surface,
@@ -532,7 +542,7 @@ export function SettingsView(props: {
         borderColor: colors.border,
       }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, ...rtlLabel }}>{t("settings.title")}</Text>
-        <Tabs orientation="horizontal" accessibilityLabel="Settings scope" style={{ flexDirection: "row", gap: space.snug, flex: 1 }}>
+        <Tabs orientation="horizontal" accessibilityLabel="Settings scope" style={{ flexDirection: "row", gap: space.snug, flexGrow: 1 }}>
           <Tab testID="settings-scope-local" selected={scope() === "local"} onPress={() => switchScope("local")}
             selectedStyle={{ backgroundColor: colors.selected }} style={button}>
             <Text style={{ color: scope() === "local" ? colors.foreground : colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("settings.local")}</Text>
@@ -585,11 +595,11 @@ export function SettingsView(props: {
       </If>
 
       <If when={rawMode()} else={
-        <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+        <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }} onLayout={({ bounds }) => narrow.set(bounds.size.width < 640)}>
           <View
             testID="settings-categories"
             style={{
-              width: 196,
+              width: narrow() ? 48 : 196,
               backgroundColor: colors.surface,
               borderRightWidth: 1,
               borderColor: colors.border,
@@ -597,15 +607,18 @@ export function SettingsView(props: {
               gap: space.tight,
             }}
           >
-            <Text style={{ ...sectionHeaderStyle, paddingHorizontal: space.base, paddingVertical: space.snug }}>
-              {t("settings.section.categories")}
-            </Text>
+            <If when={!narrow()}>
+              <Text style={{ ...sectionHeaderStyle, paddingHorizontal: space.base, paddingVertical: space.snug }}>
+                {t("settings.section.categories")}
+              </Text>
+            </If>
             <Each of={SCOPE_CATEGORIES[scope()]} key={(item) => `${scope()}:${item.id}`}>
               {(item) => {
                 const active = () => category() === item().id;
                 return (
                   <Button
                     testID={"settings-category-" + item().id}
+                    accessibilityLabel={item().label}
                     selected={active()}
                     onPress={() => category.set(item().id)}
                     hoverStyle={{ backgroundColor: colors.accent }}
@@ -621,16 +634,18 @@ export function SettingsView(props: {
                     }}
                   >
                     <Icon name={item().icon} size={layout.iconSm} color={active() ? colors.foreground : colors.muted} />
-                    <Text class="truncate" style={{ color: active() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: active() ? 500 : 400, ...rtlLabel }}>
-                      {item().label}
-                    </Text>
+                    <If when={!narrow()}>
+                      <Text class="truncate" style={{ color: active() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: active() ? 500 : 400, ...rtlLabel }}>
+                        {item().label}
+                      </Text>
+                    </If>
                   </Button>
                 );
               }}
             </Each>
           </View>
           <Scroll testID="settings-form" style={{ flex: 1, minHeight: 0 }}>
-            <View style={{ padding: space.page, gap: space.group, maxWidth: 780, width: "100%" }}>
+            <View style={{ padding: narrow() ? space.section : space.page, gap: space.group, maxWidth: 780, width: "100%" }}>
               <If when={scope() === "local" && category() === "editor"}>
                 <View style={{ gap: space.cozy }}>
                   <Text style={sectionHeaderStyle}>{t("settings.section.editor")}</Text>
@@ -751,6 +766,18 @@ export function SettingsView(props: {
                           { value: "off", label: t("settings.animation.off") },
                         ]}
                         onChange={(value) => localAnimation.set(value)}
+                      />
+                    </SettingRow>
+                    <SettingRow testID="settings-local-panes-row" label={t("settings.panes.label")} description={t("settings.panes.description")}>
+                      <Segmented
+                        testID="settings-local-panes"
+                        label={t("settings.panes.label")}
+                        value={localPanes()}
+                        options={[
+                          { value: "comfortable", label: t("settings.panes.comfortable") },
+                          { value: "compact", label: t("settings.panes.compact") },
+                        ]}
+                        onChange={(value) => localPanes.set(value)}
                       />
                     </SettingRow>
                   </View>

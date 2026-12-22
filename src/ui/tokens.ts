@@ -42,6 +42,14 @@ export function setAnimationStyle(next: AnimationStyle) {
   style.set(next);
 }
 
+/** How panes sit in the dock: rounded cards with a gap between them
+ * (Comfortable), or edge to edge with hairlines (Compact). */
+export type PaneStyle = "comfortable" | "compact";
+
+export function parsePaneStyle(value: unknown): PaneStyle {
+  return value === "compact" ? "compact" : "comfortable";
+}
+
 /** Durations in milliseconds and easings. */
 export const motion = {
   /** Hover washes, pressed fills, a tab's close button appearing. */
@@ -103,6 +111,20 @@ export const shadow = {
   toast: "0 0 1px rgba(0,0,0,0.22), 0 3px 8px rgba(0,0,0,0.10), 0 10px 28px rgba(0,0,0,0.16)",
   knob: "0 1px 2px rgba(0,0,0,0.28), 0 0 1px rgba(0,0,0,0.2)",
 } as const;
+
+/** A pane card's frame in the dock (Comfortable), or none (Compact). */
+export function paneCard(style: PaneStyle) {
+  return style === "compact"
+    ? {}
+    : {
+        margin: 4,
+        borderRadius: radius.lg,
+        borderWidth: 1,
+        borderColor: colors.border,
+        overflow: "hidden" as const,
+        backgroundColor: colors.background,
+      };
+}
 
 /** The dim layer under a palette or a dialog. */
 export const scrim = "rgba(40, 42, 48, 0.28)";

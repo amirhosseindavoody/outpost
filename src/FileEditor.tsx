@@ -43,6 +43,8 @@ import {
   type Resource,
 } from "./blocks/openers";
 import { fsStat, resourceFromStat, type FileStat } from "./blocks/fs";
+import { isBlockPath, type BlockInfo } from "./blocks/registry";
+import { DropHighlight, paneCard, type PaneStyle } from "./ui";
 import { FileViewer } from "./blocks/viewers";
 import {
   bookmarkDecorations,
@@ -96,7 +98,7 @@ type Snapshot = {
 
 /** Tabs with no daemon buffer behind them: virtual buffers and viewers. */
 function notBuffer(path: string): boolean {
-  return isVirtualBufferPath(path) || isViewerPath(path);
+  return isVirtualBufferPath(path) || isViewerPath(path) || isBlockPath(path);
 }
 
 export function encodingLabel(encoding: string, bom: boolean): string {
@@ -174,6 +176,7 @@ export function tabLabel(path: string): string {
 }
 
 function dirty(file: FileBuffer) {
+  if (notBuffer(file.path)) return false;
   if (isUntitledPath(file.path)) return file.dirty || file.value.length > 0;
   return file.dirty || file.value !== file.text;
 }
@@ -199,6 +202,46 @@ export function createFileEditor(
   const openerOverrides = signal<OpenerOverrides>({});
   /** Viewer tabs (`view:<path>`): the opener each shows and its file's stat. */
   const viewers = signal<Record<string, { opener: string; stat: FileStat }>>({});
+  /** Block tabs (`block:<kind>`, see src/blocks/registry.ts): their titles. */
+  const blocks = signal<Record<string, BlockInfo>>({});
+  const blockClosedHandlers: Array<(id: string) => void> = [];
+  /** Tabs most recently selected first: closing a block tab goes back to the
+   * tab you were on before it. */
+  let recentTabs: string[] = [];
+  effect(() => {
+    const current = selected();
+    if (current) recentTabs = [current, ...recentTabs.filter((item) => item !== current)].slice(0, 32);
+  });
+
+  /** Shows the block `id` as a tab, selecting it unless `focus` is false. */
+  function openBlock(id: string, info: BlockInfo, focus = true) {
+    const known = blocks()[id];
+    if (!known || known.title !== info.title || known.icon !== info.icon || known.detail !== info.detail) {
+      blocks.set({ ...blocks(), [id]: info });
+    }
+    if (!find(id)) {
+      store({
+        path: id,
+        text: "",
+        value: "",
+        revision: 0,
+        dirty: false,
+        conflict: false,
+        exists: true,
+        encoding: "utf-8",
+        bom: false,
+        eol: "lf",
+        readOnly: false,
+        lossy: false,
+      });
+    }
+    if (focus && selected() !== id) select(id);
+  }
+
+  /** Closes the block `id`'s tab, if it is open. */
+  function closeBlock(id: string) {
+    if (find(id)) remove(id);
+  }
   const refs = new Map<string, EditorRef>();
   const timers = new Map<string, number>();
   const nav = createNavigationHistory();
@@ -1097,6 +1140,17 @@ export function createFileEditor(
   }
 
   function remove(path: string) {
+    if (isBlockPath(path) && blocks()[path]) {
+      const next = { ...blocks() };
+      delete next[path];
+      blocks.set(next);
+      void Promise.resolve().then(() => { for (const handler of blockClosedHandlers) handler(path); });
+    }
+    if (isViewerPath(path) && viewers()[path]) {
+      const next = { ...viewers() };
+      delete next[path];
+      viewers.set(next);
+    }
     clearTimeout(timers.get(path));
     timers.delete(path);
     const current = files();
@@ -1111,6 +1165,11 @@ export function createFileEditor(
       nextSelected = groupRemaining.length
         ? groupRemaining[Math.min(siblingIndex, groupRemaining.length - 1)]
         : remaining[Math.min(index, remaining.length - 1)]?.path ?? null;
+      if (isBlockPath(path)) {
+        const pool = new Set(groupRemaining.length ? groupRemaining : remaining.map((file) => file.path));
+        const back = recentTabs.find((item) => item !== path && pool.has(item));
+        if (back) nextSelected = back;
+      }
     }
     pinned.set(nextPinned);
     if (previewPath() === path) previewPath.set(null);
@@ -1577,6 +1636,11 @@ export function createFileEditor(
     setOpenerOverrides: (next: OpenerOverrides) => openerOverrides.set(next),
     openersFor,
     viewerOf: (path: string) => viewers()[path] ?? null,
+    openBlock,
+    closeBlock,
+    blockInfo: (id: string) => blocks()[id] ?? null,
+    openBlocks: () => Object.keys(blocks()),
+    onBlockClosed: (handler: (id: string) => void) => { blockClosedHandlers.push(handler); },
     languageHint: (path: string) => {
       const hint = editorLanguageHint(path, languageContext());
       const name = path.split("/").pop() ?? path;
@@ -1663,6 +1727,10 @@ export function FileEditor(props: {
   onError: (failure: unknown) => void;
   languageToolsEnabled?: () => boolean;
   dashboardOpen?: () => boolean;
+  /** Draws a block tab's content (settings, a diff, history...). */
+  renderBlock?: (id: string) => JSX.Element;
+  /** Pane cards (Comfortable) or edge to edge (Compact). */
+  paneStyle?: () => PaneStyle;
   dashboard?: JSX.Element;
 }) {
   const { editor } = props;
@@ -2208,15 +2276,17 @@ export function FileEditor(props: {
         </If>
         <View style={{ flex: 1, minHeight: 0, display: activeCompare() || tools.editPreview() ? "none" : "flex" }}>
         <DockArea
+          testID="editor-dock"
           compact={false}
           layout={editor.dockLayout()}
           panels={editor.files().map((file) => ({ id: file.path, closable: true, zoomable: false }))}
           onLayoutChange={(event) => editor.applyDockLayout(event.layout)}
-          style={{ flex: 1, minHeight: 0 }}
+          style={{ flex: 1, minHeight: 0, padding: (props.paneStyle?.() ?? "comfortable") === "compact" ? 0 : 4, backgroundColor: (props.paneStyle?.() ?? "comfortable") === "compact" ? colors.background : colors.surface }}
+          groupStyle={paneCard(props.paneStyle?.() ?? "comfortable")}
+          renderDropIndicator={(drop) => <DropHighlight side={drop.side ?? null} />}
           tabBarStyle={{ flexDirection: "row", alignItems: "center", height: 32, flexShrink: 0, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: 2 }}
           handleStyle={{ backgroundColor: colors.border }}
           handleAccessibilityLabel="Resize editor group"
-          dropIndicatorStyle={{ backgroundColor: colors.primary, opacity: 0.25, borderWidth: 1, borderColor: colors.primary }}
           renderTab={(tab) => {
             const tabFile = () => editor.files().find((entry) => entry.path === tab.panel);
             const pinActive = () => editor.isPinned(tab.panel);
@@ -2240,12 +2310,14 @@ export function FileEditor(props: {
                   paddingLeft: space.base,
                   paddingRight: space.tight,
                 }}>
-                <FileIcon name={tabLabel(tab.panel)} kind="file" size={layout.iconXs + 2} />
+                <If when={editor.blockInfo(tab.panel)} else={<FileIcon name={tabLabel(tab.panel)} kind="file" size={layout.iconXs + 2} />}>
+                  <Icon name={editor.blockInfo(tab.panel)?.icon ?? "files"} size={layout.iconXs} color={isActiveTab() ? colors.foreground : colors.muted} />
+                </If>
                 <If when={pinActive()}>
                   <Icon testID={"editor-tab-pin-" + tab.panel} name="pin" size={layout.iconXs} color={colors.primary} />
                 </If>
                 <Text class="truncate" testID={editor.isPreview(tab.panel) ? "editor-preview-" + tab.panel : undefined} style={{ color: isActiveTab() ? colors.foreground : colors.muted, fontSize: fontSize.sm, maxWidth: 132, fontStyle: editor.isPreview(tab.panel) ? "italic" : "normal" }}>
-                  {tabLabel(tab.panel)}
+                  {editor.blockInfo(tab.panel)?.title ?? tabLabel(tab.panel)}
                 </Text>
                 <If when={tabFile() && dirty(tabFile()!)}>
                   <View testID={"editor-tab-dirty-" + tab.panel} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary }} />
@@ -2256,6 +2328,13 @@ export function FileEditor(props: {
           }}
           renderToolbar={(tab) => {
             const isSelected = () => editor.selected() === tab.panel;
+            if (isBlockPath(tab.panel)) {
+              return (
+                <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
+                  <IconButton testID={"editor-split-right-" + tab.panel} icon="columns-2" label="Split right" tooltip="Split right" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.split("right", tab.panel)} />
+                </View>
+              );
+            }
             return (
               <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
                 <IconButton testID={isSelected() ? "editor-find" : "editor-find-" + tab.panel} icon="search" label="Find in file" tooltip="Find in file (Ctrl+F)" selected={isSelected() && editor.findOpen()} size={layout.controlXs} iconSize={layout.iconXs}
@@ -2273,6 +2352,13 @@ export function FileEditor(props: {
             const isSelected = () => editor.selected() === panel.id;
             const segments = () => pathBreadcrumbSegments(panel.id);
             const viewer = () => editor.viewerOf(panel.id);
+            if (isBlockPath(panel.id)) {
+              return (
+                <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "column", minHeight: 0, minWidth: 0 }}>
+                  {props.renderBlock?.(panel.id) ?? null}
+                </View>
+              );
+            }
             if (isViewerPath(panel.id)) {
               return (
                 <If when={viewer()}>

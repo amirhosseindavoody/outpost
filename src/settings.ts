@@ -1,5 +1,5 @@
 import { sanitizeRulers } from "./editorView";
-import { parseAnimationStyle, type AnimationStyle } from "./ui/tokens";
+import { parseAnimationStyle, parsePaneStyle, type AnimationStyle, type PaneStyle } from "./ui/tokens";
 import { parseOpenerOverrides, type OpenerOverrides } from "./blocks/openers";
 
 export type ConfigPayload = {
@@ -66,6 +66,8 @@ export type EffectiveSettings = {
   contentZoom: number;
   /** Settings > Interface > Animation: `appearance.animation` in client.json. */
   animation: AnimationStyle;
+  /** Settings > Interface > Panes: `appearance.panes` in client.json. */
+  panes: PaneStyle;
   /** `openers`: the opener to use by file pattern, the client's over the workspace's. */
   openers: OpenerOverrides;
   fileAssociations: Record<string, string>;
@@ -282,6 +284,7 @@ export function resolveEffectiveSettings(
     uiZoom,
     contentZoom,
     animation: parseAnimationStyle(appearance.animation),
+    panes: parsePaneStyle(appearance.panes),
     openers: parseOpenerOverrides(client, workspace),
     fileAssociations: { ...associationsFrom(client), ...associationsFrom(workspace) },
   };
