@@ -418,6 +418,8 @@ export function ArchiveViewer(props: { path: string; stat: FileStat; onOpenWith?
   const failure = signal("");
   const archiveName = props.path.split("/").pop() ?? props.path;
   const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+  // Declared before the tree, whose first listing calls load() at once.
+  let loading: Promise<{ entries: ArchiveEntry[]; truncated: boolean }> | null = null;
   const tree = createFileTree({
     list: async (folder) => archiveChildren((listing() ?? (await load()))!.entries, folder),
     view: () => ({ showHidden: true, showIgnored: true, foldersFirst: true, patterns: [] }),
@@ -425,7 +427,6 @@ export function ArchiveViewer(props: { path: string; stat: FileStat; onOpenWith?
     root: "",
     onError: (error) => failure.set(errorText(error)),
   });
-  let loading: Promise<{ entries: ArchiveEntry[]; truncated: boolean }> | null = null;
   function load() {
     loading ??= fsArchiveList(props.path).then((value) => {
       listing.set(value);
