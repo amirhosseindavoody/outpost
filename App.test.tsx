@@ -7279,8 +7279,8 @@ test("a log with color codes opens in colored output", async () => {
   await app.press("id:entry-src/build.log");
   await app.waitFor("id:ansi-viewer");
   await app.waitFor("id:ansi-line-1");
-  expect(app.texts()).toContain("error");
-  expect(app.texts()).toContain(": mismatched types");
+  // The colored spans read as one line, without the escape codes.
+  expect(app.texts()).toContain("error: mismatched types");
   expect(app.texts()).toContain("100%");
   expect(app.texts().some((text) => text.includes("\x1b") || text.includes("[1;31m"))).toBe(false);
   expect(app.texts().some((text) => text.startsWith("2 lines"))).toBe(true);
