@@ -24,6 +24,8 @@ async function palette(app: App, query: string) {
 }
 
 async function openPath(app: App, path: string) {
+  if (!app.shows("id:explorer-tree")) await app.press("id:tab-explorer");
+  await app.waitFor("id:explorer-tree");
   const parts = path.split("/");
   for (let i = 1; i < parts.length; i++) {
     const folder = parts.slice(0, i).join("/");
@@ -175,10 +177,15 @@ test("an agent session: conversation, changes, artifacts, side question, fork", 
   await app.waitUntil(() => says(app, "This fork"), { timeout: 20_000 });
   await app.type("id:agent-follow-up", "Run the tests");
   await app.press("id:agent-send");
-  await app.waitFor("id:prompt-bar", { timeout: 30_000 });
-  await app.wait(1500);
+  // The open session shows its own request; the bar at the top shows it in
+  // every other view.
+  await app.waitFor("id:agent-permission-option-allow-once", { timeout: 30_000 });
   await shot(app, "agent-permission");
+  await openPath(app, "README.md");
+  await app.waitFor("id:prompt-bar", { timeout: 15_000 });
+  await shot(app, "prompt-bar");
   await app.press("id:prompt-option-allow-once");
+  await app.press("id:tab-agents");
   await app.wait(3000);
   await shot(app, "agent-fork-tree");
   await app.press("id:tab-explorer");
