@@ -1,19 +1,23 @@
-# Runs on the Windows runner of .github/workflows/windows-debug.yml.
+# Runs on the Windows runner of .github/workflows/windows-debug.yml, and on the
+# Ubuntu runner of .github/workflows/linux-debug.yml.
 #
-# Watches the session branch for PowerShell scripts under .windows-debug/cmd/,
-# runs each one once, in name order, and pushes back .windows-debug/out/<id>/
-# with stdout.txt, stderr.txt, result.json and any file the script wrote to
-# $env:DBG_OUT (screenshots, logs). It stops when .windows-debug/stop appears,
-# when the session's time limit passes, or when no command has come for the
-# idle limit. See docs/windows-debug.md.
+# Watches the session branch for scripts under .windows-debug/cmd/ (PowerShell)
+# or .linux-debug/cmd/ (bash), runs each one once, in name order, and pushes
+# back out/<id>/ with stdout.txt, stderr.txt, result.json and any file the
+# script wrote to $env:DBG_OUT (screenshots, logs). It stops when stop appears
+# beside them, when the session's time limit passes, or when no command has
+# come for the idle limit. See docs/windows-debug.md.
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $repo = $env:GITHUB_WORKSPACE
 $branch = $env:GITHUB_REF_NAME
-$io = Join-Path $repo '.windows-debug'
-$work = Join-Path $env:RUNNER_TEMP 'windows-debug-work'
+$name = if ($IsLinux) { 'linux-debug' } else { 'windows-debug' }
+$ext = if ($IsLinux) { 'sh' } else { 'ps1' }
+$tools = if ($IsLinux) { Join-Path $repo 'scripts/linux-debug' } else { $PSScriptRoot }
+$io = Join-Path $repo ".$name"
+$work = Join-Path $env:RUNNER_TEMP "$name-work"
 $maxOutput = 512KB
 New-Item -ItemType Directory -Force -Path $work, (Join-Path $io 'out'), (Join-Path $io 'in') | Out-Null
 
@@ -48,7 +52,7 @@ function Sync-Branch {
 }
 
 function Publish([string] $message) {
-    Invoke-Git add -A -- .windows-debug | Out-Null
+    Invoke-Git add -A -- ".$name" | Out-Null
     git -C $repo diff --cached --quiet
     if ($LASTEXITCODE -eq 0) { return }
     Invoke-Git commit --quiet -m $message | Out-Null
@@ -72,6 +76,7 @@ function Write-Status([string] $state, [string] $reason = '') {
         updated_at   = (Get-Date).ToUniversalTime().ToString('o')
         os           = [Environment]::OSVersion.VersionString
         image        = "$env:ImageOS $env:ImageVersion"
+        display      = $env:DISPLAY
     }
     $status | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $io 'status.json')
 }
@@ -100,22 +105,32 @@ function Invoke-DebugCommand([IO.FileInfo] $script) {
 
     $env:DBG_OUT = $dir
     $env:DBG_IN = Join-Path $io 'in'
-    $env:DBG_TOOLS = $PSScriptRoot
+    $env:DBG_TOOLS = $tools
     $env:DBG_WORK = $work
     $env:NO_COLOR = '1'      # plain text output, no ANSI colours
     $env:WSL_UTF8 = '1'      # wsl.exe writes UTF-8, not UTF-16
 
     Write-Host "running $id (timeout $timeout s)"
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $process = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow `
+    # On Linux the script runs in its own session (setsid), so that a timeout
+    # can kill every process it started by its process group.
+    $run = if ($IsLinux) {
+        @{ FilePath = 'setsid'; ArgumentList = @('bash', $script.FullName) }
+    } else {
+        @{ FilePath = 'pwsh'; ArgumentList = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script.FullName) }
+    }
+    $process = Start-Process @run -PassThru -NoNewWindow `
         -WorkingDirectory $work `
         -RedirectStandardOutput (Join-Path $dir 'stdout.txt') `
-        -RedirectStandardError (Join-Path $dir 'stderr.txt') `
-        -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script.FullName)
+        -RedirectStandardError (Join-Path $dir 'stderr.txt')
     $null = $process.Handle  # keeps ExitCode readable after the process ends
     $timedOut = -not $process.WaitForExit($timeout * 1000)
     if ($timedOut) {
-        & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null
+        if ($IsLinux) {
+            & kill -KILL -- "-$($process.Id)" 2>&1 | Out-Null
+        } else {
+            & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null
+        }
         $process.WaitForExit(10000) | Out-Null
     }
     $clock.Stop()
@@ -131,11 +146,11 @@ function Invoke-DebugCommand([IO.FileInfo] $script) {
     } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'result.json')
 
     Write-Status 'ready'
-    Publish "windows-debug: result $id"
+    Publish "${name}: result $id"
 }
 
 Write-Status 'ready'
-Publish 'windows-debug: runner ready'
+Publish "${name}: runner ready"
 Write-Host "session ready until $($deadline.ToUniversalTime().ToString('u')), idle limit $idleMinutes min"
 
 $lastActivity = Get-Date
@@ -145,7 +160,7 @@ while (-not $reason) {
     if ((Get-Date) -gt $deadline) { $reason = "time limit of $minutes minutes"; break }
     if (((Get-Date) - $lastActivity).TotalMinutes -gt $idleMinutes) { $reason = "no command for $idleMinutes minutes"; break }
 
-    $pending = @(Get-ChildItem -Path (Join-Path $io 'cmd') -Filter '*.ps1' -File -ErrorAction SilentlyContinue |
+    $pending = @(Get-ChildItem -Path (Join-Path $io 'cmd') -Filter "*.$ext" -File -ErrorAction SilentlyContinue |
         Sort-Object Name |
         Where-Object { -not (Test-Path (Join-Path $io "out/$($_.BaseName)/result.json")) })
     if ($pending.Count -gt 0) {
@@ -159,4 +174,4 @@ while (-not $reason) {
 
 Write-Host "stopping: $reason"
 Write-Status 'stopped' $reason
-Publish "windows-debug: stopped ($reason)"
+Publish "${name}: stopped ($reason)"

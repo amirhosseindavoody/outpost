@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Drive a live GitHub Actions Windows runner, one PowerShell command at a time.
+# As scripts/linux-debug.sh it drives an Ubuntu runner with a virtual display
+# instead, one bash command at a time.
 #
 #   scripts/windows-debug.sh start [--minutes N] [--idle N]
 #   scripts/windows-debug.sh run [--timeout S] [-f FILE | -] [COMMAND...]
@@ -8,21 +10,30 @@
 #   scripts/windows-debug.sh status
 #   scripts/windows-debug.sh stop
 #
-# The session lives on the branch claude/windows-debug. Commands and their
-# output go through it, and the repository is public: never send secrets.
-# Needs git with push access to the repository, and jq. See docs/windows-debug.md.
+# The session lives on the branch claude/windows-debug (claude/linux-debug).
+# Commands and their output go through it, and the repository is public: never
+# send secrets. Needs git with push access to the repository, and jq. See
+# docs/windows-debug.md.
 set -euo pipefail
 
+os=${DEBUG_OS:-windows}
+case $os in
+    windows) ext=ps1 ;;
+    linux) ext=sh ;;
+    *) echo "debug: DEBUG_OS must be windows or linux" >&2; exit 2 ;;
+esac
+name=$os-debug
+io=.$name
 remote=${WINDOWS_DEBUG_REMOTE:-origin}
-branch=${WINDOWS_DEBUG_BRANCH:-claude/windows-debug}
+branch=${WINDOWS_DEBUG_BRANCH:-claude/$name}
 root=$(git rev-parse --show-toplevel)
 common=$(git rev-parse --path-format=absolute --git-common-dir)
-tree=${WINDOWS_DEBUG_TREE:-$common/windows-debug}
-out=${WINDOWS_DEBUG_OUT:-$root/target/windows-debug}
+tree=${WINDOWS_DEBUG_TREE:-$common/$name}
+out=${WINDOWS_DEBUG_OUT:-$root/target/$name}
 poll=${WINDOWS_DEBUG_POLL:-3}
 
-die() { echo "windows-debug: $*" >&2; exit 2; }
-note() { echo "windows-debug: $*" >&2; }
+die() { echo "$name: $*" >&2; exit 2; }
+note() { echo "$name: $*" >&2; }
 g() { git -C "$tree" "$@"; }
 
 branch_exists() { git ls-remote --exit-code --heads "$remote" "$branch" >/dev/null 2>&1; }
@@ -31,19 +42,19 @@ branch_exists() { git ls-remote --exit-code --heads "$remote" "$branch" >/dev/nu
 # has deleted the branch, which it does when the session ends.
 sync() {
     [ -d "$tree" ] || attach
-    g fetch -q "$remote" "+refs/heads/$branch:refs/windows-debug/remote" 2>/dev/null || return 1
-    g rebase -q refs/windows-debug/remote >/dev/null
+    g fetch -q "$remote" "+refs/heads/$branch:refs/$name/remote" 2>/dev/null || return 1
+    g rebase -q refs/$name/remote >/dev/null
 }
 
 attach() {
     branch_exists || die "no session is running (start one with: $0 start)"
     git worktree prune
-    git fetch -q "$remote" "+refs/heads/$branch:refs/windows-debug/remote"
-    git worktree add -q --detach "$tree" refs/windows-debug/remote
+    git fetch -q "$remote" "+refs/heads/$branch:refs/$name/remote"
+    git worktree add -q --detach "$tree" refs/$name/remote
 }
 
 publish() {
-    g add -A -- .windows-debug
+    g add -A -- $io
     g diff --cached --quiet && return 0
     g commit -q -m "$1"
     local i
@@ -55,7 +66,7 @@ publish() {
     die "could not push to $branch"
 }
 
-status_field() { jq -r ".$1 // empty" "$tree/.windows-debug/status.json" 2>/dev/null || true; }
+status_field() { jq -r ".$1 // empty" "$tree/$io/status.json" 2>/dev/null || true; }
 
 cmd_start() {
     local minutes=60 idle=30
@@ -67,20 +78,20 @@ cmd_start() {
         esac
     done
     branch_exists && die "the branch $branch exists, so a session is already running or starting; see: $0 status"
-    git cat-file -e "HEAD:.github/workflows/windows-debug.yml" 2>/dev/null ||
-        die "HEAD has no .github/workflows/windows-debug.yml; start from a commit that has it"
+    git cat-file -e "HEAD:.github/workflows/$name.yml" 2>/dev/null ||
+        die "HEAD has no .github/workflows/$name.yml; start from a commit that has it"
 
     if [ -d "$tree" ]; then git worktree remove --force "$tree"; fi
     git worktree prune
     git worktree add -q --detach "$tree" HEAD
-    mkdir -p "$tree/.windows-debug"
+    mkdir -p "$tree/$io"
     jq -n --argjson m "$minutes" --argjson i "$idle" --arg at "$(date -u +%FT%TZ)" \
-        '{minutes: $m, idle_minutes: $i, requested_at: $at}' >"$tree/.windows-debug/start.json"
-    g add .windows-debug/start.json
-    g commit -q -m "windows-debug: start a session"
+        '{minutes: $m, idle_minutes: $i, requested_at: $at}' >"$tree/$io/start.json"
+    g add $io/start.json
+    g commit -q -m "$name: start a session"
     local pushed
     pushed=$(g push -q "$remote" "HEAD:refs/heads/$branch" 2>&1) || die "could not push $branch: $pushed"
-    note "asked GitHub for a Windows runner; waiting for it to be ready"
+    note "asked GitHub for a $os runner; waiting for it to be ready"
 
     local waited=0
     while [ $waited -lt 900 ]; do
@@ -114,11 +125,11 @@ cmd_run() {
 
     local id
     id=$(date -u +%Y%m%dT%H%M%SZ)-$(printf %04x $((RANDOM)))
-    mkdir -p "$tree/.windows-debug/cmd"
-    printf '# timeout: %s\n%s\n' "$timeout" "$script" >"$tree/.windows-debug/cmd/$id.ps1"
-    publish "windows-debug: command $id"
+    mkdir -p "$tree/$io/cmd"
+    printf '# timeout: %s\n%s\n' "$timeout" "$script" >"$tree/$io/cmd/$id.$ext"
+    publish "$name: command $id"
 
-    local result="$tree/.windows-debug/out/$id/result.json" limit=$((timeout + 180)) start=$SECONDS
+    local result="$tree/$io/out/$id/result.json" limit=$((timeout + 180)) start=$SECONDS
     until [ -f "$result" ]; do
         [ $((SECONDS - start)) -lt $limit ] || die "no result for $id after ${limit}s"
         sleep "$poll"
@@ -130,7 +141,7 @@ cmd_run() {
 
     mkdir -p "$out"
     rm -rf "${out:?}/$id"
-    cp -r "$tree/.windows-debug/out/$id" "$out/$id"
+    cp -r "$tree/$io/out/$id" "$out/$id"
     cat "$out/$id/stdout.txt" 2>/dev/null || true
     if [ -s "$out/$id/stderr.txt" ]; then cat "$out/$id/stderr.txt" >&2; fi
     local extra
@@ -146,30 +157,34 @@ cmd_run() {
 }
 
 cmd_shot() {
-    local name=${1:-screen}
-    cmd_run --timeout 60 "& \"\$env:DBG_TOOLS/screenshot.ps1\" '$name'"
+    local shot=${1:-screen}
+    if [ "$os" = linux ]; then
+        cmd_run --timeout 60 "\"\$DBG_TOOLS/screenshot.sh\" '$shot'"
+    else
+        cmd_run --timeout 60 "& \"\$env:DBG_TOOLS/screenshot.ps1\" '$shot'"
+    fi
 }
 
 cmd_put() {
-    local src=$1 name=${2:-$(basename "$1")}
+    local src=$1 dest=${2:-$(basename "$1")}
     [ -f "$src" ] || die "no file $src"
     sync || die "no session is running"
-    mkdir -p "$tree/.windows-debug/in"
-    cp "$src" "$tree/.windows-debug/in/$name"
-    publish "windows-debug: file $name"
-    note "commands can read it as \"\$env:DBG_IN/$name\""
+    mkdir -p "$tree/$io/in"
+    cp "$src" "$tree/$io/in/$dest"
+    publish "$name: file $dest"
+    note "commands can read it as \$DBG_IN/$dest"
 }
 
 cmd_status() {
     if ! sync; then echo "no session is running"; return 1; fi
-    cat "$tree/.windows-debug/status.json" 2>/dev/null || echo '{"state": "starting"}'
-    echo "commands sent: $(ls "$tree/.windows-debug/cmd" 2>/dev/null | wc -l), finished: $(ls "$tree/.windows-debug/out" 2>/dev/null | wc -l)"
+    cat "$tree/$io/status.json" 2>/dev/null || echo '{"state": "starting"}'
+    echo "commands sent: $(ls "$tree/$io/cmd" 2>/dev/null | wc -l), finished: $(ls "$tree/$io/out" 2>/dev/null | wc -l)"
 }
 
 cmd_stop() {
     sync || { note "no session is running"; return 0; }
-    date -u +%FT%TZ >"$tree/.windows-debug/stop"
-    publish "windows-debug: stop"
+    date -u +%FT%TZ >"$tree/$io/stop"
+    publish "$name: stop"
     local waited=0
     while [ $waited -lt 180 ] && branch_exists; do sleep 5; waited=$((waited + 5)); done
     if branch_exists; then
@@ -187,5 +202,5 @@ case ${1:-} in
     put) shift; cmd_put "$@" ;;
     status) cmd_status ;;
     stop) cmd_stop ;;
-    *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
