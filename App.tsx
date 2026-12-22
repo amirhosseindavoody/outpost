@@ -129,6 +129,7 @@ import { baseName, closePeer, copyBetween, copyLocal, dropTarget, listOn, localP
 import { buildCommands, type CommandHandler } from "./src/state/commands";
 import { daemonLayout, saveDaemonLayout } from "./src/blocks/daemon";
 import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
+import { agentTouches, agentTouchesAvailable, fileMarks, folderBadges, mentionText, mergeTouchSessions, reportSelection, type AgentTouches, type FileMark, type FolderBadge } from "./src/state/agentTouches";
 import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
 import { ActivityList } from "./src/workspace/ActivityList";
 import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
@@ -2012,6 +2013,8 @@ function App() {
       { label: t("menu.cut"), onSelect: () => cutExplorerSelection(targets) },
       { label: t("menu.paste"), disabled: !cutPaths().length, onSelect: () => { void pasteCutEntries(here); } },
       { type: "separator" },
+      mentionMenu(targets),
+      { type: "separator" },
       { label: t("menu.copyPath"), onSelect: () => copyExplorerPaths(true, targets) },
       { label: t("menu.copyRelativePath"), onSelect: () => copyExplorerPaths(false, targets) },
       { type: "separator" },
@@ -3089,6 +3092,86 @@ function App() {
   /** A web link a terminal asked to open (`outpost open https://…`, `$BROWSER`), waiting for a choice. */
   const urlOffer = signal<{ url: string; answer: (result: string) => void } | null>(null);
 
+  // What agent sessions did to the workspace's files lately (protocol 49):
+  // marks in the explorer that fade over 15 minutes, and a badge on folders
+  // where a busy session works.
+  const touches = signal<AgentTouches>({ now_ms: 0, touches: [], sessions: [] });
+  const touchesReadAt = signal(0);
+  const touchClock = signal(Date.now());
+  // The session list loads only while the Agents view is open, so the touch
+  // list brings the status of the sessions it names.
+  const touchSessions = () => mergeTouchSessions(
+    Object.values(structuredAgents.views()).map((view) => ({ id: view.info.id, title: view.info.title, status: view.info.status })),
+    touches().sessions,
+  );
+  const agentMarks = (): Map<string, FileMark> => fileMarks(touches(), touchSessions(), touchClock() - touchesReadAt());
+  const agentBadges = (): Map<string, FolderBadge> => folderBadges(touches(), touchSessions(), touchClock() - touchesReadAt());
+  const agentsBusy = () => touchSessions().some((session) => ["running", "starting", "resuming", "waiting_approval"].includes(session.status));
+
+  async function refreshTouches() {
+    if (!agentTouchesAvailable() || connectionState() !== "connected" || !workspace()) return;
+    try {
+      const next = await agentTouches();
+      batch(() => {
+        touches.set(next);
+        touchesReadAt.set(Date.now());
+        touchClock.set(Date.now());
+      });
+    } catch {
+      // An older daemon has no touch list; the explorer shows no marks.
+    }
+  }
+
+  // Read the touches every 4 seconds while a session works, else every 30,
+  // which also lets the marks fade.
+  effect(() => {
+    if (connectionState() !== "connected" || !workspace()) {
+      touches.set({ now_ms: 0, touches: [], sessions: [] });
+      return;
+    }
+    const busy = agentsBusy();
+    void refreshTouches();
+    const timer = setInterval(() => { void refreshTouches(); }, busy ? 4000 : 30_000);
+    return () => clearInterval(timer);
+  });
+
+  // Agents can ask which files are selected (`outpost block call files selection`).
+  effect(() => {
+    // The rows picked with Ctrl or Shift, else the file the explorer highlights.
+    const picked = explorerSelection().slice();
+    const active = editor.selected();
+    const paths = picked.length ? picked : active && !active.startsWith("block:") && !isVirtualBufferPath(active) ? [active] : [];
+    if (connectionState() !== "connected" || !workspace()) return;
+    const timer = setTimeout(() => { void reportSelection(paths).catch(() => {}); }, 300);
+    return () => clearTimeout(timer);
+  });
+
+  /** The explorer menu's "Mention in agent": adds @paths to a session's prompt and shows it. */
+  function mentionMenu(targets: string[]) {
+    const views = Object.values(structuredAgents.views())
+      .filter((view) => !view.info.side_of)
+      .sort((left, right) => right.info.updated_ms - left.info.updated_ms)
+      .map((view) => ({ id: view.info.id, label: sessionTitle(view) }));
+    const sessions = [
+      ...views,
+      ...touches().sessions
+        .filter((session) => !views.some((view) => view.id === session.id))
+        .map((session) => ({ id: session.id, label: session.title || "Agent session" })),
+    ].slice(0, 12);
+    return {
+      label: t("menu.mentionInAgent"),
+      disabled: sessions.length === 0,
+      submenu: sessions.map((session) => ({
+        label: session.label,
+        onSelect: () => {
+          const id = session.id;
+          structuredAgents.setDraft(id, mentionText(structuredAgents.drafts()[id] ?? "", targets));
+          void showDaemonBlock(`agent:${id}`, null).catch(reportError);
+        },
+      })),
+    };
+  }
+
   /**
    * `outpost block new … --show` or `--beside`: shows a terminal or agent
    * session in the dock. Beside a block the dock shows, it opens in a group to
@@ -3117,6 +3200,7 @@ function App() {
       dockId = blockId("agent", key);
     }
     if (besideDock && besideDock !== dockId && editor.openBlocks().includes(besideDock)) editor.split("right", dockId);
+    else if (editor.openBlocks().includes(dockId)) editor.select(dockId);
     return "shown";
   }
 
@@ -3815,6 +3899,8 @@ function App() {
             return path ? viewerTarget(path) : null;
           }}
           gitStatus={(path, folder) => gitEntryStatus(gitStatus()?.entries ?? [], path, folder)}
+          agentMark={(path) => (hostExplorers.get(id)?.target ? null : agentMarks().get(path) ?? null)}
+          agentBadge={(path) => (hostExplorers.get(id)?.target ? null : agentBadges().get(path) ?? null)}
           onOpen={(path, preview) => {
             const host = hostExplorers.get(id)?.target;
             if (host) void previewHostFile(host, path).catch(reportError);
@@ -4739,7 +4825,9 @@ function App() {
                             hoverStyle={{ backgroundColor: colors.accent }}
                             selectedStyle={{ backgroundColor: colors.selected }}
                           >
-                            <TreeRowContent row={row()} nameColor={nameColor()} git={gitMatch()?.code ?? null} testID={path()} />
+                            <TreeRowContent row={row()} nameColor={nameColor()} git={gitMatch()?.code ?? null} testID={path()}
+                              agent={isFolder() ? null : agentMarks().get(path()) ?? null}
+                              badge={isFolder() ? agentBadges().get(path()) ?? null : null} />
                           </View>
                         </View>
                       );

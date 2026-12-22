@@ -185,6 +185,113 @@ struct SessionState {
     remote_id: Option<String>,
     resume_id: Option<String>,
     limited: bool,
+    /// Files this session's tool calls read or edited since the daemon
+    /// started: path as the agent named it (absolute, or relative to the
+    /// session's folder) to whether it edited it and when it last touched it.
+    touches: BTreeMap<String, Touch>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Touch {
+    edited: bool,
+    at_ms: u64,
+}
+
+/// How long the explorer marks a file an agent read or edited.
+pub(crate) const TOUCH_WINDOW_MS: u64 = 15 * 60 * 1000;
+const MAX_TOUCHES: usize = 512;
+
+/// The paths a tool call read or edited: its locations, and for an edit the
+/// files its diff names. Searches, commands and failed calls touch nothing.
+fn touched_paths(body: &AgentEventBody) -> Option<(bool, Vec<String>)> {
+    let AgentEventBody::ToolCall {
+        kind,
+        status,
+        locations,
+        diff,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    let edited = match kind {
+        AgentToolKind::Read => false,
+        AgentToolKind::Edit | AgentToolKind::Delete | AgentToolKind::Move => true,
+        _ => return None,
+    };
+    if *status == AgentToolStatus::Failed {
+        return None;
+    }
+    let mut paths: Vec<String> = locations
+        .iter()
+        .map(|path| path.trim().to_owned())
+        .filter(|path| !path.is_empty())
+        .collect();
+    if edited && let Some(diff) = diff {
+        for line in diff.lines() {
+            let Some(rest) = line
+                .strip_prefix("+++ ")
+                .or_else(|| line.strip_prefix("--- "))
+            else {
+                continue;
+            };
+            let path = rest.trim();
+            let path = path
+                .strip_prefix("b/")
+                .or_else(|| path.strip_prefix("a/"))
+                .unwrap_or(path);
+            if !path.is_empty() && path != "/dev/null" && !paths.iter().any(|known| known == path) {
+                paths.push(path.to_owned());
+            }
+        }
+    }
+    (!paths.is_empty()).then_some((edited, paths))
+}
+
+fn record_touches(
+    touches: &mut BTreeMap<String, Touch>,
+    edited: bool,
+    paths: Vec<String>,
+    at_ms: u64,
+) {
+    for path in paths {
+        let touch = touches.entry(path).or_insert(Touch { edited, at_ms });
+        touch.edited |= edited;
+        touch.at_ms = at_ms;
+    }
+    while touches.len() > MAX_TOUCHES {
+        let oldest = touches
+            .iter()
+            .min_by_key(|(_, touch)| touch.at_ms)
+            .map(|(path, _)| path.clone());
+        match oldest {
+            Some(path) => touches.remove(&path),
+            None => break,
+        };
+    }
+}
+
+/// `path` relative to `root`, resolving a relative path against `cwd`; None
+/// outside the root.
+fn relative_to_root(path: &str, cwd: &Path, root: &Path) -> Option<String> {
+    let joined = if Path::new(path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        cwd.join(path)
+    };
+    let mut clean = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                clean.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => clean.push(other),
+        }
+    }
+    let relative = clean.strip_prefix(root).ok()?;
+    let text = relative.to_str()?.to_owned();
+    (!text.is_empty()).then_some(text)
 }
 
 struct Session {
@@ -326,6 +433,63 @@ impl Agents {
             }
         }
         prompts
+    }
+
+    /// The files the workspace's sessions read or edited in the last
+    /// `TOUCH_WINDOW_MS`, newest first, relative to the workspace root.
+    pub(crate) fn touches(
+        &self,
+        workspace: &Workspace,
+        now: u64,
+    ) -> (
+        Vec<outpost_protocol::AgentTouch>,
+        Vec<outpost_protocol::AgentTouchSession>,
+    ) {
+        let sessions: Vec<_> = lock(&self.inner)
+            .sessions
+            .values()
+            .filter(|session| session.root == workspace.path())
+            .cloned()
+            .collect();
+        let mut touches = Vec::new();
+        let mut named = Vec::new();
+        for session in sessions {
+            let state = lock(&session.state);
+            let cwd = PathBuf::from(&state.info.cwd);
+            let before = touches.len();
+            for (path, touch) in &state.touches {
+                if now.saturating_sub(touch.at_ms) > TOUCH_WINDOW_MS {
+                    continue;
+                }
+                let Some(path) = relative_to_root(path, &cwd, &session.root) else {
+                    continue;
+                };
+                touches.push(outpost_protocol::AgentTouch {
+                    path,
+                    session: session.id.clone(),
+                    kind: if touch.edited {
+                        outpost_protocol::AgentTouchKind::Edited
+                    } else {
+                        outpost_protocol::AgentTouchKind::Read
+                    },
+                    at_ms: touch.at_ms,
+                });
+            }
+            if touches.len() > before {
+                named.push(outpost_protocol::AgentTouchSession {
+                    id: session.id.clone(),
+                    title: state.info.title.clone(),
+                    status: state.info.status,
+                });
+            }
+        }
+        touches.sort_by(|left, right| {
+            right
+                .at_ms
+                .cmp(&left.at_ms)
+                .then(left.path.cmp(&right.path))
+        });
+        (touches, named)
     }
 
     /// Every session on this daemon, grouped by workspace root. Roots are
@@ -804,6 +968,7 @@ impl Session {
                 remote_id: None,
                 resume_id: None,
                 limited: false,
+                touches: BTreeMap::new(),
             }),
             live: Mutex::new(None),
             acp: Mutex::new(None),
@@ -885,6 +1050,7 @@ impl Session {
                 remote_id: meta.remote_id,
                 resume_id: meta.resume_id,
                 limited: false,
+                touches: BTreeMap::new(),
             }),
             live: Mutex::new(None),
             acp: Mutex::new(None),
@@ -1303,6 +1469,10 @@ impl Session {
             }
             state.info.seq += 1;
             state.info.updated_ms = now_ms();
+            if let Some((edited, paths)) = touched_paths(&body) {
+                let at_ms = state.info.updated_ms;
+                record_touches(&mut state.touches, edited, paths, at_ms);
+            }
             match &body {
                 AgentEventBody::UserMessage { text }
                     if state.info.title.is_empty()
@@ -1628,7 +1798,7 @@ fn title_from(prompt: &str) -> String {
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -2020,5 +2190,105 @@ mod tests {
         assert_eq!(custom.agents[0].name, "Mine");
         assert_eq!(resolve_backend(&custom.agents[0], None), AgentBackend::Acp);
         assert_eq!(custom.agents[0].args, ["--custom".to_owned()]);
+    }
+
+    fn tool(
+        kind: AgentToolKind,
+        status: AgentToolStatus,
+        locations: &[&str],
+        diff: Option<&str>,
+    ) -> AgentEventBody {
+        AgentEventBody::ToolCall {
+            id: "t".into(),
+            title: "tool".into(),
+            kind,
+            status,
+            command: None,
+            diff: diff.map(str::to_owned),
+            locations: locations.iter().map(|path| (*path).to_owned()).collect(),
+            output: None,
+            raw_input: None,
+        }
+    }
+
+    #[test]
+    fn tool_calls_that_read_or_edit_files_record_touches() {
+        assert_eq!(
+            touched_paths(&tool(
+                AgentToolKind::Read,
+                AgentToolStatus::Completed,
+                &["/w/a.rs"],
+                None
+            )),
+            Some((false, vec!["/w/a.rs".to_owned()]))
+        );
+        assert_eq!(
+            touched_paths(&tool(
+                AgentToolKind::Edit,
+                AgentToolStatus::InProgress,
+                &[],
+                Some("--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1 +1 @@\n-x\n+y\n")
+            )),
+            Some((true, vec!["src/b.rs".to_owned()]))
+        );
+        assert_eq!(
+            touched_paths(&tool(
+                AgentToolKind::Execute,
+                AgentToolStatus::Completed,
+                &["/w"],
+                None
+            )),
+            None
+        );
+        assert_eq!(
+            touched_paths(&tool(
+                AgentToolKind::Read,
+                AgentToolStatus::Failed,
+                &["/w/a.rs"],
+                None
+            )),
+            None
+        );
+
+        let mut touches = BTreeMap::new();
+        record_touches(&mut touches, true, vec!["a".into()], 10);
+        record_touches(&mut touches, false, vec!["a".into(), "b".into()], 20);
+        assert_eq!(
+            touches["a"],
+            Touch {
+                edited: true,
+                at_ms: 20
+            }
+        );
+        assert_eq!(
+            touches["b"],
+            Touch {
+                edited: false,
+                at_ms: 20
+            }
+        );
+    }
+
+    #[test]
+    fn touches_are_workspace_relative() {
+        let root = Path::new("/w");
+        assert_eq!(
+            relative_to_root("/w/src/a.rs", Path::new("/w/sub"), root).as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            relative_to_root("a.rs", Path::new("/w/sub"), root).as_deref(),
+            Some("sub/a.rs")
+        );
+        assert_eq!(
+            relative_to_root("../x/a.rs", Path::new("/w/sub"), root).as_deref(),
+            Some("x/a.rs")
+        );
+        assert_eq!(relative_to_root("/etc/passwd", Path::new("/w"), root), None);
+        assert_eq!(
+            relative_to_root("../../etc", Path::new("/w/sub"), root),
+            None
+        );
+        assert_eq!(relative_to_root("/w", Path::new("/w"), root), None);
     }
 }

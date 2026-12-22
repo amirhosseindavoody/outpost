@@ -105,6 +105,8 @@ Every program the daemon starts in a workspace, a terminal's shell or an agent s
 
 Agents can work beside each other. `outpost block new terminal --beside` (or `agent '<json>' --beside`) starts a block and asks the window to show it in a group to the right of the caller's own block; `--show` only shows it. `outpost block send <id> <text> --submit` types into a terminal or prompts a session, and `outpost block wait <id>` waits until a busy block settles. The daemon reads OSC 7501 from terminal output itself, so a terminal's reported state shows in `block list` and `block wait` sees it even when no window is open.
 
+The explorer shows what agents did. A file an agent session read gets an eye and one it edited a pen, fading over 15 minutes; a folder where a running session touched files gets a working badge, or a blocked one while that session waits for approval. The daemon keeps these touches in memory from each session's tool calls. Mention in Agent Session in a file's menu adds `@path` for the selected files to a session's prompt and shows the session. The window also reports its explorer selection, so an agent can ask what the user has selected.
+
 The daemon uses tool locations and arguments to fill in generic ACP titles. For files in the workspace, it shows paths from the workspace root. It includes line numbers when the agent supplies them.
 
 The daemon starts Copilot with `--acp`. Copilot loads repository instructions in this mode. The daemon starts Copilot only in a trusted workspace. It passes a selected model ID with `--model` and reads the model list from the ACP session.

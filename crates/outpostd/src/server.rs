@@ -641,6 +641,17 @@ impl Session {
                     _ => bail!("unexpected list response"),
                 }
             }
+            ("files", "selection") => {
+                let root = self.root()?;
+                match crate::blocks::selection(&root) {
+                    Some((paths, at_ms)) => json!({ "paths": paths, "at_ms": at_ms }),
+                    None => json!({ "paths": [] }),
+                }
+            }
+            ("files", "touched") => match call(self, Request::AgentTouches)? {
+                Response::AgentTouches { touches, .. } => json!({ "touches": touches }),
+                _ => bail!("unexpected touches response"),
+            },
             ("files", "stat") => match call(self, Request::FsStat { path: text("path") })? {
                 Response::FsStat(stat) => serde_json::to_value(stat)?,
                 _ => bail!("unexpected stat response"),
@@ -810,6 +821,20 @@ impl Session {
             Request::PromptList => Response::Prompts {
                 prompts: state.agents.prompts(self.workspace()?),
             },
+            Request::AgentTouches => {
+                let now_ms = crate::agent::now_ms();
+                let (touches, sessions) = state.agents.touches(self.workspace()?, now_ms);
+                Response::AgentTouches {
+                    now_ms,
+                    touches,
+                    sessions,
+                }
+            }
+            Request::SelectionSet { paths } => {
+                let root = self.root()?;
+                crate::blocks::set_selection(&root, paths, crate::agent::now_ms())?;
+                Response::Ok
+            }
             Request::ArchiveList { path } => {
                 let workspace = self.workspace()?;
                 let format = crate::archive::format_of(&path)

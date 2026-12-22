@@ -417,6 +417,7 @@ export const de: Catalog = {
   "menu.newFile": "Neue Datei",
   "menu.newFolder": "Neuer Ordner",
   "menu.rename": "Umbenennen",
+  "menu.mentionInAgent": "In Agent-Sitzung erwähnen",
   "menu.cut": "Ausschneiden",
   "menu.paste": "Einfügen",
   "menu.copyPath": "Pfad kopieren",

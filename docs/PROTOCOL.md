@@ -1,4 +1,4 @@
-# Protocol v48
+# Protocol v49
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":48}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":49}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -22,7 +22,9 @@ The client sends one request at a time and receives one reply before it sends th
 | `archive_extract` | `path`, `member`, `dest` | `ok`. Copies the member to the new workspace file `dest`, which must not exist. |
 | `listening_ports` | | `ports` with `ports`, each `port`, `address`, `pid`, `command` and `pty`: TCP ports that programs started from the workspace's terminals listen on, found through `/proc`. |
 | `prompt_list` | | `prompts` with `prompts`, each `session`, `agent`, `session_title`, `request_id`, `title` and `options` (`id`, `name`, `kind`): the permission requests the workspace's agent sessions wait on. Every window shows them; any client answers one with `agent_permission`, and the daemon refuses answers after the first. |
-| `block_kinds` | none | `block_kinds` with `kinds`: each kind's `kind`, `title`, `description`, `creatable` and `methods` (`name`, `description`, `input_schema`, `output_schema`, JSON Schema). Kinds: `terminal`, `agent`, `files`, `workspace`. |
+| `agent_touches` | none | `agent_touches` with `now_ms` (the daemon's clock) and `touches`, each `path` (workspace-relative), `session`, `kind` (`read` or `edited`) and `at_ms`, newest first, and `sessions` (each touching session's `id`, `title` and `status`): the files the workspace's agent sessions read or edited in the last 15 minutes, from their read, edit, delete and move tool calls (locations, and the files an edit's diff names). Kept in memory only. |
+| `selection_set` | `paths` (workspace-relative, at most 1000) | `ok`. A window reports what its explorer has selected; the files block's `selection` method returns the latest. |
+| `block_kinds` | none | `block_kinds` with `kinds`: each kind's `kind`, `title`, `description`, `creatable` and `methods` (`name`, `description`, `input_schema`, `output_schema`, JSON Schema). Kinds: `terminal`, `agent`, `files` (`list`, `stat`, `selection`, `touched`, `read`), `workspace`. |
 | `block_list` | none | `blocks` with each instance's `id` (`terminal:<pty>`, `agent:<session>`, `files`, `workspace`), `kind`, `title` and `activity` (`idle`, `working`, `blocked`, `error`, `done`) when known. A terminal's activity is what its program last reported with OSC 7501, or `done` once it exits. |
 | `block_describe` | `id` | `block_description` with the `block` and the methods it takes. |
 | `block_new` | `kind`, `args` | `block_result` with `value: {id}`: a new terminal (`rows`, `cols`) or agent session (`agent`, `prompt`, `model`, `cwd`). With `show: true` the daemon also posts a `show_block` client command, so the workspace's window shows it in the dock; with `beside` (a block id, such as the caller's own `OUTPOST_BLOCK`) the window opens it in a group to the right of that block when it shows that block. |

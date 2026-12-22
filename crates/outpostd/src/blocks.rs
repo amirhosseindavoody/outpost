@@ -11,6 +11,39 @@ use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{AgentStatus, BlockKindInfo, BlockMethod};
 use serde_json::{Value, json};
 
+/// The latest explorer selection a window reported, per workspace root.
+static SELECTIONS: std::sync::Mutex<std::collections::BTreeMap<String, (Vec<String>, u64)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+const MAX_SELECTION: usize = 1000;
+
+/// Keeps a window's explorer selection for the files block's `selection`.
+pub(crate) fn set_selection(root: &str, paths: Vec<String>, at_ms: u64) -> Result<()> {
+    ensure!(
+        paths.len() <= MAX_SELECTION,
+        "select at most {MAX_SELECTION} paths"
+    );
+    ensure!(
+        paths.iter().all(|path| path.len() <= 4096
+            && !path.starts_with('/')
+            && !path.split('/').any(|part| part == "..")),
+        "selection paths are workspace-relative"
+    );
+    SELECTIONS
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(root.to_owned(), (paths, at_ms));
+    Ok(())
+}
+
+/// The workspace's latest explorer selection and when it was made, if any.
+pub(crate) fn selection(root: &str) -> Option<(Vec<String>, u64)> {
+    SELECTIONS
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(root)
+        .cloned()
+}
+
 fn method(name: &str, description: &str, input: Value, output: Value) -> BlockMethod {
     BlockMethod {
         name: name.to_owned(),
@@ -169,6 +202,21 @@ pub fn kinds() -> Vec<BlockKindInfo> {
                     "What a path is: kind, size, modified time, symlink target and sniffed content kind.",
                     object(json!({ "path": { "type": "string" } }), &["path"]),
                     json!({ "type": "object" }),
+                ),
+                method(
+                    "selection",
+                    "What the user selected in an outpost window's explorer, workspace-relative, and when (ms since 1970). Empty when nothing is selected.",
+                    empty(),
+                    object(
+                        json!({ "paths": { "type": "array", "items": { "type": "string" } }, "at_ms": { "type": "integer" } }),
+                        &["paths"],
+                    ),
+                ),
+                method(
+                    "touched",
+                    "The files agent sessions read or edited in the last 15 minutes: each `path`, `session`, `kind` (`read` or `edited`) and `at_ms`, newest first.",
+                    empty(),
+                    object(json!({ "touches": { "type": "array" } }), &["touches"]),
                 ),
                 method(
                     "read",

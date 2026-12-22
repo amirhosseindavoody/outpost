@@ -9,6 +9,7 @@ import type { FileTree } from "../state/fileTree";
 import { colors, fontSize, gitStatusColor, layout, radius, space } from "../theme";
 import { TREE_INDENT, TreeRowContent } from "./TreeRow";
 import { dropFolder } from "../state/hosts";
+import type { FileMark, FolderBadge } from "../state/agentTouches";
 
 export interface ExplorerBlockProps {
   /** For test ids: `files-<key>-…`. */
@@ -31,6 +32,10 @@ export interface ExplorerBlockProps {
   onDropOn?: (folder: string) => void;
   /** Files from the file manager were dropped on this tree. */
   onFilesDropped?: (uris: string[], folder: string) => void;
+  /** What agent sessions did to a file lately, for the workspace's own tree. */
+  agentMark?: (path: string) => FileMark | null;
+  /** A folder where a busy agent session works. */
+  agentBadge?: (path: string) => FolderBadge | null;
 }
 
 export function ExplorerBlock(props: ExplorerBlockProps) {
@@ -120,7 +125,9 @@ export function ExplorerBlock(props: ExplorerBlockProps) {
                   selectedStyle={{ backgroundColor: colors.selected }}
                   style={{ height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + row().depth * TREE_INDENT, paddingRight: space.snug, borderRadius: radius.base }}
                 >
-                  <TreeRowContent row={row()} nameColor={nameColor()} git={git()?.code ?? null} />
+                  <TreeRowContent row={row()} nameColor={nameColor()} git={git()?.code ?? null}
+                    agent={isFolder() ? null : props.agentMark?.(row().path) ?? null}
+                    badge={isFolder() ? props.agentBadge?.(row().path) ?? null : null} />
                 </View>
               );
             }}
