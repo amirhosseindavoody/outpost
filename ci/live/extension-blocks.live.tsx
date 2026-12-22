@@ -7,14 +7,13 @@ const out = "/tmp/live";
 
 test("a workspace extension's opener, form block and tui block", async () => {
   const app = await open("../../App.tsx");
-  await app.waitFor("id:status-trust");
-  if (app.texts().includes("Restricted")) {
+  await app.waitFor("id:entry-data");
+  if (app.shows("id:status-trust") && app.texts().includes("Restricted")) {
     await app.press("id:status-trust");
     await app.chooseMenuItem("Trust workspace");
     await app.waitUntil(() => !app.texts().includes("Restricted"), { timeout: 10_000 });
   }
-  await app.waitFor("id:entry-data");
-  await app.press("id:entry-data");
+  if (!app.shows("id:entry-data/todo.note")) await app.press("id:entry-data");
   await app.waitFor("id:entry-data/todo.note");
   await app.press("id:entry-data/todo.note");
   const block = "id:ext-block-demo-notes-board-data-todo-note";
