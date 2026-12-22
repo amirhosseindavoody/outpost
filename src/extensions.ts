@@ -85,6 +85,9 @@ export type ExtensionEntry = {
   };
   /** The Git URL a user extension was installed from. */
   installedFrom?: string;
+  /** What it needs (`protocol:`, `program:`, `os:`, `client:`), and what the daemon lacks. */
+  requires?: string[];
+  missing?: string[];
 };
 
 export type ExtensionPaletteCommand = {
@@ -343,6 +346,10 @@ function parseEntry(value: unknown): ExtensionEntry | null {
   };
   if (typeof value.error === "string" && value.error) entry.error = value.error;
   if (typeof value.installed_from === "string" && value.installed_from) entry.installedFrom = value.installed_from;
+  const requires = parseStringList(value.requires) ?? [];
+  if (requires.length) entry.requires = requires;
+  const missing = parseStringList(value.missing) ?? [];
+  if (missing.length) entry.missing = missing;
   return entry;
 }
 
@@ -379,7 +386,7 @@ export function parseExtensionRun(raw: string): ExtensionRunResult {
 export function enabledExtensionLanguages(entries: readonly ExtensionEntry[], trusted: boolean): ExtensionLanguageSpec[] {
   const languages: ExtensionLanguageSpec[] = [];
   for (const entry of entries) {
-    if (!entry.enabled || entry.error) continue;
+    if (!usableExtension(entry)) continue;
     if (entry.trustedRequired && !trusted) continue;
     for (const language of entry.contributes.languages) {
       if (!language.id) continue;
@@ -394,7 +401,7 @@ export function extensionPaletteCommands(entries: readonly ExtensionEntry[], tru
   const commands: ExtensionPaletteCommand[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    if (!entry.enabled || entry.error) continue;
+    if (!usableExtension(entry)) continue;
     const blocked = entry.trustedRequired && !trusted;
     for (const command of entry.contributes.commands) {
       if (!command.id || !command.title) continue;
@@ -424,7 +431,7 @@ export function extensionPaletteCommands(entries: readonly ExtensionEntry[], tru
 export function extensionSidebarSections(entries: readonly ExtensionEntry[], trusted: boolean): ExtensionSidebarSection[] {
   const sections: ExtensionSidebarSection[] = [];
   for (const entry of entries) {
-    if (!entry.enabled || entry.error) continue;
+    if (!usableExtension(entry)) continue;
     if (entry.trustedRequired && !trusted) continue;
     for (const item of entry.contributes.sidebar) {
       if (!item.id) continue;
@@ -571,7 +578,7 @@ export function compileHighlighters(
 ): CompiledHighlighter[] {
   const compiled: CompiledHighlighter[] = [];
   for (const entry of entries) {
-    if (!entry.enabled || entry.error) continue;
+    if (!usableExtension(entry)) continue;
     for (const highlighter of entry.contributes.highlighters) {
       const base = { extensionId: entry.id, id: highlighter.id, scope: highlighter.scope };
       const color = resolveHighlighterColor(highlighter.color, tokens);
@@ -660,7 +667,7 @@ export function extensionBlockId(extension: string, block: string): string {
 export function runnableExtensionBlocks(entries: readonly ExtensionEntry[], trusted: boolean): Array<{ extension: ExtensionEntry; block: ExtensionBlockSpec }> {
   if (!trusted) return [];
   return entries
-    .filter((entry) => entry.enabled && !entry.error)
+    .filter((entry) => usableExtension(entry))
     .flatMap((entry) => entry.contributes.blocks.map((block) => ({ extension: entry, block })));
 }
 
@@ -720,7 +727,7 @@ export function extensionKeyBindings(entries: readonly ExtensionEntry[], trusted
   const bindings: ExtensionKeyBinding[] = [];
   const used = new Set(taken);
   for (const entry of entries) {
-    if (!entry.enabled || entry.error) continue;
+    if (!usableExtension(entry)) continue;
     for (const binding of entry.contributes.keybindings ?? []) {
       const key = normalize(binding.key);
       if (!key || used.has(key)) continue;
@@ -731,4 +738,40 @@ export function extensionKeyBindings(entries: readonly ExtensionEntry[], trusted
     }
   }
   return bindings;
+}
+
+/** What this window can do for an extension, for `client:<feature>` requirements. */
+export const CLIENT_FEATURES: ReadonlySet<string> = new Set([
+  "commands", "sidebar", "highlighters", "languages", "blocks", "form", "tui", "openers", "settings", "keybindings", "events",
+]);
+
+/** The requirements neither the daemon nor this window meets. */
+export function unmetRequirements(entry: ExtensionEntry): string[] {
+  const unmet = [...(entry.missing ?? [])];
+  for (const requirement of entry.requires ?? []) {
+    if (!requirement.startsWith("client:")) continue;
+    if (!CLIENT_FEATURES.has(requirement.slice("client:".length)) && !unmet.includes(requirement)) unmet.push(requirement);
+  }
+  return unmet;
+}
+
+/** On, valid, and nothing it needs is missing. */
+export function usableExtension(entry: ExtensionEntry): boolean {
+  return entry.enabled && !entry.error && unmetRequirements(entry).length === 0;
+}
+
+/** "git on the host, and the tui view" style text for what an extension lacks. */
+export function describeRequirements(requirements: readonly string[]): string {
+  const words = requirements.map((requirement) => {
+    const [kind, value] = [requirement.slice(0, requirement.indexOf(":")), requirement.slice(requirement.indexOf(":") + 1)];
+    switch (kind) {
+      case "program": return `${value} on the host`;
+      case "os": return `a ${value} host`;
+      case "protocol": return `outpost protocol ${value} or later`;
+      case "client": return `a window that supports ${value}`;
+      default: return requirement;
+    }
+  });
+  if (words.length <= 1) return words[0] ?? "";
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }

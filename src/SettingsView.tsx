@@ -34,7 +34,7 @@ import {
   type LspUiEntry,
 } from "./settings";
 
-import { compileHighlighters, flattenColorTokens, type ExtensionEntry } from "./extensions";
+import { compileHighlighters, describeRequirements, flattenColorTokens, unmetRequirements, type ExtensionEntry } from "./extensions";
 import { ExtensionInstallCard, ExtensionRowTools } from "./settings/ExtensionManager";
 import { rtlLabel, t } from "./i18n";
 import { agentSetupLine, parseAgentSetup, setupOn, type AgentSetup } from "./state/agentSetup";
@@ -1210,10 +1210,12 @@ export function SettingsView(props: {
                             [{ ...item(), enabled: true, error: undefined }],
                             flattenColorTokens(colors),
                           ).filter((highlighter) => highlighter.error);
+                          const unmet = () => unmetRequirements(item());
                           return (
                             <View
                               testID={"extension-row-" + item().source + "-" + item().id}
                               style={{
+                                opacity: unmet().length ? 0.6 : 1,
                                 flexDirection: "row",
                                 alignItems: "center",
                                 justifyContent: "space-between",
@@ -1231,6 +1233,11 @@ export function SettingsView(props: {
                                 </Text>
                                 <If when={item().description}>
                                   <Text style={{ color: colors.subtle, fontSize: fontSize.sm }}>{item().description}</Text>
+                                </If>
+                                <If when={unmet().length > 0}>
+                                  <Text testID={"extension-needs-" + item().id} style={{ color: colors.warning, fontSize: fontSize.sm }}>
+                                    {`Needs ${describeRequirements(unmet())}, so it can't run here.`}
+                                  </Text>
                                 </If>
                                 <If when={item().error}>
                                   <Text testID={"extension-error-" + item().id} style={{ color: colors.destructive, fontSize: fontSize.sm }}>{item().error}</Text>

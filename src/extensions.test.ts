@@ -4,6 +4,7 @@ import {
   extensionBufferText,
   extensionCommandShellLine,
   extensionCommandUsesTerminal,
+  describeRequirements,
   extensionKeyBindings,
   extensionPaletteCommands,
   extensionSidebarSections,
@@ -15,6 +16,8 @@ import {
   parseExtensionRun,
   parseExtensionSettings,
   parseSidebarLines,
+  unmetRequirements,
+  usableExtension,
   presentExtensionResult,
   resolveHighlighterColor,
   type ExtensionEntry,
@@ -365,4 +368,19 @@ test("extension keys run their commands, and never take a key outpost or the use
   const keys = extensionKeyBindings(entries, false, new Set(["mod+p"]), (key) => key.toLowerCase());
   expect(keys.map((binding) => `${binding.key}:${binding.command.id}`)).toEqual(["mod+shift+g:extension:a:go"]);
   expect(extensionKeyBindings(entries, true, new Set(), (key) => key).map((binding) => binding.key)).toEqual(["mod+shift+g", "mod+p", "f7"]);
+});
+
+test("an extension that needs what the host or the window lacks is greyed out and not used", () => {
+  const [ok, needy] = parseExtensionList(JSON.stringify({ type: "extensions", entries: [
+    { id: "ok", name: "Ok", version: "1", description: "", source: "user", enabled: true, trusted_required: false,
+      requires: ["client:tui", "program:git"], contributes: { commands: [{ id: "go", title: "Go", run: ["true"], output: "none" }] } },
+    { id: "needy", name: "Needy", version: "1", description: "", source: "user", enabled: true, trusted_required: false,
+      requires: ["program:jq", "client:webview"], missing: ["program:jq"],
+      contributes: { commands: [{ id: "go", title: "Go", run: ["true"], output: "none" }] } },
+  ] }));
+  expect(unmetRequirements(ok!)).toEqual([]);
+  expect(unmetRequirements(needy!)).toEqual(["program:jq", "client:webview"]);
+  expect(usableExtension(needy!)).toBe(false);
+  expect(extensionPaletteCommands([ok!, needy!], true).map((command) => command.extensionId)).toEqual(["ok"]);
+  expect(describeRequirements(["program:jq", "client:webview"])).toBe("jq on the host and a window that supports webview");
 });
