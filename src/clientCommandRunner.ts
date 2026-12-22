@@ -19,6 +19,8 @@ export type ClientCommandHost = {
   showText(title: string, text: string): void;
   /// Offers a web link from a terminal: resolves "opened", "copied" or "dismissed".
   offerUrl(url: string): Promise<string>;
+  /// Shows a daemon block in the dock, beside another when it is there: resolves "shown".
+  showBlock(id: string, beside: string | null): Promise<string>;
   focusWindow(): void;
   reportError(failure: unknown): void;
 };
@@ -112,6 +114,10 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
       }
       if (command.type === "open_url") {
         await complete(id, await host.offerUrl(command.url));
+        return;
+      }
+      if (command.type === "show_block") {
+        await complete(id, await host.showBlock(command.id, command.beside));
         return;
       }
       host.showText(command.title, command.text);

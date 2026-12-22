@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 47;
+pub const VERSION: u32 = 48;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -670,6 +670,14 @@ pub enum ClientCommand {
     OpenUrl {
         url: String,
     },
+    /// A block for the window to show in its dock: `outpost block new …
+    /// --show` or `--beside`. With `beside`, the window opens it in a group to
+    /// the right of that block, when the window shows that block.
+    ShowBlock {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        beside: Option<String>,
+    },
 }
 
 /// One queued command returned by `client_command_poll`.
@@ -707,6 +715,12 @@ pub struct PtySession {
     pub status: PtyStatus,
     #[serde(default)]
     pub exit_code: Option<i32>,
+    /// The last state its program reported with OSC 7501 (`idle`, `working`,
+    /// `blocked`, `error` or `done`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_message: Option<String>,
 }
 
 /// How a structured agent session talks to its CLI.

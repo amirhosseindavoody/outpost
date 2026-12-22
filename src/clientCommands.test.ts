@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { isVirtualBufferPath, isWebUrl, lookupCommand, parseClientCommands, pathInsideWorkspace, virtualBufferPath } from "./clientCommands";
+import { isVirtualBufferPath, isWebUrl, lookupCommand, parseClientCommands, pathInsideWorkspace, virtualBufferPath, isShowableBlockId } from "./clientCommands";
 
 test("parses queued open, run, and show commands", () => {
   const commands = parseClientCommands(JSON.stringify({
@@ -60,4 +60,14 @@ test("a web link to offer is http or https only", () => {
   expect(isWebUrl("file:///etc/passwd")).toBe(false);
   expect(isWebUrl("https://a b")).toBe(false);
   expect(() => parseClientCommands(JSON.stringify({ type: "client_commands", commands: [{ id: 2, command: { type: "open_url", url: "file:///x" } }] }))).toThrow();
+});
+
+test("a block to show is a terminal or agent session, beside another when it says so", () => {
+  const raw = (command: unknown) => JSON.stringify({ type: "client_commands", commands: [{ id: 3, command }] });
+  expect(parseClientCommands(raw({ type: "show_block", id: "terminal:1a-2", beside: "agent:s9" }))).toEqual([
+    { id: 3, command: { type: "show_block", id: "terminal:1a-2", beside: "agent:s9" } },
+  ]);
+  expect(parseClientCommands(raw({ type: "show_block", id: "agent:s9", beside: "files" }))[0].command).toEqual({ type: "show_block", id: "agent:s9", beside: null });
+  expect(isShowableBlockId("ext:demo/board")).toBe(false);
+  expect(() => parseClientCommands(raw({ type: "show_block", id: "workspace" }))).toThrow();
 });
