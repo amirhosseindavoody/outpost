@@ -95,6 +95,7 @@ export function AgentSidebar(props: {
   root: string;
   connected: boolean;
   onSettings: () => void;
+  onShowChat: () => void;
   /** Keeps the list's scope; without it the switch only changes the store. */
   onScope?: (scope: AgentScope) => void;
   /** Switches the window to `root` and opens session `id` there. */
@@ -102,6 +103,11 @@ export function AgentSidebar(props: {
   terminal: JSX.Element;
 }) {
   const mode = signal<"sessions" | "terminal">("sessions");
+  function openNew() {
+    mode.set("sessions");
+    props.onShowChat();
+    props.store.openNew();
+  }
   // Forks sit under the session they came from. Side questions show inside
   // their session, not as rows of their own.
   const folded = signal<ReadonlySet<string>>(new Set());
@@ -143,7 +149,7 @@ export function AgentSidebar(props: {
       now={props.store.now()}
       selected={props.store.screen() === "session" && props.store.selectedId() === treeRow().view.info.id}
       busy={props.store.busy()}
-      onOpen={() => props.store.openSession(treeRow().view.info.id)}
+      onOpen={() => { props.onShowChat(); props.store.openSession(treeRow().view.info.id); }}
       onFold={() => toggleFold(treeRow().view.info.id)}
       onDelete={() => { void props.store.close(treeRow().view.info.id); }}
     />
@@ -169,7 +175,7 @@ export function AgentSidebar(props: {
             disabled={!props.connected || props.store.busy()}
             size={layout.controlXs}
             iconSize={layout.iconSm}
-            onPress={() => { mode.set("sessions"); props.store.openNew(); }}
+            onPress={openNew}
           />
           <IconButton
             testID="agent-refresh"
@@ -261,7 +267,7 @@ export function AgentSidebar(props: {
                 <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 500 }}>{t("agent.configure")}</Text>
               </Button>
             }>
-              <Button testID="agent-empty-new" disabled={!props.connected} onPress={() => props.store.openNew()} style={emptyAction}>
+              <Button testID="agent-empty-new" disabled={!props.connected} onPress={openNew} style={emptyAction}>
                 <Icon name="plus" size={layout.iconXs} color={colors.foreground} />
                 <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 500 }}>{t("agent.new")}</Text>
               </Button>
