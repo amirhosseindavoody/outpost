@@ -536,7 +536,7 @@ function App() {
         recentFiles.set([]);
         return;
       }
-      recentFiles.set(saved.recentFiles?.length ? saved.recentFiles : recentFilesFromTabs(saved.tabs, saved.activeFile));
+      recentFiles.set((saved.recentFiles?.length ? saved.recentFiles : recentFilesFromTabs(saved.tabs, saved.activeFile)).filter((path) => !transientTab(path)));
       // Open the saved tree, outermost first, so each folder loads below its parent.
       const reopen = [...(saved.expandedFolders ?? [])].sort((a, b) => a.split("/").length - b.split("/").length);
       // Folders that no longer exist are skipped.
@@ -668,9 +668,11 @@ function App() {
 
   effect(() => {
     if (!restored()) return;
-    const path = editor.selected();
+    // A viewer counts as its file; a block or a virtual buffer is no file.
+    const selected = editor.selected();
+    const path = !selected || isBlockPath(selected) || isVirtualBufferPath(selected) ? "" : viewerTarget(selected);
     const current = recentFiles();
-    const next = pushRecentFile(current, path ?? "");
+    const next = pushRecentFile(current, path);
     if (next !== current) recentFiles.set(next);
   });
 
