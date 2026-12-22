@@ -4,6 +4,7 @@
 # and state folders under $DBG_WORK/home, so nothing carries over from the
 # runner's own files.
 #
+#   "$DBG_TOOLS/app.sh" checkout REF       # checks out a branch or commit of origin to build
 #   "$DBG_TOOLS/app.sh" build              # cargo build --locked
 #   "$DBG_TOOLS/app.sh" demo [DIR]         # makes a small project at DIR (default $DBG_WORK/demo)
 #   "$DBG_TOOLS/app.sh" start [DIR]        # starts outpost on DIR and waits for its window
@@ -13,8 +14,12 @@
 #   "$DBG_TOOLS/app.sh" stop
 set -euo pipefail
 
-repo=${GITHUB_WORKSPACE:-$(git -C "$(dirname "$0")" rev-parse --show-toplevel)}
+session=${GITHUB_WORKSPACE:-$(git -C "$(dirname "$0")" rev-parse --show-toplevel)}
 work=${DBG_WORK:-/tmp/linux-debug-work}
+# What gets built: a checkout of its own (see checkout) once there is one, so
+# that the session's own branch stays clean for the runner; else the session's.
+repo=$session
+[ -d "$work/outpost/.git" ] || [ -f "$work/outpost/.git" ] && repo=$work/outpost
 home=$work/home
 mkdir -p "$home/config" "$home/state" "$home/cache" "$home/data"
 export XDG_CONFIG_HOME=$home/config XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache XDG_DATA_HOME=$home/data
@@ -41,6 +46,18 @@ MD
 }
 
 case ${1:-} in
+    checkout)
+        shift
+        ref=${1:?checkout needs a branch or commit}
+        git -C "$session" fetch -q origin "$ref"
+        sha=$(git -C "$session" rev-parse FETCH_HEAD)
+        if [ -e "$work/outpost/.git" ]; then
+            git -C "$work/outpost" checkout -q --detach "$sha"
+        else
+            git -C "$session" worktree add -q --detach "$work/outpost" "$sha"
+        fi
+        git -C "$work/outpost" log --oneline -1
+        ;;
     build)
         cargo build --locked
         ;;
