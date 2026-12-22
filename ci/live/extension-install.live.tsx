@@ -10,7 +10,7 @@ const out = "/tmp/live";
 
 test("Settings installs an extension from Git, and saves its settings", async () => {
   const app = await open("../../App.tsx");
-  app.onDialog((dialog) => (dialog.title.startsWith("Install") ? "Install" : dialog.title.startsWith("Update") ? "Update" : null));
+  app.onDialog((dialog) => (dialog.title?.startsWith("Install") ? "Install" : dialog.title?.startsWith("Update") ? "Update" : null));
   await app.waitFor("id:entry-README.md");
   await app.press("id:entry-README.md");
   await app.keyboard.press("mod+,");
