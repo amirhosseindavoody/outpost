@@ -32,7 +32,7 @@ $setup = @"
 set -e
 apk add --no-cache openssh-server bash curl tar gzip unzip git >/dev/null
 ssh-keygen -A >/dev/null
-sed -i 's/^#\?Port .*/Port $Port/; s/^#\?PermitRootLogin .*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config
+sed -i 's/^#\?Port .*/Port $Port/; s/^#\?PermitRootLogin .*/PermitRootLogin prohibit-password/; s/^#\?AllowTcpForwarding .*/AllowTcpForwarding yes/' /etc/ssh/sshd_config
 mkdir -p /root/.ssh /root/project
 chmod 700 /root/.ssh
 [ -e /root/project/README.md ] || echo 'A project on the Linux host of a Windows debug session.' >/root/project/README.md
