@@ -7,7 +7,7 @@ const out = "/tmp/live";
 test("viewers: table, image, hex, SVG, Open With", async () => {
   const app = await open("../../App.tsx");
   await app.waitFor("id:entry-data");
-  await app.press("id:entry-data");
+  if (!app.shows("id:entry-data/cities.csv")) await app.press("id:entry-data");
   await app.waitFor("id:entry-data/cities.csv");
 
   await app.press("id:entry-data/cities.csv");
