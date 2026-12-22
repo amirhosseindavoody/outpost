@@ -2964,7 +2964,7 @@ function App() {
     "refresh": () => run(() => refreshExplorer()),
     "explorer-cut": cutExplorerSelection,
     "explorer-paste": () => { void pasteCutEntries(); },
-    "new-explorer": () => { openExplorerBlock(folder(), editor.selected() && !isBlockPath(editor.selected()!) ? viewerTarget(editor.selected()!) : undefined); },
+    "new-explorer": () => { const path = editor.lastFile(); openExplorerBlock(folder(), path ? viewerTarget(path) : undefined); },
     "reveal-active-file": () => { void revealActiveFile(); },
     "open-with": () => openActiveWithMenu(),
     "filter-explorer": () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); },
@@ -3260,8 +3260,8 @@ function App() {
           tree={tree}
           workspaceName={folderTitle("")}
           activePath={() => {
-            const selected = editor.selected();
-            return selected && !isBlockPath(selected) ? viewerTarget(selected) : null;
+            const path = editor.lastFile();
+            return path ? viewerTarget(path) : null;
           }}
           gitStatus={(path, folder) => gitEntryStatus(gitStatus()?.entries ?? [], path, folder)}
           onOpen={(path, preview) => { void openFile(path, undefined, preview); }}
