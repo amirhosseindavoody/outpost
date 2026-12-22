@@ -658,7 +658,8 @@ export function TerminalPane(props: {
     try {
       await WorkspaceHost.ptyClose(id);
     } catch (failure) {
-      if (!disposed) props.onError(failure);
+      // A shell the daemon lost (it restarted) is already gone.
+      if (!disposed && !/unknown workspace PTY/.test(String((failure as Error)?.message ?? failure))) props.onError(failure);
     }
   }
 
