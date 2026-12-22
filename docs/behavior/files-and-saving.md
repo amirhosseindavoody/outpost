@@ -1,0 +1,54 @@
+# Files, buffers and saving
+
+## One buffer per file, shared
+
+When you open a text file, the daemon loads it into a **buffer** shared by every window on that workspace. Each buffer has a revision number. The editor applies your typing at once and sends the change (just the changed span, with a hash of the text it applies to) with the revision it was based on. If the hash doesn't match, the editor sends the whole text instead. Two windows editing the same file therefore stay in step, and neither can overwrite a revision it hasn't seen.
+
+## Saving
+
+**Save** writes the buffer the daemon holds, in the file's original encoding and line ending:
+
+- Encodings: UTF-8 (with or without a BOM), UTF-16 LE and BE, and Latin-1. The status bar shows the encoding and line ending. The palette's Encoding group has **Reload as …** (read the file again in another encoding) **Save as …** (change the encoding or BOM) and **Set line ending to …**; both mark the buffer unsaved.
+- The editor always works in LF; the original line ending comes back on save.
+- Before writing, the daemon checks that the file on disk hasn't changed since it was loaded.
+
+Format on save (Settings ▸ Local ▸ Editor) formats with the file's language server first.
+
+## Conflicts
+
+If the file changed on disk while you had unsaved edits, the editor shows **The file changed on disk** above the text (or **The daemon has a newer version** after a reconnect, when your draft is stale):
+
+| Choice | Result |
+| --- | --- |
+| **Compare** | Show your draft and the other version side by side. |
+| **Reload disk** / **Use daemon version** | Take the other version and drop your edits. |
+| **Keep my edits** | Keep your draft and treat the other version as the new baseline, so your next save overwrites it. |
+
+A file without unsaved edits simply reloads when it changes on disk.
+
+## Unsaved work survives
+
+The daemon checkpoints every dirty buffer, and every untitled buffer, in its private state folder. If the window closes, the connection drops or the daemon restarts, the drafts come back the next time the file opens. Untitled buffers must be given a path before they can be saved.
+
+## Large files
+
+A file over 1 MiB opens in the **large file view** instead of a buffer:
+
+- The file stays on disk; the view reads it a page (up to 1 MiB) at a time and can jump to a line or search forward in 64 MiB steps.
+- Edits are kept as byte-range replacements and written to a journal before they apply.
+- Save checks the size and modification time, writes through a temporary file and renames it into place, then deletes the journal.
+- If the window or daemon stops with unsaved edits, the next open offers to recover or discard them.
+- A file with a NUL byte in its first 64 KiB is treated as binary and opens in the hex viewer.
+
+## Explorer operations
+
+- Paths stay inside the workspace: no `..`, and symlinks can't lead out.
+- Rename, move and paste never overwrite; a name clash asks whether to **Overwrite** or **Skip**.
+- An entry with unsaved edits in it can't be renamed, moved or deleted until you save or discard them.
+- Delete removes a folder and everything in it.
+- New file and new folder create missing parent folders (`a/b/c.txt`).
+- Copies between hosts never replace an existing file and stop past 2000 files or 1 GiB.
+
+## Multi-file edits
+
+Rename Symbol, code actions that touch several files, and Replace in Files all preview their changes first. On apply, the daemon checks each buffer's revision and each file's bytes, writes everything, and rolls every file back if any step fails.

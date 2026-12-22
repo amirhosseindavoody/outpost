@@ -1,0 +1,40 @@
+# Workspaces and hosts
+
+A **host** is any machine that runs `outpostd`. A **workspace** is one root folder on one host. A window shows one workspace at a time, and almost everything in it (buffers, terminals, Git, language servers, agent sessions, trust) belongs to that workspace.
+
+## Targets
+
+You name a workspace with a target:
+
+| Target | Example |
+| --- | --- |
+| A local path | `outpost ~/src/app` |
+| An SSH host and path | `outpost ssh dev@build-box:/srv/app` |
+| A saved SSH name | `outpost ssh build` (from `remotes.json`) |
+| A dev container | `container:<id>:<path>`, made by **Dev Container: Reopen in Container** |
+
+`outpost --restore` reopens the last target. A relative path on a remote host is relative to the daemon user's home.
+
+The daemon resolves the target to a canonical root, and two windows on the same root share it: same buffers, same terminals, same agent sessions.
+
+## The workspace rail
+
+The project menu at the top left of the window lists saved workspaces, local and SSH, and the Git worktrees of the current repository. Choosing one switches the window to it: the app saves the current workspace's tabs, dock and terminals, closes its connection, opens the new root and restores what it saved for that one. You can add, rename and remove entries that aren't active.
+
+![The project menu with the workspace rail](../images/ui-workspace-rail.png)
+
+## Worktrees
+
+From the project switcher or **Git: New worktree**, you can create a Git worktree for a new or existing branch, switch to it, and remove it. Removing refuses the main checkout, a locked worktree and one with changes, and keeps the branch.
+
+## Several hosts in one window
+
+A window can also show other saved workspaces beside its own, read-only for browsing and copying: **Open another workspace beside this one** opens that workspace's explorer as a block in the dock, marked with its host. You can read files there, copy them to your workspace from the menu, or drag them onto the other explorer. See [connections](../architecture/connections.md#several-hosts-in-one-window).
+
+## What belongs to a workspace, and what doesn't
+
+| Belongs to the workspace | Belongs to the host (all workspaces) | Belongs to your machine |
+| --- | --- | --- |
+| Buffers and drafts, terminals, agent sessions, language server processes, trust choice, `.outpost/settings.json`, workspace extensions, the shared dock layout | Daemon config (shell, language servers, agents), user extensions and their settings, installed language servers, agent setup files | Client settings, themes, keybindings, the workspace rail, window state |
+
+Agent sessions belong to the workspace they started in, but the Agents sidebar can list every session on the host with **All workspaces**. See [agent sessions](agents.md).

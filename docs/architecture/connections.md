@@ -1,0 +1,42 @@
+# Connections and hosts
+
+The app reaches a daemon in one of four ways. Whichever it uses, the protocol on top is the same, so every feature works the same way locally and remotely.
+
+| Target | How you open it | How the app connects |
+| --- | --- | --- |
+| Local folder (Linux) | `outpost /path` | The per-user Unix socket. The app starts the daemon if none is running. |
+| SSH host | `outpost ssh user@host:/path`, or a name from `remotes.json` | `ssh host outpostd --stdio`. The gateway relays frames to that host's daemon socket. |
+| WSL | `outpost.exe ssh <host>:/path` to a WSL distribution running sshd, or `outpost` from a WSL terminal | As SSH, or as local inside WSL. |
+| Dev container | Palette: **Dev Container: Reopen in Container**, or `outpost devcontainer open` | The app copies `outpostd` into the container and runs it with `docker exec`. The target is `container:<id>:<path>`. |
+
+## SSH
+
+SSH carries only frames: it allocates no terminal, uses stdout for frames and stderr for errors, and inherits OpenSSH's authentication and host-key checks. The remote path travels in a frame, not on the command line.
+
+Before it opens the stream, the app makes sure the host has a daemon that speaks its protocol version:
+
+1. It probes the host: Linux on x86-64 or ARM64, and whether `outpostd` is already in `~/.local/share/outpost/bin` or on `PATH`.
+2. If the daemon is missing or a different version, it uploads one (a local build, a cached release, or the one built into `outpost.exe`) and installs it under a lock.
+3. If an older daemon is running with clients attached, the window asks before it replaces it, because that ends those clients' terminals.
+
+Saved names live in `remotes.json` next to `client.json` and are listed by `outpost remotes`. The workspace rail in the project menu also keeps named local and SSH workspaces.
+
+## Dev containers
+
+The app reads `.devcontainer/devcontainer.json` or `.devcontainer.json` (JSON with comments) and supports `name`, `image`, `build`, `workspaceFolder`, `forwardPorts`, `remoteUser`, `containerEnv`, `postCreateCommand` and `runArgs`. It works for a local workspace only, and not with Docker Compose. The palette and `outpost devcontainer up|rebuild|down|status|open` start, rebuild, stop and inspect it, and the **Dev Container Log** tab shows each step.
+
+## Several hosts in one window
+
+A window has one workspace, but it can open other saved workspaces beside it: run **Open another workspace beside this one** from the palette. Each extra target gets its own connection (its own `hello` and `open`), so it can be another SSH host, a container or a local folder. Its explorer opens in the dock, marked with the host.
+
+Resources name their host as `file://<host>/<path>`, with an empty host for the window's own workspace. Copying between hosts reads the source a page at a time with `fs_read_range` and writes the destination with `fs_write`; it never replaces a file that is already there, and it stops past 2000 files or 1 GiB.
+
+![An explorer for a second host in the dock](../images/dock-explorer-host.png)
+
+## Port tunnels
+
+When a program in a workspace terminal listens on a TCP port, the **Ports** block offers to open it. For a local workspace that is `localhost`. For an SSH workspace the native module starts `ssh -N -L` and opens the local end. See [ports and tunnels](../behavior/ports.md).
+
+## Links from remote programs
+
+Terminals the daemon starts get `BROWSER` pointed at a script that runs `outpost open <url>`. A sign-in link printed by a CLI on a remote host therefore shows in your window, with **Open in browser** and **Copy link**, instead of trying to start a browser on the server.
