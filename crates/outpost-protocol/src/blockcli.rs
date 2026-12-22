@@ -240,7 +240,6 @@ mod tests {
                 .unwrap_err()
                 .starts_with("Usage")
         );
-        drop(send);
         assert_eq!(sent[2]["args"]["rows"], 30);
     }
 }
