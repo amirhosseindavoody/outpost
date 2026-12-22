@@ -37,6 +37,8 @@ nohup bash -c '
     sleep 1
   done
   sleep 3
+  "$cli" block send "$term" "PS1=\"\\W \\$ \"; clear" --submit
+  sleep 1
   "$cli" block send "$term" "git log --oneline --decorate -3 && ls" --submit
   until [ -f "$shots/explorer-agent-marks.png" ]; do sleep 2; done
   "$cli" block send "$term" "clear; python3 -m http.server 8765 >/dev/null 2>&1 &" --submit
