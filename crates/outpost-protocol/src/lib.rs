@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 51;
+pub const VERSION: u32 = 52;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -1680,6 +1680,15 @@ pub struct ExtensionEntry {
     /// The Git URL a user extension was installed from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_from: Option<String>,
+    /// What the extension needs: `protocol:<n>`, `program:<name>` and
+    /// `os:<name>`, which the daemon checks, and `client:<feature>`, which
+    /// the window checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    /// The requirements the daemon can't meet. The extension doesn't run
+    /// while any is missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2830,6 +2839,8 @@ mod tests {
                         }],
                     },
                     installed_from: Some("https://example.com/notes.git".into()),
+                    requires: vec!["program:git".into(), "client:form".into()],
+                    missing: vec!["program:git".into()],
                 }],
             },
             Response::ExtensionRun {

@@ -46,6 +46,8 @@ struct Manifest {
     description: String,
     #[serde(default)]
     contributes: ExtensionContributes,
+    #[serde(default)]
+    requires: Vec<String>,
 }
 
 pub fn list(workspace: &Path) -> Result<Vec<ExtensionEntry>> {
@@ -474,6 +476,7 @@ fn manifest_clone(manifest: &Manifest) -> Manifest {
         version: manifest.version.clone(),
         description: manifest.description.clone(),
         contributes: manifest.contributes.clone(),
+        requires: manifest.requires.clone(),
     }
 }
 
@@ -682,6 +685,8 @@ fn error_entry(
         error: Some(message),
         contributes: ExtensionContributes::default(),
         installed_from: None,
+        requires: Vec::new(),
+        missing: Vec::new(),
     }
 }
 
@@ -779,6 +784,22 @@ fn validate_manifest(
         problems.push("extension description must not contain NUL".into());
     }
     let contributes = validate_contributes(manifest.contributes, &mut problems);
+    if manifest.requires.len() > 32 {
+        problems.push("an extension lists at most 32 requirements".into());
+    }
+    for requirement in &manifest.requires {
+        if !valid_requirement(requirement) {
+            problems.push(format!(
+                "requirement {requirement} is not protocol:<n>, program:<name>, os:<name> or client:<feature>"
+            ));
+        }
+    }
+    let missing: Vec<String> = manifest
+        .requires
+        .iter()
+        .filter(|requirement| valid_requirement(requirement) && !daemon_meets(requirement))
+        .cloned()
+        .collect();
     if problems.is_empty() {
         ExtensionEntry {
             id: dir_id.to_owned(),
@@ -791,6 +812,8 @@ fn validate_manifest(
             error: None,
             contributes,
             installed_from: None,
+            requires: manifest.requires,
+            missing,
         }
     } else {
         error_entry(dir_id, source, enabled, problems.join("; "))
@@ -1388,6 +1411,11 @@ fn runnable<'a>(
     if let Some(error) = &entry.error {
         bail!("{error}");
     }
+    ensure!(
+        entry.missing.is_empty(),
+        "{id} needs {}, which this host does not have",
+        entry.missing.join(", ")
+    );
     ensure!(entry.enabled, "extension is disabled");
     if entry.trusted_required && !trusted {
         bail!("workspace is not trusted");
@@ -1411,8 +1439,55 @@ fn preferred<'a>(
     }
 }
 
+/// A requirement the manifest may list.
+fn valid_requirement(requirement: &str) -> bool {
+    let Some((kind, value)) = requirement.split_once(':') else {
+        return false;
+    };
+    let word = !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '+'));
+    match kind {
+        "protocol" => value.parse::<u32>().is_ok(),
+        "program" | "os" | "client" => word,
+        _ => false,
+    }
+}
+
+/// Whether this daemon meets a requirement. `client:` ones are the window's.
+fn daemon_meets(requirement: &str) -> bool {
+    let Some((kind, value)) = requirement.split_once(':') else {
+        return false;
+    };
+    match kind {
+        "protocol" => value
+            .parse::<u32>()
+            .is_ok_and(|version| version <= outpost_protocol::VERSION),
+        "program" => program_on_path(value),
+        "os" => value == std::env::consts::OS,
+        "client" => true,
+        _ => false,
+    }
+}
+
+fn program_on_path(name: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| {
+        fs::metadata(dir.join(name))
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    })
+}
+
 fn is_runnable(entry: &ExtensionEntry, trusted: bool) -> bool {
-    entry.error.is_none() && entry.enabled && (trusted || !entry.trusted_required)
+    entry.error.is_none()
+        && entry.missing.is_empty()
+        && entry.enabled
+        && (trusted || !entry.trusted_required)
 }
 
 #[cfg(test)]
@@ -2217,6 +2292,53 @@ mod tests {
         );
         let log = fs::read_to_string(roots.workspace.join("events.log")).unwrap();
         assert_eq!(log.trim(), r#"{"event":"file_saved","path":"a.txt"}"#);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_extension_that_needs_what_the_host_lacks_lists_it_and_does_not_run() {
+        assert!(valid_requirement("protocol:52"));
+        assert!(valid_requirement("program:git"));
+        assert!(valid_requirement("client:tui"));
+        assert!(!valid_requirement("program:"));
+        assert!(!valid_requirement("program:a b"));
+        assert!(!valid_requirement("gpu:yes"));
+        assert!(daemon_meets("program:sh"));
+        assert!(!daemon_meets("program:surely-not-installed-outpost"));
+        assert!(daemon_meets(&format!(
+            "protocol:{}",
+            outpost_protocol::VERSION
+        )));
+        assert!(!daemon_meets(&format!(
+            "protocol:{}",
+            outpost_protocol::VERSION + 1
+        )));
+        assert!(daemon_meets(&format!("os:{}", std::env::consts::OS)));
+
+        let dir = temp_tree();
+        let roots = roots(&dir);
+        fs::create_dir_all(&roots.workspace).unwrap();
+        write_manifest(
+            &roots.user_dir,
+            "me.needs",
+            r#"{"outpost":1,"id":"me.needs","name":"Needs","version":"1","description":"",
+                "requires":["program:sh","program:surely-not-installed-outpost","client:tui"],
+                "contributes":{"commands":[{"id":"go","title":"Go","run":["true"],"output":"none"}]}}"#,
+        );
+        let entries = list_locked(&roots, true).unwrap();
+        let entry = entries.iter().find(|entry| entry.id == "me.needs").unwrap();
+        assert_eq!(entry.error, None);
+        assert_eq!(
+            entry.missing,
+            ["program:surely-not-installed-outpost".to_owned()]
+        );
+        let error = runnable(&entries, "me.needs", true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("needs program:surely-not-installed-outpost"),
+            "{error}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
