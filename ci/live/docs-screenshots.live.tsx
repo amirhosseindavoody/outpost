@@ -212,6 +212,8 @@ test("terminal activity, ports and a link from a terminal", async () => {
 
 test("the workspace rail, a terminal in the dock, an extension that can't run", async () => {
   const app = await open("../../App.tsx");
+  await palette(app, "Close all tabs");
+  await app.wait(500);
   await app.press("id:project-switcher");
   await app.waitFor("id:workspace-rail");
   await shot(app, "ui-workspace-rail");
