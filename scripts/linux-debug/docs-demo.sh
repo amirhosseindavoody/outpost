@@ -4,6 +4,7 @@
 #
 #   "$DBG_TOOLS/app.sh" checkout main && "$DBG_TOOLS/app.sh" build
 #   "$DBG_TOOLS/docs-demo.sh"           # makes the workspace, starts the app and a helper
+#   "$DBG_TOOLS/docs-demo.sh" helper    # only the helper, for an app that is already running
 #   "$DBG_TOOLS/app.sh" drive ci/live/docs-screenshots.live.tsx
 #
 # The workspace has a small Git history with uncommitted changes, the demo
@@ -21,6 +22,34 @@ dir=$work/docsdemo
 shots=/tmp/live/docs
 
 export XDG_CONFIG_HOME=$work/home/config XDG_STATE_HOME=$work/home/state XDG_CACHE_HOME=$work/home/cache XDG_DATA_HOME=$work/home/data
+cli=$repo/target/debug/outpost
+
+# The helper: drives the window's terminals with the outpost CLI.
+helper() {
+nohup bash -c '
+  cli=$1 dir=$2 shots=$3
+  cd "$dir"
+  export OUTPOST_ROOT=$dir
+  term=""
+  for i in $(seq 1 600); do
+    term=$("$cli" block list 2>/dev/null | awk "\$1 ~ /^terminal:/ { print \$1; exit }") || true
+    [ -n "$term" ] && break
+    sleep 1
+  done
+  sleep 3
+  "$cli" block send "$term" "git log --oneline --decorate -3 && ls" --submit
+  until [ -f "$shots/explorer-agent-marks.png" ]; do sleep 2; done
+  "$cli" block send "$term" "clear; python3 -m http.server 8765 >/dev/null 2>&1 &" --submit
+  sleep 2
+  "$cli" block send "$term" "printf %b \"\\033]7501;blocked;Approve the migration?\\007\"" --submit
+  sleep 8
+  "$cli" block send "$term" "outpost open https://example.com/docs" --submit
+' _ "$cli" "$dir" "$shots" >"$work/docs-helper.log" 2>&1 &
+echo "helper started (log: $work/docs-helper.log)"
+}
+
+if [ "${1:-}" = helper ]; then helper; exit 0; fi
+
 "$tools/app.sh" stop
 rm -rf "$dir" "$work/home" "$shots"
 mkdir -p "$shots" "$XDG_CONFIG_HOME/outpost"
@@ -64,26 +93,4 @@ cat >"$XDG_CONFIG_HOME/outpost/config.json" <<JSON
 JSON
 
 "$tools/app.sh" start "$dir"
-
-# The helper: drives the window's terminals with the outpost CLI.
-cli=$repo/target/debug/outpost
-nohup bash -c '
-  cli=$1 dir=$2 shots=$3
-  cd "$dir"
-  export OUTPOST_ROOT=$dir
-  term=""
-  for i in $(seq 1 600); do
-    term=$("$cli" block list 2>/dev/null | awk "\$1 ~ /^terminal:/ { print \$1; exit }") || true
-    [ -n "$term" ] && break
-    sleep 1
-  done
-  sleep 3
-  "$cli" block send "$term" "git log --oneline --decorate -3 && ls" --submit
-  until [ -f "$shots/explorer-agent-marks.png" ]; do sleep 2; done
-  "$cli" block send "$term" "clear; python3 -m http.server 8765 >/dev/null 2>&1 &" --submit
-  sleep 2
-  "$cli" block send "$term" "printf %b \"\\033]7501;blocked;Approve the migration?\\007\"" --submit
-  sleep 8
-  "$cli" block send "$term" "outpost open https://example.com/docs" --submit
-' _ "$cli" "$dir" "$shots" >"$work/docs-helper.log" 2>&1 &
-echo "helper started (log: $work/docs-helper.log)"
+helper
