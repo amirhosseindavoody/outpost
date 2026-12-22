@@ -531,8 +531,10 @@ export function SettingsView(props: {
     <View testID="settings-view" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
       <View style={{
         flexDirection: "row",
+        flexWrap: "wrap",
         alignItems: "center",
         paddingHorizontal: space.comfy,
+        paddingVertical: space.tight,
         minHeight: 40,
         gap: space.base,
         backgroundColor: colors.surface,
@@ -540,7 +542,7 @@ export function SettingsView(props: {
         borderColor: colors.border,
       }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, ...rtlLabel }}>{t("settings.title")}</Text>
-        <Tabs orientation="horizontal" accessibilityLabel="Settings scope" style={{ flexDirection: "row", gap: space.snug, flex: 1 }}>
+        <Tabs orientation="horizontal" accessibilityLabel="Settings scope" style={{ flexDirection: "row", gap: space.snug, flexGrow: 1 }}>
           <Tab testID="settings-scope-local" selected={scope() === "local"} onPress={() => switchScope("local")}
             selectedStyle={{ backgroundColor: colors.selected }} style={button}>
             <Text style={{ color: scope() === "local" ? colors.foreground : colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("settings.local")}</Text>
