@@ -2224,7 +2224,7 @@ test("walks the explorer tree with the arrow keys, creates entries, and badges G
   await app.rightClick("id:entry-src");
   await app.waitUntil(() => (app.menu()?.length ?? 0) > 0);
   expect(app.menu()!.map((item) => item.label)).toEqual([
-    "New file", "New folder", "Rename", "Cut", "Paste", "Copy path", "Copy relative path", "Delete",
+    "Open in New Explorer", "New file", "New folder", "Rename", "Cut", "Paste", "Copy path", "Copy relative path", "Delete",
   ]);
   expect(app.menu()!.find((item) => item.label === "Paste")?.disabled).toBe(true);
   await app.chooseMenuItem("New folder");
@@ -6987,7 +6987,7 @@ function fakeLargeFile(lines: number) {
 }
 
 test("opens a second explorer in the dock, navigates up and reveals the active file", async () => {
-  const app = await open("App.tsx", { platform: "linux", width: 1100, height: 700 });
+  const app = await open("App.tsx", { platform: "linux", width: 1100, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");
   await app.rightClick("id:entry-src");
   await app.chooseMenuItem("Open in New Explorer");
