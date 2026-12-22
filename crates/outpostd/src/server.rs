@@ -1854,6 +1854,42 @@ impl Session {
                     entries: crate::extensions::set_enabled(workspace.path(), &id, enabled)?,
                 }
             }
+            Request::InstallExtension {
+                url,
+                git_ref,
+                update,
+            } => {
+                let workspace = self.workspace()?;
+                let entries =
+                    crate::extensions::install(workspace.path(), &url, git_ref.as_deref(), update)?;
+                crate::events::pulse();
+                Response::Extensions { entries }
+            }
+            Request::UninstallExtension { id } => {
+                let workspace = self.workspace()?;
+                let entries = crate::extensions::uninstall(workspace.path(), &id)?;
+                crate::events::pulse();
+                Response::Extensions { entries }
+            }
+            Request::ExtensionSettings { id } => {
+                let workspace = self.workspace()?;
+                let (values, secrets_set) = crate::extensions::settings(workspace.path(), &id)?;
+                Response::ExtensionSettings {
+                    id,
+                    values,
+                    secrets_set,
+                }
+            }
+            Request::SetExtensionSettings { id, values } => {
+                let workspace = self.workspace()?;
+                let (values, secrets_set) =
+                    crate::extensions::set_settings(workspace.path(), &id, values)?;
+                Response::ExtensionSettings {
+                    id,
+                    values,
+                    secrets_set,
+                }
+            }
             Request::RunExtensionCommand { extension, command } => {
                 let workspace = self.workspace()?;
                 let output =

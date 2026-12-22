@@ -922,6 +922,66 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// Clone an extension from a Git URL into the daemon's user extensions.
+    pub async fn install_extension(
+        url: String,
+        git_ref: String,
+        update: bool,
+    ) -> Result<String, String> {
+        blocking(move || {
+            extension_entries(Request::InstallExtension {
+                url,
+                git_ref: (!git_ref.is_empty()).then_some(git_ref),
+                update,
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Remove an extension that was installed from a URL.
+    pub async fn uninstall_extension(id: String) -> Result<String, String> {
+        blocking(move || extension_entries(Request::UninstallExtension { id }))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// An extension's settings: `{id, values, secrets_set}`.
+    pub async fn extension_settings(id: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(
+                Request::ExtensionSettings { id },
+                |response| match response {
+                    Response::ExtensionSettings { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected extension settings response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Change an extension's settings from a JSON object of key to value
+    /// (null clears one).
+    pub async fn set_extension_settings(id: String, values: String) -> Result<String, String> {
+        blocking(move || {
+            let values: std::collections::BTreeMap<String, serde_json::Value> =
+                serde_json::from_str(&values).map_err(|error| error.to_string())?;
+            with_client_request(Request::SetExtensionSettings { id, values }, |response| {
+                match response {
+                    Response::ExtensionSettings { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected extension settings response".into()),
+                }
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Read extension manifests again.
     pub async fn reload_extensions() -> Result<String, String> {
         blocking(move || extension_entries(Request::ReloadExtensions))

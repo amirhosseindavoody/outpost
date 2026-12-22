@@ -3922,6 +3922,8 @@ function App() {
                   extensionsBusy={extensionsBusy}
                   onSetExtensionEnabled={(id, enabled) => { void setExtensionEnabled(id, enabled); }}
                   onReloadExtensions={() => { void reloadExtensions(); }}
+                  onExtensionsChanged={(entries) => extensions.set(entries)}
+                  daemonHost={workspace()?.host ?? "this computer"}
                   onClientSaved={(payload) => {
                     clientConfig.set(payload);
                     syncExplicitWrap(payload.json, workspaceConfig().json);

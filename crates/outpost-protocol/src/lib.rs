@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 49;
+pub const VERSION: u32 = 50;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -571,6 +571,29 @@ pub enum Request {
     RunExtensionSidebar {
         extension: String,
         sidebar: String,
+    },
+    /// Clone an extension from a Git URL into the user extensions folder.
+    InstallExtension {
+        url: String,
+        /// A branch or tag; the default branch when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_ref: Option<String>,
+        /// Replace an extension with the same id that was installed from a URL.
+        #[serde(default)]
+        update: bool,
+    },
+    /// Remove a user extension that was installed from a URL.
+    UninstallExtension {
+        id: String,
+    },
+    /// An extension's settings: values, and which secrets are set.
+    ExtensionSettings {
+        id: String,
+    },
+    /// Change settings: a value per key; a secret takes a string, or null to clear it.
+    SetExtensionSettings {
+        id: String,
+        values: std::collections::BTreeMap<String, serde_json::Value>,
     },
     /// Switch this connection to a full-duplex event stream for the open
     /// workspace. After `stream_subscribed`, the client sends only the
@@ -1553,6 +1576,23 @@ pub struct ExtensionContributes {
     pub blocks: Vec<ExtensionBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub openers: Vec<ExtensionOpener>,
+    /// Settings the user fills in; the extension's programs get them as
+    /// `OUTPOST_SETTING_<KEY>` environment variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<ExtensionSetting>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionSetting {
+    pub key: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// `text`, `switch` or `secret`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<serde_json::Value>,
 }
 
 /// A block kind an extension adds: a program the daemon runs for each call,
@@ -1613,6 +1653,9 @@ pub struct ExtensionEntry {
     pub error: Option<String>,
     #[serde(default)]
     pub contributes: ExtensionContributes,
+    /// The Git URL a user extension was installed from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_from: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1931,6 +1974,14 @@ pub enum Response {
     },
     Extensions {
         entries: Vec<ExtensionEntry>,
+    },
+    ExtensionSettings {
+        id: String,
+        /// Values of the settings that aren't secrets, defaults included.
+        values: std::collections::BTreeMap<String, serde_json::Value>,
+        /// The keys of secrets that have a value.
+        #[serde(default)]
+        secrets_set: Vec<String>,
     },
     ExtensionRun {
         exit_code: i32,
@@ -2312,6 +2363,17 @@ mod tests {
                 extension: "user.tools".into(),
                 command: "echo".into(),
             },
+            Request::InstallExtension {
+                url: "https://example.com/notes.git".into(),
+                git_ref: Some("v1".into()),
+                update: false,
+            },
+            Request::UninstallExtension { id: "notes".into() },
+            Request::ExtensionSettings { id: "notes".into() },
+            Request::SetExtensionSettings {
+                id: "notes".into(),
+                values: [("token".to_owned(), serde_json::Value::Null)].into(),
+            },
             Request::RunExtensionSidebar {
                 extension: "user.tools".into(),
                 sidebar: "items".into(),
@@ -2669,6 +2731,11 @@ mod tests {
                 claimed: true,
                 result: Some("closed".into()),
             },
+            Response::ExtensionSettings {
+                id: "notes".into(),
+                values: [("verbose".to_owned(), serde_json::json!(true))].into(),
+                secrets_set: vec!["token".into()],
+            },
             Response::Extensions {
                 entries: vec![ExtensionEntry {
                     id: "user.tools".into(),
@@ -2721,7 +2788,15 @@ mod tests {
                             globs: vec![],
                             priority: 50,
                         }],
+                        settings: vec![ExtensionSetting {
+                            key: "token".into(),
+                            title: "API token".into(),
+                            description: String::new(),
+                            kind: "secret".into(),
+                            default: None,
+                        }],
                     },
+                    installed_from: Some("https://example.com/notes.git".into()),
                 }],
             },
             Response::ExtensionRun {
