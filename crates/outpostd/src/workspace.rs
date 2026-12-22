@@ -515,6 +515,41 @@ impl Workspace {
         Ok((bytes, size, eof))
     }
 
+    /// Writes `data` (at most `FS_RANGE_LIMIT`) into a regular file at
+    /// `offset`. With `create`, makes the file and the folders above it and
+    /// fails when the path exists; without, the file must exist.
+    pub fn write_range(&self, path: &str, offset: u64, data: &[u8], create: bool) -> Result<()> {
+        use std::io::{Seek, SeekFrom, Write};
+        ensure!(
+            data.len() as u64 <= FS_RANGE_LIMIT,
+            "write at most {FS_RANGE_LIMIT} bytes at a time"
+        );
+        let rel = self.relative_entry(path)?;
+        if create {
+            ensure!(offset == 0, "a new file starts at offset 0");
+            self.ensure_parent_dirs(&rel)?;
+        }
+        let (parent, name) = self.entry_parent(&rel)?;
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .custom_flags(OFlags::NOFOLLOW.bits() as i32);
+        if create {
+            options.create_new(true);
+        }
+        let mut file = parent
+            .open_with(&name, &options)
+            .with_context(|| format!("open {rel} for writing"))?;
+        ensure!(
+            file.metadata()?.is_file(),
+            "only regular files can be written"
+        );
+        file.seek(SeekFrom::Start(offset))?;
+        file.write_all(data)
+            .with_context(|| format!("write {rel}"))?;
+        Ok(())
+    }
+
     pub fn read_diff_bytes(&self, path: &str, limit: usize) -> Result<Option<(Vec<u8>, bool)>> {
         let path = file_path(path)?;
         ensure!(
@@ -1205,6 +1240,47 @@ mod tests {
         );
         assert_eq!(alias.symlink_target.as_deref(), Some("notes.txt"));
         assert!(workspace.stat("../etc/passwd").is_err());
+    }
+
+    #[test]
+    fn write_range_creates_then_appends_and_stays_in_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("target.bin"),
+            dir.path().join("link.bin"),
+        )
+        .unwrap();
+        let workspace = Workspace::open(dir.path().to_str().unwrap()).unwrap();
+        workspace
+            .write_range("in/new.bin", 0, b"hello ", true)
+            .unwrap();
+        workspace
+            .write_range("in/new.bin", 6, b"world", false)
+            .unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("in/new.bin")).unwrap(),
+            b"hello world"
+        );
+        assert!(
+            workspace
+                .write_range("in/new.bin", 0, b"again", true)
+                .is_err()
+        );
+        assert!(
+            workspace
+                .write_range("missing.bin", 0, b"x", false)
+                .is_err()
+        );
+        assert!(
+            workspace
+                .write_range("../escape.bin", 0, b"x", true)
+                .is_err()
+        );
+        assert!(workspace.write_range("link.bin", 0, b"x", false).is_err());
+        assert!(!outside.path().join("target.bin").exists());
+        let too_big = vec![0u8; FS_RANGE_LIMIT as usize + 1];
+        assert!(workspace.write_range("big.bin", 0, &too_big, true).is_err());
     }
 
     #[test]

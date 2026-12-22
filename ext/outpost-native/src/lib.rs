@@ -6,13 +6,15 @@
 //! - `stream`: the pushed event stream for terminals and workspace events,
 //! - `config`: client-side state, configuration, theme and locale files,
 //! - `terminal`: terminal output decoding,
-//! - `devcontainer`: background dev container jobs.
+//! - `devcontainer`: background dev container jobs,
+//! - `peers`: other hosts open in the same window, and copies between hosts.
 
 mod config;
 mod connection;
 mod devcontainer;
 mod host;
 mod mermaid;
+mod peers;
 mod stream;
 mod terminal;
 mod viewer;

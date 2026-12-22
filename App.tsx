@@ -120,6 +120,8 @@ import { Appear, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
 import { extensionOpeners, isViewerPath, viewerTarget } from "./src/blocks/openers";
 import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey } from "./src/blocks/registry";
 import { ExtensionBlockView } from "./src/blocks/extensionBlock";
+import { formatBytes } from "./src/blocks/fs";
+import { baseName, closePeer, copyBetween, copyLocal, dropTarget, listOn, localPathFromUri, openPeer, readTextOn, statOn, type HostResource } from "./src/state/hosts";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
 import { daemonLayout, saveDaemonLayout } from "./src/blocks/daemon";
 import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
@@ -1997,6 +1999,7 @@ function App() {
       },
       !isDirectory && openers.length > 0 && { type: "separator" as const },
       isDirectory && { label: t("menu.openInNewExplorer"), onSelect: () => { openExplorerBlock(path); } },
+      ...openHosts().map((peer) => ({ label: t("hosts.copyTo", { name: peer.name }), onSelect: () => { void copyToHost({ host: "", path }, peer.target, ""); } })),
       isDirectory && { type: "separator" as const },
       { label: t("menu.newFile"), onSelect: () => startCreating(false, here) },
       { label: t("menu.newFolder"), onSelect: () => startCreating(true, here) },
@@ -2990,6 +2993,7 @@ function App() {
     "refresh": () => run(() => refreshExplorer()),
     "explorer-cut": cutExplorerSelection,
     "explorer-paste": () => { void pasteCutEntries(); },
+    "open-host": () => chooseHostToOpen(),
     "new-explorer": () => { const path = editor.lastFile(); openExplorerBlock(folder(), path ? viewerTarget(path) : undefined); },
     "reveal-active-file": () => { void revealActiveFile(); },
     "open-with": () => openActiveWithMenu(),
@@ -3363,10 +3367,122 @@ function App() {
     return id;
   }
 
+  /** Explorer blocks that show another host's files, by block id. */
+  const hostExplorers = new Map<string, { target: string; name: string }>();
+  /** The other hosts open in this window, one entry each. */
+  const openHosts = signal<Array<{ target: string; name: string }>>([]);
+  /** An entry being dragged out of an explorer block, with its host. */
+  const dragging = signal<HostResource | null>(null);
+
+  function syncOpenHosts() {
+    const seen = new Map<string, { target: string; name: string }>();
+    for (const entry of hostExplorers.values()) seen.set(entry.target, entry);
+    openHosts.set([...seen.values()]);
+  }
+
+  /** Opens another workspace's files beside this window's own, in an explorer block. */
+  async function openHostExplorer(item: NamedWorkspace) {
+    const opened = await openPeer(item.target);
+    explorerBlockCount += 1;
+    const id = blockId("files", `host-${explorerBlockCount}`);
+    const target = opened.target;
+    const tree = createFileTree({
+      list: (folder) => listOn(target, folder) as Promise<Entry[]>,
+      view: explorerOptions,
+      hidden: isHiddenEntry,
+      root: "",
+      onError: reportError,
+    });
+    explorerBlocks.set(id, tree);
+    hostExplorers.set(id, { target, name: item.name });
+    syncOpenHosts();
+    editor.openBlock(id, { title: item.name, icon: "server", detail: target });
+    return id;
+  }
+
+  /** Lists the saved workspaces other than this window's, to open one beside it. */
+  function chooseHostToOpen() {
+    const others = workspaces().filter((item) => !isActiveWorkspaceItem(item));
+    if (!others.length) {
+      serverNotice.set(t("hosts.noneSaved"));
+      return;
+    }
+    void Menu.popup(others.map((item) => ({
+      label: `${item.name}  ·  ${item.target}`,
+      onSelect: () => { void openHostExplorer(item).catch(reportError); },
+    }))).catch(reportError);
+  }
+
+  function hostName(host: string): string {
+    if (!host) return workspace() ? folderTitle("") : "this workspace";
+    return openHosts().find((entry) => entry.target === host)?.name ?? host;
+  }
+
+  /** Refreshes every tree that shows `host` after a copy landed there. */
+  function refreshHost(host: string) {
+    for (const [id, tree] of explorerBlocks) {
+      if ((hostExplorers.get(id)?.target ?? "") === host) void tree.refresh().catch(reportError);
+    }
+    if (!host) void refreshExplorer().catch(reportError);
+  }
+
+  /** Copies `from` into `folder` on `host`, keeping its name. */
+  async function copyToHost(from: HostResource, host: string, folder: string) {
+    if (from.host === host) return;
+    const to = { host, path: dropTarget(folder, baseName(from.path)) };
+    try {
+      const done = await copyBetween(from, to);
+      serverNotice.set(t("hosts.copied", { count: String(done.files), size: formatBytes(done.bytes), path: to.path, name: hostName(host) }));
+      refreshHost(host);
+    } catch (failure) {
+      reportError(failure);
+    }
+  }
+
+  /** Copies files dropped from the file manager into `folder` on `host`. */
+  async function copyDroppedFiles(uris: string[], host: string, folder: string) {
+    let files = 0;
+    let bytes = 0;
+    for (const uri of uris) {
+      const local = localPathFromUri(uri);
+      try {
+        const done = await copyLocal(local, { host, path: dropTarget(folder, baseName(local)) });
+        files += done.files;
+        bytes += done.bytes;
+      } catch (failure) {
+        reportError(failure);
+      }
+    }
+    if (files) {
+      serverNotice.set(t("hosts.copied", { count: String(files), size: formatBytes(bytes), path: folder || "/", name: hostName(host) }));
+      refreshHost(host);
+    }
+  }
+
+  /** Shows a text file of another host in a read-only tab. */
+  async function previewHostFile(host: string, path: string) {
+    const stat = await statOn(host, path);
+    if (stat.content !== "text" && stat.content !== "empty") {
+      serverNotice.set(t("hosts.notText", { name: baseName(path) }));
+      return;
+    }
+    const read = await readTextOn(host, path);
+    editor.showVirtual(`${baseName(path)} · ${hostName(host)}`, read.truncated ? `${read.text}\n…` : read.text);
+  }
+
+  function openHostEntryMenu(host: string, path: string, at?: { x: number; y: number }) {
+    const destinations = [{ target: "", name: hostName("") }, ...openHosts()].filter((entry) => entry.target !== host);
+    void Menu.popup([
+      ...(host ? [{ label: t("agent.open"), onSelect: () => { void previewHostFile(host, path).catch(reportError); } }, { type: "separator" as const }] : []),
+      ...destinations.map((entry) => ({ label: t("hosts.copyTo", { name: entry.name }), onSelect: () => { void copyToHost({ host, path }, entry.target, ""); } })),
+    ], at).catch(reportError);
+  }
+
   // An explorer block's tab follows the folder it shows.
   effect(() => {
     for (const [id, tree] of explorerBlocks) {
       const root = tree.root();
+      if (hostExplorers.has(id)) continue;
       untracked(() => {
         if (editor.blockInfo(id)) editor.openBlock(id, { title: folderTitle(root), icon: "folder-open", detail: root || undefined }, false);
       });
@@ -3381,7 +3497,15 @@ function App() {
     else if (parsed.kind === "replace" && searchReplacePreview()) searchReplacePreview.set(null);
     else if (parsed.kind === "agent" && !parsed.key && structuredAgents.screen() === "new") structuredAgents.closeView();
     else if (parsed.kind === "agent" && parsed.key && structuredAgents.screen() === "session" && structuredAgents.selectedId() === parsed.key) structuredAgents.closeView();
-    else if (parsed.kind === "files") explorerBlocks.delete(id);
+    else if (parsed.kind === "files") {
+      explorerBlocks.delete(id);
+      const host = hostExplorers.get(id);
+      if (host) {
+        hostExplorers.delete(id);
+        syncOpenHosts();
+        if (!openHosts().some((entry) => entry.target === host.target)) void closePeer(host.target).catch(() => {});
+      }
+    }
     else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]?.ownsShell) {
       const next = { ...terminalBlocks() };
       delete next[parsed.key];
@@ -3478,13 +3602,31 @@ function App() {
         <ExplorerBlock
           id={parsed.key ?? "0"}
           tree={tree}
-          workspaceName={folderTitle("")}
+          host={hostExplorers.get(id)?.target}
+          workspaceName={hostExplorers.get(id)?.name ?? folderTitle("")}
+          onEntryMenu={(path, _folder, at) => {
+            const host = hostExplorers.get(id)?.target ?? "";
+            if (host || openHosts().length) openHostEntryMenu(host, path, at);
+          }}
+          onDragEntry={(path) => dragging.set({ host: hostExplorers.get(id)?.target ?? "", path })}
+          dragActive={() => Boolean(dragging() && dragging()!.host !== (hostExplorers.get(id)?.target ?? ""))}
+          onDropOn={(folder) => {
+            const from = dragging();
+            dragging.set(null);
+            const host = hostExplorers.get(id)?.target ?? "";
+            if (from && from.host !== host) void copyToHost(from, host, folder);
+          }}
+          onFilesDropped={(uris, folder) => { void copyDroppedFiles(uris, hostExplorers.get(id)?.target ?? "", folder); }}
           activePath={() => {
             const path = editor.lastFile();
             return path ? viewerTarget(path) : null;
           }}
           gitStatus={(path, folder) => gitEntryStatus(gitStatus()?.entries ?? [], path, folder)}
-          onOpen={(path, preview) => { void openFile(path, undefined, preview); }}
+          onOpen={(path, preview) => {
+            const host = hostExplorers.get(id)?.target;
+            if (host) void previewHostFile(host, path).catch(reportError);
+            else void openFile(path, undefined, preview);
+          }}
           onError={reportError}
         />
       );

@@ -1,13 +1,14 @@
 // An explorer as a dock block: a file tree that starts at any folder, with a
 // path bar to move up, a button to reveal the active file, and the same rows
 // as the sidebar Explorer.
-import { Scroll, Text, View } from "nsh";
+import { Scroll, Text, View, signal } from "nsh";
 import { Button } from "nsh/base";
 import { isMutedDirectory } from "../fileIcons";
 import { Icon, IconButton } from "../Icon";
 import type { FileTree } from "../state/fileTree";
 import { colors, fontSize, gitStatusColor, layout, radius, space } from "../theme";
 import { TREE_INDENT, TreeRowContent } from "./TreeRow";
+import { dropFolder } from "../state/hosts";
 
 export interface ExplorerBlockProps {
   /** For test ids: `files-<key>-…`. */
@@ -18,6 +19,18 @@ export interface ExplorerBlockProps {
   gitStatus: (path: string, folder: boolean) => { code: string; staged: boolean } | null;
   onOpen: (path: string, preview: boolean) => void;
   onError: (failure: unknown) => void;
+  /** Another host's target when the tree shows that host's files. */
+  host?: string;
+  /** Right click on an entry. */
+  onEntryMenu?: (path: string, folder: boolean, at?: { x: number; y: number }) => void;
+  /** An entry started to be dragged. */
+  onDragEntry?: (path: string) => void;
+  /** Whether an entry from another explorer is being dragged, to show where it would land. */
+  dragActive?: () => boolean;
+  /** The mouse was released over this tree during a drag: the folder it points at. */
+  onDropOn?: (folder: string) => void;
+  /** Files from the file manager were dropped on this tree. */
+  onFilesDropped?: (uris: string[], folder: string) => void;
 }
 
 export function ExplorerBlock(props: ExplorerBlockProps) {
@@ -29,9 +42,27 @@ export function ExplorerBlock(props: ExplorerBlockProps) {
     return [{ name: props.workspaceName, path: "" }, ...parts.map((name, index) => ({ name, path: parts.slice(0, index + 1).join("/") }))];
   };
   const act = (work: Promise<unknown>) => { void work.catch(props.onError); };
+  /** The entry under the mouse, so a drop lands in its folder. */
+  const hovered = signal<{ path: string; folder: boolean } | null>(null);
+  const dropHere = () => {
+    const row = hovered();
+    return row ? dropFolder(row.path, row.folder) : props.tree.root();
+  };
   return (
-    <View testID={prefix} style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
+    <View
+      testID={prefix}
+      style={{ flex: 1, minHeight: 0, backgroundColor: colors.background, borderWidth: props.dragActive?.() ? 1 : 0, borderColor: colors.primary }}
+      onMouseUp={() => props.onDropOn?.(dropHere())}
+      onMouseLeave={() => hovered.set(null)}
+      onFileDrop={(event) => { if (event.uris.length) props.onFilesDropped?.(event.uris, dropHere()); }}
+    >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight, paddingHorizontal: space.base, height: 32, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+        <If when={props.host}>
+          <View testID={`${prefix}-host`} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: space.snug, paddingVertical: 1, borderRadius: radius.sm, backgroundColor: colors.accent }}>
+            <Icon name="server" size={layout.iconXs} color={colors.muted} />
+            <Text class="truncate" style={{ maxWidth: 160, color: colors.muted, fontSize: fontSize.sm }}>{props.host}</Text>
+          </View>
+        </If>
         <IconButton testID={`${prefix}-up`} icon="chevron-up" label="Parent folder" disabled={props.tree.root() === ""} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => act(props.tree.up())} />
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 2, overflow: "hidden" }}>
           <Each of={segments()} key={(segment) => segment.path}>
@@ -73,6 +104,9 @@ export function ExplorerBlock(props: ExplorerBlockProps) {
                   accessibilityLevel={row().depth + 1}
                   accessibilityState={{ selected: highlighted(), expanded: isFolder() ? row().open : undefined }}
                   disabled={row().entry.kind === "other"}
+                  onMouseEnter={() => hovered.set({ path: row().path, folder: isFolder() })}
+                  onContextMenu={(event) => props.onEntryMenu?.(row().path, isFolder(), event.pagePosition)}
+                  onPanStart={() => props.onDragEntry?.(row().path)}
                   onPress={() => {
                     const path = row().path;
                     props.tree.select(path);
