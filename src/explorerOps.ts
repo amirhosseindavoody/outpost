@@ -79,6 +79,8 @@ export function explorerTreeRows(
   query: string,
   options: ExplorerViewOptions & { patterns: string[] },
   hiddenByPattern: (name: string, patterns: string[]) => boolean,
+  /** The folder the tree starts at, "" for the workspace root; depths count from it. */
+  root = "",
 ): ExplorerTreeRow[] {
   const open = new Set(expanded);
   const needle = query.trim().toLowerCase();
@@ -117,7 +119,7 @@ export function explorerTreeRows(
     }
     return shown;
   };
-  walk("", 0, needle !== "");
+  walk(root, 0, needle !== "");
   return rows;
 }
 

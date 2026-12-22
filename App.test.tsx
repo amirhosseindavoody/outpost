@@ -2224,7 +2224,7 @@ test("walks the explorer tree with the arrow keys, creates entries, and badges G
   await app.rightClick("id:entry-src");
   await app.waitUntil(() => (app.menu()?.length ?? 0) > 0);
   expect(app.menu()!.map((item) => item.label)).toEqual([
-    "New file", "New folder", "Rename", "Cut", "Paste", "Copy path", "Copy relative path", "Delete",
+    "Open in New Explorer", "New file", "New folder", "Rename", "Cut", "Paste", "Copy path", "Copy relative path", "Delete",
   ]);
   expect(app.menu()!.find((item) => item.label === "Paste")?.disabled).toBe(true);
   await app.chooseMenuItem("New folder");
@@ -6985,3 +6985,35 @@ function fakeLargeFile(lines: number) {
   };
   return { handle, calls, saved: () => saved };
 }
+
+test("opens a second explorer in the dock, navigates up and reveals the active file", async () => {
+  const app = await open("App.tsx", { platform: "linux", width: 1100, height: 700, modules: modules() });
+  await app.waitFor("id:entry-src");
+  await app.rightClick("id:entry-src");
+  await app.chooseMenuItem("Open in New Explorer");
+  await app.waitFor("id:files-1");
+  await app.waitFor("id:files-1-entry-src/main.rs");
+  expect(app.shows("id:editor-tab-block:files:1")).toBe(true);
+  expect(app.shows("id:files-1-entry-README.md")).toBe(false);
+
+  await app.press("id:files-1-entry-src/main.rs");
+  await app.waitFor("id:editor-tab-src/main.rs");
+
+  await app.press("id:editor-tab-block:files:1");
+  await app.press("id:files-1-up");
+  await app.waitFor("id:files-1-entry-README.md");
+  expect(app.shows("id:files-1-entry-src/main.rs")).toBe(false);
+
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Open a new explorer");
+  await app.press("id:palette-new-explorer");
+  await app.waitFor("id:files-2");
+  await app.press("id:files-2-crumb-.");
+  await app.waitFor("id:files-2-entry-src");
+  await app.press("id:editor-tab-src/main.rs");
+  await app.press("id:editor-tab-block:files:2");
+  await app.press("id:files-2-reveal");
+  await app.waitFor("id:files-2-entry-src/main.rs");
+  await app.press("id:close-file-block:files:2");
+  await app.waitUntil(() => !app.shows("id:files-2"));
+});

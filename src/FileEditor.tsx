@@ -1,4 +1,4 @@
-import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal, type JSX } from "nsh";
+import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal, untracked, type JSX } from "nsh";
 import type { Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
@@ -208,9 +208,12 @@ export function createFileEditor(
   /** Tabs most recently selected first: closing a block tab goes back to the
    * tab you were on before it. */
   let recentTabs: string[] = [];
+  /** The file (or viewer) tab used last: what "the active file" means while a block tab is in front. */
+  const lastFile = signal<string | null>(null);
   effect(() => {
     const current = selected();
     if (current) recentTabs = [current, ...recentTabs.filter((item) => item !== current)].slice(0, 32);
+    if (current && !isBlockPath(current) && untracked(lastFile) !== current) lastFile.set(current);
   });
 
   /** Shows the block `id` as a tab, selecting it unless `focus` is false. */
@@ -1640,6 +1643,11 @@ export function createFileEditor(
     closeBlock,
     blockInfo: (id: string) => blocks()[id] ?? null,
     openBlocks: () => Object.keys(blocks()),
+    /** The file tab used last, while it is still open. */
+    lastFile: () => {
+      const path = lastFile();
+      return path && files().some((file) => file.path === path) ? path : null;
+    },
     onBlockClosed: (handler: (id: string) => void) => { blockClosedHandlers.push(handler); },
     languageHint: (path: string) => {
       const hint = editorLanguageHint(path, languageContext());

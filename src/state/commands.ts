@@ -121,6 +121,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "refresh", label: "Refresh explorer", group: "Explorer", icon: "refresh-cw", key: "refreshExplorer" },
   { id: "explorer-cut", label: "Cut explorer selection", group: "Explorer", icon: "arrow-left-right" },
   { id: "explorer-paste", label: "Paste explorer cut", group: "Explorer", icon: "save" },
+  { id: "new-explorer", label: "Open a new explorer", group: "Explorer", icon: "folder-open" },
   { id: "reveal-active-file", label: "Reveal active file", group: "Explorer", icon: "folder-open" },
   { id: "open-with", label: "Open active file with…", labelKey: "command.openActiveWith", group: "Editor", icon: "files" },
   { id: "filter-explorer", label: "Filter explorer", group: "Explorer", icon: "filter" },
