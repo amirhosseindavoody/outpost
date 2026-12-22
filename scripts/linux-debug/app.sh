@@ -90,7 +90,19 @@ case ${1:-} in
     drive)
         shift
         mkdir -p /tmp/live
-        nsh test --attach "$@"
+        # nsh test --attach runs test files (*.test.tsx); a live run is kept as
+        # *.live.tsx so that plain nsh test skips it, and copied for the run.
+        file=${1:?drive needs a test file}
+        shift
+        case $file in
+            *.live.tsx)
+                run=${file%.live.tsx}.attach.test.tsx
+                cp "$file" "$run"
+                trap 'rm -f "$run"' EXIT
+                file=$run
+                ;;
+        esac
+        nsh test --attach "$file" "$@"
         if [ -n "${DBG_OUT:-}" ]; then cp /tmp/live/*.png "$DBG_OUT/" 2>/dev/null || true; rm -f /tmp/live/*.png; fi
         ;;
     check)
