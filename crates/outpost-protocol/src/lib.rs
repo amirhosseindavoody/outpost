@@ -10,7 +10,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 43;
+pub const VERSION: u32 = 44;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -61,6 +61,24 @@ pub enum Request {
         path: String,
         offset: u64,
         len: u64,
+    },
+    /// The members of a zip or tar archive in the workspace, folders included.
+    ArchiveList {
+        path: String,
+    },
+    /// Reads `len` bytes of archive member `member` from `offset`, at most
+    /// `FS_RANGE_LIMIT` at a time; the reply is `fs_range` with the member's size.
+    ArchiveRead {
+        path: String,
+        member: String,
+        offset: u64,
+        len: u64,
+    },
+    /// Copies archive member `member` to the new workspace file `dest`.
+    ArchiveExtract {
+        path: String,
+        member: String,
+        dest: String,
     },
     /// Writes bytes into a workspace file at `offset`, at most
     /// `FS_RANGE_LIMIT` at a time: how a file copied from another host
@@ -1161,6 +1179,15 @@ pub fn sniff(bytes: &[u8]) -> (ContentKind, Option<&'static str>, Option<&'stati
     }
 }
 
+/// One member of an archive: its cleaned path, a file or a folder, and its
+/// uncompressed size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveEntry {
+    pub path: String,
+    pub kind: EntryKind,
+    pub size: u64,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
@@ -1298,7 +1325,7 @@ pub struct WorkspaceSearchMatch {
     pub dirty: bool,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     Directory,
@@ -1571,6 +1598,11 @@ pub enum Response {
     },
     Layout {
         layout: Option<serde_json::Value>,
+    },
+    ArchiveEntries {
+        entries: Vec<ArchiveEntry>,
+        /// The listing stopped at its limit of members.
+        truncated: bool,
     },
     FsRange {
         offset: u64,

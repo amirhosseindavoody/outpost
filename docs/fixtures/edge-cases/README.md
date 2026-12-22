@@ -12,5 +12,6 @@ Files that each test one way a file can mislead a viewer. `crates/outpostd/src/w
 | `crlf.txt` | Windows line endings | Text, CRLF kept |
 | `bom.txt` | A UTF-8 byte order mark | Text, the mark kept on save |
 | `empty.txt` | Nothing at all | Text: opens in the editor |
+| `sample.zip` | A zip with folders and a member named `../escape.txt` | Opens as a folder; the member shows as `escape.txt`, inside the archive |
 
 A broken symlink is made by the test itself, since a checkout on Windows cannot hold one.

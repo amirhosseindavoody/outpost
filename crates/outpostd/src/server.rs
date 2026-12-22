@@ -728,6 +728,65 @@ impl Session {
                     eof,
                 }
             }
+            Request::ArchiveList { path } => {
+                let workspace = self.workspace()?;
+                let format = crate::archive::format_of(&path)
+                    .with_context(|| format!("{path} is not a zip or tar archive"))?;
+                let (entries, truncated) =
+                    crate::archive::list(workspace.open_regular(&path)?, format)?;
+                Response::ArchiveEntries { entries, truncated }
+            }
+            Request::ArchiveRead {
+                path,
+                member,
+                offset,
+                len,
+            } => {
+                let workspace = self.workspace()?;
+                let format = crate::archive::format_of(&path)
+                    .with_context(|| format!("{path} is not a zip or tar archive"))?;
+                let (data, size, eof) = crate::archive::read(
+                    workspace.open_regular(&path)?,
+                    format,
+                    &member,
+                    offset,
+                    len,
+                )?;
+                Response::FsRange {
+                    offset,
+                    data,
+                    size,
+                    eof,
+                }
+            }
+            Request::ArchiveExtract { path, member, dest } => {
+                let workspace = self.workspace()?;
+                let format = crate::archive::format_of(&path)
+                    .with_context(|| format!("{path} is not a zip or tar archive"))?;
+                buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?
+                    .ensure_no_drafts_under(workspace, &dest)?;
+                let mut offset = 0;
+                loop {
+                    let (data, _, eof) = crate::archive::read(
+                        workspace.open_regular(&path)?,
+                        format,
+                        &member,
+                        offset,
+                        outpost_protocol::FS_RANGE_LIMIT,
+                    )?;
+                    let len = data.len() as u64;
+                    if offset == 0 || len > 0 {
+                        workspace.write_range(&dest, offset, &data, offset == 0)?;
+                    }
+                    offset += len;
+                    if eof || len == 0 {
+                        break;
+                    }
+                }
+                Response::Ok
+            }
             Request::FsWrite {
                 path,
                 offset,

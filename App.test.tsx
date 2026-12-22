@@ -7285,3 +7285,44 @@ test("a log with color codes opens in colored output", async () => {
   expect(app.texts().some((text) => text.includes("\x1b") || text.includes("[1;31m"))).toBe(false);
   expect(app.texts().some((text) => text.startsWith("2 lines"))).toBe(true);
 });
+
+test("a zip opens as a folder: a member shows as text and extracts next to the archive", async () => {
+  const extracted: Array<[string, string, string]> = [];
+  const app = await open("App.tsx", {
+    platform: "linux",
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? [{ name: "bundle.zip", kind: "file" }] : root),
+        "WorkspaceHost.fsStat": (path: string) => JSON.stringify({ path, kind: "file", size: 900, content: "archive", mime: "application/zip" }),
+        "WorkspaceHost.fsArchiveList": () => JSON.stringify({ entries: [
+          { path: "docs", kind: "directory", size: 0 },
+          { path: "docs/readme.txt", kind: "file", size: 16 },
+          { path: "logo.png", kind: "file", size: 400 },
+        ], truncated: false }),
+        // "Inside the zip." in base64.
+        "WorkspaceHost.fsArchiveRead": (_path: string, _member: string, offset: number) => JSON.stringify({ offset, data: "SW5zaWRlIHRoZSB6aXAu", size: 16, eof: true }),
+        "WorkspaceHost.fsArchiveExtract": (path: string, member: string, dest: string) => { extracted.push([path, member, dest]); },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-src/bundle.zip");
+  await app.press("id:entry-src/bundle.zip");
+  await app.waitFor("id:archive-viewer");
+  await app.waitFor("id:files-archive-entry-docs");
+  expect(app.texts().some((text) => text.startsWith("2 files"))).toBe(true);
+  await app.press("id:files-archive-entry-docs");
+  await app.waitFor("id:files-archive-entry-docs/readme.txt");
+  await app.press("id:files-archive-entry-docs/readme.txt");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("readme.txt · bundle.zip")));
+  expect(app.texts().some((text) => text.includes("Inside the zip."))).toBe(true);
+  await app.press("id:editor-tab-view:src/bundle.zip");
+  await app.rightClick("id:files-archive-entry-logo.png");
+  await app.chooseMenuItem("Extract next to the archive");
+  await app.waitUntil(() => extracted.length === 1);
+  expect(extracted[0]).toEqual(["src/bundle.zip", "logo.png", "src/logo.png"]);
+});

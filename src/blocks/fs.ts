@@ -5,6 +5,7 @@
 
 import { WorkspaceHost } from "outpost-native";
 import type { Resource, ResourceKind } from "./openers";
+import { decodeBase64 } from "../terminalOsc";
 
 export type FsKind = "file" | "directory" | "broken_link" | "other";
 export type ContentKind = "empty" | "text" | "image" | "archive" | "binary";
@@ -60,4 +61,29 @@ export function formatBytes(bytes: number): string {
     unit++;
   }
   return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
+}
+
+export type ArchiveEntry = { path: string; kind: "file" | "directory" | "other"; size: number };
+
+export async function fsArchiveList(path: string): Promise<{ entries: ArchiveEntry[]; truncated: boolean }> {
+  return JSON.parse(await WorkspaceHost.fsArchiveList(path)) as { entries: ArchiveEntry[]; truncated: boolean };
+}
+
+/** Up to 1 MiB of an archive member from `offset`, as bytes. */
+export async function fsArchiveRead(path: string, member: string, offset: number, len: number): Promise<{ bytes: Uint8Array; size: number; eof: boolean }> {
+  const page = JSON.parse(await WorkspaceHost.fsArchiveRead(path, member, offset, len)) as { data: string; size: number; eof: boolean };
+  return { bytes: page.data ? decodeBase64(page.data) ?? new Uint8Array() : new Uint8Array(), size: page.size, eof: page.eof };
+}
+
+export async function fsArchiveExtract(path: string, member: string, dest: string): Promise<void> {
+  await WorkspaceHost.fsArchiveExtract(path, member, dest);
+}
+
+/** The entries directly inside `folder` ("" is the archive's root), folders first. */
+export function archiveChildren(entries: readonly ArchiveEntry[], folder: string): Array<{ name: string; kind: "file" | "directory" | "other" }> {
+  const prefix = folder ? `${folder}/` : "";
+  return entries
+    .filter((entry) => entry.path.startsWith(prefix) && entry.path.length > prefix.length && !entry.path.slice(prefix.length).includes("/"))
+    .map((entry) => ({ name: entry.path.slice(prefix.length), kind: entry.kind }))
+    .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "directory" ? -1 : 1));
 }

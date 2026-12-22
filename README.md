@@ -214,6 +214,8 @@ Put `extension.json` in `.outpost/extensions/<id>/` or in `extensions/<id>/` und
 An extension can add its own blocks to the dock: a `form` block drawn from the JSON its program prints (text, lists, tables, inputs, images and buttons that call its methods), or a `tui` block that runs its program in a terminal tab. An opener sends files with a given extension or name to one of those blocks, so Open With lists it beside the built-in viewers. Blocks run only in a trusted workspace. See `docs/PROTOCOL.md` for the manifest fields and `ci/live/extension-blocks.live.tsx` for a demo; the demo extension itself is in `docs/examples/demo.notes`.
 
 A window can show another workspace's files beside its own: run "Open another workspace beside this one" from the palette and pick one of your saved workspaces. Its explorer opens in the dock, marked with the host. Click a text file there to read it, right-click an entry to copy it to the other workspace, or drag it onto the other explorer to copy it into the folder under the mouse. Files dropped from your file manager onto an explorer are copied to that workspace's host.
+
+A zip, jar or tar archive opens as a folder: its files show in a tree, a click shows a text file, and Extract copies one next to the archive, all on the host that has the archive. A log with terminal colors opens in Colored output, with the colors drawn and the other escape codes left out; Open With still offers the text editor. `docs/fixtures/edge-cases` has files that test how each viewer copes.
 Trust the workspace before a workspace extension loads.
 Open Settings, then Extensions, to enable an extension or to reload the list.
 A palette command can open a text buffer, run in the terminal, or show a status line.

@@ -515,6 +515,27 @@ impl Workspace {
         Ok((bytes, size, eof))
     }
 
+    /// Opens a regular workspace file for reading, as a plain `File` for a
+    /// reader that needs one (an archive).
+    pub fn open_regular(&self, path: &str) -> Result<std::fs::File> {
+        let rel = file_path(path)?;
+        ensure!(
+            rel != Path::new("."),
+            "expected a workspace-relative file path"
+        );
+        let file = self
+            .dir
+            .open_with(
+                rel,
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            )
+            .with_context(|| format!("open {}", rel.display()))?;
+        ensure!(file.metadata()?.is_file(), "only regular files can be read");
+        Ok(file.into_std())
+    }
+
     /// Writes `data` (at most `FS_RANGE_LIMIT`) into a regular file at
     /// `offset`. With `create`, makes the file and the folders above it and
     /// fails when the path exists; without, the file must exist.
@@ -1230,6 +1251,14 @@ mod tests {
             assert!(!escapes, "{name}");
         }
         assert_eq!(summary("empty.txt").0, ContentKind::Empty);
+        assert_eq!(summary("sample.zip").0, ContentKind::Archive);
+        let (members, _) = crate::archive::list(
+            workspace.open_regular("sample.zip").unwrap(),
+            crate::archive::Format::Zip,
+        )
+        .unwrap();
+        assert!(members.iter().any(|entry| entry.path == "escape.txt"));
+        assert!(members.iter().all(|entry| !entry.path.contains("..")));
         let dangling = stat("dangling");
         assert_eq!(dangling.kind, FsKind::BrokenLink);
         assert_eq!(dangling.symlink_target.as_deref(), Some("missing.txt"));
