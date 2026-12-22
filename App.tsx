@@ -1013,6 +1013,7 @@ function App() {
     const kept = diffTabs().filter((tab) => tab.id !== id && tab.id !== replaceId);
     diffTabs.set([...kept, next].slice(-16));
     activeDiffId.set(id);
+    editor.openBlock(blockId("diff", id), { title: diffTabLabel(spec), icon: "file-diff", detail: spec.path });
   }
 
   async function loadGitStatus() {
@@ -3143,7 +3144,8 @@ function App() {
       for (const tab of tabs) {
         const id = blockId("diff", tab.id);
         ids.add(id);
-        const focus = !shownDiffs.has(id) ? tab.id === active || active === null : tab.id === active && active !== lastActiveDiff;
+        // showDiff selects a new diff itself; here only a change of the active diff does.
+        const focus = shownDiffs.has(id) && tab.id === active && active !== lastActiveDiff;
         editor.openBlock(id, { title: diffTabLabel(tab.spec), icon: "file-diff", detail: tab.spec.path }, focus);
       }
       for (const id of shownDiffs) if (!ids.has(id)) editor.closeBlock(id);

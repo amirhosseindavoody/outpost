@@ -204,6 +204,13 @@ export function createFileEditor(
   /** Block tabs (`block:<kind>`, see src/blocks/registry.ts): their titles. */
   const blocks = signal<Record<string, BlockInfo>>({});
   const blockClosedHandlers: Array<(id: string) => void> = [];
+  /** Tabs most recently selected first: closing a block tab goes back to the
+   * tab you were on before it. */
+  let recentTabs: string[] = [];
+  effect(() => {
+    const current = selected();
+    if (current) recentTabs = [current, ...recentTabs.filter((item) => item !== current)].slice(0, 32);
+  });
 
   /** Shows the block `id` as a tab, selecting it unless `focus` is false. */
   function openBlock(id: string, info: BlockInfo, focus = true) {
@@ -1157,6 +1164,11 @@ export function createFileEditor(
       nextSelected = groupRemaining.length
         ? groupRemaining[Math.min(siblingIndex, groupRemaining.length - 1)]
         : remaining[Math.min(index, remaining.length - 1)]?.path ?? null;
+      if (isBlockPath(path)) {
+        const pool = new Set(groupRemaining.length ? groupRemaining : remaining.map((file) => file.path));
+        const back = recentTabs.find((item) => item !== path && pool.has(item));
+        if (back) nextSelected = back;
+      }
     }
     pinned.set(nextPinned);
     if (previewPath() === path) previewPath.set(null);
