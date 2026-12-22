@@ -37,7 +37,7 @@ import {
 import { compileHighlighters, flattenColorTokens, type ExtensionEntry } from "./extensions";
 import { rtlLabel, t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
-import { parseAnimationStyle, Segmented, Switch as UiSwitch, type AnimationStyle } from "./ui";
+import { parseAnimationStyle, parsePaneStyle, Segmented, Switch as UiSwitch, type AnimationStyle, type PaneStyle } from "./ui";
 
 export type SettingsScope = "local" | "daemon" | "workspace";
 type CategoryItem = { id: string; label: string; icon: IconName };
@@ -182,6 +182,7 @@ export function SettingsView(props: {
   const localHiddenPatterns = signal("");
   const localAssociations = signal("");
   const localAnimation = signal<AnimationStyle>("snappy");
+  const localPanes = signal<PaneStyle>("comfortable");
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
   const kbAction = signal<string>("commands");
@@ -228,6 +229,7 @@ export function SettingsView(props: {
     localAssociations.set(formatAssociations(associationsInDocument(doc)));
     const look = isPlainObject(doc.appearance) ? doc.appearance : {};
     localAnimation.set(parseAnimationStyle(look.animation));
+    localPanes.set(parsePaneStyle(look.panes));
     userBindings.set(parseKeybindings(doc.keybindings));
   }
 
@@ -341,6 +343,7 @@ export function SettingsView(props: {
 
       const look = ensureNestedObject(doc, "appearance");
       setOrDelete(look, "animation", localAnimation() === "snappy" ? undefined : localAnimation());
+      setOrDelete(look, "panes", localPanes() === "comfortable" ? undefined : localPanes());
       pruneEmptySection(doc, "appearance");
 
       const bindings = userBindings();
@@ -751,6 +754,18 @@ export function SettingsView(props: {
                           { value: "off", label: t("settings.animation.off") },
                         ]}
                         onChange={(value) => localAnimation.set(value)}
+                      />
+                    </SettingRow>
+                    <SettingRow testID="settings-local-panes-row" label={t("settings.panes.label")} description={t("settings.panes.description")}>
+                      <Segmented
+                        testID="settings-local-panes"
+                        label={t("settings.panes.label")}
+                        value={localPanes()}
+                        options={[
+                          { value: "comfortable", label: t("settings.panes.comfortable") },
+                          { value: "compact", label: t("settings.panes.compact") },
+                        ]}
+                        onChange={(value) => localPanes.set(value)}
                       />
                     </SettingRow>
                   </View>

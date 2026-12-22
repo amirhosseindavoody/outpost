@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, View, type PanEvent } from "nsh";
+import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
 import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
@@ -115,6 +115,7 @@ import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, s
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, popoverStyle, setAnimationStyle } from "./src/ui";
 import { viewerTarget } from "./src/blocks/openers";
+import { blockId, isBlockPath, parseBlockId } from "./src/blocks/registry";
 import {
   adjacentWorkspaceIndex,
   canRemoveWorktree,
@@ -388,8 +389,6 @@ function App() {
   const gitHistory = createGitHistory({
     runGit,
     beforeOpen: () => {
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
     },
     disposed: () => disposed,
   });
@@ -917,11 +916,6 @@ function App() {
   }
 
   function openDashboard() {
-    settingsOpen.set(null);
-    settingsCategory.set(undefined);
-    historyOpen.set(false);
-    activeDiffId.set(null);
-    searchReplacePreview.set(null);
     dashboardPinned.set(true);
   }
 
@@ -939,7 +933,9 @@ function App() {
       settingsOpen.set(initialScope);
     } else {
       settingsCategory.set(undefined);
-      settingsOpen.set(settingsOpen() === initialScope ? null : initialScope);
+      // Settings is a tab: when it is open behind another tab, bring it forward.
+      if (settingsOpen() === initialScope && editor.selected() !== blockId("settings")) editor.select(blockId("settings"));
+      else settingsOpen.set(settingsOpen() === initialScope ? null : initialScope);
     }
     if (settingsOpen()) {
       void loadClientConfig();
@@ -1017,9 +1013,6 @@ function App() {
     const kept = diffTabs().filter((tab) => tab.id !== id && tab.id !== replaceId);
     diffTabs.set([...kept, next].slice(-16));
     activeDiffId.set(id);
-    historyOpen.set(false);
-    searchReplacePreview.set(null);
-    settingsOpen.set(null);
   }
 
   async function loadGitStatus() {
@@ -2075,10 +2068,6 @@ function App() {
   function openFileWith(path: string, openerId: string) {
     return run(async () => {
       await editor.open(path, undefined, true, false, openerId);
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
       dashboardPinned.set(false);
     });
   }
@@ -2086,10 +2075,6 @@ function App() {
   function openFile(path: string, location?: FileLocation, preview = false) {
     return run(async () => {
       await editor.open(path, location, true, preview);
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
       dashboardPinned.set(false);
     });
   }
@@ -2098,10 +2083,6 @@ function App() {
     if (!step.file) return;
     try {
       await editor.open(step.file, step.line ? { path: step.file, line: step.line } : undefined);
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
       dashboardPinned.set(false);
     } catch {
       // A missing file still shows the step description.
@@ -2257,10 +2238,6 @@ function App() {
   }
 
   function clearCenterOverlays() {
-    settingsOpen.set(null);
-    historyOpen.set(false);
-    activeDiffId.set(null);
-    searchReplacePreview.set(null);
   }
 
   function revealEditorSurface() {
@@ -2622,17 +2599,11 @@ function App() {
         break;
       case "navigateBack":
         void run(async () => {
-          activeDiffId.set(null);
-          historyOpen.set(false);
-          settingsOpen.set(null);
           await editor.goBack();
         });
         break;
       case "navigateForward":
         void run(async () => {
-          activeDiffId.set(null);
-          historyOpen.set(false);
-          settingsOpen.set(null);
           await editor.goForward();
         });
         break;
@@ -2668,10 +2639,6 @@ function App() {
     const open = editor.files().some((file) => file.path === path);
     if (!focus && !open) return;
     if (focus) {
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
       dashboardPinned.set(false);
     }
     editor.showVirtual(DEVCONTAINER_LOG_TITLE, devcontainerLogDocument(devcontainerLog), focus);
@@ -2982,15 +2949,9 @@ function App() {
     { id: "document-symbols", label: "Go to symbol in editor", detail: "Navigation", icon: "code", shortcut: shortcut("documentSymbols"), run: () => showPalette("documentSymbols") },
     { id: "workspace-symbols", label: "Go to symbol in workspace", detail: "Navigation", icon: "search", shortcut: shortcut("workspaceSymbols"), run: () => showPalette("workspaceSymbols") },
     { id: "navigate-back", label: "Navigate back", detail: "Navigation", icon: "chevron-left", shortcut: shortcut("navigateBack"), run: () => {
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      settingsOpen.set(null);
       return editor.goBack();
     } },
     { id: "navigate-forward", label: "Navigate forward", detail: "Navigation", icon: "chevron-right", shortcut: shortcut("navigateForward"), run: () => {
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      settingsOpen.set(null);
       return editor.goForward();
     } },
     { id: "problems", label: "Toggle Problems", detail: "Diagnostics", icon: "circle-alert", run: () => editorToolActions?.toggleProblems() },
@@ -3077,10 +3038,6 @@ function App() {
     actions: () => commands(),
     showText: (title, text) => {
       editor.showVirtual(title, text);
-      activeDiffId.set(null);
-      historyOpen.set(false);
-      searchReplacePreview.set(null);
-      settingsOpen.set(null);
     },
     focusWindow: () => {
       try {
@@ -3154,6 +3111,189 @@ function App() {
         return colors.muted;
     }
   };
+
+  // The centre dock's block tabs follow the state that opens them, and closing
+  // a tab ends that state (src/blocks/registry.ts).
+  const SETTINGS_BLOCK = blockId("settings");
+  const HISTORY_BLOCK = blockId("history");
+  const REPLACE_BLOCK = blockId("replace");
+  const AGENT_BLOCK = blockId("agent");
+  effect(() => {
+    const scope = settingsOpen();
+    untracked(() => scope ? editor.openBlock(SETTINGS_BLOCK, { title: t("settings.title"), icon: "settings" }) : editor.closeBlock(SETTINGS_BLOCK));
+  });
+  effect(() => {
+    const open = historyOpen();
+    const path = historyPath();
+    untracked(() => open
+      ? editor.openBlock(HISTORY_BLOCK, { title: path ? `History: ${path.split("/").pop()}` : "Git history", icon: "history", detail: path ?? undefined })
+      : editor.closeBlock(HISTORY_BLOCK));
+  });
+  effect(() => {
+    const preview = searchReplacePreview();
+    untracked(() => preview ? editor.openBlock(REPLACE_BLOCK, { title: "Replace preview", icon: "search" }) : editor.closeBlock(REPLACE_BLOCK));
+  });
+  let shownDiffs = new Set<string>();
+  let lastActiveDiff: string | null = null;
+  effect(() => {
+    const tabs = diffTabs();
+    const active = activeDiffId();
+    untracked(() => {
+      const ids = new Set<string>();
+      for (const tab of tabs) {
+        const id = blockId("diff", tab.id);
+        ids.add(id);
+        const focus = !shownDiffs.has(id) ? tab.id === active || active === null : tab.id === active && active !== lastActiveDiff;
+        editor.openBlock(id, { title: diffTabLabel(tab.spec), icon: "file-diff", detail: tab.spec.path }, focus);
+      }
+      for (const id of shownDiffs) if (!ids.has(id)) editor.closeBlock(id);
+      shownDiffs = ids;
+      lastActiveDiff = active;
+    });
+  });
+  effect(() => {
+    const selected = editor.selected();
+    const parsed = selected ? parseBlockId(selected) : null;
+    if (parsed?.kind === "diff" && parsed.key && untracked(() => activeDiffId()) !== parsed.key) activeDiffId.set(parsed.key);
+  });
+  effect(() => {
+    const open = structuredAgentsAvailable() && structuredAgents.screen() !== "list" && !switchingWorkspace();
+    const title = structuredAgents.screen() === "new" ? "New agent session" : "Agent";
+    structuredAgents.selectedId();
+    untracked(() => open ? editor.openBlock(AGENT_BLOCK, { title, icon: "bot" }) : editor.closeBlock(AGENT_BLOCK));
+  });
+  editor.onBlockClosed((id) => {
+    const parsed = parseBlockId(id);
+    if (!parsed) return;
+    if (parsed.kind === "settings" && settingsOpen()) settingsOpen.set(null);
+    else if (parsed.kind === "history" && historyOpen()) historyOpen.set(false);
+    else if (parsed.kind === "replace" && searchReplacePreview()) searchReplacePreview.set(null);
+    else if (parsed.kind === "agent" && structuredAgents.screen() !== "list") structuredAgents.closeView();
+    else if (parsed.kind === "diff" && parsed.key && diffTabs().some((tab) => tab.id === parsed.key)) {
+      const remaining = diffTabs().filter((tab) => tab.id !== parsed.key);
+      diffTabs.set(remaining);
+      if (activeDiffId() === parsed.key) activeDiffId.set(remaining[remaining.length - 1]?.id ?? null);
+    }
+  });
+
+  /** What a block tab in the centre dock shows (src/blocks/registry.ts). */
+  function renderCenterBlock(id: string): JSX.Element {
+    const parsed = parseBlockId(id);
+    if (!parsed) return null;
+    if (parsed.kind === "agent") {
+      return (
+        <View testID="block-agent" style={{ flex: 1, minHeight: 0 }}>
+                <AgentChat
+                  store={structuredAgents}
+                  root={workspace()?.root ?? ""}
+                  connected={connectionState() === "connected"}
+                  onOpenTerminal={(name) => { void agents.start(name); }}
+                  onOpenFile={(path) => { void openFile(path); }}
+                  onSettings={() => openSettings("daemon", "agents")}
+                  onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
+                />
+        </View>
+      );
+    }
+    if (parsed.kind === "settings") {
+      return (
+        <>
+            <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => `${scope}:${settingsCategory() ?? ""}`}>
+              {(scope) => (
+                <SettingsView initialScope={scope()} initialCategory={settingsCategory()}
+                  clientConfig={clientConfig()} daemonConfig={daemonConfig()} workspaceConfig={workspaceConfig()}
+                  hasWorkspace={workspace() !== null}
+                  extensions={extensions}
+                  extensionsBusy={extensionsBusy}
+                  onSetExtensionEnabled={(id, enabled) => { void setExtensionEnabled(id, enabled); }}
+                  onReloadExtensions={() => { void reloadExtensions(); }}
+                  onClientSaved={(payload) => {
+                    clientConfig.set(payload);
+                    syncExplicitWrap(payload.json, workspaceConfig().json);
+                  }}
+                  onDaemonSaved={(payload) => daemonConfig.set(payload)}
+                  onWorkspaceSaved={(payload) => {
+                    workspaceConfig.set(payload);
+                    syncExplicitWrap(clientConfig().json, payload.json);
+                  }}
+                  onClose={() => settingsOpen.set(null)} />
+              )}
+            </Each>
+        </>
+      );
+    }
+    if (parsed.kind === "diff") {
+      return (
+        <>
+            <Each of={diffTabs().filter((tab) => tab.id === parsed.key)} key={(item) => item.id}>
+              {(item) => (
+                <View style={{ flex: 1, minHeight: 0 }} onPressDown={() => { if (activeDiffId() !== item().id) activeDiffId.set(item().id); }}>
+                  <DiffPane
+                    item={item}
+                    fontSize={() => effective().editorFontSize}
+                    workingText={diffWorkingText}
+                    workingDirty={diffWorkingDirty}
+                    onChangeEditableText={changeDiffText}
+                    onSaveWorkingCopy={saveDiffWorkingCopy}
+                    onSetLayout={(nextLayout) => updateDiffTab(item().id, { layout: nextLayout, editable: nextLayout === "split" ? item().editable : false })}
+                    onToggleEditable={() => { void toggleDiffEditable().catch(reportError); }}
+                    onSwitchMode={(mode) => { void switchDiffMode(mode).catch(reportError); }}
+                    onSetCurrentHunk={(index) => updateDiffTab(item().id, { currentHunk: index })}
+                    onHunkAction={applyDiffHunk}
+                    onOpenFile={(path) => openFile(path)}
+                    onShowFileHistory={() => openHistory(item().spec.path)}
+                    onClose={closeActiveDiff}
+                    onError={reportError}
+                  />
+                </View>
+              )}
+            </Each>
+        </>
+      );
+    }
+    if (parsed.kind === "history") {
+      return (
+        <>
+            <Each of={historyOpen() ? [historyPath() ?? ""] : []} key={(path) => path}>
+              {() => (
+                <GitHistory
+                  title={historyPath() ? `History of ${historyPath()}` : "Git history"}
+                  entries={historyEntries()}
+                  hasMore={historyHasMore()}
+                  loading={historyLoading()}
+                  selected={historySelected()}
+                  message={historyMessage()}
+                  files={historyFiles()}
+                  onSelect={(sha) => { void selectHistoryCommit(sha).catch(reportError); }}
+                  onOpenFile={(file) => { void openHistoryFile(file); }}
+                  onLoadMore={() => { void loadHistory(historyPath(), Math.min(200, historyLimit() + 50)).catch(reportError); }}
+                  onClose={() => historyOpen.set(false)}
+                  onRefresh={() => { void loadHistory(historyPath(), historyLimit()).catch(reportError); }}
+                />
+              )}
+            </Each>
+        </>
+      );
+    }
+    return (
+      <>
+            <Each of={searchReplacePreview() ? [searchReplacePreview()!.proposal_id] : []} key={(id) => id}>
+              {() => (
+                <WorkspaceReplacePreviewView
+                  preview={() => searchReplacePreview()!}
+                  knownRevisions={() => editor.knownRevisions()}
+                  onUpdate={(next) => searchReplacePreview.set(next)}
+                  onApplied={(_appliedFiles, buffers) => {
+                    editor.applyBufferUpdates(buffers);
+                    if (workspace()) void refreshExplorer().catch(reportError);
+                    if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
+                  }}
+                />
+              )}
+            </Each>
+      </>
+    );
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -4122,9 +4262,6 @@ function App() {
                     knownRevisions={() => editor.knownRevisions()}
                     onOpenMatch={(location) => openFile(location.path, location)}
                     onPreviewReplace={(next) => {
-                      activeDiffId.set(null);
-                      historyOpen.set(false);
-                      settingsOpen.set(null);
                       searchReplacePreview.set(next);
                     }}
                     onError={reportError}
@@ -4162,7 +4299,7 @@ function App() {
                 </Button>
               </View>
             </If>
-            <View style={{ flex: 1, minHeight: 0, display: settingsOpen() || historyOpen() || activeDiffItem() || searchReplacePreview() || switchingWorkspace() || agentChatOpen() ? "none" : "flex" }}>
+            <View style={{ flex: 1, minHeight: 0, display: switchingWorkspace() ? "none" : "flex" }}>
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
@@ -4191,6 +4328,8 @@ function App() {
                     clientWaitPaths={clientCommands.waitPaths}
                     extensionDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(extensions(), flattenColorTokens(colors)))}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
+                    renderBlock={renderCenterBlock}
+                    paneStyle={() => effective().panes}
                     dashboard={
                       <Dashboard
                         name={activeWorkspaceName()}
@@ -4213,111 +4352,6 @@ function App() {
                 )}
               </Each>
             </View>
-            {structuredAgentsAvailable() ? (
-              <View style={{ flex: 1, minHeight: 0, display: agentChatOpen() ? "flex" : "none" }}>
-                <AgentChat
-                  store={structuredAgents}
-                  root={workspace()?.root ?? ""}
-                  connected={connectionState() === "connected"}
-                  onOpenTerminal={(name) => { void agents.start(name); }}
-                  onOpenFile={(path) => { void openFile(path); }}
-                  onSettings={() => openSettings("daemon", "agents")}
-                  onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
-                />
-              </View>
-            ) : null}
-            <Each of={settingsOpen() ? [settingsOpen()!] : []} key={(scope) => `${scope}:${settingsCategory() ?? ""}`}>
-              {(scope) => (
-                <SettingsView initialScope={scope()} initialCategory={settingsCategory()}
-                  clientConfig={clientConfig()} daemonConfig={daemonConfig()} workspaceConfig={workspaceConfig()}
-                  hasWorkspace={workspace() !== null}
-                  extensions={extensions}
-                  extensionsBusy={extensionsBusy}
-                  onSetExtensionEnabled={(id, enabled) => { void setExtensionEnabled(id, enabled); }}
-                  onReloadExtensions={() => { void reloadExtensions(); }}
-                  onClientSaved={(payload) => {
-                    clientConfig.set(payload);
-                    syncExplicitWrap(payload.json, workspaceConfig().json);
-                  }}
-                  onDaemonSaved={(payload) => daemonConfig.set(payload)}
-                  onWorkspaceSaved={(payload) => {
-                    workspaceConfig.set(payload);
-                    syncExplicitWrap(clientConfig().json, payload.json);
-                  }}
-                  onClose={() => settingsOpen.set(null)} />
-              )}
-            </Each>
-            <Each of={settingsOpen() || historyOpen() || searchReplacePreview() || !activeDiffItem() ? [] : [activeDiffItem()!]} key={(item) => item.id}>
-              {(item) => (
-                <View style={{ flex: 1, minHeight: 0 }}>
-                  <If when={diffTabs().length > 1}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight, paddingHorizontal: space.cozy, paddingVertical: space.tight, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
-                      <Each of={diffTabs()} key={(tab) => tab.id}>
-                        {(tab, index) => (
-                          <Button
-                            testID={"diff-tab-" + index()}
-                            selected={tab().id === activeDiffId()}
-                            onPress={() => activeDiffId.set(tab().id)}
-                            style={{ flexDirection: "row", alignItems: "center", gap: space.tight, paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: tab().id === activeDiffId() ? colors.selected : "transparent" }}
-                          >
-                            <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, maxWidth: 180 }}>{diffTabLabel(tab().spec)}</Text>
-                          </Button>
-                        )}
-                      </Each>
-                    </View>
-                  </If>
-                  <DiffPane
-                    item={item}
-                    fontSize={() => effective().editorFontSize}
-                    workingText={diffWorkingText}
-                    workingDirty={diffWorkingDirty}
-                    onChangeEditableText={changeDiffText}
-                    onSaveWorkingCopy={saveDiffWorkingCopy}
-                    onSetLayout={(nextLayout) => updateDiffTab(item().id, { layout: nextLayout, editable: nextLayout === "split" ? item().editable : false })}
-                    onToggleEditable={() => { void toggleDiffEditable().catch(reportError); }}
-                    onSwitchMode={(mode) => { void switchDiffMode(mode).catch(reportError); }}
-                    onSetCurrentHunk={(index) => updateDiffTab(item().id, { currentHunk: index })}
-                    onHunkAction={applyDiffHunk}
-                    onOpenFile={(path) => openFile(path)}
-                    onShowFileHistory={() => openHistory(item().spec.path)}
-                    onClose={closeActiveDiff}
-                    onError={reportError}
-                  />
-                </View>
-              )}
-            </Each>
-            <Each of={!historyOpen() || settingsOpen() || searchReplacePreview() ? [] : [historyPath() ?? ""]} key={(path) => path}>
-              {() => (
-                <GitHistory
-                  title={historyPath() ? `History of ${historyPath()}` : "Git history"}
-                  entries={historyEntries()}
-                  hasMore={historyHasMore()}
-                  loading={historyLoading()}
-                  selected={historySelected()}
-                  message={historyMessage()}
-                  files={historyFiles()}
-                  onSelect={(sha) => { void selectHistoryCommit(sha).catch(reportError); }}
-                  onOpenFile={(file) => { void openHistoryFile(file); }}
-                  onLoadMore={() => { void loadHistory(historyPath(), Math.min(200, historyLimit() + 50)).catch(reportError); }}
-                  onClose={() => historyOpen.set(false)}
-                  onRefresh={() => { void loadHistory(historyPath(), historyLimit()).catch(reportError); }}
-                />
-              )}
-            </Each>
-            <Each of={settingsOpen() || !searchReplacePreview() ? [] : [searchReplacePreview()!.proposal_id]} key={(id) => id}>
-              {() => (
-                <WorkspaceReplacePreviewView
-                  preview={() => searchReplacePreview()!}
-                  knownRevisions={() => editor.knownRevisions()}
-                  onUpdate={(next) => searchReplacePreview.set(next)}
-                  onApplied={(_appliedFiles, buffers) => {
-                    editor.applyBufferUpdates(buffers);
-                    if (workspace()) void refreshExplorer().catch(reportError);
-                    if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
-                  }}
-                />
-              )}
-            </Each>
           </View>
                 </ResizablePanel>
                 <ResizablePanel
