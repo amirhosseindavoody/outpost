@@ -1,4 +1,4 @@
-//! `outpostd open | run | show | block | api | layout`: the window and block commands of `outpost`, for hosts that
+//! `outpostd open | run | show | block | api | layout | events`: the window and block commands of `outpost`, for hosts that
 //! have only the daemon (a host the Windows client or an SSH connection set up).
 //! Terminals the daemon starts find them as `outpost` on PATH.
 
@@ -23,11 +23,16 @@ pub fn run(subcommand: &str, args: &[String]) -> Option<Result<()>> {
         "run" => run_action(args),
         "show" => show(args),
         "block" | "api" | "layout" => blocks(subcommand, args),
+        "events" => events(args),
         _ => return None,
     })
 }
 
 fn open(args: &[String]) -> Result<()> {
+    if let Some(url) = window::parse_open_url(args) {
+        Daemon::connect()?.post(ClientCommand::OpenUrl { url })?;
+        return Ok(());
+    }
     let request = window::parse_open(args).map_err(|usage| anyhow!(usage))?;
     let path = absolute_path(Path::new(&request.path))?;
     let path = path.to_str().context("path must be UTF-8")?.to_owned();
@@ -78,6 +83,62 @@ fn blocks(command: &str, args: &[String]) -> Result<()> {
     .map_err(|message| anyhow!(message))?;
     println!("{output}");
     Ok(())
+}
+
+const EVENTS_USAGE: &str = "Usage: outpost events [--pty <id>]...";
+
+/// `outpost events`: the workspace's daemon events as JSON lines, one per
+/// event, so a script can react to terminals, agent sessions and language
+/// servers without polling. `--pty <id>` also follows that terminal's
+/// output, as `pty_output` lines with the text in `text`.
+fn events(args: &[String]) -> Result<()> {
+    let mut ptys = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--pty" => {
+                ptys.push(args.get(index + 1).context(EVENTS_USAGE)?.clone());
+                index += 2;
+            }
+            "-h" | "--help" => {
+                println!("{EVENTS_USAGE}");
+                return Ok(());
+            }
+            _ => bail!(EVENTS_USAGE),
+        }
+    }
+    let root = match std::env::var("OUTPOST_ROOT") {
+        Ok(root) if !root.is_empty() => PathBuf::from(root),
+        _ => std::env::current_dir()?,
+    };
+    let mut daemon = Daemon::connect()?;
+    let path = absolute_path(&root)?
+        .to_str()
+        .context("path must be UTF-8")?
+        .to_owned();
+    daemon.request(Request::Open { path })?;
+    let Response::StreamSubscribed = daemon.request(Request::StreamSubscribe)? else {
+        bail!("unexpected subscribe response");
+    };
+    for id in ptys {
+        write_frame(&mut daemon.0, &Request::StreamPtyAttach { id, offset: 0 })?;
+    }
+    let stdout = io::stdout();
+    loop {
+        let Some(response) = read_frame::<Response>(&mut daemon.0)? else {
+            return Ok(());
+        };
+        let Response::StreamEvent { event } = response else {
+            continue;
+        };
+        let line = outpost_protocol::blockcli::event_line(&event)?;
+        use std::io::Write;
+        let mut out = stdout.lock();
+        if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+            // The reader went away (`outpost events | head`).
+            return Ok(());
+        }
+    }
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf> {
@@ -162,24 +223,37 @@ pub fn install_shim(runtime: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(&dir)?;
     ensure!(meta.is_dir(), "{} must be a directory", dir.display());
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-    let script = format!(
-        "#!/bin/sh\nexec {} \"$@\"\n",
-        shell_quote(&exe.to_string_lossy())
-    );
-    let temp = dir.join(format!(".outpost.{}", std::process::id()));
-    {
-        use std::io::Write;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o700)
-            .open(&temp)
-            .with_context(|| format!("create {}", temp.display()))?;
-        file.write_all(script.as_bytes())?;
-    }
-    fs::rename(&temp, dir.join("outpost"))?;
+    let exe = shell_quote(&exe.to_string_lossy());
+    write_script(&dir, "outpost", &format!("#!/bin/sh\nexec {exe} \"$@\"\n"))?;
+    // `$BROWSER` for terminals: a program that opens a web link (an OAuth
+    // sign-in, docs) asks the window to open it in the computer's browser.
+    write_script(
+        &dir,
+        "outpost-browser",
+        &format!("#!/bin/sh\nexec {exe} open \"$1\"\n"),
+    )?;
     let _ = SHIM_DIR.set(dir);
     Ok(())
+}
+
+fn write_script(dir: &Path, name: &str, script: &str) -> Result<()> {
+    use std::io::Write;
+    let temp = dir.join(format!(".{name}.{}", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&temp)
+        .with_context(|| format!("create {}", temp.display()))?;
+    file.write_all(script.as_bytes())?;
+    drop(file);
+    fs::rename(&temp, dir.join(name))?;
+    Ok(())
+}
+
+/// `$BROWSER` for a terminal that has none: the script that hands a link to the window.
+pub fn terminal_browser() -> Option<PathBuf> {
+    SHIM_DIR.get().map(|dir| dir.join("outpost-browser"))
 }
 
 /// PATH for a terminal: `base` with the `outpost` script's folder last, so an installed

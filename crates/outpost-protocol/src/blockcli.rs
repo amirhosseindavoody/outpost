@@ -145,9 +145,48 @@ pub fn run(
     }
 }
 
+/// One event as a JSON line: terminal output as text rather than base64.
+pub fn event_line(event: &crate::StreamEvent) -> serde_json::Result<String> {
+    if !matches!(event, crate::StreamEvent::PtyOutput { .. }) {
+        return serde_json::to_string(event);
+    }
+    let mut value = serde_json::to_value(event)?;
+    if let crate::StreamEvent::PtyOutput { data, .. } = event
+        && let Some(object) = value.as_object_mut()
+    {
+        object.remove("data");
+        object.insert(
+            "text".into(),
+            serde_json::Value::String(String::from_utf8_lossy(data).into_owned()),
+        );
+    }
+    serde_json::to_string(&value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_event_line_is_compact_json_with_terminal_text() {
+        let line = event_line(&crate::StreamEvent::PtyOutput {
+            id: "1".into(),
+            data: b"hi\n".to_vec(),
+            offset: 3,
+            dropped: 0,
+            eof: false,
+            cwd: "/w".into(),
+        })
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["kind"], "pty_output");
+        assert_eq!(value["text"], "hi\n");
+        assert!(value.get("data").is_none());
+        assert!(!line.contains('\n'));
+        let changed = event_line(&crate::StreamEvent::PtysChanged { generation: 2 }).unwrap();
+        assert_eq!(changed, r#"{"kind":"ptys_changed","generation":2}"#);
+    }
+
     use crate::{BlockInstance, BlockMethod};
 
     #[test]

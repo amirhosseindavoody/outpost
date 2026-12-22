@@ -17,6 +17,8 @@ export type ClientCommandHost = {
   lastError(): string;
   actions(): readonly { id: string; run(): unknown }[];
   showText(title: string, text: string): void;
+  /// Offers a web link from a terminal: resolves "opened", "copied" or "dismissed".
+  offerUrl(url: string): Promise<string>;
   focusWindow(): void;
   reportError(failure: unknown): void;
 };
@@ -106,6 +108,10 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
         }
         await match.run();
         await complete(id, "ran");
+        return;
+      }
+      if (command.type === "open_url") {
+        await complete(id, await host.offerUrl(command.url));
         return;
       }
       host.showText(command.title, command.text);

@@ -17,7 +17,17 @@ export interface ClientCommandShowBuffer {
   text: string;
 }
 
-export type ClientCommand = ClientCommandOpen | ClientCommandRunAction | ClientCommandShowBuffer;
+export interface ClientCommandOpenUrl {
+  type: "open_url";
+  url: string;
+}
+
+export type ClientCommand = ClientCommandOpen | ClientCommandRunAction | ClientCommandShowBuffer | ClientCommandOpenUrl;
+
+/** Whether `url` is a web link the window may offer to open: http or https only. */
+export function isWebUrl(url: string): boolean {
+  return /^https?:\/\/[^\s]+$/i.test(url) && url.length <= 8192;
+}
 
 export interface QueuedClientCommand {
   id: number;
@@ -54,6 +64,10 @@ function parseCommand(value: unknown): ClientCommand {
   if (value.type === "show_buffer") {
     if (typeof value.title !== "string" || typeof value.text !== "string") throw new Error("Invalid client commands");
     return { type: "show_buffer", title: value.title, text: value.text };
+  }
+  if (value.type === "open_url") {
+    if (typeof value.url !== "string" || !isWebUrl(value.url)) throw new Error("Invalid client commands");
+    return { type: "open_url", url: value.url };
   }
   throw new Error("Invalid client commands");
 }

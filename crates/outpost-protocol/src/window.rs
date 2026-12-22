@@ -4,7 +4,7 @@
 
 use crate::ClientCommand;
 
-pub const OPEN_USAGE: &str = "Usage: outpost open [--wait] <path[:line[:col]]>";
+pub const OPEN_USAGE: &str = "Usage: outpost open [--wait] <path[:line[:col]] | http(s)://url>";
 pub const RUN_USAGE: &str = "Usage: outpost run <action-id>";
 pub const SHOW_USAGE: &str = "Usage: outpost show [--title T]";
 
@@ -49,6 +49,18 @@ pub fn parse_open(args: &[String]) -> Result<OpenRequest, &'static str> {
         column,
         wait,
     })
+}
+
+/// The web link `outpost open` was given, when its one argument is an
+/// `http:` or `https:` URL: the window offers to open it in the browser.
+pub fn parse_open_url(args: &[String]) -> Option<String> {
+    let [url] = args else { return None };
+    let lower = url.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))?;
+    (!rest.is_empty() && url.len() <= 8192 && !url.chars().any(char::is_control))
+        .then(|| url.clone())
 }
 
 pub fn parse_run(args: &[String]) -> Result<String, &'static str> {
@@ -147,5 +159,25 @@ mod tests {
         assert_eq!(parse_show_title(&args(&["--title=Log"])), Ok("Log".into()));
         assert_eq!(parse_show_title(&args(&["--title="])), Err(SHOW_USAGE));
         assert_eq!(parse_show_title(&args(&["--nope"])), Err(SHOW_USAGE));
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::parse_open_url;
+
+    #[test]
+    fn only_one_http_or_https_argument_is_a_url() {
+        let one = |value: &str| vec![value.to_owned()];
+        assert_eq!(
+            parse_open_url(&one("https://example.com/a?b=1")),
+            Some("https://example.com/a?b=1".into())
+        );
+        assert_eq!(parse_open_url(&one("HTTP://x")), Some("HTTP://x".into()));
+        assert_eq!(parse_open_url(&one("src/main.rs")), None);
+        assert_eq!(parse_open_url(&one("https://")), None);
+        assert_eq!(parse_open_url(&one("javascript:alert(1)")), None);
+        assert_eq!(parse_open_url(&one("https://a\nb")), None);
+        assert_eq!(parse_open_url(&["--wait".into(), "https://x".into()]), None);
     }
 }

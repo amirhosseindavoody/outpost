@@ -6037,6 +6037,21 @@ test("handles daemon client commands for open, actions, and virtual buffers", as
   ];
   await app.waitUntil(() => done.some((item) => item.id === 6 && item.result === "outside workspace"));
   expect(app.texts()).not.toContain("/etc/passwd");
+
+  // A web link from a terminal (`outpost open https://…`, `$BROWSER`) waits for a choice.
+  queue = [...queue, { id: 7, command: { type: "open_url", url: "https://example.com/oauth?code=1" } }];
+  await app.waitFor("id:url-offer");
+  expect(app.texts()).toContain("https://example.com/oauth?code=1");
+  expect(app.openedUrls()).toEqual([]);
+  await app.press("id:url-offer-open");
+  await app.waitUntil(() => done.some((item) => item.id === 7 && item.result === "opened"));
+  expect(app.openedUrls()).toEqual(["https://example.com/oauth?code=1"]);
+  expect(app.shows("id:url-offer")).toBe(false);
+  queue = [...queue, { id: 8, command: { type: "open_url", url: "https://example.com/docs" } }];
+  await app.waitFor("id:url-offer");
+  await app.press("id:url-offer-dismiss");
+  await app.waitUntil(() => done.some((item) => item.id === 8 && item.result === "dismissed"));
+  expect(app.openedUrls()).toEqual(["https://example.com/oauth?code=1"]);
 });
 
 test("runs a trusted workspace command in a new terminal and disables it when restricted", async () => {

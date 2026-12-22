@@ -10,7 +10,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 42;
+pub const VERSION: u32 = 43;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -633,6 +633,11 @@ pub enum ClientCommand {
     ShowBuffer {
         title: String,
         text: String,
+    },
+    /// A web link for the window to offer to open in the computer's browser:
+    /// `outpost open https://…`, or a program that runs `$BROWSER`.
+    OpenUrl {
+        url: String,
     },
 }
 
@@ -2113,6 +2118,12 @@ mod tests {
                 command: ClientCommand::ShowBuffer {
                     title: "Note".into(),
                     text: "hello".into(),
+                },
+            },
+            Request::ClientCommandPost {
+                root: None,
+                command: ClientCommand::OpenUrl {
+                    url: "https://example.com/oauth".into(),
                 },
             },
             Request::ClientCommandPoll { after: 3 },

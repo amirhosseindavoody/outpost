@@ -690,6 +690,17 @@ impl Client {
         ))
     }
 
+    /// Sends a frame that gets no reply: a stream frame after `stream_subscribe`.
+    pub fn send(&mut self, request: &Request) -> Result<()> {
+        write_frame(&mut self.output, request)
+            .map_err(|error| RequestError::Transport(error.into()).into())
+    }
+
+    /// The next frame the daemon pushes on a subscribed stream; `None` at its end.
+    pub fn next_response(&mut self) -> Result<Option<Response>> {
+        read_frame(&mut self.input).map_err(|error| RequestError::Transport(error.into()).into())
+    }
+
     pub fn request(&mut self, request: Request) -> Result<Response> {
         write_frame(&mut self.output, &request)
             .map_err(|error| RequestError::Transport(error.into()))?;

@@ -49,6 +49,7 @@ fn main() -> Result<()> {
             }
             "devcontainer" => return devcontainer_command(&args[1..]),
             "block" | "api" | "layout" => return block_command(subcommand, &args[1..]),
+            "events" => return events_command(&args[1..]),
             _ => {}
         }
     }
@@ -214,7 +215,46 @@ fn block_command(command: &str, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `outpost events [--pty <id>]...`: the workspace's daemon events as JSON lines.
+fn events_command(args: &[String]) -> Result<()> {
+    const USAGE: &str = "Usage: outpost events [--pty <id>]...";
+    let mut ptys = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--pty" => ptys.push(rest.next().context(USAGE)?.clone()),
+            _ => bail!(USAGE),
+        }
+    }
+    let mut client = Client::connect(Target::from_env()?)?;
+    let outpost_protocol::Response::StreamSubscribed =
+        client.request(outpost_protocol::Request::StreamSubscribe)?
+    else {
+        bail!("unexpected subscribe response");
+    };
+    for id in ptys {
+        client.send(&outpost_protocol::Request::StreamPtyAttach { id, offset: 0 })?;
+    }
+    let stdout = io::stdout();
+    while let Some(response) = client.next_response()? {
+        let outpost_protocol::Response::StreamEvent { event } = response else {
+            continue;
+        };
+        let line = outpost_protocol::blockcli::event_line(&event)?;
+        let mut out = stdout.lock();
+        if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
 fn open_in_window(args: &[String]) -> Result<()> {
+    if let Some(url) = window::parse_open_url(args) {
+        Client::connect_existing_local()?
+            .post_client_command(None, ClientCommand::OpenUrl { url })?;
+        return Ok(());
+    }
     let request = window::parse_open(args).map_err(|usage| anyhow!(usage))?;
     let absolute = absolute_path(Path::new(&request.path))?;
     let path = absolute.to_str().context("path must be UTF-8")?.to_owned();
