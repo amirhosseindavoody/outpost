@@ -7184,3 +7184,59 @@ test("an extension's opener shows a .note file in its form block, and a button c
   await app.waitFor("id:ext-block-user-notes-board");
   expect(app.shows("id:editor-tab-block:ext:user.notes/board")).toBe(true);
 });
+
+test("opens another workspace beside this one, previews its file and copies files both ways", async () => {
+  const copies: Array<[string, string, string, string]> = [];
+  const devbox = "devbox:/srv/app";
+  const app = await open("App.tsx", {
+    platform: "linux",
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.clientState": () => JSON.stringify({ workspaceRail: [{ name: "Devbox", target: devbox }] }),
+        "WorkspaceHost.peerOpen": (target: string) => JSON.stringify({ target, root: "/srv/app", host: "devbox", entries: [] }),
+        "WorkspaceHost.peerClose": () => {},
+        "WorkspaceHost.peerList": (target: string, path: string) => JSON.stringify(target === devbox && path === "."
+          ? [{ name: "logs", kind: "directory" }, { name: "notes.txt", kind: "file" }]
+          : [{ name: "today.log", kind: "file" }]),
+        "WorkspaceHost.peerStat": (_target: string, path: string) => JSON.stringify({ path, kind: "file", size: 11, content: "text" }),
+        // "remote note" in base64.
+        "WorkspaceHost.peerReadRange": () => JSON.stringify({ offset: 0, data: "cmVtb3RlIG5vdGU=", size: 11, eof: true }),
+        "WorkspaceHost.peerCopy": (from: string, fromPath: string, to: string, toPath: string) => {
+          copies.push([from, fromPath, to, toPath]);
+          return JSON.stringify({ files: 1, bytes: 11 });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Open another workspace beside");
+  await app.press("id:palette-open-host");
+  await app.chooseMenuItem(`Devbox  ·  ${devbox}`);
+  await app.waitFor("id:files-host-1");
+  await app.waitFor("id:files-host-1-entry-notes.txt");
+  expect(app.shows("id:files-host-1-host")).toBe(true);
+  expect(app.texts()).toContain(devbox);
+
+  await app.press("id:files-host-1-entry-notes.txt");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("notes.txt · Devbox")));
+  expect(app.texts().some((text) => text.includes("remote note"))).toBe(true);
+
+  await app.press("id:editor-tab-block:files:host-1");
+  await app.rightClick("id:files-host-1-entry-notes.txt");
+  await app.chooseMenuItem("Copy to project");
+  await app.waitUntil(() => copies.length === 1);
+  expect(copies[0]).toEqual([devbox, "notes.txt", "", "notes.txt"]);
+  await app.waitUntil(() => app.texts().some((text) => text.startsWith("Copied 1 file(s)")));
+
+  await app.rightClick("id:entry-README.md");
+  await app.chooseMenuItem("Copy to Devbox");
+  await app.waitUntil(() => copies.length === 2);
+  expect(copies[1]).toEqual(["", "README.md", devbox, "README.md"]);
+
+  await app.press("id:close-file-block:files:host-1");
+  await app.waitUntil(() => !app.shows("id:files-host-1"));
+});
