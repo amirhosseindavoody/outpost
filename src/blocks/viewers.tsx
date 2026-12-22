@@ -99,7 +99,8 @@ export function ImageViewer(props: { path: string; stat: FileStat; onOpenWith?: 
   const range = () => {
     const n = natural();
     const size = n.width && n.height ? `${n.width} × ${n.height} · ` : "";
-    return `${size}${formatBytes(props.stat.size)} · ${(props.stat.mime ?? "image").replace("image/", "").toUpperCase()}`;
+    const format = (props.stat.mime ?? "image").replace("image/", "").replace("+xml", "").replace("x-icon", "ico").toUpperCase();
+    return `${size}${formatBytes(props.stat.size)} · ${format}`;
   };
   return (
     <View testID="image-viewer" style={{ flex: 1, minHeight: 0 }}>
