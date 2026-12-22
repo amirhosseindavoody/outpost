@@ -25,16 +25,25 @@ test("a second workspace beside this one: preview, copy by menu and by drag", as
   await app.waitUntil(() => app.texts().some((text) => text.startsWith("Copied 1 file(s)")), { timeout: 10_000 });
   await app.waitFor("id:entry-notes.txt", { timeout: 10_000 });
 
-  // Drag README.md from a workspace explorer in the dock onto the other host's tree.
+  // Drag README.md from a workspace explorer in the dock onto the other host's tree:
+  // the workspace explorer goes to the right half, the host's stays on the left.
   await app.rightClick("id:entry-src");
   await app.chooseMenuItem("Open in New Explorer");
   await app.waitFor("id:files-2");
   await app.press("id:files-2-up");
   await app.waitFor("id:files-2-entry-README.md");
-  await app.dragAndHold("id:files-2-entry-README.md", "id:files-host-1");
+  await app.dragAndHold("id:editor-tab-block:files:2", { x: 560, y: 300 });
+  await app.wait(300);
+  await app.drop();
+  await app.waitFor("id:files-host-1");
+  await app.wait(500);
+  await app.screenshot(`${out}/91-host-side-by-side.png`);
+  await app.dragAndHold("id:files-2-entry-README.md", { x: -450, y: 40 });
+  await app.wait(300);
+  await app.screenshot(`${out}/92-host-dragging.png`);
   await app.drop();
   await app.waitUntil(() => app.texts().some((text) => text.includes("README.md on Other")), { timeout: 10_000 });
   await app.wait(500);
-  await app.screenshot(`${out}/91-host-copied.png`);
+  await app.screenshot(`${out}/93-host-copied.png`);
   expect(app.shows("id:files-host-1-entry-README.md")).toBe(true);
 });
