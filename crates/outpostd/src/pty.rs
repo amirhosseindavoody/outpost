@@ -47,9 +47,12 @@ impl Sessions {
                 .lock()
                 .map_err(|_| anyhow!("workspace PTY unavailable"))?;
             let (status, exit_code) = shell.process_status()?;
+            let activity = shell.activity();
             drop(shell);
             session.info.status = status;
             session.info.exit_code = exit_code;
+            session.info.activity = activity.as_ref().map(|(state, _)| state.clone());
+            session.info.activity_message = activity.and_then(|(_, message)| message);
             sessions.push(session.info.clone());
         }
         Ok(sessions)
@@ -120,6 +123,8 @@ impl Sessions {
             agent,
             status: PtyStatus::Running,
             exit_code: None,
+            activity: None,
+            activity_message: None,
         };
         self.generation += 1;
         self.sessions.insert(

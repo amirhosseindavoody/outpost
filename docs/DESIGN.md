@@ -103,6 +103,8 @@ The Agent Manager runs a structured session on the daemon. Cursor, Gemini, and G
 
 Every program the daemon starts in a workspace, a terminal's shell or an agent session, gets `OUTPOST=1`, `OUTPOST_BLOCK` (its block id, such as `terminal:<id>` or `agent:<id>`), `OUTPOST_ROOT` and the `outpost` command on `PATH`. Settings ▸ Agents ▸ **Teach agents to use outpost** installs a stub skill and a session hook for Claude Code, Codex, OpenCode and Pi on the daemon's host, in the same places Rex uses, so an agent started there reads `docs/agents/SKILL.md` through `outpost __skill` and learns which block it runs in. Turning it off removes only outpost's files and hooks. See [Protocol](PROTOCOL.md) for what it changes.
 
+Agents can work beside each other. `outpost block new terminal --beside` (or `agent '<json>' --beside`) starts a block and asks the window to show it in a group to the right of the caller's own block; `--show` only shows it. `outpost block send <id> <text> --submit` types into a terminal or prompts a session, and `outpost block wait <id>` waits until a busy block settles. The daemon reads OSC 7501 from terminal output itself, so a terminal's reported state shows in `block list` and `block wait` sees it even when no window is open.
+
 The daemon uses tool locations and arguments to fill in generic ACP titles. For files in the workspace, it shows paths from the workspace root. It includes line numbers when the agent supplies them.
 
 The daemon starts Copilot with `--acp`. Copilot loads repository instructions in this mode. The daemon starts Copilot only in a trusted workspace. It passes a selected model ID with `--model` and reads the model list from the ACP session.

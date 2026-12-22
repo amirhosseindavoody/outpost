@@ -44,7 +44,12 @@ pub fn kinds() -> Vec<BlockKindInfo> {
                     "new",
                     "Starts a shell in the workspace root.",
                     object(
-                        json!({ "rows": { "type": "integer", "minimum": 2 }, "cols": { "type": "integer", "minimum": 2 } }),
+                        json!({
+                            "rows": { "type": "integer", "minimum": 2 },
+                            "cols": { "type": "integer", "minimum": 2 },
+                            "show": { "type": "boolean", "description": "Show it in the window's dock." },
+                            "beside": { "type": "string", "description": "Show it in the window beside this block, such as your own OUTPOST_BLOCK." }
+                        }),
                         &[],
                     ),
                     object(json!({ "id": { "type": "string" } }), &["id"]),
@@ -105,7 +110,9 @@ pub fn kinds() -> Vec<BlockKindInfo> {
                             "agent": { "type": "string", "description": "The agent's name in the daemon configuration." },
                             "prompt": { "type": "string" },
                             "model": { "type": "string" },
-                            "cwd": { "type": "string", "description": "A folder inside the workspace." }
+                            "cwd": { "type": "string", "description": "A folder inside the workspace." },
+                            "show": { "type": "boolean", "description": "Show it in the window's dock." },
+                            "beside": { "type": "string", "description": "Show it in the window beside this block, such as your own OUTPOST_BLOCK." }
                         }),
                         &["agent", "prompt"],
                     ),

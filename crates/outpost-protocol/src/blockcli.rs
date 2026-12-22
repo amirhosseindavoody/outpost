@@ -9,8 +9,10 @@ use serde_json::Value;
 pub const USAGE: &str = "Usage: outpost block kinds [--json]
        outpost block list [--json]
        outpost block describe <id>
-       outpost block new <kind> [json-args]
+       outpost block new <kind> [json-args] [--show | --beside[=<id>]]
        outpost block call <id> <method> [json-args] [--raw]
+       outpost block send <id> <text> [--submit]
+       outpost block wait <id> [--for <states>] [--quiet <seconds>] [--timeout <seconds>]
        outpost api list | describe <kind>
        outpost layout";
 
@@ -54,13 +56,137 @@ pub fn run(
     args: &[String],
     send: &mut dyn FnMut(Request) -> Result<Response, String>,
 ) -> Result<String, String> {
-    let json = args.iter().any(|arg| arg == "--json");
-    let raw = args.iter().any(|arg| arg == "--raw");
-    let args: Vec<&String> = args
-        .iter()
-        .filter(|arg| *arg != "--json" && *arg != "--raw")
-        .collect();
+    run_with(
+        command,
+        args,
+        send,
+        &mut |pause| std::thread::sleep(pause),
+        &|name| std::env::var(name).ok(),
+    )
+}
+
+/// The options that take a value, and the flags, of the block commands.
+const VALUE_OPTIONS: &[&str] = &["--for", "--quiet", "--timeout"];
+const FLAGS: &[&str] = &["--json", "--raw", "--show", "--submit", "--beside"];
+
+/// `run`, with the clock's pause and the environment passed in, for tests.
+pub fn run_with(
+    command: &str,
+    args: &[String],
+    send: &mut dyn FnMut(Request) -> Result<Response, String>,
+    pause: &mut dyn FnMut(std::time::Duration),
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let mut flags: Vec<&str> = Vec::new();
+    let mut options: Vec<(&str, &str)> = Vec::new();
+    let mut words: Vec<&String> = Vec::new();
+    let mut beside: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if let Some(id) = arg.strip_prefix("--beside=") {
+            beside = Some(id.to_owned());
+        } else if FLAGS.contains(&arg) {
+            flags.push(arg);
+        } else if VALUE_OPTIONS.contains(&arg) {
+            let value = args
+                .get(index + 1)
+                .ok_or_else(|| format!("{arg} needs a value"))?;
+            options.push((arg, value));
+            index += 1;
+        } else {
+            words.push(&args[index]);
+        }
+        index += 1;
+    }
+    let json = flags.contains(&"--json");
+    let raw = flags.contains(&"--raw");
+    if flags.contains(&"--beside") && beside.is_none() {
+        beside = Some(env("OUTPOST_BLOCK").filter(|id| !id.is_empty()).ok_or(
+            "--beside needs an id, or OUTPOST_BLOCK set in a terminal or session outpost started",
+        )?);
+    }
+    let option = |name: &str| {
+        options
+            .iter()
+            .rev()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| *value)
+    };
+    let seconds = |name: &str, default: f64| -> Result<f64, String> {
+        match option(name) {
+            None => Ok(default),
+            Some(text) => text
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .ok_or_else(|| format!("{name} takes a number of seconds")),
+        }
+    };
+    let args = words;
     match (command, args.as_slice()) {
+        ("block", [wait, id]) if *wait == "wait" => {
+            let states = option("--for").unwrap_or("idle,done,blocked,error");
+            let until: Vec<&str> = states
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            wait_for(
+                id,
+                &until,
+                seconds("--quiet", 0.0)?,
+                seconds("--timeout", 600.0)?,
+                send,
+                pause,
+            )
+        }
+        ("block", [send_word, id, text @ ..]) if *send_word == "send" && !text.is_empty() => {
+            let text = text
+                .iter()
+                .map(|word| word.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let submit = flags.contains(&"--submit");
+            let (method, args) = if id.starts_with("agent:") {
+                ("prompt", serde_json::json!({ "text": text }))
+            } else {
+                let text = if submit { format!("{text}\r") } else { text };
+                ("send", serde_json::json!({ "text": text }))
+            };
+            match send(Request::BlockCall {
+                id: (*id).clone(),
+                method: method.into(),
+                args,
+            })? {
+                Response::BlockResult { .. } => Ok(String::new()),
+                _ => Err("unexpected block response".into()),
+            }
+        }
+        ("block", [new, kind, rest @ ..]) if *new == "new" && rest.len() <= 1 => {
+            let mut args = parse_args(rest.first().copied())?;
+            if flags.contains(&"--show") || beside.is_some() {
+                if args.is_null() {
+                    args = serde_json::json!({});
+                }
+                let object = args
+                    .as_object_mut()
+                    .ok_or("arguments must be a JSON object")?;
+                object.insert("show".into(), Value::Bool(true));
+                if let Some(beside) = &beside {
+                    object.insert("beside".into(), Value::String(beside.clone()));
+                }
+            }
+            match send(Request::BlockNew {
+                kind: (*kind).clone(),
+                args,
+            })? {
+                Response::BlockResult { value } => Ok(value["id"]
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned)),
+                _ => Err("unexpected block response".into()),
+            }
+        }
         ("layout", []) => match send(Request::LayoutGet)? {
             Response::Layout {
                 layout: Some(layout),
@@ -116,17 +242,6 @@ pub fn run(
                 _ => Err("unexpected block response".into()),
             }
         }
-        ("block", [new, kind, rest @ ..]) if *new == "new" && rest.len() <= 1 => {
-            match send(Request::BlockNew {
-                kind: (*kind).clone(),
-                args: parse_args(rest.first().copied())?,
-            })? {
-                Response::BlockResult { value } => Ok(value["id"]
-                    .as_str()
-                    .map_or_else(|| value.to_string(), str::to_owned)),
-                _ => Err("unexpected block response".into()),
-            }
-        }
         ("block", [call, id, method, rest @ ..]) if *call == "call" && rest.len() <= 1 => {
             let request = Request::BlockCall {
                 id: (*id).clone(),
@@ -143,6 +258,101 @@ pub fn run(
         }
         _ => Err(USAGE.into()),
     }
+}
+
+/// The activity of block `id` now: Ok(None) when it reports none, Err when
+/// the block is gone.
+fn activity_of(
+    id: &str,
+    send: &mut dyn FnMut(Request) -> Result<Response, String>,
+) -> Result<Option<Option<String>>, String> {
+    match send(Request::BlockList)? {
+        Response::Blocks { blocks } => Ok(blocks
+            .into_iter()
+            .find(|block| block.id == id)
+            .map(|block| block.activity)),
+        _ => Err("unexpected block response".into()),
+    }
+}
+
+/// The end of a terminal's output, to tell when it goes quiet.
+fn output_end(id: &str, send: &mut dyn FnMut(Request) -> Result<Response, String>) -> Option<u64> {
+    match send(Request::BlockCall {
+        id: id.to_owned(),
+        method: "snapshot".into(),
+        args: serde_json::json!({ "lines": 1 }),
+    }) {
+        Ok(Response::BlockResult { value }) => value["offset"].as_u64(),
+        _ => None,
+    }
+}
+
+/// `outpost block wait`: returns `<id>\t<activity>` once block `id` reports
+/// one of `until` after it has been busy, or after it has stayed in one for
+/// 3 seconds (it was done before the wait began). A terminal whose program
+/// reports nothing counts as idle once its output has stayed the same for
+/// `quiet` seconds (3 when `quiet` is 0). A block that closes ends the wait
+/// as `closed`; `timeout` seconds without either is an error.
+pub fn wait_for(
+    id: &str,
+    until: &[&str],
+    quiet: f64,
+    timeout: f64,
+    send: &mut dyn FnMut(Request) -> Result<Response, String>,
+    pause: &mut dyn FnMut(std::time::Duration),
+) -> Result<String, String> {
+    const STEP: std::time::Duration = std::time::Duration::from_millis(500);
+    let steps = |seconds: f64| (seconds / STEP.as_secs_f64()).ceil() as u64;
+    let settle = steps(3.0);
+    let quiet_steps = steps(if quiet > 0.0 { quiet } else { 3.0 });
+    let terminal = id.starts_with("terminal:");
+    let mut busy = false;
+    let mut same = 0u64;
+    let mut last: Option<Option<String>> = None;
+    let mut end: Option<u64> = None;
+    let mut still = 0u64;
+    for _ in 0..=steps(timeout) {
+        let Some(activity) = activity_of(id, send)? else {
+            return Ok(format!("{id}\tclosed"));
+        };
+        let state = activity.clone().unwrap_or_else(|| "idle".into());
+        let reported = activity.is_some();
+        if until.contains(&state.as_str()) {
+            same = if last.as_ref() == Some(&activity) {
+                same + 1
+            } else {
+                0
+            };
+            if busy && reported {
+                return Ok(format!("{id}\t{state}"));
+            }
+            if terminal && !reported {
+                // A program that reports nothing: wait for its output to stop.
+                let now = output_end(id, send);
+                still = if now == end && now.is_some() {
+                    still + 1
+                } else {
+                    0
+                };
+                end = now;
+                if still >= quiet_steps {
+                    return Ok(format!("{id}\tidle"));
+                }
+            } else if same >= settle {
+                return Ok(format!("{id}\t{state}"));
+            }
+        } else {
+            busy = true;
+            same = 0;
+            still = 0;
+        }
+        last = Some(activity);
+        pause(STEP);
+    }
+    Err(format!(
+        "{id} did not reach {} within {timeout} seconds",
+        until.join(", ")
+    ))
 }
 
 /// One event as a JSON line: terminal output as text rather than base64.
@@ -280,5 +490,204 @@ mod tests {
                 .starts_with("Usage")
         );
         assert_eq!(sent[2]["args"]["rows"], 30);
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    /// A fake daemon whose block reports the next activity of `script` at
+    /// each list, and whose terminal output ends at `ends` in turn.
+    fn scripted(
+        script: Vec<Option<&'static str>>,
+        ends: Vec<u64>,
+    ) -> impl FnMut(Request) -> Result<Response, String> {
+        let mut lists = 0usize;
+        let mut snaps = 0usize;
+        move |request| match request {
+            Request::BlockList => {
+                let at = lists.min(script.len() - 1);
+                lists += 1;
+                Ok(Response::Blocks {
+                    blocks: match script[at] {
+                        Some("gone") => vec![],
+                        activity => vec![
+                            BlockInstance {
+                                id: "agent:a".into(),
+                                kind: "agent".into(),
+                                title: "x".into(),
+                                activity: activity.map(str::to_owned),
+                            },
+                            BlockInstance {
+                                id: "terminal:t".into(),
+                                kind: "terminal".into(),
+                                title: "sh".into(),
+                                activity: activity.map(str::to_owned),
+                            },
+                        ],
+                    },
+                })
+            }
+            Request::BlockCall { .. } => {
+                let at = snaps.min(ends.len().saturating_sub(1));
+                snaps += 1;
+                Ok(Response::BlockResult {
+                    value: serde_json::json!({ "text": "", "offset": ends.get(at).copied().unwrap_or(0) }),
+                })
+            }
+            _ => Err("unexpected".into()),
+        }
+    }
+
+    #[test]
+    fn wait_returns_when_a_busy_block_settles_or_closes() {
+        let mut pauses = 0;
+        let mut pause = |_| pauses += 1;
+        let mut send = scripted(vec![Some("working"), Some("working"), Some("idle")], vec![]);
+        assert_eq!(
+            wait_for(
+                "agent:a",
+                &["idle", "done", "blocked", "error"],
+                0.0,
+                60.0,
+                &mut send,
+                &mut pause
+            )
+            .unwrap(),
+            "agent:a\tidle"
+        );
+        assert_eq!(pauses, 2);
+        // Already done before the wait: it waits 3 seconds to be sure.
+        let mut send = scripted(vec![Some("done")], vec![]);
+        assert_eq!(
+            wait_for("agent:a", &["done"], 0.0, 60.0, &mut send, &mut |_| {}).unwrap(),
+            "agent:a\tdone"
+        );
+        let mut send = scripted(vec![Some("working"), Some("gone")], vec![]);
+        assert_eq!(
+            wait_for("agent:a", &["done"], 0.0, 60.0, &mut send, &mut |_| {}).unwrap(),
+            "agent:a\tclosed"
+        );
+        let mut send = scripted(vec![Some("working")], vec![]);
+        assert!(
+            wait_for("agent:a", &["done"], 0.0, 2.0, &mut send, &mut |_| {})
+                .unwrap_err()
+                .contains("did not reach done")
+        );
+    }
+
+    #[test]
+    fn a_terminal_that_reports_nothing_is_idle_once_its_output_stops() {
+        let mut send = scripted(vec![None], vec![10, 20, 30, 30, 30, 30]);
+        let mut pauses = 0;
+        assert_eq!(
+            wait_for(
+                "terminal:t",
+                &["idle", "done"],
+                1.0,
+                60.0,
+                &mut send,
+                &mut |_| pauses += 1
+            )
+            .unwrap(),
+            "terminal:t\tidle"
+        );
+        assert_eq!(pauses, 4);
+    }
+
+    #[test]
+    fn new_send_and_wait_parse_their_options() {
+        let mut sent = Vec::new();
+        let mut send = |request: Request| -> Result<Response, String> {
+            sent.push(serde_json::to_value(&request).unwrap());
+            Ok(match request {
+                Request::BlockNew { .. } => Response::BlockResult {
+                    value: serde_json::json!({ "id": "terminal:9" }),
+                },
+                _ => Response::BlockResult {
+                    value: serde_json::json!({}),
+                },
+            })
+        };
+        let env = |name: &str| (name == "OUTPOST_BLOCK").then(|| "agent:me".to_owned());
+        let out = run_with(
+            "block",
+            &strings(&["new", "terminal", "--beside"]),
+            &mut send,
+            &mut |_| {},
+            &env,
+        )
+        .unwrap();
+        assert_eq!(out, "terminal:9");
+        run_with(
+            "block",
+            &strings(&[
+                "new",
+                "agent",
+                "{\"agent\":\"Codex\",\"prompt\":\"hi\"}",
+                "--beside=terminal:1",
+            ]),
+            &mut send,
+            &mut |_| {},
+            &env,
+        )
+        .unwrap();
+        run_with(
+            "block",
+            &strings(&["new", "terminal", "--show"]),
+            &mut send,
+            &mut |_| {},
+            &|_| None,
+        )
+        .unwrap();
+        run_with(
+            "block",
+            &strings(&["send", "terminal:9", "cargo", "test", "--submit"]),
+            &mut send,
+            &mut |_| {},
+            &env,
+        )
+        .unwrap();
+        run_with(
+            "block",
+            &strings(&["send", "agent:a", "now", "the", "docs"]),
+            &mut send,
+            &mut |_| {},
+            &env,
+        )
+        .unwrap();
+        assert!(
+            run_with(
+                "block",
+                &strings(&["new", "terminal", "--beside"]),
+                &mut send,
+                &mut |_| {},
+                &|_| None
+            )
+            .unwrap_err()
+            .contains("OUTPOST_BLOCK")
+        );
+        assert!(
+            run_with(
+                "block",
+                &strings(&["wait", "agent:a", "--timeout"]),
+                &mut send,
+                &mut |_| {},
+                &|_| None
+            )
+            .unwrap_err()
+            .contains("needs a value")
+        );
+        assert_eq!(
+            sent[0]["args"],
+            serde_json::json!({ "show": true, "beside": "agent:me" })
+        );
+        assert_eq!(sent[1]["args"]["beside"], "terminal:1");
+        assert_eq!(sent[1]["args"]["prompt"], "hi");
+        assert_eq!(sent[2]["args"], serde_json::json!({ "show": true }));
+        assert_eq!(sent[3]["method"], "send");
+        assert_eq!(sent[3]["args"]["text"], "cargo test\r");
+        assert_eq!(sent[4]["method"], "prompt");
+        assert_eq!(sent[4]["args"]["text"], "now the docs");
     }
 }

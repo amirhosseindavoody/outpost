@@ -52,6 +52,30 @@ printf '\033]7577;cwd=/root/project/app;npm run dev\007'
 printf '\033]7577;\007'   # nothing to resume
 ```
 
+## Working beside other agents
+
+Open a terminal or an agent session next to your own, wait until it is done,
+then read what it did. `--beside` uses `$OUTPOST_BLOCK`, the block you run in,
+and the window shows the new block in a group to its right. `--show` shows it
+without placing it.
+
+```sh
+id=$(outpost block new terminal --beside)
+outpost block send "$id" 'cargo test' --submit       # types the line and presses Enter
+outpost block wait "$id"                              # until its output settles
+outpost block call "$id" snapshot '{"lines":40}' --raw
+
+id=$(outpost block new agent '{"agent":"Codex","prompt":"Review src/lib.rs"}' --beside)
+outpost block wait "$id" --for done,blocked --timeout 900
+outpost block call "$id" transcript '{"after":0}'
+```
+
+`block wait` prints the id and the state it stopped on. It waits for a busy
+block to reach `idle`, `done`, `blocked` or `error` (or the states you name with
+`--for`). A terminal whose program reports nothing counts as idle once its
+output has been quiet for `--quiet` seconds (3 by default). It prints `closed`
+when the block goes away, and fails after `--timeout` seconds.
+
 ## Agent sessions
 
 ```sh

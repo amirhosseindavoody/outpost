@@ -50,7 +50,8 @@ OUTPOST_ROOT={root}
 
 `OUTPOST_BLOCK` is the block you run in. The `outpost` command on your PATH
 works with the workspace: `outpost block list` shows its terminals and agent
-sessions, `outpost block new terminal` starts a terminal, and
+sessions, `outpost block new terminal --beside` opens a terminal next to
+yours, `outpost block wait <id>` waits until a block is done, and
 `outpost block call <id> <method> '<json>'` calls a block's method.
 
 Run `outpost __skill` for the whole guide.

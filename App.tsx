@@ -3089,6 +3089,37 @@ function App() {
   /** A web link a terminal asked to open (`outpost open https://…`, `$BROWSER`), waiting for a choice. */
   const urlOffer = signal<{ url: string; answer: (result: string) => void } | null>(null);
 
+  /**
+   * `outpost block new … --show` or `--beside`: shows a terminal or agent
+   * session in the dock. Beside a block the dock shows, it opens in a group to
+   * the right of that block's group; else in the dock's own group.
+   */
+  async function showDaemonBlock(id: string, beside: string | null): Promise<string> {
+    const colon = id.indexOf(":");
+    const kind = id.slice(0, colon);
+    const key = id.slice(colon + 1);
+    const besideDock = beside ? `block:${beside}` : null;
+    if (besideDock && editor.openBlocks().includes(besideDock)) editor.select(besideDock);
+    let dockId: string;
+    if (kind === "terminal") {
+      const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
+      const session = sessions.find((item) => item.id === key);
+      if (!session) return "no such terminal";
+      const title = session.agent ?? (session.command.split("/").pop() || "Terminal");
+      if (!terminalBlocks()[key]) moveTerminalToDock(session, title, "");
+      else editor.openBlock(blockId("terminal", key), { title: terminalBlocks()[key].title, icon: "terminal" });
+      dockId = blockId("terminal", key);
+    } else {
+      clearCenterOverlays();
+      await structuredAgents.refresh();
+      if (!structuredAgents.views()[key]) return "no such session";
+      structuredAgents.openSession(key);
+      dockId = blockId("agent", key);
+    }
+    if (besideDock && besideDock !== dockId && editor.openBlocks().includes(besideDock)) editor.split("right", dockId);
+    return "shown";
+  }
+
   function offerUrl(url: string): Promise<string> {
     urlOffer()?.answer("dismissed");
     return new Promise((resolve) => urlOffer.set({ url, answer: resolve }));
@@ -3123,6 +3154,7 @@ function App() {
       editor.showVirtual(title, text);
     },
     offerUrl,
+    showBlock: showDaemonBlock,
     focusWindow: () => {
       try {
         Window.get("main")?.focus();

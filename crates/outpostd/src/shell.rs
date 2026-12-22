@@ -343,6 +343,91 @@ struct Output {
     dropped: u64,
     start: u64,
     eof: bool,
+    /// The last state a program reported with OSC 7501, and its message.
+    activity: Option<(String, Option<String>)>,
+    /// The end of the output when it holds the start of an OSC 7501 sequence
+    /// that the next read finishes.
+    osc_carry: Vec<u8>,
+}
+
+/// The longest OSC 7501 sequence kept across reads; a longer one is dropped.
+const OSC_CARRY_LIMIT: usize = 1024;
+
+/// Reads OSC 7501 (`ESC ] 7501 ; <state> [; <message>] BEL|ST`, or
+/// `state=<state>;message=<text>`) from `chunk`, with the unfinished sequence
+/// the last chunk ended in, and returns the last report in them. Keeps an
+/// unfinished sequence at the end in `carry`. `clear` and `reset` read as
+/// `idle`; an unknown state is ignored, as the client does.
+pub fn scan_activity(carry: &mut Vec<u8>, chunk: &[u8]) -> Option<(String, Option<String>)> {
+    const START: &[u8] = b"\x1b]7501;";
+    let mut text = std::mem::take(carry);
+    text.extend_from_slice(chunk);
+    let mut found = None;
+    let mut index = 0;
+    while let Some(at) = find(&text[index..], START) {
+        let begin = index + at + START.len();
+        let Some((end, after)) = text[begin..].iter().enumerate().find_map(|(offset, byte)| {
+            if *byte == 0x07 {
+                Some((begin + offset, begin + offset + 1))
+            } else if *byte == 0x1b && text.get(begin + offset + 1) == Some(&b'\\') {
+                Some((begin + offset, begin + offset + 2))
+            } else {
+                None
+            }
+        }) else {
+            let rest = &text[index + at..];
+            if rest.len() <= OSC_CARRY_LIMIT {
+                *carry = rest.to_vec();
+            }
+            return found;
+        };
+        if let Some(report) = parse_activity(&String::from_utf8_lossy(&text[begin..end])) {
+            found = Some(report);
+        }
+        index = after;
+    }
+    // A sequence may start in the last few bytes: keep them.
+    let tail_from = text.len().saturating_sub(START.len() - 1).max(index);
+    let tail = &text[tail_from..];
+    if let Some(at) = tail.iter().position(|byte| *byte == 0x1b)
+        && START.starts_with(&tail[at..])
+    {
+        *carry = tail[at..].to_vec();
+    }
+    found
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn parse_activity(payload: &str) -> Option<(String, Option<String>)> {
+    let mut parts = payload.splitn(2, ';');
+    let first = parts.next()?.trim();
+    let rest = parts.next();
+    let (state, message) = match first.strip_prefix("state=") {
+        Some(state) => (
+            state,
+            rest.and_then(|rest| {
+                rest.split(';')
+                    .find_map(|field| field.strip_prefix("message="))
+                    .map(str::to_owned)
+            }),
+        ),
+        None => (first, rest.map(str::to_owned)),
+    };
+    let state = match state.to_ascii_lowercase().as_str() {
+        "clear" | "reset" | "idle" => "idle",
+        "working" => "working",
+        "blocked" => "blocked",
+        "error" => "error",
+        "done" => "done",
+        _ => return None,
+    };
+    let message = message.filter(|text| !text.is_empty());
+    Some((state.to_owned(), message))
 }
 
 impl Shell {
@@ -453,6 +538,11 @@ impl Shell {
                             output.dropped += excess as u64;
                             output.start += excess as u64;
                             output.bytes.extend(&chunk[..count]);
+                            let mut carry = std::mem::take(&mut output.osc_carry);
+                            if let Some(report) = scan_activity(&mut carry, &chunk[..count]) {
+                                output.activity = Some(report);
+                            }
+                            output.osc_carry = carry;
                             drop(output);
                             crate::events::pulse();
                         }
@@ -541,6 +631,11 @@ impl Shell {
         })
     }
 
+    /// The last state the program reported with OSC 7501, and its message.
+    pub fn activity(&self) -> Option<(String, Option<String>)> {
+        self.output.lock().unwrap().activity.clone()
+    }
+
     /// Whether the PTY closed. Output may still be unread.
     pub fn output_eof(&self) -> bool {
         self.output.lock().unwrap().eof
@@ -620,4 +715,35 @@ fn size(rows: u16, cols: u16) -> Result<PtySize> {
         pixel_width: 0,
         pixel_height: 0,
     })
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::scan_activity;
+
+    #[test]
+    fn reads_the_last_report_and_carries_a_split_one() {
+        let mut carry = Vec::new();
+        let found = scan_activity(
+            &mut carry,
+            b"a\x1b]7501;working\x07b\x1b]7501;blocked;Allow rm?\x1b\\c\x1b]7501;sleepy\x07",
+        );
+        assert_eq!(found, Some(("blocked".into(), Some("Allow rm?".into()))));
+        assert!(carry.is_empty());
+        assert_eq!(scan_activity(&mut carry, b"out\x1b]75"), None);
+        assert_eq!(carry, b"\x1b]75");
+        assert_eq!(
+            scan_activity(&mut carry, b"01;state=done;message=All pass\x07"),
+            Some(("done".into(), Some("All pass".into())))
+        );
+        assert_eq!(
+            scan_activity(&mut carry, b"x\x1b]7501;clear\x07"),
+            Some(("idle".into(), None))
+        );
+        assert_eq!(scan_activity(&mut carry, b"\x1b]7501;working"), None);
+        assert_eq!(
+            scan_activity(&mut carry, b"\x07"),
+            Some(("working".into(), None))
+        );
+    }
 }

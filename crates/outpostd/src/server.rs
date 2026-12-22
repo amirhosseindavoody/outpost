@@ -368,7 +368,12 @@ impl Session {
                         Some(agent) => format!("{agent} {}", session.id),
                         None => format!("{name} {}", session.id),
                     },
-                    activity: (session.status == PtyStatus::Exited).then(|| "done".to_owned()),
+                    // Exited is done; else what its program last reported.
+                    activity: if session.status == PtyStatus::Exited {
+                        Some("done".to_owned())
+                    } else {
+                        session.activity.clone()
+                    },
                 });
             }
         }
@@ -404,6 +409,43 @@ impl Session {
         state: &ServerState,
     ) -> Result<serde_json::Value> {
         crate::blocks::check_args(kind, "new", &args)?;
+        let text = |name: &str| {
+            args.get(name)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let created = self.block_create(kind, &args, config, buffers, state)?;
+        // `--show` or `--beside`: the window of this workspace opens it.
+        let beside = text("beside").filter(|beside| !beside.is_empty());
+        let show = args.get("show").and_then(serde_json::Value::as_bool) == Some(true);
+        if (show || beside.is_some())
+            && let Some(id) = created.get("id").and_then(serde_json::Value::as_str)
+        {
+            let root = self.root()?;
+            self.request(
+                Request::ClientCommandPost {
+                    root: Some(root),
+                    command: outpost_protocol::ClientCommand::ShowBlock {
+                        id: id.to_owned(),
+                        beside,
+                    },
+                },
+                config,
+                buffers,
+                state,
+            )?;
+        }
+        Ok(created)
+    }
+
+    fn block_create(
+        &mut self,
+        kind: &str,
+        args: &serde_json::Value,
+        config: &Arc<Mutex<ConfigState>>,
+        buffers: &Mutex<Buffers>,
+        state: &ServerState,
+    ) -> Result<serde_json::Value> {
         let text = |name: &str| {
             args.get(name)
                 .and_then(serde_json::Value::as_str)

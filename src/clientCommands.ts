@@ -22,7 +22,20 @@ export interface ClientCommandOpenUrl {
   url: string;
 }
 
-export type ClientCommand = ClientCommandOpen | ClientCommandRunAction | ClientCommandShowBuffer | ClientCommandOpenUrl;
+/** `outpost block new … --show` or `--beside`: a terminal or agent session to show in the dock. */
+export interface ClientCommandShowBlock {
+  type: "show_block";
+  id: string;
+  /** The block to open it beside, such as the caller's own `OUTPOST_BLOCK`. */
+  beside: string | null;
+}
+
+export type ClientCommand = ClientCommandOpen | ClientCommandRunAction | ClientCommandShowBuffer | ClientCommandOpenUrl | ClientCommandShowBlock;
+
+/** A daemon block id a window can show: `terminal:<id>` or `agent:<id>`. */
+export function isShowableBlockId(id: string): boolean {
+  return /^(terminal|agent):[A-Za-z0-9._-]{1,128}$/.test(id);
+}
 
 /** Whether `url` is a web link the window may offer to open: http or https only. */
 export function isWebUrl(url: string): boolean {
@@ -68,6 +81,11 @@ function parseCommand(value: unknown): ClientCommand {
   if (value.type === "open_url") {
     if (typeof value.url !== "string" || !isWebUrl(value.url)) throw new Error("Invalid client commands");
     return { type: "open_url", url: value.url };
+  }
+  if (value.type === "show_block") {
+    if (typeof value.id !== "string" || !isShowableBlockId(value.id)) throw new Error("Invalid client commands");
+    const beside = typeof value.beside === "string" && isShowableBlockId(value.beside) ? value.beside : null;
+    return { type: "show_block", id: value.id, beside };
   }
   throw new Error("Invalid client commands");
 }
