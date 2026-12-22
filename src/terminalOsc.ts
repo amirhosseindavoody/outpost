@@ -17,7 +17,7 @@ export type OscScan = {
   pending: string;
 };
 
-function decodeBase64(input: string): Uint8Array | undefined {
+export function decodeBase64(input: string): Uint8Array | undefined {
   const cleaned = input.replace(/\s+/g, "");
   if (!cleaned || cleaned === "?" || /[^A-Za-z0-9+/=_-]/.test(cleaned)) return;
   const normalized = cleaned.replace(/-/g, "+").replace(/_/g, "/");

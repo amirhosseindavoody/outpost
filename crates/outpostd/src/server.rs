@@ -728,6 +728,22 @@ impl Session {
                     eof,
                 }
             }
+            Request::FsWrite {
+                path,
+                offset,
+                data,
+                create,
+            } => {
+                let workspace = self.workspace()?;
+                if create {
+                    buffers
+                        .lock()
+                        .map_err(|_| anyhow!("buffer state unavailable"))?
+                        .ensure_no_drafts_under(workspace, &path)?;
+                }
+                workspace.write_range(&path, offset, &data, create)?;
+                Response::Ok
+            }
             Request::BlockKinds => {
                 let mut kinds = crate::blocks::kinds();
                 if let Ok(workspace) = self.workspace() {

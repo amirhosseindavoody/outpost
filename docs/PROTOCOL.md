@@ -1,4 +1,4 @@
-# Protocol v41
+# Protocol v42
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":41}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":42}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `read` | `path` | `file` with `text` |
 | `fs_stat` | `path` | `fs_stat` with `path`, `kind` (`file`, `directory`, `broken_link` or `other`), `size`, and optional `modified_ms`, `symlink_target`, `mime`, `encoding` and `escapes`, and `content` (`empty`, `text`, `image`, `archive` or `binary`), sniffed from the first 4 KiB, so magic bytes win over the file name. A broken symlink is reported, not an error. |
 | `fs_read_range` | `path`, `offset`, `len` | `fs_range` with `offset`, `data` (base64), `size` and `eof`. It reads at most 1 MiB, binary-safe: the page a viewer shows. |
+| `fs_write` | `path`, `offset`, `data` (base64), optional `create` | `ok`. Writes at most 1 MiB into a regular file at `offset`. With `create` it makes a new file and the folders above it, and fails when the path exists; without it the file must exist. It does not follow a symlink. A copy from another host arrives this way, a page at a time. |
 | `block_kinds` | none | `block_kinds` with `kinds`: each kind's `kind`, `title`, `description`, `creatable` and `methods` (`name`, `description`, `input_schema`, `output_schema`, JSON Schema). Kinds: `terminal`, `agent`, `files`, `workspace`. |
 | `block_list` | none | `blocks` with each instance's `id` (`terminal:<pty>`, `agent:<session>`, `files`, `workspace`), `kind`, `title` and `activity` (`idle`, `working`, `blocked`, `error`, `done`) when known. |
 | `block_describe` | `id` | `block_description` with the `block` and the methods it takes. |
@@ -164,3 +165,7 @@ Each `stream_event` has an `event` object whose `kind` is one of these:
 | `error` | `message` | The daemon could not use a client frame, for example a request type that is not a stream frame. The stream stays open. |
 
 The daemon wakes the stream when PTY output arrives, a PTY starts or exits, a language server speaks, or a client command is posted, and checks it at least once a second. Events coalesce: a burst of output arrives as a few larger `pty_output` frames, and several changes produce one `ptys_changed`. `stream_subscribe` needs an open workspace, and a `stream_*` frame on a connection that has not subscribed is an error. Closing either end ends the stream and its attachments.
+
+## Hosts in one window
+
+A window holds its own workspace's connection and can open more targets beside it (`WorkspaceHost.peerOpen`). Each extra target is a second `Client` with its own `hello` and `open`, so it can be another SSH host, a container or a local folder. A resource names its host as `file://<host>/<path>`, with the host URI-encoded and empty for the window's own (`file:///src/main.rs`). A copy between two hosts reads the source with `fs_read_range` and writes the destination with `fs_write`, a page at a time, folder by folder; it never replaces a file that is there, and it stops past 2000 files or 1 GiB.

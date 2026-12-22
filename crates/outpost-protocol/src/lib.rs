@@ -10,7 +10,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 41;
+pub const VERSION: u32 = 42;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -61,6 +61,18 @@ pub enum Request {
         path: String,
         offset: u64,
         len: u64,
+    },
+    /// Writes bytes into a workspace file at `offset`, at most
+    /// `FS_RANGE_LIMIT` at a time: how a file copied from another host
+    /// arrives. `create` makes a new file (and the folders above it) and
+    /// fails when one is there; otherwise the file must exist.
+    FsWrite {
+        path: String,
+        offset: u64,
+        #[serde(with = "base64")]
+        data: Vec<u8>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        create: bool,
     },
     /// The block kinds the daemon serves, each with its methods.
     BlockKinds,

@@ -403,6 +403,81 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Connect to another host's workspace (a local path or `host:path`)
+    /// beside this window's own, and list its root:
+    /// `{target, root, host, entries}`.
+    pub async fn peer_open(target: String) -> Result<String, String> {
+        blocking(move || crate::peers::open(&target))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Close another host's connection.
+    pub async fn peer_close(target: String) -> Result<(), String> {
+        blocking(move || crate::peers::close(&target))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// The other hosts open in this window, as a JSON list of targets.
+    pub async fn peer_targets() -> Result<String, String> {
+        blocking(move || {
+            serde_json::to_string(&crate::peers::targets()?).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// List a folder on another host ("" is this window's own).
+    pub async fn peer_list(target: String, path: String) -> Result<String, String> {
+        blocking(move || crate::peers::list(&target, &path))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Stat a file on another host ("" is this window's own).
+    pub async fn peer_stat(target: String, path: String) -> Result<String, String> {
+        blocking(move || crate::peers::stat(&target, &path))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Read a page of a file on another host, as `fs_read_range` does.
+    pub async fn peer_read_range(
+        target: String,
+        path: String,
+        offset: u64,
+        len: u64,
+    ) -> Result<String, String> {
+        blocking(move || crate::peers::read_range(&target, &path, offset, len))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Copy a file or folder from one host to another ("" is this window's
+    /// own); nothing on the destination is replaced. `{files, bytes}`.
+    pub async fn peer_copy(
+        from: String,
+        from_path: String,
+        to: String,
+        to_path: String,
+    ) -> Result<String, String> {
+        blocking(move || crate::peers::copy(&from, &from_path, &to, &to_path))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Copy a file from this computer (a file manager drop) to a host.
+    pub async fn copy_local_file(
+        local_path: String,
+        to: String,
+        to_path: String,
+    ) -> Result<String, String> {
+        blocking(move || crate::peers::copy_local(&local_path, &to, &to_path))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
     /// Stat a workspace file and sniff what it holds (`FsStat` as JSON).
     pub async fn fs_stat(path: String) -> Result<String, String> {
         blocking(move || {
