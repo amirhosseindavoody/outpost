@@ -7017,3 +7017,48 @@ test("opens a second explorer in the dock, navigates up and reveals the active f
   await app.press("id:close-file-block:files:2");
   await app.waitUntil(() => !app.shows("id:files-2"));
 });
+
+test("opens each agent session in its own dock block, two side by side", async () => {
+  const stubs = modules();
+  const info = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
+    id, agent: "Mock ACP", command: "outpostd", backend: "acp", cwd: "/home/dev/project", title,
+    status: "idle", created_ms: 1, updated_ms: 2, seq: 1, ...extra,
+  });
+  const sessions = [info("s1", "Tidy the README"), info("s2", "Fix the build", { created_ms: 3, updated_ms: 4 })];
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
+        "WorkspaceHost.agentList": () => JSON.stringify(sessions),
+        "WorkspaceHost.agentAttach": (id: string) => {
+          const session = sessions.find((item) => item.id === id)!;
+          return JSON.stringify({ session, events: [{ seq: 1, session_id: id, body: { type: "user_message", text: session.title } }] });
+        },
+      },
+    },
+  });
+  await app.press("id:tab-agents");
+  await app.waitFor("id:agent-row-s1");
+  await app.press("id:agent-row-s1");
+  await app.waitFor("id:block-agent-s1");
+  expect(app.shows("id:editor-tab-block:agent:s1")).toBe(true);
+
+  await app.rightClick("id:agent-row-s2");
+  await app.chooseMenuItem("Open to the Side");
+  await app.waitFor("id:block-agent-s2");
+  // Both sessions are on screen at once, each in its own group.
+  expect(app.shows("id:block-agent-s1")).toBe(true);
+  expect(app.shows("id:editor-tab-block:agent:s1")).toBe(true);
+  expect(app.shows("id:editor-tab-block:agent:s2")).toBe(true);
+
+  // Choosing a session's tab selects it in the list; its back button closes only its block.
+  await app.press("id:editor-tab-block:agent:s1");
+  await app.waitUntil(() => app.shows("id:agent-row-s1") && app.accessibility("id:agent-row-s1")?.selected === true);
+  await app.press("id:close-file-block:agent:s2");
+  await app.waitUntil(() => !app.shows("id:block-agent-s2"));
+  expect(app.shows("id:block-agent-s1")).toBe(true);
+});
