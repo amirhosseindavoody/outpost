@@ -1,3 +1,5 @@
+// Not a *.test.tsx file, so plain `nsh test` leaves it out: it needs the
+// running app.
 // Drives the running app (nsh test --attach) through the design system's
 // first users, for scripts/linux-debug/app.sh drive. Screenshots go to
 // $LIVE_OUT (default /tmp).
