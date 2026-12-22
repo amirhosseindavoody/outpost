@@ -5180,7 +5180,7 @@ test("opens a file through the opener registry, with Open With and an openers se
   });
   await app.waitFor("id:entry-README.md");
   await app.rightClick("id:entry-README.md");
-  await app.chooseMenuItem("Markdown preview");
+  await app.chooseMenuItem("Open With > Markdown preview");
   await app.waitFor("id:markdown-preview");
 
   await app.press("id:open-command-palette");
