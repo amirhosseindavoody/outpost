@@ -37,6 +37,9 @@ import {
   parseExtensionRun,
   parseSidebarLines,
   presentExtensionResult,
+  runnableExtensionBlocks,
+  runnableExtensionOpeners,
+  type ExtensionBlockSpec,
   type ExtensionEntry,
   type ExtensionPaletteCommand,
   type ExtensionSidebarLine,
@@ -114,8 +117,9 @@ import { rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
-import { isViewerPath, viewerTarget } from "./src/blocks/openers";
-import { blockId, isBlockPath, parseBlockId } from "./src/blocks/registry";
+import { extensionOpeners, isViewerPath, viewerTarget } from "./src/blocks/openers";
+import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey } from "./src/blocks/registry";
+import { ExtensionBlockView } from "./src/blocks/extensionBlock";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
 import { daemonLayout, saveDaemonLayout } from "./src/blocks/daemon";
 import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
@@ -353,6 +357,7 @@ function App() {
     | {
         spawn: () => Promise<void>;
         runLine: (line: string) => Promise<void>;
+        runInDock: (line: string, title: string) => Promise<void>;
         splitRight: () => Promise<void>;
         splitDown: () => Promise<void>;
         findScrollback: () => void;
@@ -426,6 +431,9 @@ function App() {
   });
   effect(() => {
     editor.setOpenerOverrides(effective().openers);
+  });
+  effect(() => {
+    editor.setExtraOpeners(extensionOpeners(runnableExtensionOpeners(extensions(), workspaceTrust()?.choice === "trusted")));
   });
   effect(() => {
     editor.setLanguageContext({
@@ -3037,14 +3045,21 @@ function App() {
           icon: "code" as const,
           run: () => editor.runCommand(item.command),
         })),
-      extensions: extensionPaletteCommands(extensions(), workspaceTrust()?.choice === "trusted").map((item) => ({
+      extensions: [...runnableExtensionBlocks(extensions(), workspaceTrust()?.choice === "trusted").map(({ extension, block }) => ({
+          id: `extension-block:${extension.id}:${block.id}`,
+          label: `${extension.name}: ${t("blocks.open", { title: block.title })}`,
+          detail: "Extension block",
+          icon: "package" as const,
+          run: () => openExtensionBlock(extension, block),
+        })),
+      ...extensionPaletteCommands(extensions(), workspaceTrust()?.choice === "trusted").map((item) => ({
           id: item.id,
           label: item.label,
           detail: item.detail,
           icon: "command" as const,
           disabled: item.disabled,
           run: () => runExtensionPaletteCommand(item),
-        })),
+        }))],
       workspaceCommands: workspaceCommands().map((item) => {
           const trusted = workspaceTrust()?.choice === "trusted";
           return {
@@ -3236,14 +3251,41 @@ function App() {
     });
   });
   // Shells moved from the terminal panel into the dock, by PTY id.
-  const terminalBlocks = signal<Record<string, { session: PtySession; title: string; scrollback: string }>>({});
+  /** Shells in the dock. `startupLine` runs once when the shell starts; an
+   * extension's tui block (`ownsShell`) ends its shell when its tab closes. */
+  const terminalBlocks = signal<Record<string, { session: PtySession; title: string; scrollback: string; startupLine?: string; ownsShell?: boolean }>>({});
   const panelTerminals = signal<Array<{ id: string; title: string }>>([]);
   const terminalActivity = signal<Record<string, { activity: Activity; message?: string; updatedMs: number }>>({});
 
-  function moveTerminalToDock(session: PtySession, title: string, scrollback: string) {
-    terminalBlocks.set({ ...terminalBlocks(), [session.id]: { session, title, scrollback } });
+  function moveTerminalToDock(session: PtySession, title: string, scrollback: string, startupLine?: string) {
+    const entry: { session: PtySession; title: string; scrollback: string; startupLine?: string; ownsShell?: boolean } = { session, title, scrollback };
+    if (startupLine !== undefined) {
+      entry.startupLine = startupLine;
+      entry.ownsShell = true;
+    }
+    terminalBlocks.set({ ...terminalBlocks(), [session.id]: entry });
     editor.openBlock(blockId("terminal", session.id), { title, icon: "terminal" });
   }
+
+  /** Opens an extension's block in the dock, on `path` when an opener opened it.
+   * A tui block runs its program in a shell in the dock instead. */
+  function openExtensionBlock(extension: ExtensionEntry, block: ExtensionBlockSpec, path?: string) {
+    const title = path === undefined ? block.title : `${block.title}: ${path.split("/").pop() ?? path}`;
+    if (block.view === "tui") {
+      const env = [`OUTPOST_BLOCK=ext:${extension.id}/${block.id}`, ...(path === undefined ? [] : [`OUTPOST_BLOCK_PATH=${path}`])];
+      const runInDock = terminalActions?.runInDock;
+      if (!runInDock) throw new Error("This host has no terminals");
+      void runInDock(extensionCommandShellLine(["env", ...env, ...block.run]), title).catch(reportError);
+      return;
+    }
+    editor.openBlock(blockId("ext", extensionBlockKey(extension.id, block.id, path)), { title, icon: "package", detail: extension.name });
+  }
+
+  editor.onExtensionOpen((openerId, path) => {
+    const found = runnableExtensionOpeners(extensions(), workspaceTrust()?.choice === "trusted")
+      .find((item) => `ext:${item.extension.id}/${item.opener.id}` === openerId);
+    if (found) openExtensionBlock(found.extension, found.block, path);
+  });
 
   /** Puts a docked shell back in the terminal panel. */
   function moveTerminalToPanel(id: string) {
@@ -3337,7 +3379,12 @@ function App() {
     else if (parsed.kind === "agent" && !parsed.key && structuredAgents.screen() === "new") structuredAgents.closeView();
     else if (parsed.kind === "agent" && parsed.key && structuredAgents.screen() === "session" && structuredAgents.selectedId() === parsed.key) structuredAgents.closeView();
     else if (parsed.kind === "files") explorerBlocks.delete(id);
-    else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]) moveTerminalToPanel(parsed.key);
+    else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]?.ownsShell) {
+      const next = { ...terminalBlocks() };
+      delete next[parsed.key];
+      terminalBlocks.set(next);
+      void WorkspaceHost.ptyClose(parsed.key).catch(() => {});
+    } else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]) moveTerminalToPanel(parsed.key);
     else if (parsed.kind === "diff" && parsed.key && diffTabs().some((tab) => tab.id === parsed.key)) {
       const remaining = diffTabs().filter((tab) => tab.id !== parsed.key);
       diffTabs.set(remaining);
@@ -3388,6 +3435,7 @@ function App() {
           <View style={{ flex: 1, minHeight: 0 }}>
             <TerminalSession
               id={key}
+              startupLine={terminalBlocks()[key]?.startupLine}
               visible
               focused={editor.selected() === id}
               fontSize={() => effective().terminalFontSize}
@@ -3405,6 +3453,18 @@ function App() {
             />
           </View>
         </View>
+      );
+    }
+    if (parsed.kind === "ext" && parsed.key) {
+      const parts = parseExtensionBlockKey(parsed.key);
+      if (!parts) return null;
+      return (
+        <ExtensionBlockView
+          blockId={`ext:${parts.extension}/${parts.block}`}
+          title={editor.blockInfo(id)?.title ?? parts.block}
+          path={parts.path}
+          testID={"ext-block-" + blockTestId(parsed.key)}
+        />
       );
     }
     if (parsed.kind === "files") {

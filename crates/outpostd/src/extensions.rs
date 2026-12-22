@@ -493,10 +493,28 @@ pub fn call_block(
     args: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let trusted = crate::trust::is_trusted(workspace);
+    call_block_in(
+        &resolve(workspace)?,
+        trusted,
+        extension,
+        block,
+        method,
+        args,
+    )
+}
+
+fn call_block_in(
+    roots: &Resolved,
+    trusted: bool,
+    extension: &str,
+    block: &str,
+    method: &str,
+    args: &serde_json::Value,
+) -> Result<serde_json::Value> {
     ensure!(trusted, "extension blocks run only in a trusted workspace");
     let argv = {
         let _guard = lock();
-        let entries = list_locked(&resolve(workspace)?, trusted)?;
+        let entries = list_locked(roots, trusted)?;
         let entry = runnable(&entries, extension, trusted)?;
         entry
             .contributes
@@ -508,7 +526,13 @@ pub fn call_block(
             .clone()
     };
     let input = serde_json::to_vec(&serde_json::json!({ "method": method, "args": args }))?;
-    let output = run_argv_with_input(workspace, &argv, Some(input), COMMAND_TIMEOUT, OUTPUT_LIMIT)?;
+    let output = run_argv_with_input(
+        &roots.workspace,
+        &argv,
+        Some(input),
+        COMMAND_TIMEOUT,
+        OUTPUT_LIMIT,
+    )?;
     ensure!(
         output.exit_code == 0,
         "block {extension}/{block} failed ({}): {}",
@@ -1238,5 +1262,93 @@ mod tests {
         .unwrap_err();
         assert!(escaped.to_string().contains("workspace"), "{escaped}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extension_blocks_and_openers_validate_and_run_with_json_on_stdin() {
+        let dir = temp_tree();
+        let roots = roots(&dir);
+        fs::create_dir_all(&roots.workspace).unwrap();
+        let script = dir.join("block.sh");
+        write_exe(
+            &script,
+            "#!/bin/sh\ncat > \"$0.in\"\necho '{\"items\":[{\"type\":\"text\",\"text\":\"hi\"}]}'\n",
+        );
+        let manifest = format!(
+            r#"{{
+                "outpost": 1,
+                "id": "user.blocks",
+                "name": "Blocks",
+                "version": "1.0.0",
+                "description": "blocks",
+                "contributes": {{
+                    "blocks": [
+                        {{ "id": "notes", "title": "Notes", "run": ["{}"], "view": "form",
+                           "methods": [{{ "name": "add", "description": "Adds a note" }}] }}
+                    ],
+                    "openers": [
+                        {{ "id": "notes-md", "title": "Notes", "block": "notes", "extensions": ["note"], "priority": 80 }}
+                    ]
+                }}
+            }}"#,
+            script.display()
+        );
+        write_manifest(&roots.user_dir, "user.blocks", &manifest);
+        write_manifest(
+            &roots.user_dir,
+            "user.bad",
+            r#"{
+                "outpost": 1,
+                "id": "user.bad",
+                "name": "Bad",
+                "version": "1.0.0",
+                "description": "bad",
+                "contributes": {
+                    "blocks": [{ "id": "bad", "title": "Bad", "run": ["/bin/true"], "view": "web" }],
+                    "openers": [{ "id": "orphan", "title": "Orphan", "block": "missing", "globs": ["*"] }]
+                }
+            }"#,
+        );
+        let entries = list_locked(&roots, true).unwrap();
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == "user.blocks")
+            .unwrap();
+        assert!(entry.error.is_none(), "{entry:?}");
+        let bad = entries.iter().find(|entry| entry.id == "user.bad").unwrap();
+        let error = bad.error.as_deref().unwrap_or_default();
+        assert!(error.contains("view must be"), "{error}");
+        assert!(error.contains("names no block"), "{error}");
+        assert_eq!(entry.contributes.blocks.len(), 1);
+        assert_eq!(entry.contributes.blocks[0].methods[0].name, "add");
+        assert_eq!(entry.contributes.openers.len(), 1);
+        assert_eq!(entry.contributes.openers[0].priority, 80);
+
+        let refused = call_block_in(
+            &roots,
+            false,
+            "user.blocks",
+            "notes",
+            "render",
+            &serde_json::json!({}),
+        );
+        assert!(format!("{:#}", refused.unwrap_err()).contains("trusted"));
+        let value = run_fresh_exe(|| {
+            call_block_in(
+                &roots,
+                true,
+                "user.blocks",
+                "notes",
+                "render",
+                &serde_json::json!({ "path": "a.note" }),
+            )
+        })
+        .unwrap();
+        assert_eq!(value["items"][0]["text"], "hi");
+        let input: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("block.sh.in")).unwrap()).unwrap();
+        assert_eq!(input["method"], "render");
+        assert_eq!(input["args"]["path"], "a.note");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
