@@ -150,6 +150,8 @@ test("parses extension list and run payloads", () => {
       highlighters: [{ id: "todo", pattern: "TODO", scope: "*.rs", color: "keyword" }],
       sidebar: [{ id: "items", title: "Items", run: ["/bin/echo"], refresh: true }],
       languages: [{ id: "wgsl", extensions: [".wgsl"], filenames: ["shader.wgsl"], mapsTo: "rust" }],
+      blocks: [],
+      openers: [],
     },
   }]);
   expect(parseExtensionList("")).toEqual([]);
