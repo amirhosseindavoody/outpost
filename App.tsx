@@ -2184,6 +2184,9 @@ function App() {
   effect(() => {
     const root = workspace()?.root ?? "";
     const connected = connectionState() === "connected";
+    // Workspace extensions load only once the workspace is trusted, so a
+    // new trust choice lists them again.
+    void workspaceTrust()?.choice;
     if (!root || !connected) return;
     if (extensionsRoot !== root) {
       extensionsRoot = root;
