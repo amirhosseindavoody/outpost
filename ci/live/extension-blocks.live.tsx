@@ -34,7 +34,9 @@ test("a workspace extension's opener, form block and tui block", async () => {
   await app.press("id:open-command-palette");
   await app.type("id:palette-query", "Open Clock");
   await app.press("id:palette-extension-block-demo.notes-clock");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("Demo Notes clock")), { timeout: 15_000 });
-  await app.wait(1500);
+  // The clock runs in a shell in the dock; the terminal surface draws it.
+  await app.waitFor("label:Move to Panel", { timeout: 15_000 });
+  expect(app.texts()).toContain("Clock");
+  await app.wait(2500);
   await app.screenshot(`${out}/82-extension-tui.png`);
 });
