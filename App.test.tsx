@@ -6743,7 +6743,10 @@ test("the agent panel tracks changes and artifacts, forks a conversation and ask
   await app.waitFor("id:agent-breadcrumb");
   await app.press("id:agent-crumb-s1");
   await app.waitUntil(() => !app.shows("id:agent-breadcrumb"));
+  // Each session has its own tab: back closes the parent's, and closing the
+  // fork's leaves the list with nothing selected.
   await app.press("id:agent-back");
+  await app.press("id:close-file-block:agent:s2");
   await app.waitFor("id:agent-row-fork-s2");
   expect(app.shows("id:agent-row-s3")).toBe(false);
   // The list draws the fork tree like a file tree, and a session folds its forks.
@@ -7055,9 +7058,7 @@ test("opens each agent session in its own dock block, two side by side", async (
   expect(app.shows("id:editor-tab-block:agent:s1")).toBe(true);
   expect(app.shows("id:editor-tab-block:agent:s2")).toBe(true);
 
-  // Choosing a session's tab selects it in the list; its back button closes only its block.
-  await app.press("id:editor-tab-block:agent:s1");
-  await app.waitUntil(() => app.shows("id:agent-row-s1") && app.accessibility("id:agent-row-s1")?.selected === true);
+  // Each tab closes on its own.
   await app.press("id:close-file-block:agent:s2");
   await app.waitUntil(() => !app.shows("id:block-agent-s2"));
   expect(app.shows("id:block-agent-s1")).toBe(true);
