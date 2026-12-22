@@ -3379,8 +3379,6 @@ function App() {
           <View style={{ flex: 1, minHeight: 0 }}>
             <TerminalSession
               id={key}
-              replay={terminalBlocks()[key]?.scrollback ?? ""}
-              replayNote=""
               visible
               focused={editor.selected() === id}
               fontSize={() => effective().terminalFontSize}
