@@ -10,7 +10,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 45;
+pub const VERSION: u32 = 46;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -64,6 +64,10 @@ pub enum Request {
     },
     /// The TCP ports that programs started in this workspace's terminals listen on.
     ListeningPorts,
+    /// The questions the workspace's agent sessions are waiting on, such as
+    /// permission requests. Every window and the CLI can answer one with
+    /// `AgentPermission`; the first answer wins.
+    PromptList,
     /// The members of a zip or tar archive in the workspace, folders included.
     ArchiveList {
         path: String,
@@ -1181,6 +1185,19 @@ pub fn sniff(bytes: &[u8]) -> (ContentKind, Option<&'static str>, Option<&'stati
     }
 }
 
+/// A question an agent session waits on: its permission request and the
+/// answers it offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingPrompt {
+    /// The agent session.
+    pub session: String,
+    pub agent: String,
+    pub session_title: String,
+    pub request_id: String,
+    pub title: String,
+    pub options: Vec<AgentPermissionOption>,
+}
+
 /// A port a terminal's program listens on: a dev server to open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListeningPort {
@@ -1616,6 +1633,9 @@ pub enum Response {
     },
     Ports {
         ports: Vec<ListeningPort>,
+    },
+    Prompts {
+        prompts: Vec<PendingPrompt>,
     },
     ArchiveEntries {
         entries: Vec<ArchiveEntry>,

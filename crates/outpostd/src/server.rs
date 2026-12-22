@@ -555,6 +555,24 @@ impl Session {
                 Response::AgentUpdated { session } => serde_json::to_value(session)?,
                 _ => bail!("unexpected agent response"),
             },
+            ("agent", "answer") => {
+                let option = text("option");
+                match call(
+                    self,
+                    Request::AgentPermission {
+                        id: key.to_owned(),
+                        request_id: text("request"),
+                        option_id: (!option.is_empty()).then_some(option),
+                    },
+                )? {
+                    Response::AgentUpdated { session } => serde_json::to_value(session)?,
+                    _ => bail!("unexpected agent response"),
+                }
+            }
+            ("workspace", "prompts") => match call(self, Request::PromptList)? {
+                Response::Prompts { prompts } => json!({ "prompts": prompts }),
+                _ => bail!("unexpected prompts response"),
+            },
             ("agent", "transcript") => match call(
                 self,
                 Request::AgentAttach {
@@ -747,6 +765,9 @@ impl Session {
                     .collect();
                 Response::Ports { ports }
             }
+            Request::PromptList => Response::Prompts {
+                prompts: state.agents.prompts(self.workspace()?),
+            },
             Request::ArchiveList { path } => {
                 let workspace = self.workspace()?;
                 let format = crate::archive::format_of(&path)

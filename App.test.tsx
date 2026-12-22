@@ -7424,3 +7424,53 @@ test("a port a terminal's program listens on shows in the status bar and opens t
   await app.waitUntil(() => !app.shows("id:port-5173-stop"));
   expect(stopped).toEqual([5173]);
 });
+
+test("an agent's permission request shows in every window, and the first answer wins", async () => {
+  const stubs = modules();
+  let pending: Array<Record<string, unknown>> = [];
+  const answers: Array<[string, string, string | null]> = [];
+  let elsewhere = false;
+  const prompt = {
+    session: "a1",
+    agent: "Claude Code",
+    session_title: "Tidy the README",
+    request_id: "7",
+    title: "Run cargo test",
+    options: [{ id: "allow-once", name: "Allow once", kind: "allow_once" }, { id: "reject-once", name: "Reject", kind: "reject_once" }],
+  };
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.promptList": () => JSON.stringify(pending),
+        "WorkspaceHost.agentPermission": (id: string, request: string, option: string | null) => {
+          if (elsewhere) throw new Error("no pending permission request 7");
+          answers.push([id, request, option]);
+          pending = [];
+          return JSON.stringify({ id, status: "running" });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  expect(app.shows("id:prompt-bar")).toBe(false);
+  pending = [prompt];
+  await app.waitFor("id:prompt-bar", { timeout: 5000 });
+  expect(app.texts()).toContain("Claude Code asks");
+  expect(app.texts()).toContain("Run cargo test");
+  await app.press("id:prompt-option-allow-once");
+  await app.waitUntil(() => !app.shows("id:prompt-bar"));
+  expect(answers).toEqual([["a1", "7", "allow-once"]]);
+
+  // Another window answered first: this one says so and drops the bar.
+  elsewhere = true;
+  pending = [prompt];
+  await app.waitFor("id:prompt-bar", { timeout: 5000 });
+  pending = [];
+  await app.press("id:prompt-option-reject-once");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("already answered")));
+  expect(app.shows("id:prompt-bar")).toBe(false);
+});

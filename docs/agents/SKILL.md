@@ -60,6 +60,15 @@ outpost block call "$id" transcript '{"after":0}'
 outpost block call "$id" prompt '{"text":"Now add a changelog"}'
 ```
 
+When a session asks for permission, every outpost window of the workspace shows
+the question, and you can answer it from the CLI too. The first answer wins:
+
+```sh
+outpost block call workspace prompts                                  # what sessions wait on
+outpost block call "$id" answer '{"request":"7","option":"allow-once"}'
+outpost block call "$id" answer '{"request":"7"}'                     # decline
+```
+
 ## Files and the window
 
 ```sh

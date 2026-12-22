@@ -133,6 +133,15 @@ pub fn kinds() -> Vec<BlockKindInfo> {
                     empty(),
                     session_schema(),
                 ),
+                method(
+                    "answer",
+                    "Answers a permission request the session waits on with one of its options (see `outpost block call workspace prompts`). No option declines it. The first answer from any window or the CLI wins.",
+                    object(
+                        json!({ "request": { "type": "string" }, "option": { "type": "string" } }),
+                        &["request"],
+                    ),
+                    session_schema(),
+                ),
                 method("close", "Ends the session.", empty(), empty()),
             ],
         },
@@ -188,6 +197,12 @@ pub fn kinds() -> Vec<BlockKindInfo> {
                     "Runs a command from the window's palette by its id (see `outpost api list`).",
                     object(json!({ "action": { "type": "string" } }), &["action"]),
                     object(json!({ "queued": { "type": "integer" } }), &["queued"]),
+                ),
+                method(
+                    "prompts",
+                    "The permission requests the workspace's agent sessions wait on, with their options.",
+                    empty(),
+                    object(json!({ "prompts": { "type": "array" } }), &["prompts"]),
                 ),
                 method(
                     "show",
