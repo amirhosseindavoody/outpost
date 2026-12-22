@@ -176,6 +176,7 @@ export function tabLabel(path: string): string {
 }
 
 function dirty(file: FileBuffer) {
+  if (notBuffer(file.path)) return false;
   if (isUntitledPath(file.path)) return file.dirty || file.value.length > 0;
   return file.dirty || file.value !== file.text;
 }
