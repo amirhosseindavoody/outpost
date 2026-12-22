@@ -411,6 +411,11 @@ impl Shell {
             if let Some(path) = crate::cli::terminal_path(base) {
                 command.env("PATH", path);
             }
+            let has_browser = extra_env.iter().any(|(key, _)| key == "BROWSER")
+                || env::var_os("BROWSER").is_some_and(|value| !value.is_empty());
+            if !has_browser && let Some(browser) = crate::cli::terminal_browser() {
+                command.env("BROWSER", browser);
+            }
             match pair.slave.spawn_command(command) {
                 Ok(process) => {
                     child = Some((process, program));

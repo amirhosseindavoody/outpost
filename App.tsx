@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, effect, keymap, mount, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
+import { batch, cleanup, Clipboard, effect, keymap, mount, openUrl, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
 import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
@@ -116,7 +116,7 @@ import {
 import { rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
-import { Appear, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
+import { Appear, Button as UiButton, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
 import { extensionOpeners, isViewerPath, viewerTarget } from "./src/blocks/openers";
 import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey } from "./src/blocks/registry";
 import { ExtensionBlockView } from "./src/blocks/extensionBlock";
@@ -3082,6 +3082,31 @@ function App() {
     },
   });
 
+  /** A web link a terminal asked to open (`outpost open https://…`, `$BROWSER`), waiting for a choice. */
+  const urlOffer = signal<{ url: string; answer: (result: string) => void } | null>(null);
+
+  function offerUrl(url: string): Promise<string> {
+    urlOffer()?.answer("dismissed");
+    return new Promise((resolve) => urlOffer.set({ url, answer: resolve }));
+  }
+
+  function answerUrl(choice: "open" | "copy" | "dismiss") {
+    const offer = urlOffer();
+    if (!offer) return;
+    urlOffer.set(null);
+    if (choice === "open") {
+      void openUrl(offer.url).then(
+        (result) => offer.answer(result.opened ? "opened" : "no browser"),
+        (failure) => { reportError(failure); offer.answer("open failed"); },
+      );
+    } else if (choice === "copy") {
+      void Clipboard.writeText(offer.url).catch(reportError);
+      offer.answer("copied");
+    } else {
+      offer.answer("dismissed");
+    }
+  }
+
   const clientCommands = createClientCommandRunner({
     connected: () => connectionState() === "connected",
     generation: () => workspaceGeneration(),
@@ -3093,6 +3118,7 @@ function App() {
     showText: (title, text) => {
       editor.showVirtual(title, text);
     },
+    offerUrl,
     focusWindow: () => {
       try {
         Window.get("main")?.focus();
@@ -4116,6 +4142,16 @@ function App() {
           onDocumentSymbols={() => editorToolActions?.documentSymbols() ?? Promise.resolve([])}
           onWorkspaceSymbols={(q) => editorToolActions?.workspaceSymbols(q) ?? Promise.resolve([])} />}
       </Each>
+      <If when={urlOffer()}>
+        <View testID="url-offer" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Icon name="link" size={layout.iconSm} color={colors.muted} />
+          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("url.offer")}</Text>
+          <Text testID="url-offer-url" class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{urlOffer()?.url}</Text>
+          <UiButton testID="url-offer-open" size="sm" variant="primary" label={t("url.open")} onPress={() => answerUrl("open")} />
+          <UiButton testID="url-offer-copy" size="sm" variant="secondary" label={t("url.copy")} onPress={() => answerUrl("copy")} />
+          <IconButton testID="url-offer-dismiss" icon="x" label="Dismiss" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => answerUrl("dismiss")} />
+        </View>
+      </If>
       <If when={serverNotice()}>
         <View testID="server-status-banner" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
           <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{serverNotice()}</Text>

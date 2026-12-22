@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { isVirtualBufferPath, lookupCommand, parseClientCommands, pathInsideWorkspace, virtualBufferPath } from "./clientCommands";
+import { isVirtualBufferPath, isWebUrl, lookupCommand, parseClientCommands, pathInsideWorkspace, virtualBufferPath } from "./clientCommands";
 
 test("parses queued open, run, and show commands", () => {
   const commands = parseClientCommands(JSON.stringify({
@@ -50,4 +50,14 @@ test("rejects a command queue with an unknown command", () => {
     commands: [{ id: 1, command: { type: "close" } }],
   }))).toThrow("Invalid client commands");
   expect(() => parseClientCommands("{")).toThrow("Invalid client commands");
+});
+
+test("a web link to offer is http or https only", () => {
+  const parsed = parseClientCommands(JSON.stringify({ type: "client_commands", commands: [{ id: 1, command: { type: "open_url", url: "https://example.com/a" } }] }));
+  expect(parsed).toEqual([{ id: 1, command: { type: "open_url", url: "https://example.com/a" } }]);
+  expect(isWebUrl("http://localhost:3000")).toBe(true);
+  expect(isWebUrl("javascript:alert(1)")).toBe(false);
+  expect(isWebUrl("file:///etc/passwd")).toBe(false);
+  expect(isWebUrl("https://a b")).toBe(false);
+  expect(() => parseClientCommands(JSON.stringify({ type: "client_commands", commands: [{ id: 2, command: { type: "open_url", url: "file:///x" } }] }))).toThrow();
 });
