@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":44}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":46}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -20,6 +20,8 @@ The client sends one request at a time and receives one reply before it sends th
 | `archive_list` | `path` | `archive_entries` with `entries` (each `path`, `kind` of `file` or `directory`, and uncompressed `size`) and `truncated`. Lists a zip (also `.jar`, `.whl`, `.apk`, `.vsix`, `.nupkg`, `.epub`), `.tar`, `.tar.gz` or `.tgz` without extracting it. Member names are cleaned: no leading `/`, no `..`. A folder that only shows up as a file's parent is listed too. It stops at 10,000 members. |
 | `archive_read` | `path`, `member`, `offset`, `len` | `fs_range` with the member's bytes from `offset` (at most 1 MiB) and the member's uncompressed `size`. A tar stream is read through at most 1 GiB to find the member. |
 | `archive_extract` | `path`, `member`, `dest` | `ok`. Copies the member to the new workspace file `dest`, which must not exist. |
+| `listening_ports` | | `ports` with `ports`, each `port`, `address`, `pid`, `command` and `pty`: TCP ports that programs started from the workspace's terminals listen on, found through `/proc`. |
+| `prompt_list` | | `prompts` with `prompts`, each `session`, `agent`, `session_title`, `request_id`, `title` and `options` (`id`, `name`, `kind`): the permission requests the workspace's agent sessions wait on. Every window shows them; any client answers one with `agent_permission`, and the daemon refuses answers after the first. |
 | `block_kinds` | none | `block_kinds` with `kinds`: each kind's `kind`, `title`, `description`, `creatable` and `methods` (`name`, `description`, `input_schema`, `output_schema`, JSON Schema). Kinds: `terminal`, `agent`, `files`, `workspace`. |
 | `block_list` | none | `blocks` with each instance's `id` (`terminal:<pty>`, `agent:<session>`, `files`, `workspace`), `kind`, `title` and `activity` (`idle`, `working`, `blocked`, `error`, `done`) when known. |
 | `block_describe` | `id` | `block_description` with the `block` and the methods it takes. |

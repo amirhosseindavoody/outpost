@@ -122,6 +122,8 @@ import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, par
 import { ExtensionBlockView } from "./src/blocks/extensionBlock";
 import { formatBytes } from "./src/blocks/fs";
 import { forwardPort, listeningPorts, newPorts, portTunnels, portsAvailable, stopForward, type ListeningPort } from "./src/state/ports";
+import { answerAgentPermission } from "./src/agentClient";
+import { answeredElsewhere, barPrompts, listPrompts, promptKey, promptsAvailable, type PendingPrompt } from "./src/state/prompts";
 import { PortsList } from "./src/workspace/PortsList";
 import { baseName, closePeer, copyBetween, copyLocal, dropTarget, listOn, localPathFromUri, openPeer, readTextOn, statOn, type HostResource } from "./src/state/hosts";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
@@ -3384,6 +3386,53 @@ function App() {
     return () => clearInterval(timer);
   });
 
+  /** Questions the workspace's agent sessions wait on, from any window or the CLI. */
+  const prompts = signal<PendingPrompt[]>([]);
+  const answering = signal<string | null>(null);
+
+  async function refreshPrompts() {
+    if (!promptsAvailable() || connectionState() !== "connected") return;
+    try {
+      const next = await listPrompts();
+      const before = prompts().map(promptKey).join(",");
+      if (next.map(promptKey).join(",") !== before) prompts.set(next);
+    } catch {
+      // An older daemon has no prompt list; sessions still ask in their own tab.
+    }
+  }
+
+  effect(() => {
+    if (connectionState() !== "connected" || !workspace()) return;
+    void refreshPrompts();
+    const timer = setInterval(() => { void refreshPrompts(); }, 1500);
+    return () => clearInterval(timer);
+  });
+
+  /** The session the window shows in its selected tab, which asks there. */
+  function shownAgentSession(): string | null {
+    const selected = editor.selected();
+    const parsed = selected ? parseBlockId(selected) : null;
+    return parsed?.kind === "agent" && parsed.key ? parsed.key : null;
+  }
+
+  const promptBar = () => barPrompts(prompts(), shownAgentSession());
+
+  async function answerPrompt(prompt: PendingPrompt, optionId: string | null) {
+    const key = promptKey(prompt);
+    if (answering()) return;
+    answering.set(key);
+    try {
+      await answerAgentPermission(prompt.session, prompt.request_id, optionId ?? undefined);
+    } catch (failure) {
+      if (answeredElsewhere(failure)) serverNotice.set(t("prompts.answeredElsewhere", { title: prompt.title }));
+      else reportError(failure);
+    } finally {
+      answering.set(null);
+      prompts.set(prompts().filter((item) => promptKey(item) !== key));
+      void refreshPrompts();
+    }
+  }
+
   function togglePorts() {
     if (editor.blockInfo(PORTS_BLOCK)) editor.closeBlock(PORTS_BLOCK);
     else {
@@ -4230,6 +4279,28 @@ function App() {
           <IconButton testID="url-offer-dismiss" icon="x" label="Dismiss" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => answerUrl("dismiss")} />
         </View>
       </If>
+      <Each of={promptBar().slice(0, 1)} key={(prompt) => promptKey(prompt)}>
+        {(prompt) => (
+          <View testID="prompt-bar" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
+            <Icon name="bot" size={layout.iconSm} color={colors.muted} />
+            <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("prompts.asks", { agent: prompt().agent || t("agent.untitled") })}</Text>
+            <Text testID="prompt-title" class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{prompt().title}</Text>
+            <If when={promptBar().length > 1}>
+              <Text testID="prompt-count" style={{ color: colors.muted, fontSize: fontSize.label }}>{t("prompts.more", { count: String(promptBar().length - 1) })}</Text>
+            </If>
+            <Each of={prompt().options.slice(0, 4)} key={(option) => option.id}>
+              {(option) => (
+                <UiButton testID={"prompt-option-" + option().id} size="sm"
+                  variant={option().kind.startsWith("allow") ? "primary" : "secondary"}
+                  label={option().name} disabled={answering() !== null}
+                  onPress={() => { void answerPrompt(prompt(), option().id); }} />
+              )}
+            </Each>
+            <UiButton testID="prompt-open" size="sm" variant="ghost" label={t("prompts.open")}
+              onPress={() => { clearCenterOverlays(); structuredAgents.openSession(prompt().session); }} />
+          </View>
+        )}
+      </Each>
       <If when={serverNotice()}>
         <View testID="server-status-banner" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
           <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{serverNotice()}</Text>

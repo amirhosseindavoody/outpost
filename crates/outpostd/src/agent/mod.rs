@@ -293,6 +293,41 @@ impl Agents {
         Ok(sessions)
     }
 
+    /// The permission requests the workspace's sessions wait on, oldest
+    /// session first.
+    pub(crate) fn prompts(&self, workspace: &Workspace) -> Vec<outpost_protocol::PendingPrompt> {
+        let inner = lock(&self.inner);
+        let mut sessions: Vec<_> = inner
+            .sessions
+            .values()
+            .filter(|session| session.root == workspace.path())
+            .cloned()
+            .collect();
+        drop(inner);
+        sessions.sort_by(|left, right| {
+            let (left_info, right_info) = (left.info(), right.info());
+            left_info
+                .created_ms
+                .cmp(&right_info.created_ms)
+                .then(left.id.cmp(&right.id))
+        });
+        let mut prompts = Vec::new();
+        for session in sessions {
+            let state = lock(&session.state);
+            for pending in &state.pending {
+                prompts.push(outpost_protocol::PendingPrompt {
+                    session: session.id.clone(),
+                    agent: state.info.agent.clone(),
+                    session_title: state.info.title.clone(),
+                    request_id: pending.request_id.clone(),
+                    title: pending.title.clone(),
+                    options: pending.options.clone(),
+                });
+            }
+        }
+        prompts
+    }
+
     /// Every session on this daemon, grouped by workspace root. Roots are
     /// sorted, and sessions in each root are oldest first like `list`.
     pub(crate) fn list_all(&self) -> Vec<AgentWorkspaceSessions> {
@@ -1745,6 +1780,75 @@ mod tests {
                 "{SIDE_NOTE}\n\nEarlier conversation (context only):\nUser: Tidy the docs\n\
                  Tool: Edit README.md (done)\nAssistant: Done.\n\nCurrent user message:\nWhat changed?"
             )
+        );
+    }
+
+    #[test]
+    fn prompts_list_the_workspace_permission_requests_until_one_answer_wins() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let workspace = Workspace::open(root.to_str().unwrap()).unwrap();
+        let agent = AgentConfig {
+            name: "Mock ACP".into(),
+            command: "outpostd".into(),
+            args: Vec::new(),
+            backend: Some(AgentBackend::Acp),
+            models: Vec::new(),
+        };
+        let session = Session::create(
+            "session".into(),
+            workspace.path().to_owned(),
+            temp.path().join("session"),
+            &agent.name,
+            Vec::new(),
+            launch_of(&agent, None),
+            None,
+            Arc::new(AtomicU64::new(0)),
+        )
+        .unwrap();
+        session.prepare_turn(AgentStatus::Running);
+        session.begin_permission(PendingPermission {
+            request_id: "7".into(),
+            title: "Run cargo test".into(),
+            options: vec![AgentPermissionOption {
+                id: "allow-once".into(),
+                name: "Allow once".into(),
+                kind: "allow_once".into(),
+            }],
+            tool_call_id: None,
+            acp_id: None,
+            reply: PermissionReply::Acp,
+            question_id: None,
+            claude_input: None,
+        });
+        let agents = Agents {
+            inner: Mutex::new(Inner {
+                dir: temp.path().to_owned(),
+                sessions: BTreeMap::from([(session.id.clone(), Arc::clone(&session))]),
+            }),
+            generation: Arc::new(AtomicU64::new(1)),
+            epoch: 0,
+            next: AtomicU64::new(1),
+        };
+        let prompts = agents.prompts(&workspace);
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].session, "session");
+        assert_eq!(prompts[0].request_id, "7");
+        assert_eq!(prompts[0].title, "Run cargo test");
+        assert_eq!(prompts[0].options[0].id, "allow-once");
+
+        // The first answer takes the request; a second window's answer fails.
+        assert!(session.take_permission("7", Some("allow-once")).is_ok());
+        assert!(session.take_permission("7", Some("allow-once")).is_err());
+        assert!(agents.prompts(&workspace).is_empty());
+
+        let other = temp.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        assert!(
+            agents
+                .prompts(&Workspace::open(other.to_str().unwrap()).unwrap())
+                .is_empty()
         );
     }
 

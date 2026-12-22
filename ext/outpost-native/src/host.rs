@@ -486,6 +486,21 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// The permission requests the workspace's agent sessions wait on, as
+    /// JSON `PendingPrompt`s. Any window may answer one with `agent_permission`.
+    pub async fn prompt_list() -> Result<String, String> {
+        blocking(|| {
+            with_client_request(Request::PromptList, |response| match response {
+                Response::Prompts { prompts } => {
+                    serde_json::to_string(&prompts).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected prompts response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Make a workspace port reachable from this computer (an SSH tunnel for a
     /// remote workspace): `{port, local_port, url, tunnel}`.
     pub async fn forward_port(port: u32) -> Result<String, String> {
