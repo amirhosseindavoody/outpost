@@ -33,6 +33,12 @@ While the window connects, it shows **Opening workspace…**; if the connection 
 
 ![The dashboard of a restricted workspace](../images/ui-trust-restricted.png)
 
+## On Windows
+
+The Windows client is the same window with the system title bar. It always works on a Linux host over SSH, so the status bar shows the host's name (here `linux`, a WSL distribution) where a local window shows **Local**.
+
+![The Windows client showing the dashboard of a workspace on an SSH host](../images/windows-ssh-dashboard.png)
+
 ## Pages in this section
 
 - [Sidebar views](sidebar.md)

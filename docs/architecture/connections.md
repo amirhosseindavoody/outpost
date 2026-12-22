@@ -11,6 +11,8 @@ The app reaches a daemon in one of four ways. Whichever it uses, the protocol on
 
 ## SSH
 
+![The Windows client connected over SSH to a Linux host in WSL](../images/windows-ssh-window.png)
+
 SSH carries only frames: it allocates no terminal, uses stdout for frames and stderr for errors, and inherits OpenSSH's authentication and host-key checks. The remote path travels in a frame, not on the command line.
 
 Before it opens the stream, the app makes sure the host has a daemon that speaks its protocol version:
