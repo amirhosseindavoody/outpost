@@ -60,7 +60,7 @@ export function ExplorerBlock(props: ExplorerBlockProps) {
         <If when={props.host}>
           <View testID={`${prefix}-host`} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: space.snug, paddingVertical: 1, borderRadius: radius.sm, backgroundColor: colors.accent }}>
             <Icon name="server" size={layout.iconXs} color={colors.muted} />
-            <Text class="truncate" style={{ maxWidth: 160, color: colors.muted, fontSize: fontSize.sm }}>{props.host}</Text>
+            <Text class="truncate" style={{ maxWidth: 120, color: colors.muted, fontSize: fontSize.sm }}>{props.host}</Text>
           </View>
         </If>
         <IconButton testID={`${prefix}-up`} icon="chevron-up" label="Parent folder" disabled={props.tree.root() === ""} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => act(props.tree.up())} />

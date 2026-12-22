@@ -3342,6 +3342,8 @@ function App() {
 
   // Explorer blocks in the dock (src/workspace/ExplorerBlock.tsx), by block id.
   const explorerBlocks = new Map<string, FileTree>();
+  /** Bumped when an explorer block opens or closes, so effects over the map see new trees. */
+  const explorerBlocksVersion = signal(0);
   let explorerBlockCount = 0;
 
   function folderTitle(path: string): string {
@@ -3362,6 +3364,7 @@ function App() {
       onError: reportError,
     });
     explorerBlocks.set(id, tree);
+    explorerBlocksVersion.set(explorerBlocksVersion() + 1);
     editor.openBlock(id, { title: folderTitle(path), icon: "folder-open", detail: path || undefined });
     if (reveal) void tree.reveal(reveal).catch(reportError);
     return id;
@@ -3394,6 +3397,7 @@ function App() {
       onError: reportError,
     });
     explorerBlocks.set(id, tree);
+    explorerBlocksVersion.set(explorerBlocksVersion() + 1);
     hostExplorers.set(id, { target, name: item.name });
     syncOpenHosts();
     editor.openBlock(id, { title: item.name, icon: "server", detail: target });
@@ -3482,6 +3486,7 @@ function App() {
 
   // An explorer block's tab follows the folder it shows.
   effect(() => {
+    void explorerBlocksVersion();
     for (const [id, tree] of explorerBlocks) {
       const root = tree.root();
       if (hostExplorers.has(id)) continue;
@@ -3501,6 +3506,7 @@ function App() {
     else if (parsed.kind === "agent" && parsed.key && structuredAgents.screen() === "session" && structuredAgents.selectedId() === parsed.key) structuredAgents.closeView();
     else if (parsed.kind === "files") {
       explorerBlocks.delete(id);
+      explorerBlocksVersion.set(explorerBlocksVersion() + 1);
       const host = hostExplorers.get(id);
       if (host) {
         hostExplorers.delete(id);
