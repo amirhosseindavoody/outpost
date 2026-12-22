@@ -3407,8 +3407,10 @@ function App() {
       serverNotice.set(t("hosts.noneSaved"));
       return;
     }
+    const names = others.map((item) => item.name);
     void Menu.popup(others.map((item) => ({
-      label: `${item.name}  ·  ${item.target}`,
+      // The name alone, unless two saved workspaces share it.
+      label: names.filter((name) => name === item.name).length > 1 ? `${item.name} (${item.target})` : item.name,
       onSelect: () => { void openHostExplorer(item).catch(reportError); },
     }))).catch(reportError);
   }

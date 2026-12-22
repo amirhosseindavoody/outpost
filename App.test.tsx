@@ -7215,7 +7215,7 @@ test("opens another workspace beside this one, previews its file and copies file
   await app.press("id:open-command-palette");
   await app.type("id:palette-query", "Open another workspace beside");
   await app.press("id:palette-open-host");
-  await app.chooseMenuItem(`Devbox  ·  ${devbox}`);
+  await app.chooseMenuItem("Devbox");
   await app.waitFor("id:files-host-1");
   await app.waitFor("id:files-host-1-entry-notes.txt");
   expect(app.shows("id:files-host-1-host")).toBe(true);

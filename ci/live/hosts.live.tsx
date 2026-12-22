@@ -11,8 +11,7 @@ test("a second workspace beside this one: preview, copy by menu and by drag", as
   await app.press("id:open-command-palette");
   await app.type("id:palette-query", "Open another workspace beside");
   await app.press("id:palette-open-host");
-  const item = app.texts().find((text) => text.startsWith("Other  ·  "))!;
-  await app.chooseMenuItem(item);
+  await app.chooseMenuItem("Other");
   await app.waitFor("id:files-host-1-entry-notes.txt", { timeout: 15_000 });
   await app.press("id:files-host-1-entry-notes.txt");
   await app.waitUntil(() => app.texts().some((text) => text.includes("notes.txt · Other")), { timeout: 10_000 });
@@ -21,7 +20,7 @@ test("a second workspace beside this one: preview, copy by menu and by drag", as
 
   await app.press("id:editor-tab-block:files:host-1");
   await app.rightClick("id:files-host-1-entry-notes.txt");
-  await app.chooseMenuItem(app.texts().find((text) => text.startsWith("Copy to ")) ?? "Copy to demo9");
+  await app.chooseMenuItem("Copy to demo9");
   await app.waitUntil(() => app.texts().some((text) => text.startsWith("Copied 1 file(s)")), { timeout: 10_000 });
   await app.waitFor("id:entry-notes.txt", { timeout: 10_000 });
 
