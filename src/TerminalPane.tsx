@@ -793,6 +793,9 @@ export function TerminalPane(props: {
   });
 
   function terminalDirectory(id: string, cwd: string) {
+    const resume = records.get(id)?.resume;
+    // A resume command that arrived before the shell's first directory report.
+    if (resume && !resume.cwd) rememberRecord(id, { resume: { ...resume, cwd } });
     rememberRecord(id, { cwd });
     if (directories.get(id) !== cwd) {
       directories.set(id, cwd);
