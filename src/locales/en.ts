@@ -294,6 +294,7 @@ export const en: Catalog = {
   "settings.workspace": "Workspace",
   "settings.section.categories": "CATEGORIES",
   "settings.section.editor": "EDITOR",
+  "settings.section.interface": "INTERFACE",
   "settings.section.terminal": "TERMINAL",
   "settings.section.explorer": "EXPLORER",
   "settings.section.keybinding": "ADD KEYBINDING",

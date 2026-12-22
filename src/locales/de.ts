@@ -294,6 +294,7 @@ export const de: Catalog = {
   "settings.workspace": "Arbeitsbereich",
   "settings.section.categories": "KATEGORIEN",
   "settings.section.editor": "EDITOR",
+  "settings.section.interface": "OBERFLÄCHE",
   "settings.section.terminal": "TERMINAL",
   "settings.section.explorer": "EXPLORER",
   "settings.section.keybinding": "TASTENKÜRZEL HINZUFÜGEN",

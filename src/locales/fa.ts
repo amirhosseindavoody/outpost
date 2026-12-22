@@ -294,6 +294,7 @@ export const fa: Catalog = {
   "settings.workspace": "فضای کار",
   "settings.section.categories": "دسته‌ها",
   "settings.section.editor": "ویرایشگر",
+  "settings.section.interface": "رابط کاربری",
   "settings.section.terminal": "ترمینال",
   "settings.section.explorer": "اکسپلورر",
   "settings.section.keybinding": "افزودن میانبر",

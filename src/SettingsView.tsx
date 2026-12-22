@@ -738,7 +738,7 @@ export function SettingsView(props: {
 
               <If when={scope() === "local" && category() === "interface"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>{t("settings.category.interface")}</Text>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.interface")}</Text>
                   <View style={cardStyle}>
                     <SettingRow first testID="settings-local-animation-row" label={t("settings.animation.label")} description={t("settings.animation.description")}>
                       <Segmented
