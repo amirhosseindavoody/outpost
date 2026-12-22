@@ -3144,8 +3144,8 @@ function App() {
       for (const tab of tabs) {
         const id = blockId("diff", tab.id);
         ids.add(id);
-        // showDiff selects a new diff itself; here only a change of the active diff does.
-        const focus = shownDiffs.has(id) && tab.id === active && active !== lastActiveDiff;
+        // A diff comes forward when it becomes the active one (shown, restored or picked).
+        const focus = tab.id === active && active !== lastActiveDiff;
         editor.openBlock(id, { title: diffTabLabel(tab.spec), icon: "file-diff", detail: tab.spec.path }, focus);
       }
       for (const id of shownDiffs) if (!ids.has(id)) editor.closeBlock(id);
