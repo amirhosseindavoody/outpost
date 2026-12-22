@@ -12,6 +12,7 @@
 mod config;
 mod connection;
 mod devcontainer;
+mod forward;
 mod host;
 mod mermaid;
 mod peers;

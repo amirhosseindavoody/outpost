@@ -576,6 +576,14 @@ impl Shell {
         }
     }
 
+    /// The shell's process id while it runs.
+    pub fn pid(&mut self) -> Option<u32> {
+        match self.child.try_wait() {
+            Ok(None) => self.child.process_id(),
+            _ => None,
+        }
+    }
+
     pub fn cwd(&mut self) -> Result<&std::path::Path> {
         self.update_cwd()?;
         Ok(&self.cwd)

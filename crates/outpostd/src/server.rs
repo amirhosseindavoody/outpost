@@ -728,6 +728,25 @@ impl Session {
                     eof,
                 }
             }
+            Request::ListeningPorts => {
+                let shells = state.ptys()?.pids(self.workspace()?)?;
+                let roots: Vec<u32> = shells.iter().map(|(_, pid)| *pid).collect();
+                let ports = crate::ports::find(&roots)
+                    .into_iter()
+                    .map(|found| outpost_protocol::ListeningPort {
+                        port: found.port,
+                        address: found.address,
+                        pid: found.pid,
+                        command: found.command,
+                        pty: shells
+                            .iter()
+                            .find(|(_, pid)| *pid == found.root_pid)
+                            .map(|(id, _)| id.clone())
+                            .unwrap_or_default(),
+                    })
+                    .collect();
+                Response::Ports { ports }
+            }
             Request::ArchiveList { path } => {
                 let workspace = self.workspace()?;
                 let format = crate::archive::format_of(&path)

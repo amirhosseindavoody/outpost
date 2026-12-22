@@ -55,6 +55,24 @@ impl Sessions {
         Ok(sessions)
     }
 
+    /// The running shells of this workspace: their PTY id and process id.
+    pub fn pids(&mut self, workspace: &Workspace) -> Result<Vec<(String, u32)>> {
+        let mut out = Vec::new();
+        for session in self.sessions.values_mut() {
+            if session.root != workspace.path() {
+                continue;
+            }
+            let mut shell = session
+                .shell
+                .lock()
+                .map_err(|_| anyhow!("workspace PTY unavailable"))?;
+            if let Some(pid) = shell.pid() {
+                out.push((session.info.id.clone(), pid));
+            }
+        }
+        Ok(out)
+    }
+
     pub fn spawn(
         &mut self,
         workspace: &Workspace,

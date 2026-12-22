@@ -10,7 +10,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 44;
+pub const VERSION: u32 = 45;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -62,6 +62,8 @@ pub enum Request {
         offset: u64,
         len: u64,
     },
+    /// The TCP ports that programs started in this workspace's terminals listen on.
+    ListeningPorts,
     /// The members of a zip or tar archive in the workspace, folders included.
     ArchiveList {
         path: String,
@@ -1179,6 +1181,19 @@ pub fn sniff(bytes: &[u8]) -> (ContentKind, Option<&'static str>, Option<&'stati
     }
 }
 
+/// A port a terminal's program listens on: a dev server to open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListeningPort {
+    pub port: u16,
+    /// The address it listens on: `127.0.0.1`, `0.0.0.0`, `::`…
+    pub address: String,
+    pub pid: u32,
+    /// The program's name.
+    pub command: String,
+    /// The workspace PTY whose shell started it.
+    pub pty: String,
+}
+
 /// One member of an archive: its cleaned path, a file or a folder, and its
 /// uncompressed size.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1598,6 +1613,9 @@ pub enum Response {
     },
     Layout {
         layout: Option<serde_json::Value>,
+    },
+    Ports {
+        ports: Vec<ListeningPort>,
     },
     ArchiveEntries {
         entries: Vec<ArchiveEntry>,

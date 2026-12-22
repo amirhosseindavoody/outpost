@@ -7326,3 +7326,45 @@ test("a zip opens as a folder: a member shows as text and extracts next to the a
   await app.waitUntil(() => extracted.length === 1);
   expect(extracted[0]).toEqual(["src/bundle.zip", "logo.png", "src/logo.png"]);
 });
+
+test("a port a terminal's program listens on shows in the status bar and opens through a tunnel", async () => {
+  const stubs = modules();
+  let listening: Array<Record<string, unknown>> = [];
+  const forwarded: number[] = [];
+  const stopped: number[] = [];
+  let tunnels: Array<[number, number]> = [];
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.listeningPorts": () => JSON.stringify(listening),
+        "WorkspaceHost.forwardPort": (port: number) => {
+          forwarded.push(port);
+          tunnels = [[port, 15173]];
+          return JSON.stringify({ port, local_port: 15173, url: "http://localhost:15173/", tunnel: true });
+        },
+        "WorkspaceHost.portTunnels": () => JSON.stringify(tunnels),
+        "WorkspaceHost.stopForward": (port: number) => { stopped.push(port); tunnels = []; },
+      },
+    },
+  });
+  await app.waitFor("id:entry-src");
+  expect(app.shows("id:status-ports")).toBe(false);
+  listening = [{ port: 5173, address: "127.0.0.1", pid: 42, command: "node", pty: "1" }];
+  await app.waitFor("id:status-ports", { timeout: 8000 });
+  expect(app.texts()).toContain("Port 5173");
+  await app.press("id:status-ports");
+  await app.waitFor("id:port-5173");
+  await app.press("id:port-5173-open");
+  await app.waitUntil(() => app.openedUrls().includes("http://localhost:15173/"));
+  expect(forwarded).toEqual([5173]);
+  await app.waitFor("id:port-5173-stop");
+  expect(app.texts().some((text) => text.includes("tunnel to localhost:15173"))).toBe(true);
+  await app.press("id:port-5173-stop");
+  await app.waitUntil(() => !app.shows("id:port-5173-stop"));
+  expect(stopped).toEqual([5173]);
+});

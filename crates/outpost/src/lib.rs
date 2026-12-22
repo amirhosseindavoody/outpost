@@ -280,7 +280,7 @@ fn remote_parts(value: &str) -> Option<(&str, &str)> {
     (!host.contains(['/', '\\'])).then_some((host, &path[1..]))
 }
 
-fn ssh_destination(host: &str) -> String {
+pub fn ssh_destination(host: &str) -> String {
     let (prefix, address) = host
         .rsplit_once('@')
         .map_or(("", host), |(user, addr)| (&host[..user.len() + 1], addr));

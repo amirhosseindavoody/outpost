@@ -121,6 +121,8 @@ import { extensionOpeners, isViewerPath, viewerTarget } from "./src/blocks/opene
 import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey } from "./src/blocks/registry";
 import { ExtensionBlockView } from "./src/blocks/extensionBlock";
 import { formatBytes } from "./src/blocks/fs";
+import { forwardPort, listeningPorts, newPorts, portTunnels, portsAvailable, stopForward, type ListeningPort } from "./src/state/ports";
+import { PortsList } from "./src/workspace/PortsList";
 import { baseName, closePeer, copyBetween, copyLocal, dropTarget, listOn, localPathFromUri, openPeer, readTextOn, statOn, type HostResource } from "./src/state/hosts";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
 import { daemonLayout, saveDaemonLayout } from "./src/blocks/daemon";
@@ -3351,6 +3353,68 @@ function App() {
   // The Activity list is a block too, so it shows above a terminal (whose
   // surface draws over anything floating) and can sit beside your work.
   const ACTIVITY_BLOCK = blockId("activity");
+  const PORTS_BLOCK = blockId("ports");
+  /** Ports that programs in this workspace's terminals listen on, and their tunnels. */
+  const ports = signal<ListeningPort[]>([]);
+  const tunnels = signal<Map<number, number>>(new Map());
+
+  async function refreshPorts() {
+    if (!portsAvailable() || connectionState() !== "connected") return;
+    try {
+      const next = await listeningPorts();
+      const added = newPorts(ports(), next);
+      ports.set(next);
+      tunnels.set(await portTunnels());
+      if (added.length && !editor.blockInfo(PORTS_BLOCK)) {
+        const first = added[0]!;
+        serverNotice.set(t("ports.listening", { command: first.command || "A program", port: String(first.port) }));
+      }
+    } catch {
+      // An older daemon has no port list; the status bar shows none.
+    }
+  }
+
+  // Look for new ports every 3 seconds. Any terminal of the workspace counts,
+  // also one started from the CLI or another window; with none, the daemon
+  // answers at once without scanning.
+  effect(() => {
+    if (connectionState() !== "connected" || !workspace()) return;
+    void refreshPorts();
+    const timer = setInterval(() => { void refreshPorts(); }, 3000);
+    return () => clearInterval(timer);
+  });
+
+  function togglePorts() {
+    if (editor.blockInfo(PORTS_BLOCK)) editor.closeBlock(PORTS_BLOCK);
+    else {
+      editor.openBlock(PORTS_BLOCK, { title: t("ports.title"), icon: "link" });
+      void refreshPorts();
+    }
+  }
+
+  const isRemoteWorkspace = () => Boolean(workspace()?.host);
+
+  async function openPort(port: number) {
+    try {
+      const forwarded = await forwardPort(port);
+      tunnels.set(await portTunnels());
+      const result = await openUrl(forwarded.url);
+      if (!result.opened) serverNotice.set(t("ports.noBrowser", { url: forwarded.url }));
+    } catch (failure) {
+      reportError(failure);
+    }
+  }
+
+  async function copyPort(port: number) {
+    try {
+      const forwarded = await forwardPort(port);
+      tunnels.set(await portTunnels());
+      await Clipboard.writeText(forwarded.url);
+      serverNotice.set(t("ports.copied", { url: forwarded.url }));
+    } catch (failure) {
+      reportError(failure);
+    }
+  }
   function toggleActivity() {
     if (editor.selected() === ACTIVITY_BLOCK) editor.closeBlock(ACTIVITY_BLOCK);
     else editor.openBlock(ACTIVITY_BLOCK, { title: t("activity.title"), icon: "list-checks" });
@@ -3572,6 +3636,20 @@ function App() {
                   onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
                 />
         </View>
+      );
+    }
+    if (parsed.kind === "ports") {
+      return (
+        <PortsList
+          ports={ports()}
+          tunnels={tunnels()}
+          remote={isRemoteWorkspace()}
+          terminalTitle={(pty) => terminalBlocks()[pty]?.title ?? panelTerminals().find((item) => item.id === pty)?.title ?? t("ports.terminal", { id: pty })}
+          onOpen={(port) => { void openPort(port); }}
+          onCopy={(port) => { void copyPort(port); }}
+          onStop={(port) => { void stopForward(port).then(async () => tunnels.set(await portTunnels())).catch(reportError); }}
+          onClose={() => editor.closeBlock(PORTS_BLOCK)}
+        />
       );
     }
     if (parsed.kind === "activity") {
@@ -4953,6 +5031,20 @@ function App() {
               >
                 <Icon name="shield-alert" size={layout.iconXs} color={colors.warning} />
                 <Text style={{ color: colors.warning, fontSize: fontSize.sm }}>{t(workspaceTrust()!.choice === "blocked" ? "trust.blocked" : "trust.restricted")}</Text>
+              </Button>
+            </If>
+            <If when={ports().length}>
+              <Button
+                testID="status-ports"
+                accessibilityLabel={t("ports.title")}
+                onPress={togglePorts}
+                hoverStyle={{ backgroundColor: colors.accent }}
+                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
+              >
+                <Icon name="link" size={layout.iconXs} color={colors.muted} />
+                <Text testID="status-ports-text" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                  {ports().length === 1 ? t("ports.one", { port: String(ports()[0]!.port) }) : t("ports.many", { count: String(ports().length) })}
+                </Text>
               </Button>
             </If>
             <View>
