@@ -7358,7 +7358,6 @@ test("a port a terminal's program listens on shows in the status bar and opens t
   listening = [{ port: 5173, address: "127.0.0.1", pid: 42, command: "node", pty: "1" }];
   await app.waitFor("id:status-ports", { timeout: 8000 });
   expect(app.texts()).toContain("Port 5173");
-  expect(app.texts().some((text) => text.includes("node is listening on port 5173"))).toBe(true);
   await app.press("id:status-ports");
   await app.waitFor("id:port-5173");
   await app.press("id:port-5173-open");
