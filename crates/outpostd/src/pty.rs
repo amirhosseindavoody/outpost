@@ -95,6 +95,15 @@ impl Sessions {
         );
         let serial = self.next;
         self.next = serial.checked_add(1).context("PTY IDs exhausted")?;
+        let id = format!("{:x}-{serial}", self.epoch);
+        // Programs in the terminal (an agent's session hook, `outpost`) find
+        // the block they run in and its workspace.
+        let mut env = extra_env.to_vec();
+        env.extend(outpost_environment(
+            &format!("terminal:{id}"),
+            workspace.path(),
+        ));
+        let extra_env = env.as_slice();
         let (shell, command) = if let Some(name) = agent.as_ref() {
             let agent = config
                 .agents
@@ -106,7 +115,7 @@ impl Sessions {
             Shell::spawn(workspace, config, size.rows, size.cols, extra_env)?
         };
         let info = PtySession {
-            id: format!("{:x}-{serial}", self.epoch),
+            id,
             command,
             agent,
             status: PtyStatus::Running,
@@ -165,4 +174,14 @@ impl Sessions {
             .expect("checked session")
             .shell)
     }
+}
+
+/// `OUTPOST=1`, `OUTPOST_BLOCK` and `OUTPOST_ROOT` for a program the daemon
+/// starts in a workspace: a terminal's shell or an agent session.
+pub fn outpost_environment(block: &str, root: &std::path::Path) -> Vec<(String, String)> {
+    vec![
+        ("OUTPOST".into(), "1".into()),
+        ("OUTPOST_BLOCK".into(), block.into()),
+        ("OUTPOST_ROOT".into(), root.to_string_lossy().into_owned()),
+    ]
 }

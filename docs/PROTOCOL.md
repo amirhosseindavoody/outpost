@@ -1,4 +1,4 @@
-# Protocol v44
+# Protocol v47
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":46}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":47}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -36,6 +36,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `daemon_config` | | `daemon_config` with optional `path` and `json` |
 | `daemon_config_update` | `json` | `daemon_config` with optional `path` and `json` |
 | `daemon_reload` | | `daemon_config` with optional `path` and `json` |
+| `agent_setup` | `action` (`status`, `install`, or `remove`) | `agent_setup` with `agents` (`name`, `present`, `skill_path`, `skill`, optional `hook_path` and `hook`) and `changed`, the lines that say what the request added or removed |
 | `daemon_stop` | | `ok`, followed by language server shutdown, socket unlink, and daemon exit |
 | `workspace_config` | | `workspace_config` with `path` and `json` |
 | `workspace_config_update` | `json` | `workspace_config` with `path` and `json` |
@@ -114,7 +115,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `run_extension_command` | `extension`, `command` | `extension_run` with `exit_code`, `stdout`, and `stderr` |
 | `run_extension_sidebar` | `extension`, `sidebar` | `extension_run` with `exit_code`, `stdout`, and `stderr` |
 
-An open connection has one workspace at a time. Daemon configuration requests (`daemon_config`, `daemon_config_update`, `daemon_reload`) act on the daemon configuration file without an open workspace. That file is `OUTPOST_CONFIG`, `$XDG_CONFIG_HOME/outpost/config.json`, or `$HOME/.config/outpost/config.json`. Reloads take effect at once for new shells and changed or removed language servers. Workspace configuration requests (`workspace_config`, `workspace_config_update`) require an open workspace, read and write `<root>/.outpost/settings.json`, and reject executable overrides (`terminal.shell`, `terminal.args`, `lsp`).
+An open connection has one workspace at a time. Daemon configuration requests (`daemon_config`, `daemon_config_update`, `daemon_reload`) act on the daemon configuration file without an open workspace. So does `agent_setup`, which acts on the coding agents' own folders in the daemon user's home: it installs or removes a stub skill (`~/.claude/skills/outpost/SKILL.md`, `~/.agents/skills/outpost/SKILL.md`) and a `SessionStart` hook (`~/.claude/settings.json`, and `~/.codex/hooks.json` when `~/.codex` exists). The stub runs `outpost __skill`, which prints the guide of the `outpost` on the agent's PATH, and the hook runs `outpost __session-start`, which prints where the agent runs only when `OUTPOST_BLOCK` is set. It leaves a settings file that isn't valid JSON alone, follows a link and keeps it, keeps the file's permissions, and removes only outpost's own hook. That file is `OUTPOST_CONFIG`, `$XDG_CONFIG_HOME/outpost/config.json`, or `$HOME/.config/outpost/config.json`. Reloads take effect at once for new shells and changed or removed language servers. Workspace configuration requests (`workspace_config`, `workspace_config_update`) require an open workspace, read and write `<root>/.outpost/settings.json`, and reject executable overrides (`terminal.shell`, `terminal.args`, `lsp`).
 
 Relative `open` paths resolve against the daemon user's home, and the local client makes local paths absolute first. For `list` and `read`, paths are workspace-relative and cannot contain `..`. Entry kinds are `directory`, `file`, and `other`, and directories can contain at most 4,096 entries. The daemon omits names that UTF-8 cannot represent. Reads cover UTF-8 files up to 1 MiB and reject NUL bytes.
 

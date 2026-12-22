@@ -951,6 +951,24 @@ impl Session {
                     .path(),
             },
             Request::DaemonStop => Response::Ok,
+            Request::AgentSetup { action } => {
+                use outpost_protocol::AgentSetupAction;
+                let home = crate::agent_setup::home()
+                    .context("the daemon has no HOME to find agents' settings in")?;
+                let changed = match action {
+                    AgentSetupAction::Status => Vec::new(),
+                    AgentSetupAction::Install => {
+                        crate::agent_setup::install(&home).map_err(|error| anyhow!(error))?
+                    }
+                    AgentSetupAction::Remove => {
+                        crate::agent_setup::remove(&home).map_err(|error| anyhow!(error))?
+                    }
+                };
+                Response::AgentSetup {
+                    agents: crate::agent_setup::status(&home),
+                    changed,
+                }
+            }
             Request::DaemonConfig => {
                 let config = config
                     .lock()

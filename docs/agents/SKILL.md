@@ -6,7 +6,8 @@ description: Drive an outpost workspace from a terminal it started: list its ter
 # Working with outpost blocks
 
 Every terminal outpost starts has `outpost` on its `PATH`, pointed at the
-workspace (`OUTPOST_ROOT`). The workspace is made of blocks: its terminals,
+workspace (`OUTPOST_ROOT`), and `OUTPOST_BLOCK` says which block you run in,
+such as `terminal:<id>` or `agent:<id>`. The workspace is made of blocks: its terminals,
 its agent sessions, its files and the outpost window. Each block has methods
 with JSON schemas for what they take and return.
 

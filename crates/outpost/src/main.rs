@@ -50,6 +50,13 @@ fn main() -> Result<()> {
             "devcontainer" => return devcontainer_command(&args[1..]),
             "block" | "api" | "layout" => return block_command(subcommand, &args[1..]),
             "events" => return events_command(&args[1..]),
+            "__skill" | "__session-start" => {
+                print!(
+                    "{}",
+                    outpost_protocol::agentguide::internal(subcommand).unwrap_or_default()
+                );
+                return Ok(());
+            }
             _ => {}
         }
     }

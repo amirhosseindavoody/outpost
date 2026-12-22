@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 
+pub mod agentguide;
 pub mod base64;
 pub mod blockcli;
 #[cfg(unix)]
@@ -10,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 46;
+pub const VERSION: u32 = 47;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -151,6 +152,12 @@ pub enum Request {
     },
     DaemonReload,
     DaemonStop,
+    /// Whether the coding agents on the daemon's host know how to use
+    /// `outpost`, and, with `install` or `remove`, adds or takes out the skill
+    /// and session hook that teach them (see `agentguide`).
+    AgentSetup {
+        action: AgentSetupAction,
+    },
     WorkspaceConfig,
     WorkspaceConfigUpdate {
         json: String,
@@ -1662,6 +1669,12 @@ pub enum Response {
         path: Option<String>,
         json: String,
     },
+    /// The agents' setup on the daemon's host, and what the request changed.
+    AgentSetup {
+        agents: Vec<AgentSetupEntry>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changed: Vec<String>,
+    },
     WorkspaceConfig {
         path: String,
         json: String,
@@ -1937,6 +1950,31 @@ pub fn write_frame<T: Serialize>(mut writer: impl Write, message: &T) -> io::Res
     writer.flush()
 }
 
+/// What an `AgentSetup` request does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentSetupAction {
+    Status,
+    Install,
+    Remove,
+}
+
+/// One place where agents look for outpost's skill and session hook.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSetupEntry {
+    /// The agents this place serves, such as "Claude Code".
+    pub name: String,
+    /// Whether the agent's own folder (`~/.claude`, `~/.codex`) exists.
+    pub present: bool,
+    pub skill_path: String,
+    pub skill: bool,
+    /// The settings file the session hook goes in, when the agent has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook: Option<bool>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2118,6 +2156,9 @@ mod tests {
                 json: "{\"terminal\":{}}".into(),
             },
             Request::DaemonReload,
+            Request::AgentSetup {
+                action: AgentSetupAction::Install,
+            },
             Request::DaemonStatus,
             Request::DaemonStop,
             Request::WorkspaceConfig,
@@ -2298,6 +2339,17 @@ mod tests {
             Response::DaemonConfig {
                 path: Some("/home/dev/.config/outpost/config.json".into()),
                 json: "{}".into(),
+            },
+            Response::AgentSetup {
+                agents: vec![AgentSetupEntry {
+                    name: "Claude Code".into(),
+                    present: true,
+                    skill_path: "/home/dev/.claude/skills/outpost/SKILL.md".into(),
+                    skill: true,
+                    hook_path: Some("/home/dev/.claude/settings.json".into()),
+                    hook: Some(false),
+                }],
+                changed: vec!["installed the skill".into()],
             },
             Response::WorkspaceConfig {
                 path: "/home/dev/project/.outpost/settings.json".into(),

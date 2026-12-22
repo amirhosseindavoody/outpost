@@ -124,6 +124,11 @@ pub(crate) fn start(
     env: Vec<(String, String)>,
     follow_up: bool,
 ) -> Result<()> {
+    let mut env = env;
+    env.extend(crate::pty::outpost_environment(
+        &format!("agent:{}", session.id),
+        &session.root,
+    ));
     let resume = follow_up.then(|| session.resume_id()).flatten();
     let replay = follow_up.then(|| session.prompt_with_replay(&prompt));
     let agent_prompt = if resume.is_none() {

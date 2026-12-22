@@ -24,6 +24,13 @@ pub fn run(subcommand: &str, args: &[String]) -> Option<Result<()>> {
         "show" => show(args),
         "block" | "api" | "layout" => blocks(subcommand, args),
         "events" => events(args),
+        "__skill" | "__session-start" => {
+            print!(
+                "{}",
+                outpost_protocol::agentguide::internal(subcommand).unwrap_or_default()
+            );
+            Ok(())
+        }
         _ => return None,
     })
 }
