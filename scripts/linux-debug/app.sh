@@ -40,7 +40,13 @@ MD
     printf 'name\tscore\nada\t98\nlinus\t91\n' >"$dir/data/scores.tsv"
     printf '{"name":"outpost","blocks":["editor","files","agent"],"nested":{"depth":2}}' >"$dir/data/minified.json"
     head -c 4096 /dev/urandom >"$dir/data/firmware.bin"
-    convert -size 160x100 gradient:'#416fd2-#f7c948' "$dir/data/dunes.png" 2>/dev/null || true
+    convert -size 320x200 gradient:'#416fd2-#f7c948' "$dir/data/dunes.png" 2>/dev/null || true
+    convert -size 120x80 plasma:fractal "$dir/data/photo.jpg" 2>/dev/null && cp "$dir/data/photo.jpg" "$dir/data/photo.txt" || true
+    printf '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><circle cx="60" cy="60" r="50" fill="#416fd2"/><text x="60" y="68" font-size="22" text-anchor="middle" fill="white">outpost</text></svg>' >"$dir/data/logo.svg"
+    ln -sf missing.txt "$dir/data/dangling"
+    # A CSV over 1 MiB, to page through.
+    awk 'BEGIN { print "city,country,population"; for (i = 1; i <= 60000; i++) printf "City %d,Country %d,%d\n", i, i % 200, 1000 + i * 7 }' >"$dir/data/big.csv"
+    { echo "city,country,population"; tail -n +2 "$dir/data/big.csv" | head -1000; } >"$dir/data/cities.csv"
     [ -d "$dir/.git" ] || git -C "$dir" -c init.defaultBranch=main init -q
     echo "$dir"
 }
