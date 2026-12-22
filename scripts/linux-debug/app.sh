@@ -72,9 +72,13 @@ case ${1:-} in
         nohup dbus-run-session -- ./target/debug/outpost "$dir" >"$work/app.log" 2>&1 &
         echo $! >"$work/app.pid"
         for i in $(seq 1 1800); do
-            if xdotool search --onlyvisible --name outpost >/dev/null 2>&1; then
+            if win=$(xdotool search --onlyvisible --name outpost 2>/dev/null | head -1) && [ -n "$win" ]; then
                 echo "outpost window is up after $((i / 2))s"
                 sleep 3
+                # With no window manager the first size never reaches the
+                # app; set it again so it lays out at the window's size.
+                xdotool windowsize "$win" 1200 760
+                sleep 1
                 exit 0
             fi
             sleep 0.5
@@ -85,7 +89,9 @@ case ${1:-} in
         ;;
     drive)
         shift
+        mkdir -p /tmp/live
         nsh test --attach "$@"
+        if [ -n "${DBG_OUT:-}" ]; then cp /tmp/live/*.png "$DBG_OUT/" 2>/dev/null || true; rm -f /tmp/live/*.png; fi
         ;;
     check)
         nsh check
