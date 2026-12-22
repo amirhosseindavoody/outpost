@@ -34,6 +34,7 @@ struct Resolved {
     workspace: PathBuf,
     user_dir: PathBuf,
     state_path: PathBuf,
+    settings_dir: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,39 +68,434 @@ pub fn set_enabled(workspace: &Path, id: &str, enabled: bool) -> Result<Vec<Exte
 }
 
 pub fn run_command(workspace: &Path, extension: &str, command: &str) -> Result<RunOutput> {
-    let argv = {
+    let (argv, env) = {
         let trusted = crate::trust::is_trusted(workspace);
         let _guard = lock();
-        let entries = list_locked(&resolve(workspace)?, trusted)?;
+        let roots = resolve(workspace)?;
+        let entries = list_locked(&roots, trusted)?;
         let entry = runnable(&entries, extension, trusted)?;
-        entry
+        let run = &entry
             .contributes
             .commands
             .iter()
             .find(|item| item.id == command)
             .with_context(|| format!("unknown command {command}"))?
-            .run
-            .clone()
+            .run;
+        prepare(&roots, entry, run)
     };
-    run_argv(workspace, &argv, COMMAND_TIMEOUT, OUTPUT_LIMIT)
+    run_argv_with_input(workspace, &argv, None, &env, COMMAND_TIMEOUT, OUTPUT_LIMIT)
 }
 
 pub fn run_sidebar(workspace: &Path, extension: &str, sidebar: &str) -> Result<RunOutput> {
-    let argv = {
+    let (argv, env) = {
         let trusted = crate::trust::is_trusted(workspace);
         let _guard = lock();
-        let entries = list_locked(&resolve(workspace)?, trusted)?;
+        let roots = resolve(workspace)?;
+        let entries = list_locked(&roots, trusted)?;
         let entry = runnable(&entries, extension, trusted)?;
-        entry
+        let run = &entry
             .contributes
             .sidebar
             .iter()
             .find(|item| item.id == sidebar)
             .with_context(|| format!("unknown sidebar {sidebar}"))?
-            .run
-            .clone()
+            .run;
+        prepare(&roots, entry, run)
     };
-    run_argv(workspace, &argv, COMMAND_TIMEOUT, OUTPUT_LIMIT)
+    run_argv_with_input(workspace, &argv, None, &env, COMMAND_TIMEOUT, OUTPUT_LIMIT)
+}
+
+/// The folder an extension lives in.
+fn extension_dir(roots: &Resolved, entry: &ExtensionEntry) -> PathBuf {
+    match entry.source {
+        ExtensionSource::User => roots.user_dir.join(&entry.id),
+        ExtensionSource::Workspace => roots.workspace.join(".outpost/extensions").join(&entry.id),
+    }
+}
+
+/// An extension program's argv with `${extension}` replaced by its folder,
+/// and its environment: `OUTPOST_EXTENSION_DIR` and a variable per setting.
+fn prepare(
+    roots: &Resolved,
+    entry: &ExtensionEntry,
+    run: &[String],
+) -> (Vec<String>, Vec<(String, String)>) {
+    let dir = extension_dir(roots, entry);
+    let dir_text = dir.to_string_lossy().into_owned();
+    let argv = run
+        .iter()
+        .map(|arg| arg.replace("${extension}", &dir_text))
+        .collect();
+    let mut env = vec![("OUTPOST_EXTENSION_DIR".to_owned(), dir_text)];
+    let stored = read_settings(&roots.settings_dir, &entry.id);
+    for setting in &entry.contributes.settings {
+        let value = stored
+            .get(&setting.key)
+            .or(setting.default.as_ref())
+            .cloned();
+        let text = match value {
+            Some(serde_json::Value::String(text)) => text,
+            Some(serde_json::Value::Bool(on)) => if on { "1" } else { "0" }.to_owned(),
+            _ => continue,
+        };
+        env.push((
+            format!("OUTPOST_SETTING_{}", setting.key.to_ascii_uppercase()),
+            text,
+        ));
+    }
+    (argv, env)
+}
+
+fn settings_path(settings_dir: &Path, id: &str) -> PathBuf {
+    settings_dir.join(format!("{id}.json"))
+}
+
+fn read_settings(settings_dir: &Path, id: &str) -> BTreeMap<String, serde_json::Value> {
+    fs::read_to_string(settings_path(settings_dir, id))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// The extension's settings for a client: every value but a secret's,
+/// defaults filled in, and which secrets have a value.
+pub fn settings(
+    workspace: &Path,
+    id: &str,
+) -> Result<(BTreeMap<String, serde_json::Value>, Vec<String>)> {
+    let trusted = crate::trust::is_trusted(workspace);
+    let _guard = lock();
+    let roots = resolve(workspace)?;
+    let entries = list_locked(&roots, trusted)?;
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == id && entry.error.is_none())
+        .with_context(|| format!("unknown extension {id}"))?;
+    Ok(settings_view(&roots, entry))
+}
+
+fn settings_view(
+    roots: &Resolved,
+    entry: &ExtensionEntry,
+) -> (BTreeMap<String, serde_json::Value>, Vec<String>) {
+    let stored = read_settings(&roots.settings_dir, &entry.id);
+    let mut values = BTreeMap::new();
+    let mut secrets = Vec::new();
+    for setting in &entry.contributes.settings {
+        let value = stored.get(&setting.key).cloned();
+        if setting.kind == "secret" {
+            if matches!(value, Some(serde_json::Value::String(ref text)) if !text.is_empty()) {
+                secrets.push(setting.key.clone());
+            }
+            continue;
+        }
+        if let Some(value) = value.or_else(|| setting.default.clone()) {
+            values.insert(setting.key.clone(), value);
+        }
+    }
+    (values, secrets)
+}
+
+/// Changes an extension's settings. Each value must fit its setting's type;
+/// null clears it. The file is readable by the daemon's user only.
+pub fn set_settings(
+    workspace: &Path,
+    id: &str,
+    values: BTreeMap<String, serde_json::Value>,
+) -> Result<(BTreeMap<String, serde_json::Value>, Vec<String>)> {
+    let trusted = crate::trust::is_trusted(workspace);
+    let _guard = lock();
+    let roots = resolve(workspace)?;
+    let entries = list_locked(&roots, trusted)?;
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == id && entry.error.is_none())
+        .with_context(|| format!("unknown extension {id}"))?;
+    let mut stored = read_settings(&roots.settings_dir, id);
+    for (key, value) in values {
+        let setting = entry
+            .contributes
+            .settings
+            .iter()
+            .find(|setting| setting.key == key)
+            .with_context(|| format!("{id} has no setting {key}"))?;
+        match (&value, setting.kind.as_str()) {
+            (serde_json::Value::Null, _) => {
+                stored.remove(&key);
+                continue;
+            }
+            (serde_json::Value::Bool(_), "switch") => {}
+            (serde_json::Value::String(text), "text" | "secret") => {
+                ensure!(
+                    text.len() <= 64 * 1024,
+                    "setting {key} is longer than 64 KiB"
+                );
+                ensure!(!text.contains('\0'), "setting {key} must not contain NUL");
+            }
+            _ => bail!("setting {key} takes a {}", setting.kind),
+        }
+        stored.insert(key, value);
+    }
+    write_private(
+        &settings_path(&roots.settings_dir, id),
+        &serde_json::to_vec_pretty(&stored)?,
+    )?;
+    Ok(settings_view(&roots, entry))
+}
+
+/// Writes a file that only the daemon's user can read, through a temporary file.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let dir = path.parent().context("settings file has no folder")?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let temporary = path.with_extension(format!("tmp{}", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+#[derive(serde::Serialize, Deserialize)]
+struct InstallRecord {
+    url: String,
+    #[serde(default)]
+    git_ref: Option<String>,
+    #[serde(default)]
+    commit: String,
+    #[serde(default)]
+    installed_ms: u64,
+}
+
+const INSTALL_RECORD: &str = ".outpost-install.json";
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn read_install_record(dir: &Path) -> Option<InstallRecord> {
+    serde_json::from_str(&fs::read_to_string(dir.join(INSTALL_RECORD)).ok()?).ok()
+}
+
+/// A URL `git clone` may take here: https, ssh, or scp-style `user@host:path`.
+fn valid_git_url(url: &str) -> bool {
+    if url.is_empty() || url.len() > 2048 || url.starts_with('-') {
+        return false;
+    }
+    if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return false;
+    }
+    if let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("ssh://"))
+    {
+        return !rest.is_empty() && !rest.starts_with('/');
+    }
+    match url.split_once(':') {
+        Some((host, path)) => {
+            !host.is_empty()
+                && !host.contains('/')
+                && host.contains('@')
+                && !path.is_empty()
+                && !path.starts_with("//")
+        }
+        None => false,
+    }
+}
+
+fn valid_git_ref(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.starts_with('-')
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/'))
+}
+
+/// Clones an extension into the user extensions folder and turns it on for
+/// this workspace. It runs in every workspace of this daemon, like any user
+/// extension, so clients ask before they call this.
+pub fn install(
+    workspace: &Path,
+    url: &str,
+    git_ref: Option<&str>,
+    update: bool,
+) -> Result<Vec<ExtensionEntry>> {
+    ensure!(
+        valid_git_url(url),
+        "use an https, ssh or user@host:path Git URL"
+    );
+    if let Some(name) = git_ref {
+        ensure!(valid_git_ref(name), "{name} is not a branch or tag name");
+    }
+    let roots = resolve(workspace)?;
+    fs::create_dir_all(&roots.user_dir)?;
+    let staging = roots.user_dir.join(format!(
+        ".install-{}-{}",
+        std::process::id(),
+        crate::agent::now_ms()
+    ));
+    let result = install_into(&roots, &staging, url, git_ref, update);
+    let _ = fs::remove_dir_all(&staging);
+    let id = result?;
+    let trusted = crate::trust::is_trusted(workspace);
+    let _guard = lock();
+    write_enabled(&roots.state_path, &roots.workspace, &id, true)?;
+    list_locked(&roots, trusted)
+}
+
+fn install_into(
+    roots: &Resolved,
+    staging: &Path,
+    url: &str,
+    git_ref: Option<&str>,
+    update: bool,
+) -> Result<String> {
+    let mut argv: Vec<String> = [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        if cfg!(test) {
+            "protocol.file.allow=always"
+        } else {
+            "protocol.file.allow=never"
+        },
+        "-c",
+        "protocol.ext.allow=never",
+        "clone",
+        "--quiet",
+        "--depth",
+        "1",
+        "--no-recurse-submodules",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(name) = git_ref {
+        argv.extend(["--branch".to_owned(), name.to_owned()]);
+    }
+    argv.extend([
+        "--".to_owned(),
+        url.to_owned(),
+        staging.to_string_lossy().into_owned(),
+    ]);
+    let env = [("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
+    let cloned = run_argv_with_input(
+        &roots.user_dir,
+        &argv,
+        None,
+        &env,
+        INSTALL_TIMEOUT,
+        OUTPUT_LIMIT,
+    )?;
+    ensure!(
+        cloned.exit_code == 0,
+        "git clone failed: {}",
+        cloned.stderr.trim()
+    );
+    let commit = run_argv_with_input(
+        staging,
+        &["git".to_owned(), "rev-parse".to_owned(), "HEAD".to_owned()],
+        None,
+        &[],
+        COMMAND_TIMEOUT,
+        OUTPUT_LIMIT,
+    )
+    .map(|output| output.stdout.trim().to_owned())
+    .unwrap_or_default();
+    let manifest = read_manifest(&staging.join("extension.json"))
+        .map_err(|message| anyhow::anyhow!("{url} has no outpost extension: {message}"))?;
+    ensure!(
+        valid_id(&manifest.id),
+        "extension id {} is not valid",
+        manifest.id
+    );
+    let checked = validate_manifest(
+        manifest_clone(&manifest),
+        &manifest.id,
+        ExtensionSource::User,
+        true,
+    );
+    if let Some(error) = checked.error {
+        bail!("{} is not a valid extension: {error}", manifest.id);
+    }
+    let _ = fs::remove_dir_all(staging.join(".git"));
+    let record = InstallRecord {
+        url: url.to_owned(),
+        git_ref: git_ref.map(str::to_owned),
+        commit,
+        installed_ms: crate::agent::now_ms(),
+    };
+    fs::write(
+        staging.join(INSTALL_RECORD),
+        serde_json::to_vec_pretty(&record)?,
+    )?;
+    let _guard = lock();
+    let target = roots.user_dir.join(&manifest.id);
+    if fs::symlink_metadata(&target).is_ok() {
+        ensure!(
+            update && read_install_record(&target).is_some(),
+            "an extension named {} is already installed{}",
+            manifest.id,
+            if update {
+                " and was not installed from a URL"
+            } else {
+                "; update it instead"
+            }
+        );
+        let old = roots
+            .user_dir
+            .join(format!(".old-{}-{}", manifest.id, std::process::id()));
+        fs::rename(&target, &old)?;
+        if let Err(error) = fs::rename(staging, &target) {
+            let _ = fs::rename(&old, &target);
+            return Err(error.into());
+        }
+        let _ = fs::remove_dir_all(&old);
+    } else {
+        fs::rename(staging, &target)?;
+    }
+    Ok(manifest.id)
+}
+
+fn manifest_clone(manifest: &Manifest) -> Manifest {
+    Manifest {
+        outpost: manifest.outpost,
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        description: manifest.description.clone(),
+        contributes: manifest.contributes.clone(),
+    }
+}
+
+/// Removes a user extension that was installed from a URL, and its settings.
+pub fn uninstall(workspace: &Path, id: &str) -> Result<Vec<ExtensionEntry>> {
+    ensure!(valid_id(id), "invalid extension id");
+    let trusted = crate::trust::is_trusted(workspace);
+    let _guard = lock();
+    let roots = resolve(workspace)?;
+    let dir = roots.user_dir.join(id);
+    let meta = fs::symlink_metadata(&dir).with_context(|| format!("{id} is not installed"))?;
+    ensure!(
+        meta.is_dir() && !meta.file_type().is_symlink(),
+        "{id} is not an installed extension"
+    );
+    ensure!(
+        read_install_record(&dir).is_some(),
+        "{id} was not installed from a URL; remove its folder by hand"
+    );
+    fs::remove_dir_all(&dir)?;
+    let _ = fs::remove_file(settings_path(&roots.settings_dir, id));
+    list_locked(&roots, trusted)
 }
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -114,6 +510,7 @@ fn resolve(workspace: &Path) -> Result<Resolved> {
         workspace: workspace.to_path_buf(),
         user_dir: dir.join("extensions"),
         state_path: dir.join("extension-state.json"),
+        settings_dir: dir.join("extension-settings"),
     })
 }
 
@@ -284,6 +681,7 @@ fn error_entry(
         trusted_required: source == ExtensionSource::Workspace,
         error: Some(message),
         contributes: ExtensionContributes::default(),
+        installed_from: None,
     }
 }
 
@@ -291,10 +689,39 @@ fn load_extension(dir: &Path, id: &str, source: ExtensionSource, enabled: bool) 
     if !valid_id(id) {
         return error_entry(id, source, enabled, "invalid extension id".into());
     }
-    match read_manifest(&dir.join("extension.json")) {
+    let mut entry = match read_manifest(&dir.join("extension.json")) {
         Ok(manifest) => validate_manifest(manifest, id, source, enabled),
         Err(message) => error_entry(id, source, enabled, message),
+    };
+    if source == ExtensionSource::User {
+        entry.installed_from = read_install_record(dir).map(|record| record.url);
     }
+    // `${extension}` in a program's argv is the extension's folder, also for
+    // the commands and blocks a client runs in a terminal.
+    let folder = dir.to_string_lossy().into_owned();
+    let expand = |run: &mut Vec<String>| {
+        for arg in run.iter_mut() {
+            if arg.contains("${extension}") {
+                *arg = arg.replace("${extension}", &folder);
+            }
+        }
+    };
+    entry
+        .contributes
+        .commands
+        .iter_mut()
+        .for_each(|item| expand(&mut item.run));
+    entry
+        .contributes
+        .sidebar
+        .iter_mut()
+        .for_each(|item| expand(&mut item.run));
+    entry
+        .contributes
+        .blocks
+        .iter_mut()
+        .for_each(|item| expand(&mut item.run));
+    entry
 }
 
 fn read_manifest(path: &Path) -> Result<Manifest, String> {
@@ -363,6 +790,7 @@ fn validate_manifest(
             trusted_required: source == ExtensionSource::Workspace,
             error: None,
             contributes,
+            installed_from: None,
         }
     } else {
         error_entry(dir_id, source, enabled, problems.join("; "))
@@ -447,6 +875,47 @@ fn validate_contributes(
             openers.push(opener);
         }
     }
+    let mut settings = Vec::new();
+    let mut setting_keys = BTreeSet::new();
+    for setting in contributes.settings {
+        let before = problems.len();
+        if !valid_setting_key(&setting.key) {
+            problems.push(format!(
+                "setting key {} must be letters, digits and _ (at most 64)",
+                setting.key
+            ));
+        }
+        if setting.title.is_empty() || setting.title.contains('\0') {
+            problems.push("setting title must be a non-empty string".into());
+        }
+        if !matches!(setting.kind.as_str(), "text" | "switch" | "secret") {
+            problems.push(format!(
+                "setting {} type must be text, switch or secret",
+                setting.key
+            ));
+        }
+        if let Some(default) = &setting.default {
+            let fits = match setting.kind.as_str() {
+                "switch" => default.is_boolean(),
+                "text" => default.is_string(),
+                _ => false,
+            };
+            if !fits {
+                problems.push(format!(
+                    "setting {} has a default of the wrong type",
+                    setting.key
+                ));
+            }
+        }
+        if problems.len() == before && setting_keys.insert(setting.key.clone()) {
+            settings.push(setting);
+        } else if problems.len() == before {
+            problems.push(format!("duplicate setting key {}", setting.key));
+        }
+    }
+    if settings.len() > 64 {
+        problems.push("an extension has at most 64 settings".into());
+    }
     ExtensionContributes {
         commands,
         highlighters,
@@ -454,7 +923,16 @@ fn validate_contributes(
         languages,
         blocks,
         openers,
+        settings,
     }
+}
+
+fn valid_setting_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 fn validate_block(block: &ExtensionBlock, problems: &mut Vec<String>) -> bool {
@@ -512,24 +990,25 @@ fn call_block_in(
     args: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     ensure!(trusted, "extension blocks run only in a trusted workspace");
-    let argv = {
+    let (argv, env) = {
         let _guard = lock();
         let entries = list_locked(roots, trusted)?;
         let entry = runnable(&entries, extension, trusted)?;
-        entry
+        let run = &entry
             .contributes
             .blocks
             .iter()
             .find(|item| item.id == block)
             .with_context(|| format!("unknown block {block}"))?
-            .run
-            .clone()
+            .run;
+        prepare(roots, entry, run)
     };
     let input = serde_json::to_vec(&serde_json::json!({ "method": method, "args": args }))?;
     let output = run_argv_with_input(
         &roots.workspace,
         &argv,
         Some(input),
+        &env,
         COMMAND_TIMEOUT,
         OUTPUT_LIMIT,
     )?;
@@ -745,19 +1224,21 @@ fn is_runnable(entry: &ExtensionEntry, trusted: bool) -> bool {
     entry.error.is_none() && entry.enabled && (trusted || !entry.trusted_required)
 }
 
+#[cfg(test)]
 fn run_argv(
     root: &Path,
     argv: &[String],
     timeout: Duration,
     output_limit: usize,
 ) -> Result<RunOutput> {
-    run_argv_with_input(root, argv, None, timeout, output_limit)
+    run_argv_with_input(root, argv, None, &[], timeout, output_limit)
 }
 
 fn run_argv_with_input(
     root: &Path,
     argv: &[String],
     input: Option<Vec<u8>>,
+    env: &[(String, String)],
     timeout: Duration,
     output_limit: usize,
 ) -> Result<RunOutput> {
@@ -765,6 +1246,7 @@ fn run_argv_with_input(
     let program = command_program(root, &argv[0])?;
     let mut child = Command::new(&program)
         .args(&argv[1..])
+        .envs(env.iter().map(|(key, value)| (key, value)))
         .current_dir(root)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -897,6 +1379,7 @@ mod tests {
             workspace: dir.join("workspace"),
             user_dir: dir.join("user/extensions"),
             state_path: dir.join("extension-state.json"),
+            settings_dir: dir.join("user/extension-settings"),
         }
     }
 
@@ -1350,5 +1833,139 @@ mod tests {
         assert_eq!(input["method"], "render");
         assert_eq!(input["args"]["path"], "a.note");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn git_urls_are_https_ssh_or_scp_style() {
+        assert!(valid_git_url("https://github.com/me/tool.git"));
+        assert!(valid_git_url("ssh://git@host/me/tool"));
+        assert!(valid_git_url("git@github.com:me/tool.git"));
+        assert!(!valid_git_url("--upload-pack=touch /tmp/x"));
+        assert!(!valid_git_url("/tmp/repo"));
+        assert!(!valid_git_url("file:///tmp/repo"));
+        assert!(!valid_git_url("ext::sh -c touch% /tmp/x"));
+        assert!(!valid_git_url("host:path"));
+        assert!(!valid_git_url("https://"));
+        assert!(valid_git_ref("v1.2"));
+        assert!(!valid_git_ref("-x"));
+        assert!(!valid_git_ref("a..b"));
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn installs_from_git_keeps_settings_and_passes_them_to_programs() {
+        let dir = temp_tree();
+        let roots = roots(&dir);
+        fs::create_dir_all(&roots.workspace).unwrap();
+        fs::create_dir_all(&roots.user_dir).unwrap();
+        let source = dir.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join("extension.json"),
+            r#"{"outpost":1,"id":"me.hello","name":"Hello","version":"1.0.0","description":"","contributes":{
+                "commands":[{"id":"say","title":"Say","run":["sh","${extension}/say.sh"],"output":"buffer"}],
+                "settings":[{"key":"greeting","title":"Greeting","type":"text","default":"hi"},
+                            {"key":"loud","title":"Loud","type":"switch"},
+                            {"key":"token","title":"Token","type":"secret"}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            source.join("say.sh"),
+            "echo \"$OUTPOST_SETTING_GREETING/$OUTPOST_SETTING_LOUD/$OUTPOST_SETTING_TOKEN\"\n",
+        )
+        .unwrap();
+        git(&source, &["init", "-q"]);
+        git(&source, &["add", "."]);
+        git(&source, &["commit", "-qm", "one"]);
+        let url = source.to_string_lossy().into_owned();
+
+        let staging = roots.user_dir.join(".install-test");
+        assert_eq!(
+            install_into(&roots, &staging, &url, None, false).unwrap(),
+            "me.hello"
+        );
+        let installed = roots.user_dir.join("me.hello");
+        assert!(installed.join("say.sh").is_file());
+        assert!(!installed.join(".git").exists());
+        assert_eq!(read_install_record(&installed).unwrap().url, url);
+        // A second install of the same id needs update.
+        let error = install_into(&roots, &staging, &url, None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("already installed"), "{error}");
+        let _ = fs::remove_dir_all(&staging);
+        install_into(&roots, &staging, &url, None, true).unwrap();
+
+        let entries = list_locked(&roots, true).unwrap();
+        let entry = entries.iter().find(|entry| entry.id == "me.hello").unwrap();
+        assert_eq!(entry.installed_from.as_deref(), Some(url.as_str()));
+        assert_eq!(entry.contributes.settings.len(), 3);
+
+        let (values, secrets) = settings_view(&roots, entry);
+        assert_eq!(values["greeting"], serde_json::json!("hi"));
+        assert!(secrets.is_empty());
+        let mut stored = BTreeMap::new();
+        stored.insert("loud".to_owned(), serde_json::json!(true));
+        stored.insert("token".to_owned(), serde_json::json!("s3cret"));
+        write_private(
+            &settings_path(&roots.settings_dir, "me.hello"),
+            &serde_json::to_vec(&stored).unwrap(),
+        )
+        .unwrap();
+        let mode = fs::metadata(settings_path(&roots.settings_dir, "me.hello"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let (values, secrets) = settings_view(&roots, entry);
+        assert!(!values.contains_key("token"));
+        assert_eq!(secrets, ["token".to_owned()]);
+
+        let (argv, env) = prepare(&roots, entry, &entry.contributes.commands[0].run);
+        assert_eq!(argv[1], format!("{}/say.sh", installed.display()));
+        let output = run_argv_with_input(
+            &roots.workspace,
+            &argv,
+            None,
+            &env,
+            COMMAND_TIMEOUT,
+            OUTPUT_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(output.stdout.trim(), "hi/1/s3cret");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_must_have_a_known_type_and_key() {
+        let mut problems = Vec::new();
+        let contributes: ExtensionContributes = serde_json::from_value(serde_json::json!({
+            "settings": [
+                {"key": "ok", "title": "Ok", "type": "switch", "default": true},
+                {"key": "bad key", "title": "Bad", "type": "text"},
+                {"key": "x", "title": "X", "type": "number"},
+                {"key": "y", "title": "Y", "type": "text", "default": 3}
+            ]
+        }))
+        .unwrap();
+        let checked = validate_contributes(contributes, &mut problems);
+        assert_eq!(checked.settings.len(), 1);
+        assert_eq!(problems.len(), 3, "{problems:?}");
     }
 }

@@ -8,9 +8,11 @@ import {
   extensionSidebarSections,
   flattenColorTokens,
   highlighterDecorations,
+  isGitUrl,
   matchFileGlob,
   parseExtensionList,
   parseExtensionRun,
+  parseExtensionSettings,
   parseSidebarLines,
   presentExtensionResult,
   resolveHighlighterColor,
@@ -34,7 +36,7 @@ function entry(patch: Partial<ExtensionEntry> & Pick<ExtensionEntry, "id" | "nam
     description: "",
     source: "user",
     trustedRequired: false,
-    contributes: { commands: [], highlighters: [], sidebar: [], languages: [], blocks: [], openers: [] },
+    contributes: { commands: [], highlighters: [], sidebar: [], languages: [], blocks: [], openers: [], settings: [] },
     ...patch,
   };
 }
@@ -152,6 +154,7 @@ test("parses extension list and run payloads", () => {
       languages: [{ id: "wgsl", extensions: [".wgsl"], filenames: ["shader.wgsl"], mapsTo: "rust" }],
       blocks: [],
       openers: [],
+      settings: [],
     },
   }]);
   expect(parseExtensionList("")).toEqual([]);
@@ -324,3 +327,26 @@ test("presents command output as a buffer, a status, or a terminal line", () => 
     stderr: " \n",
   })).toEqual({ kind: "status", message: "User Tools: Quiet failed (3)" });
 });
+
+test("reads extension settings and installed URLs, and checks Git URLs", () => {
+  const [entry] = parseExtensionList(JSON.stringify({ type: "extensions", entries: [{
+    id: "me.hello", name: "Hello", version: "1", description: "", source: "user", enabled: true, trusted_required: false,
+    installed_from: "https://github.com/me/hello.git",
+    contributes: { settings: [
+      { key: "greeting", title: "Greeting", type: "text", default: "hi" },
+      { key: "token", title: "Token", type: "secret" },
+      { key: "n", title: "N", type: "number" },
+    ] },
+  }] }));
+  expect(entry!.installedFrom).toBe("https://github.com/me/hello.git");
+  expect(entry!.contributes.settings!.map((setting) => setting.key)).toEqual(["greeting", "token"]);
+  expect(parseExtensionSettings(JSON.stringify({ type: "extension_settings", id: "me.hello", values: { greeting: "yo", x: 3 }, secrets_set: ["token"] })))
+    .toEqual({ id: "me.hello", values: { greeting: "yo" }, secretsSet: ["token"] });
+  expect(parseExtensionSettings("nope")).toBe(null);
+  expect(isGitUrl("https://github.com/me/hello.git")).toBe(true);
+  expect(isGitUrl("git@github.com:me/hello.git")).toBe(true);
+  expect(isGitUrl("/tmp/hello")).toBe(false);
+  expect(isGitUrl("--upload-pack=x")).toBe(false);
+  expect(isGitUrl("https://github.com/me/my hello")).toBe(false);
+});
+

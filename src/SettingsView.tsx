@@ -35,6 +35,7 @@ import {
 } from "./settings";
 
 import { compileHighlighters, flattenColorTokens, type ExtensionEntry } from "./extensions";
+import { ExtensionInstallCard, ExtensionRowTools } from "./settings/ExtensionManager";
 import { rtlLabel, t } from "./i18n";
 import { agentSetupLine, parseAgentSetup, setupOn, type AgentSetup } from "./state/agentSetup";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
@@ -154,6 +155,10 @@ export function SettingsView(props: {
   extensionsBusy: () => boolean;
   onSetExtensionEnabled: (id: string, enabled: boolean) => void;
   onReloadExtensions: () => void;
+  /** Installing, removing or updating an extension gave a new list. */
+  onExtensionsChanged?: (entries: ExtensionEntry[]) => void;
+  /** Where the daemon runs, for the install question: "this computer" or a host name. */
+  daemonHost?: string;
   onClientSaved: (payload: ConfigPayload) => void;
   onDaemonSaved: (payload: ConfigPayload) => void;
   onWorkspaceSaved: (payload: ConfigPayload) => void;
@@ -1190,6 +1195,10 @@ export function SettingsView(props: {
                   <If when={!props.hasWorkspace}>
                     <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Open a workspace to manage extensions.</Text>
                   </If>
+                  <If when={props.hasWorkspace && props.onExtensionsChanged}>
+                    <ExtensionInstallCard host={props.daemonHost ?? "this computer"} disabled={props.extensionsBusy()}
+                      onInstalled={(entries) => props.onExtensionsChanged?.(entries)} />
+                  </If>
                   <If when={props.hasWorkspace && props.extensions().length === 0}>
                     <Text testID="extensions-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No extensions</Text>
                   </If>
@@ -1233,6 +1242,10 @@ export function SettingsView(props: {
                                     </Text>
                                   )}
                                 </Each>
+                                <If when={props.onExtensionsChanged}>
+                                  <ExtensionRowTools entry={item()} disabled={props.extensionsBusy()}
+                                    onChanged={(entries) => props.onExtensionsChanged?.(entries)} />
+                                </If>
                               </View>
                               <SettingSwitch
                                 testID={"extension-enabled-" + item().source + "-" + item().id}

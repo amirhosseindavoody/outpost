@@ -107,6 +107,8 @@ Agents can work beside each other. `outpost block new terminal --beside` (or `ag
 
 The explorer shows what agents did. A file an agent session read gets an eye and one it edited a pen, fading over 15 minutes; a folder where a running session touched files gets a working badge, or a blocked one while that session waits for approval. The daemon keeps these touches in memory from each session's tool calls. Mention in Agent Session in a file's menu adds `@path` for the selected files to a session's prompt and shows the session. The window also reports its explorer selection, so an agent can ask what the user has selected.
 
+Settings ▸ Extensions can install an extension from a Git URL. The daemon clones it into its own user extensions folder, so it runs on the daemon's host in every workspace where it is on, and the window asks before it installs. An extension can declare settings (text, switch or secret); the form under its row saves them on the daemon's host in a file only the daemon's user can read, and its programs get them as environment variables. Secrets are kept there rather than in the client's keychain because the daemon, which runs the extension, is often a headless remote host.
+
 The daemon uses tool locations and arguments to fill in generic ACP titles. For files in the workspace, it shows paths from the workspace root. It includes line numbers when the agent supplies them.
 
 The daemon starts Copilot with `--acp`. Copilot loads repository instructions in this mode. The daemon starts Copilot only in a trusted workspace. It passes a selected model ID with `--model` and reads the model list from the ACP session.

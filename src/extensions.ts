@@ -51,6 +51,14 @@ export type ExtensionOpenerSpec = {
   priority: number;
 };
 
+export type ExtensionSettingSpec = {
+  key: string;
+  title: string;
+  description: string;
+  kind: "text" | "switch" | "secret";
+  default?: string | boolean;
+};
+
 export type ExtensionEntry = {
   id: string;
   name: string;
@@ -67,7 +75,11 @@ export type ExtensionEntry = {
     languages: ExtensionLanguageSpec[];
     blocks: ExtensionBlockSpec[];
     openers: ExtensionOpenerSpec[];
+    /** Missing from older daemons. */
+    settings?: ExtensionSettingSpec[];
   };
+  /** The Git URL a user extension was installed from. */
+  installedFrom?: string;
 };
 
 export type ExtensionPaletteCommand = {
@@ -264,6 +276,19 @@ function parseOpener(value: unknown): ExtensionOpenerSpec | null {
   };
 }
 
+function parseSetting(value: unknown): ExtensionSettingSpec | null {
+  if (!isRecord(value) || typeof value.key !== "string" || typeof value.title !== "string") return null;
+  if (value.type !== "text" && value.type !== "switch" && value.type !== "secret") return null;
+  const setting: ExtensionSettingSpec = {
+    key: value.key,
+    title: value.title,
+    description: typeof value.description === "string" ? value.description : "",
+    kind: value.type,
+  };
+  if (typeof value.default === "string" || typeof value.default === "boolean") setting.default = value.default;
+  return setting;
+}
+
 function parseList<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
   if (!Array.isArray(value)) return [];
   const items: T[] = [];
@@ -296,9 +321,11 @@ function parseEntry(value: unknown): ExtensionEntry | null {
       languages: parseList(contributes.languages, parseLanguage),
       blocks: parseList(contributes.blocks, parseBlock),
       openers: parseList(contributes.openers, parseOpener),
+      settings: parseList(contributes.settings, parseSetting),
     },
   };
   if (typeof value.error === "string" && value.error) entry.error = value.error;
+  if (typeof value.installed_from === "string" && value.installed_from) entry.installedFrom = value.installed_from;
   return entry;
 }
 
@@ -629,4 +656,37 @@ export function runnableExtensionOpeners(entries: readonly ExtensionEntry[], tru
     }
   }
   return out;
+}
+
+export type ExtensionSettingsState = {
+  id: string;
+  values: Record<string, string | boolean>;
+  secretsSet: string[];
+};
+
+/** Parse an `extension_settings` reply; null when it isn't one. */
+export function parseExtensionSettings(raw: string): ExtensionSettingsState | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || typeof parsed.id !== "string") return null;
+  const values: Record<string, string | boolean> = {};
+  if (isRecord(parsed.values)) {
+    for (const [key, value] of Object.entries(parsed.values)) {
+      if (typeof value === "string" || typeof value === "boolean") values[key] = value;
+    }
+  }
+  const secretsSet = parseStringList(parsed.secrets_set) ?? [];
+  return { id: parsed.id, values, secretsSet };
+}
+
+/** Whether `url` is a Git URL the daemon takes: https, ssh, or user@host:path. */
+export function isGitUrl(url: string): boolean {
+  const text = url.trim();
+  if (!text || text.startsWith("-") || /\s/.test(text)) return false;
+  if (/^(https|ssh):\/\/[^/]/.test(text)) return true;
+  return /^[^/:\s]+@[^/:\s]+:(?!\/\/).+$/.test(text);
 }
