@@ -1522,6 +1522,20 @@ impl Session {
             self.generation.fetch_add(1, Ordering::Relaxed);
         }
         crate::events::pulse();
+        if let AgentEventBody::Status { status } = &event.body {
+            let info = self.info();
+            crate::extensions::emit(
+                &self.root,
+                "agent_status",
+                serde_json::json!({
+                    "block": format!("agent:{}", info.id),
+                    "session": info.id,
+                    "agent": info.agent,
+                    "title": info.title,
+                    "status": status,
+                }),
+            );
+        }
         if matches!(
             event.body,
             AgentEventBody::Status {

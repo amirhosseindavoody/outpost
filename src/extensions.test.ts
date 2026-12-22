@@ -4,6 +4,7 @@ import {
   extensionBufferText,
   extensionCommandShellLine,
   extensionCommandUsesTerminal,
+  extensionKeyBindings,
   extensionPaletteCommands,
   extensionSidebarSections,
   flattenColorTokens,
@@ -36,7 +37,7 @@ function entry(patch: Partial<ExtensionEntry> & Pick<ExtensionEntry, "id" | "nam
     description: "",
     source: "user",
     trustedRequired: false,
-    contributes: { commands: [], highlighters: [], sidebar: [], languages: [], blocks: [], openers: [], settings: [] },
+    contributes: { commands: [], highlighters: [], sidebar: [], languages: [], blocks: [], openers: [], settings: [], keybindings: [], events: [] },
     ...patch,
   };
 }
@@ -155,6 +156,8 @@ test("parses extension list and run payloads", () => {
       blocks: [],
       openers: [],
       settings: [],
+      keybindings: [],
+      events: [],
     },
   }]);
   expect(parseExtensionList("")).toEqual([]);
@@ -350,3 +353,16 @@ test("reads extension settings and installed URLs, and checks Git URLs", () => {
   expect(isGitUrl("https://github.com/me/my hello")).toBe(false);
 });
 
+
+test("extension keys run their commands, and never take a key outpost or the user binds", () => {
+  const entries = parseExtensionList(JSON.stringify({ type: "extensions", entries: [
+    { id: "a", name: "A", version: "1", description: "", source: "user", enabled: true, trusted_required: false,
+      contributes: { commands: [{ id: "go", title: "Go", run: ["true"], output: "none" }],
+        keybindings: [{ key: "mod+shift+g", command: "go" }, { key: "mod+p", command: "go" }, { key: "f6", command: "nope" }] } },
+    { id: "b", name: "B", version: "1", description: "", source: "workspace", enabled: true, trusted_required: true,
+      contributes: { commands: [{ id: "go", title: "Go", run: ["true"], output: "none" }], keybindings: [{ key: "f7", command: "go" }] } },
+  ] }));
+  const keys = extensionKeyBindings(entries, false, new Set(["mod+p"]), (key) => key.toLowerCase());
+  expect(keys.map((binding) => `${binding.key}:${binding.command.id}`)).toEqual(["mod+shift+g:extension:a:go"]);
+  expect(extensionKeyBindings(entries, true, new Set(), (key) => key).map((binding) => binding.key)).toEqual(["mod+shift+g", "mod+p", "f7"]);
+});

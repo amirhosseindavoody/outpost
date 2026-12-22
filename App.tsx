@@ -28,6 +28,7 @@ import {
   compileHighlighters,
   extensionCommandShellLine,
   extensionCommandUsesTerminal,
+  extensionKeyBindings,
   extensionPaletteCommands,
   extensionSidebarSections,
   flattenColorTokens,
@@ -74,6 +75,7 @@ import {
   type KeybindingContext,
 } from "./src/settings";
 import {
+  normalizeKeystroke,
   resolveBindingsForContext,
   shortcutForAction,
   usesModifierOrFunctionKey,
@@ -3258,6 +3260,19 @@ function App() {
         disposers.push(keymap.bind(
           key,
           () => runKeyAction(action),
+          usesModifierOrFunctionKey(key) ? { when: "always", overFocused: true } : { when: "notEditing" },
+        ));
+      } catch (failure) {
+        reportError(failure);
+      }
+    }
+    // Extension keys come last, so they never take a key outpost or the user binds.
+    const taken = new Set(activeBindings.map((binding) => binding.key));
+    for (const { key, command } of extensionKeyBindings(extensions(), workspaceTrust()?.choice === "trusted", taken, normalizeKeystroke)) {
+      try {
+        disposers.push(keymap.bind(
+          key,
+          () => { void runExtensionPaletteCommand(command).catch(reportError); },
           usesModifierOrFunctionKey(key) ? { when: "always", overFocused: true } : { when: "notEditing" },
         ));
       } catch (failure) {

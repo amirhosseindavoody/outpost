@@ -908,6 +908,11 @@ impl Session {
                         .ensure_no_drafts_under(workspace, &path)?;
                 }
                 workspace.write_range(&path, offset, &data, create)?;
+                crate::extensions::emit(
+                    workspace.path(),
+                    "file_saved",
+                    serde_json::json!({ "path": path }),
+                );
                 Response::Ok
             }
             Request::BlockKinds => {
@@ -1566,10 +1571,18 @@ impl Session {
                     &text,
                     digest,
                 )?,
-            Request::BufferSave { path, revision } => buffers
-                .lock()
-                .map_err(|_| anyhow!("buffer state unavailable"))?
-                .save(self.workspace()?, &path, revision)?,
+            Request::BufferSave { path, revision } => {
+                let saved = buffers
+                    .lock()
+                    .map_err(|_| anyhow!("buffer state unavailable"))?
+                    .save(self.workspace()?, &path, revision)?;
+                crate::extensions::emit(
+                    self.workspace()?.path(),
+                    "file_saved",
+                    serde_json::json!({ "path": path }),
+                );
+                saved
+            }
             Request::BufferReloadAs {
                 path,
                 revision,

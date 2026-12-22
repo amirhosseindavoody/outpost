@@ -175,6 +175,19 @@ export function ExtensionRowTools(props: {
       <If when={props.entry.installedFrom}>
         <Text testID={"ext-from-" + id()} class="truncate" style={{ color: colors.subtle, fontSize: fontSize.sm }}>{`From ${props.entry.installedFrom}`}</Text>
       </If>
+      <If when={(props.entry.contributes.keybindings ?? []).length > 0}>
+        <Text testID={"ext-keys-" + id()} style={{ color: colors.subtle, fontSize: fontSize.sm }}>
+          {"Keys: " + (props.entry.contributes.keybindings ?? []).map((binding) => {
+            const command = props.entry.contributes.commands.find((item) => item.id === binding.command);
+            return `${binding.key} runs ${command?.title ?? binding.command}`;
+          }).join(", ")}
+        </Text>
+      </If>
+      <If when={(props.entry.contributes.events ?? []).length > 0}>
+        <Text testID={"ext-events-" + id()} style={{ color: colors.subtle, fontSize: fontSize.sm }}>
+          {"Runs on: " + Array.from(new Set((props.entry.contributes.events ?? []).flatMap((handler) => handler.on))).join(", ")}
+        </Text>
+      </If>
       <View style={{ flexDirection: "row", gap: space.snug }}>
         <If when={settings().length > 0 && !props.entry.error}>
           <Button testID={"ext-settings-" + id()} disabled={props.disabled} onPress={() => { void toggle(); }} style={{ ...button, backgroundColor: colors.selected }}>
