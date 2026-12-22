@@ -5168,6 +5168,7 @@ test("opens the command palette with Animation off and still runs a command", as
 test("opens a file through the opener registry, with Open With and an openers setting", async () => {
   let clientJson = "{}";
   const app = await open("App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 700,
     modules: {
