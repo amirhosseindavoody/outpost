@@ -46,7 +46,7 @@ MD
     ln -sf missing.txt "$dir/data/dangling"
     # A CSV over 1 MiB, to page through.
     awk 'BEGIN { print "city,country,population"; for (i = 1; i <= 60000; i++) printf "City %d,Country %d,%d\n", i, i % 200, 1000 + i * 7 }' >"$dir/data/big.csv"
-    { echo "city,country,population"; tail -n +2 "$dir/data/big.csv" | head -1000; } >"$dir/data/cities.csv"
+    head -n 1001 "$dir/data/big.csv" >"$dir/data/cities.csv"
     [ -d "$dir/.git" ] || git -C "$dir" -c init.defaultBranch=main init -q
     echo "$dir"
 }
