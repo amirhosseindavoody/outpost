@@ -387,6 +387,16 @@ impl Session {
             Request::Read { path } => Response::File {
                 text: self.workspace()?.read(&path)?,
             },
+            Request::FsStat { path } => Response::FsStat(self.workspace()?.stat(&path)?),
+            Request::FsReadRange { path, offset, len } => {
+                let (data, size, eof) = self.workspace()?.read_range(&path, offset, len)?;
+                Response::FsRange {
+                    offset,
+                    data,
+                    size,
+                    eof,
+                }
+            }
             Request::ExplorerRename {
                 from,
                 to,

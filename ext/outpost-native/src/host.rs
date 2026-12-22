@@ -376,6 +376,157 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Stat a workspace file and sniff what it holds (`FsStat` as JSON).
+    pub async fn fs_stat(path: String) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::FsStat { path }, |response| match response {
+                Response::FsStat(stat) => {
+                    serde_json::to_string(&stat).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected stat response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read `len` bytes of a workspace file from `offset`, binary-safe:
+    /// `{offset, data, size, eof}` with `data` in base64.
+    pub async fn fs_read_range(path: String, offset: u64, len: u64) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(Request::FsReadRange { path, offset, len }, |response| {
+                match response {
+                    Response::FsRange { .. } => {
+                        serde_json::to_string(&response).map_err(|error| error.to_string())
+                    }
+                    _ => Err("Unexpected read response".into()),
+                }
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Read a whole workspace image (at most 32 MiB) as `{uri, width, height,
+    /// mime}` for an `Image` element; SVG comes back drawn as a PNG.
+    pub async fn fs_image(path: String, mime: String) -> Result<String, String> {
+        blocking(move || {
+            let mut bytes = Vec::new();
+            loop {
+                let offset = bytes.len() as u64;
+                let request = Request::FsReadRange {
+                    path: path.clone(),
+                    offset,
+                    len: outpost_protocol::FS_RANGE_LIMIT,
+                };
+                let done = with_client_request(request, |response| match response {
+                    Response::FsRange {
+                        data, size, eof, ..
+                    } => {
+                        if size > crate::viewer::IMAGE_LIMIT {
+                            return Err("The image is larger than 32 MiB".to_string());
+                        }
+                        bytes.extend_from_slice(&data);
+                        Ok(eof || data.is_empty())
+                    }
+                    _ => Err("Unexpected read response".into()),
+                })?;
+                if done {
+                    break;
+                }
+            }
+            let view = crate::viewer::image(&bytes, &mime)?;
+            serde_json::to_string(&view).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// A hex dump of `len` bytes (at most 64 KiB) from `offset`:
+    /// `{offset, size, eof, lines: [{offset, hex, ascii}]}`.
+    pub async fn fs_hex(path: String, offset: u64, len: u64) -> Result<String, String> {
+        let len = len.min(64 * 1024);
+        blocking(move || {
+            with_client_request(Request::FsReadRange { path, offset, len }, |response| {
+                match response {
+                    Response::FsRange {
+                        offset,
+                        data,
+                        size,
+                        eof,
+                    } => serde_json::to_string(&serde_json::json!({
+                        "offset": offset,
+                        "size": size,
+                        "eof": eof,
+                        "lines": crate::viewer::hex_lines(offset, &data),
+                    }))
+                    .map_err(|error| error.to_string()),
+                    _ => Err("Unexpected read response".into()),
+                }
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// A page of at most `rows` rows of a delimited file from `offset`, which
+    /// must be a row start: `{offset, next, size, eof, rows}`.
+    pub async fn fs_table(
+        path: String,
+        offset: u64,
+        rows: u32,
+        delimiter: String,
+    ) -> Result<String, String> {
+        let delimiter = match delimiter.as_str() {
+            "tab" | "\t" => b'\t',
+            ";" => b';',
+            "|" => b'|',
+            _ => b',',
+        };
+        let max_rows = (rows as usize).clamp(1, 5000);
+        blocking(move || {
+            const CHUNK: u64 = 256 * 1024;
+            const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
+            let mut text: Vec<u8> = Vec::new();
+            let mut size = 0;
+            let mut eof = false;
+            loop {
+                let request = Request::FsReadRange {
+                    path: path.clone(),
+                    offset: offset + text.len() as u64,
+                    len: CHUNK,
+                };
+                with_client_request(request, |response| match response {
+                    Response::FsRange {
+                        data,
+                        size: s,
+                        eof: e,
+                        ..
+                    } => {
+                        size = s;
+                        eof = e || data.is_empty();
+                        text.extend_from_slice(&data);
+                        Ok(())
+                    }
+                    _ => Err("Unexpected read response".to_string()),
+                })?;
+                let (parsed, used) = crate::viewer::parse_rows(&text, delimiter, max_rows, eof);
+                if parsed.len() >= max_rows || eof || text.len() >= MAX_PAGE_BYTES {
+                    let page = crate::viewer::TablePage {
+                        offset,
+                        next: offset + used as u64,
+                        size,
+                        eof: eof && used == text.len(),
+                        rows: parsed,
+                    };
+                    return serde_json::to_string(&page).map_err(|error| error.to_string());
+                }
+            }
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Read the local desktop client configuration.
     pub async fn client_config() -> Result<String, String> {
         blocking(move || {

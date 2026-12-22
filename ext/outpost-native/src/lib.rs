@@ -15,6 +15,7 @@ mod host;
 mod mermaid;
 mod stream;
 mod terminal;
+mod viewer;
 
 use nsh_core::prelude::*;
 

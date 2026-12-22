@@ -9,7 +9,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 39;
+pub const VERSION: u32 = 40;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -47,6 +47,19 @@ pub enum Request {
     },
     Read {
         path: String,
+    },
+    /// Stats a workspace file without opening it as text, and sniffs its first
+    /// bytes: what a viewer needs to pick itself. A symlink is reported with its
+    /// target, and a broken one does not fail.
+    FsStat {
+        path: String,
+    },
+    /// Reads `len` bytes of a file from `offset`, binary-safe, at most
+    /// `FS_RANGE_LIMIT` at a time: the page a viewer shows.
+    FsReadRange {
+        path: String,
+        offset: u64,
+        len: u64,
     },
     ExplorerRename {
         from: String,
@@ -946,6 +959,127 @@ pub struct LspLogEntry {
     pub message: String,
 }
 
+/// The most `FsReadRange` returns in one reply.
+pub const FS_RANGE_LIMIT: u64 = 1024 * 1024;
+
+/// How far `FsStat` reads into a file to tell what it holds.
+pub const FS_SNIFF_BYTES: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FsKind {
+    File,
+    Directory,
+    /// A symlink whose target is missing.
+    BrokenLink,
+    Other,
+}
+
+/// What a file's first bytes hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentKind {
+    Empty,
+    Text,
+    Image,
+    Archive,
+    Binary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FsStat {
+    pub path: String,
+    pub kind: FsKind,
+    pub size: u64,
+    /// Milliseconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_ms: Option<u64>,
+    /// Where the path points, when it is a symlink.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symlink_target: Option<String>,
+    pub content: ContentKind,
+    /// The MIME type the magic bytes name (`image/png`, `application/zip`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    /// For text: `utf-8`, `utf-16le` or `utf-16be`, from a BOM or the bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
+    /// For text: whether it holds terminal escape codes (ESC bytes).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub escapes: bool,
+}
+
+/// What `bytes`, the start of a file, holds, and the MIME type and encoding
+/// the bytes name. Magic bytes win over the file name, so a `.txt` that is a
+/// JPEG is an image.
+pub fn sniff(bytes: &[u8]) -> (ContentKind, Option<&'static str>, Option<&'static str>) {
+    if bytes.is_empty() {
+        return (ContentKind::Empty, None, None);
+    }
+    const MAGIC: &[(&[u8], ContentKind, &str)] = &[
+        (b"\x89PNG\r\n\x1a\n", ContentKind::Image, "image/png"),
+        (b"\xff\xd8\xff", ContentKind::Image, "image/jpeg"),
+        (b"GIF87a", ContentKind::Image, "image/gif"),
+        (b"GIF89a", ContentKind::Image, "image/gif"),
+        (b"BM", ContentKind::Image, "image/bmp"),
+        (b"\x00\x00\x01\x00", ContentKind::Image, "image/x-icon"),
+        (b"PK\x03\x04", ContentKind::Archive, "application/zip"),
+        (b"PK\x05\x06", ContentKind::Archive, "application/zip"),
+        (b"\x1f\x8b", ContentKind::Archive, "application/gzip"),
+        (b"BZh", ContentKind::Archive, "application/x-bzip2"),
+        (b"\xfd7zXZ\x00", ContentKind::Archive, "application/x-xz"),
+        (
+            b"7z\xbc\xaf\x27\x1c",
+            ContentKind::Archive,
+            "application/x-7z-compressed",
+        ),
+        (b"%PDF-", ContentKind::Binary, "application/pdf"),
+        (b"\x7fELF", ContentKind::Binary, "application/x-elf"),
+        (b"\x00asm", ContentKind::Binary, "application/wasm"),
+    ];
+    for (magic, kind, mime) in MAGIC {
+        if bytes.starts_with(magic) {
+            return (*kind, Some(mime), None);
+        }
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return (ContentKind::Image, Some("image/webp"), None);
+    }
+    if bytes.len() > 262 && &bytes[257..262] == b"ustar" {
+        return (ContentKind::Archive, Some("application/x-tar"), None);
+    }
+    if bytes.starts_with(&[0xff, 0xfe]) {
+        return (ContentKind::Text, Some("text/plain"), Some("utf-16le"));
+    }
+    if bytes.starts_with(&[0xfe, 0xff]) {
+        return (ContentKind::Text, Some("text/plain"), Some("utf-16be"));
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
+    let trimmed = head.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.starts_with("<svg") || (trimmed.starts_with("<?xml") && head.contains("<svg")) {
+        return (ContentKind::Image, Some("image/svg+xml"), Some("utf-8"));
+    }
+    if bytes.contains(&0) {
+        return (ContentKind::Binary, None, None);
+    }
+    // Text is valid UTF-8 apart from a character cut at the end of the sample;
+    // a few stray control bytes (not tab, newline, carriage return, form feed
+    // or escape) make it binary.
+    let valid = match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(error) => error.error_len().is_none() && error.valid_up_to() + 4 > bytes.len(),
+    };
+    let controls = bytes
+        .iter()
+        .filter(|&&b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c | 0x1b))
+        .count();
+    if valid && controls * 100 <= bytes.len() {
+        (ContentKind::Text, Some("text/plain"), Some("utf-8"))
+    } else {
+        (ContentKind::Binary, None, None)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
@@ -1291,6 +1425,15 @@ pub enum Response {
     File {
         text: String,
     },
+    FsStat(FsStat),
+    FsRange {
+        offset: u64,
+        #[serde(with = "base64")]
+        data: Vec<u8>,
+        /// The file's size when it was read.
+        size: u64,
+        eof: bool,
+    },
     DaemonStatus {
         pid: u32,
         version: String,
@@ -1581,6 +1724,31 @@ pub fn write_frame<T: Serialize>(mut writer: impl Write, message: &T) -> io::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sniff_reads_magic_bytes_and_text() {
+        assert_eq!(sniff(b"").0, ContentKind::Empty);
+        assert_eq!(
+            sniff(b"\x89PNG\r\n\x1a\nrest"),
+            (ContentKind::Image, Some("image/png"), None)
+        );
+        assert_eq!(sniff(b"PK\x03\x04zip").0, ContentKind::Archive);
+        assert_eq!(
+            sniff(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>").0,
+            ContentKind::Image
+        );
+        assert_eq!(
+            sniff("plain text, caf\u{e9}\n".as_bytes()).0,
+            ContentKind::Text
+        );
+        assert_eq!(sniff(b"\xff\xfeh\x00i\x00").2, Some("utf-16le"));
+        assert_eq!(sniff(b"abc\x00def").0, ContentKind::Binary);
+        // A multi-byte character cut at the end of the sample is still text.
+        assert_eq!(sniff(&"\u{e9}".as_bytes()[..1]).0, ContentKind::Text);
+        let mut tar = vec![b'a'; 300];
+        tar[257..262].copy_from_slice(b"ustar");
+        assert_eq!(sniff(&tar).0, ContentKind::Archive);
+    }
 
     #[test]
     fn requests_and_responses_round_trip_in_order() {
