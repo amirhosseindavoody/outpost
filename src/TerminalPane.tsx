@@ -1344,11 +1344,15 @@ export function TerminalSession(props: {
       schedule(0);
       return;
     }
-    status.set(disconnect ? "Terminal disconnected" : "Shell unavailable");
+    // The daemon no longer has this PTY, most often because it restarted:
+    // say so in the pane, where Restart shell is, not as a window error.
+    const lost = !disconnect && /unknown workspace PTY/.test(String((failure as Error)?.message ?? failure));
+    status.set(disconnect ? "Terminal disconnected" : lost ? "This shell ended when the daemon restarted" : "Shell unavailable");
     if (!disconnect) {
       stopped = true;
       ended.set(true);
     }
+    if (lost) return;
     if (disconnect || !props.connected || props.connected()) props.onError(failure);
   }
 
