@@ -2346,7 +2346,11 @@ function App() {
       updateDiffTab(item.id, { editable: false });
       return;
     }
-    if (!editor.files().some((file) => file.path === item.spec.path)) await editor.open(item.spec.path);
+    if (!editor.files().some((file) => file.path === item.spec.path)) {
+      // The working copy opens as a tab behind the diff, which stays in front.
+      await editor.open(item.spec.path);
+      editor.select(blockId("diff", item.id));
+    }
     const file = editor.files().find((entry) => entry.path === item.spec.path);
     updateDiffTab(item.id, { editable: true, draft: file?.value ?? item.diff.new_text });
   }
@@ -2362,7 +2366,10 @@ function App() {
     const item = activeDiffItem();
     if (!item) return;
     const text = item.draft ?? editor.files().find((file) => file.path === item.spec.path)?.value ?? item.diff.new_text;
-    if (!editor.files().some((file) => file.path === item.spec.path)) await editor.open(item.spec.path);
+    if (!editor.files().some((file) => file.path === item.spec.path)) {
+      await editor.open(item.spec.path);
+      editor.select(blockId("diff", item.id));
+    }
     editor.edit(item.spec.path, text);
     await editor.save(item.spec.path);
     const diff = await fetchDiff(item.spec);
