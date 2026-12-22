@@ -7,8 +7,11 @@ import { Image, Scroll, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "../Icon";
 import { Button, Kbd, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
+import { WorkspaceHost } from "outpost-native";
 import { fsHex, fsImage, fsTable, formatBytes, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
-import { extensionsOf, HEX_OPENER, IMAGE_OPENER, TABLE_OPENER } from "./openers";
+import { ANSI_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, TABLE_OPENER } from "./openers";
+import { parseAnsi, type AnsiLine, type AnsiStyle } from "./ansi";
+import { decodeBase64 } from "../terminalOsc";
 
 const HEX_PAGE = 4096;
 const TABLE_PAGE = 200;
@@ -114,6 +117,7 @@ export function ImageViewer(props: { path: string; stat: FileStat; onOpenWith?: 
               <Image
                 testID="image-viewer-image"
                 src={view()!.uri}
+                onError={() => failure.set("This image cannot be drawn: it may be cut short or damaged. Open With shows its bytes.")}
                 accessibilityLabel={props.path}
                 style={{ ...shown(), borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border }}
               />
@@ -298,6 +302,103 @@ export function TableViewer(props: { path: string; stat: FileStat; onOpenWith?: 
   );
 }
 
+const ANSI_PAGE = 256 * 1024;
+
+/** Terminal output saved to a file, with its colors drawn, a page at a time. */
+export function AnsiViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void }) {
+  const page = signal<{ offset: number; next: number; lines: AnsiLine[] } | null>(null);
+  const failure = signal("");
+  // The style in effect where each page starts, so colors carry across pages.
+  const starts = new Map<number, AnsiStyle>([[0, {}]]);
+  const history = signal<number[]>([]);
+  async function load(offset: number) {
+    failure.set("");
+    try {
+      const raw = JSON.parse(await WorkspaceHost.fsReadRange(props.path, offset, ANSI_PAGE)) as { data: string; size: number; eof: boolean };
+      let bytes = raw.data ? decodeBase64(raw.data) ?? new Uint8Array() : new Uint8Array();
+      // End the page after its last full line, so a line is never cut in two.
+      if (!raw.eof) {
+        const newline = bytes.lastIndexOf(10);
+        if (newline > 0) bytes = bytes.slice(0, newline + 1);
+      }
+      const parsed = parseAnsi(new TextDecoder().decode(bytes), starts.get(offset) ?? {});
+      const next = offset + bytes.length;
+      if (!raw.eof) starts.set(next, parsed.style);
+      page.set({ offset, next: raw.eof ? -1 : next, lines: parsed.lines });
+    } catch (error) {
+      failure.set(errorText(error));
+    }
+  }
+  effect(() => {
+    void props.path;
+    history.set([]);
+    void load(0);
+  });
+  const range = () => {
+    const current = page();
+    if (!current) return formatBytes(props.stat.size);
+    const end = current.next < 0 ? props.stat.size : current.next;
+    return `${current.lines.length} lines · ${formatBytes(current.offset)}–${formatBytes(end)} of ${formatBytes(props.stat.size)}`;
+  };
+  return (
+    <View testID="ansi-viewer" style={{ flex: 1, minHeight: 0 }}>
+      <ViewerBar
+        testID="ansi-viewer-bar"
+        mode="colors"
+        range={range()}
+        canBack={history().length > 0}
+        canForward={(page()?.next ?? -1) >= 0}
+        onBack={() => {
+          const previous = history();
+          const offset = previous[previous.length - 1] ?? 0;
+          history.set(previous.slice(0, -1));
+          void load(offset);
+        }}
+        onForward={() => {
+          const current = page();
+          if (!current || current.next < 0) return;
+          history.set([...history(), current.offset]);
+          void load(current.next);
+        }}
+        onOpenWith={props.onOpenWith}
+      />
+      <If when={!failure()} else={<Failure testID="ansi-viewer-error" text={failure()} />}>
+        <If when={page()} else={<Loading testID="ansi-viewer-loading" />}>
+          <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingVertical: space.cozy, paddingHorizontal: space.comfy }}>
+            <Each of={page()!.lines}>
+              {(line, index) => (
+                <Text testID={`ansi-line-${index()}`} style={{ fontFamily: font.mono, fontSize: fontSize.sm, color: colors.foreground, minHeight: 18 }}>
+                  <Each of={line()}>
+                    {(span) => {
+                      const s = span();
+                      const fg = s.inverse ? s.bg ?? colors.background : s.fg;
+                      const bg = s.inverse ? s.fg ?? colors.foreground : s.bg;
+                      return (
+                        <Text
+                          style={{
+                            ...(fg ? { color: fg } : {}),
+                            ...(bg ? { backgroundColor: bg } : {}),
+                            fontWeight: s.bold ? 700 : 400,
+                            fontStyle: s.italic ? "italic" : "normal",
+                            textDecorationLine: s.underline ? "underline" : "none",
+                            opacity: s.dim ? 0.6 : 1,
+                          }}
+                        >
+                          {s.text}
+                        </Text>
+                      );
+                    }}
+                  </Each>
+                </Text>
+              )}
+            </Each>
+          </Scroll>
+        </If>
+      </If>
+    </View>
+  );
+}
+
 /** A symlink whose target is missing: say where it points instead of failing. */
 export function BrokenLinkView(props: { path: string; stat: FileStat }) {
   return (
@@ -318,6 +419,9 @@ export function FileViewer(props: { opener: string; path: string; stat: FileStat
         </If>
         <If when={props.opener === TABLE_OPENER}>
           <TableViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} />
+        </If>
+        <If when={props.opener === ANSI_OPENER}>
+          <AnsiViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} />
         </If>
         <If when={props.opener === HEX_OPENER}>
           <HexViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} />

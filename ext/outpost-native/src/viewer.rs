@@ -62,6 +62,7 @@ pub(crate) fn image(bytes: &[u8], mime: &str) -> Result<ImageView, String> {
     if mime == "image/svg+xml" {
         return svg(bytes);
     }
+    check_whole(bytes, mime)?;
     let size = dimensions(bytes);
     Ok(ImageView {
         uri: format!(
@@ -72,6 +73,29 @@ pub(crate) fn image(bytes: &[u8], mime: &str) -> Result<ImageView, String> {
         height: size.map(|(_, h)| h as f32),
         mime: mime.to_owned(),
     })
+}
+
+/// Fails for an image file that is cut short, which an `Image` element may
+/// draw as an empty box without an error: a PNG, JPEG or GIF without its
+/// end marker.
+fn check_whole(bytes: &[u8], mime: &str) -> Result<(), String> {
+    const CUT: &str =
+        "This image is cut short or damaged, so it cannot be drawn. Open With shows its bytes.";
+    let trimmed = {
+        let end = bytes
+            .iter()
+            .rposition(|&byte| byte != 0)
+            .map_or(0, |index| index + 1);
+        &bytes[..end]
+    };
+    let whole = match mime {
+        // The IEND chunk closes every PNG; checking it costs nothing, unlike a decode.
+        "image/png" => trimmed.ends_with(b"IEND\xae\x42\x60\x82"),
+        "image/jpeg" => trimmed.ends_with(&[0xff, 0xd9]),
+        "image/gif" => trimmed.last() == Some(&0x3b),
+        _ => true,
+    };
+    if whole { Ok(()) } else { Err(CUT.into()) }
 }
 
 fn svg(bytes: &[u8]) -> Result<ImageView, String> {
@@ -227,6 +251,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_image_cut_short_is_an_error() {
+        let png = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/fixtures/edge-cases/photo.txt"
+        ))
+        .unwrap();
+        assert!(image(&png, "image/png").is_ok());
+        let error = image(&png[..60], "image/png").unwrap_err();
+        assert!(error.contains("cut short"), "{error}");
+        assert!(image(&[0xff, 0xd8, 0xff, 0xe0, 1, 2, 3], "image/jpeg").is_err());
+        assert!(image(&[0xff, 0xd8, 1, 2, 0xff, 0xd9, 0, 0], "image/jpeg").is_ok());
+        assert!(image(b"GIF89a....", "image/gif").is_err());
+        assert!(image(b"GIF89a...;", "image/gif").is_ok());
+    }
+
+    #[test]
     fn dumps_bytes_as_hex_and_ascii() {
         let lines = hex_lines(32, b"Hello, outpost!\x00\x01\xffabc");
         assert_eq!(lines.len(), 2);
@@ -281,8 +321,10 @@ mod tests {
         let view = image(br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#, "image/svg+xml").unwrap();
         assert!(view.uri.starts_with("data:image/png;base64,iVBORw0KGgo"));
         assert_eq!((view.width, view.height), (Some(40.0), Some(20.0)));
-        let png = image(b"\x89PNG\r\n\x1a\n", "image/png").unwrap();
-        assert_eq!(png.uri, "data:image/png;base64,iVBORw0KGgo=");
+        let whole = b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xae\x42\x60\x82";
+        let png = image(whole, "image/png").unwrap();
+        assert_eq!(png.uri, "data:image/png;base64,iVBORw0KGgoAAAAASUVORK5CYII=");
+        assert!(image(b"\x89PNG\r\n\x1a\n", "image/png").is_err());
         assert!(image(b"<svg", "image/svg+xml").is_err());
     }
 }

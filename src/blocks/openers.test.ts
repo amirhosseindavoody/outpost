@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
 import {
+  ANSI_OPENER,
   BUILT_IN_OPENERS,
   EDITOR_OPENER,
   extensionsOf,
@@ -83,4 +84,10 @@ test("names viewer tabs by the file they show", () => {
   expect(isViewerPath("view:data/cities.csv")).toBe(true);
   expect(viewerTarget("view:data/cities.csv")).toBe("data/cities.csv");
   expect(viewerTarget("src/main.rs")).toBe("src/main.rs");
+});
+
+test("text with escape codes opens in colored output, plain text in the editor", () => {
+  expect(chooseOpener({ path: "build.log", kind: "text", size: 2048, escapes: true })?.id).toBe(ANSI_OPENER);
+  expect(chooseOpener({ path: "build.log", kind: "text", size: 2048 })?.id).toBe(EDITOR_OPENER);
+  expect(rankOpeners({ path: "build.log", kind: "text", size: 2048, escapes: true }).map((opener) => opener.id)).toContain(EDITOR_OPENER);
 });

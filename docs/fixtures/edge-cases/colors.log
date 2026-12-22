@@ -1,0 +1,5 @@
+[1;32m   Compiling[0m outpost v0.9.0
+[1;33mwarning[0m: unused variable
+[1;31merror[E0308][0m: mismatched types
+ 10% 55%100%
+]0;cargo build[38;5;208morange[0m and [38;2;80;160;255mtrue color[0m
