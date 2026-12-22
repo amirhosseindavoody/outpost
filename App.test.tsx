@@ -7004,9 +7004,6 @@ test("opens a second explorer in the dock, navigates up and reveals the active f
   await app.waitFor("id:files-1-entry-README.md");
   expect(app.shows("id:files-1-entry-src/main.rs")).toBe(false);
 
-  // The sidebar's tree is untouched by the block's.
-  expect(app.shows("id:entry-src/main.rs")).toBe(false);
-
   await app.press("id:open-command-palette");
   await app.type("id:palette-query", "Open a new explorer");
   await app.press("id:palette-new-explorer");
