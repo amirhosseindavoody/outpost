@@ -1,4 +1,5 @@
 /** OSC sequences read from a PTY byte stream before the terminal draws them. */
+import { parseActivity, type Activity } from "./state/activity";
 
 export const OSC52_MAX_BYTES = 256 * 1024;
 const OSC_PENDING_LIMIT = 400 * 1024;
@@ -7,7 +8,8 @@ const TITLE_LIMIT = 120;
 export type OscAction =
   | { type: "title"; title: string }
   | { type: "clipboard"; text: string }
-  | { type: "cwd"; path: string };
+  | { type: "cwd"; path: string }
+  | { type: "activity"; activity: Activity; message?: string };
 
 export type OscScan = {
   visible: string;
@@ -69,6 +71,31 @@ export function parseOsc7Path(payload: string): string | undefined {
   return path;
 }
 
+/**
+ * OSC 7501, the program status protocol: `OSC 7501 ; <state> [; <message>] ST`,
+ * or the same as `state=<state>;message=<text>` pairs. The state is idle,
+ * working, blocked, done or error; anything else is ignored.
+ */
+export function parseOsc7501(rest: string): OscAction | undefined {
+  const parts = rest.split(";");
+  let state: string | undefined;
+  let message: string | undefined;
+  const loose: string[] = [];
+  for (const part of parts) {
+    const eq = part.indexOf("=");
+    const key = eq < 0 ? "" : part.slice(0, eq).trim().toLowerCase();
+    if (key === "state" || key === "status") state = part.slice(eq + 1);
+    else if (key === "message" || key === "msg" || key === "text") message = part.slice(eq + 1);
+    else loose.push(part);
+  }
+  if (state === undefined) state = loose.shift();
+  if (message === undefined && loose.length) message = loose.join(";");
+  const activity = parseActivity(state ?? "");
+  if (!activity) return;
+  const text = message === undefined ? "" : sanitizeOscTitle(message);
+  return text ? { type: "activity", activity, message: text } : { type: "activity", activity };
+}
+
 function interpretOsc(body: string): OscAction | undefined {
   const split = body.indexOf(";");
   const code = (split < 0 ? body : body.slice(0, split)).trim();
@@ -78,6 +105,7 @@ function interpretOsc(body: string): OscAction | undefined {
     const path = parseOsc7Path(rest);
     return path ? { type: "cwd", path } : undefined;
   }
+  if (code === "7501") return parseOsc7501(rest);
   if (code !== "52") return;
   const targetSplit = rest.indexOf(";");
   const payload = targetSplit < 0 ? rest : rest.slice(targetSplit + 1);
@@ -88,7 +116,7 @@ function interpretOsc(body: string): OscAction | undefined {
   return text === undefined ? undefined : { type: "clipboard", text };
 }
 
-/** Remove complete OSC sequences and report title, clipboard, and directory actions. */
+/** Remove complete OSC sequences and report title, clipboard, directory and activity actions. */
 export function scanTerminalOsc(pending: string, chunk: string): OscScan {
   const input = pending + chunk;
   let visible = "";

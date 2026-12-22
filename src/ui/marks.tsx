@@ -2,9 +2,10 @@
 // three stepping dots for an empty view that is loading.
 
 import { View } from "nsh";
+import type { Activity } from "../state/activity";
 import { animationStyle, colors, duration, motion } from "./tokens";
 
-export type Activity = "idle" | "working" | "blocked" | "error" | "done";
+export type { Activity };
 
 export function activityColor(activity: Activity): string {
   switch (activity) {

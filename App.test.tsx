@@ -7063,3 +7063,52 @@ test("opens each agent session in its own dock block, two side by side", async (
   await app.waitUntil(() => !app.shows("id:block-agent-s2"));
   expect(app.shows("id:block-agent-s1")).toBe(true);
 });
+
+test("moves a terminal into the dock and back, and lists its OSC 7501 activity", async () => {
+  const stubs = modules();
+  const closed: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": (_id: string, offset: number) => JSON.stringify({
+          text: offset ? "" : "\x1b]0;deploy\x07\x1b]7501;blocked;Approve the migration?\x07",
+          offset: 64,
+          dropped: 0,
+          eof: false,
+          cwd: "/home/dev/project",
+        }),
+        "WorkspaceHost.ptyClose": (id: string) => { closed.push(id); },
+      },
+    },
+  });
+  await app.press("id:new-terminal");
+  await app.waitFor("id:terminal-tab-label-1");
+  await app.waitUntil(() => app.texts().includes("deploy"));
+  // The status bar counts what waits on you; the list puts it under Blocked.
+  await app.waitUntil(() => app.texts().includes("1 waiting"));
+  await app.press("id:status-activity");
+  await app.waitFor("id:editor-tab-block:activity");
+  await app.waitFor("id:activity-group-blocked");
+  await app.waitFor("id:activity-item-1");
+  expect(app.texts()).toContain("Approve the migration?");
+  await app.press("id:activity-close");
+  await app.waitUntil(() => !app.shows("id:activity-list"));
+
+  await app.rightClick("id:terminal-tab-1");
+  await app.chooseMenuItem("Move to Editor Area");
+  await app.waitFor("id:block-terminal-1");
+  expect(app.shows("id:terminal-tab-1")).toBe(false);
+  expect(app.shows("id:editor-tab-block:terminal:1")).toBe(true);
+  // Moving it ends nothing.
+  expect(closed).toEqual([]);
+
+  await app.press("id:terminal-block-to-panel-1");
+  await app.waitUntil(() => !app.shows("id:block-terminal-1"));
+  await app.waitFor("id:terminal-tab-1");
+  expect(closed).toEqual([]);
+});

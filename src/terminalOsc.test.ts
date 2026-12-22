@@ -48,3 +48,13 @@ test("drops OSC 52 queries and copies over the size cap", () => {
   const dropped = scanTerminalOsc("", `\x1b]52;;${huge}\x07`);
   expect(dropped.actions).toEqual([]);
 });
+
+test("OSC 7501 reports a program's activity", () => {
+  const scanned = scanTerminalOsc("", "a\x1b]7501;working\x07b\x1b]7501;blocked;Allow rm -rf build?\x1b\\c\x1b]7501;state=done;message=All tests pass\x07\x1b]7501;sleepy\x07");
+  expect(scanned.visible).toBe("abc");
+  expect(scanned.actions).toEqual([
+    { type: "activity", activity: "working" },
+    { type: "activity", activity: "blocked", message: "Allow rm -rf build?" },
+    { type: "activity", activity: "done", message: "All tests pass" },
+  ]);
+});
