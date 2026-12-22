@@ -8,8 +8,8 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="outpost — Remote-first development environment">
   <meta property="og:description" content="An open-source development environment with a desktop app and a headless daemon for local use or SSH.">
-  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/screenshots/editor.png">
-  <meta property="og:image:alt" content="The outpost editor with a file tree, open tabs, and Python code.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/screenshots/ui-window.png">
+  <meta property="og:image:alt" content="The outpost window with the explorer, a Python file, a terminal and the status bar.">
   <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/">
   <title>outpost — Remote-first development environment</title>
   <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/">
@@ -24,6 +24,7 @@
       <nav aria-label="Main navigation">
         <ul class="nav-links">
           <li><a href="#features">Features</a></li>
+          <li><a href="#how">How it works</a></li>
           <li><a href="#install">Install</a></li>
           <li><a href="#docs">Docs</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub <span aria-hidden="true">↗</span></a></li>
@@ -45,113 +46,107 @@
         <div class="carousel" role="region" aria-roledescription="carousel" aria-label="Screenshots">
           <div class="carousel-frame">
             <div class="carousel-viewport">
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="1 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="1 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/agents-live-session.png"><img src="screenshots/agents-live-session.png" width="1400" height="900" loading="eager" fetchpriority="high" alt="Cursor chat with three file read cards and a follow-up field"></a>
+                  <a href="screenshots/ui-window.png"><img src="screenshots/ui-window.png" width="1200" height="760" loading="eager" fetchpriority="high" alt="The outpost window with the explorer, a Python file, a terminal and the status bar"></a>
                 </div>
-                <p class="carousel-caption">The Agent Manager shows tool calls and replies in chat.</p>
+                <p class="carousel-caption">The window: explorer, editor, terminal panel and status bar.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="2 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="2 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/agents-session-list.png"><img src="screenshots/agents-session-list.png" width="1400" height="900" loading="lazy" alt="The Agents sidebar lists idle and stopped sessions beside the dashboard"></a>
+                  <a href="screenshots/dock-split.png"><img src="screenshots/dock-split.png" width="1200" height="760" loading="lazy" alt="A Rust file and the Settings block side by side in two dock groups"></a>
                 </div>
-                <p class="carousel-caption">The Agents sidebar shows each session and its status.</p>
+                <p class="carousel-caption">Every block opens in one dock: here a file and Settings in two groups.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="3 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="3 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/agents-resume.png"><img src="screenshots/agents-resume.png" width="1400" height="900" loading="lazy" alt="Cursor chat with file paths on read cards, a command that exits with code 1, and a reply that names the edited file."></a>
+                  <a href="screenshots/agent-conversation.png"><img src="screenshots/agent-conversation.png" width="1200" height="760" loading="lazy" alt="An agent session with three tool cards and the agent's reply"></a>
                 </div>
-                <p class="carousel-caption">The Cursor session shows file paths, a command result, and a follow-up reply.</p>
+                <p class="carousel-caption">An agent session shows its tool calls and reply in a native chat view.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="4 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="4 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/agents-copilot-session.png"><img src="screenshots/agents-copilot-session.png" width="1400" height="900" loading="lazy" alt="GitHub Copilot chat with a tool card for tides.py and a reply"></a>
+                  <a href="screenshots/agent-permission.png"><img src="screenshots/agent-permission.png" width="1200" height="760" loading="lazy" alt="An agent's permission request with Allow once and Reject buttons"></a>
                 </div>
-                <p class="carousel-caption">GitHub Copilot reads a file and describes it in chat.</p>
+                <p class="carousel-caption">Approve an agent's step in the session or from the bar in any window.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="5 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="5 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/editor.png"><img src="screenshots/editor.png" width="1400" height="900" loading="lazy" alt="Outpost editor with a project file tree, open tabs, breadcrumbs, and syntax colors in a Python file"></a>
+                  <a href="screenshots/agent-changes.png"><img src="screenshots/agent-changes.png" width="1200" height="760" loading="lazy" alt="The Changes tab listing a modified, an added and a deleted file with line counts"></a>
                 </div>
-                <p class="carousel-caption">The editor shows a file tree, open tabs, and Python code.</p>
+                <p class="carousel-caption">Changes lists every file the agent touched, with its diffs.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="6 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="6 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/explorer.png"><img src="screenshots/explorer.png" width="1400" height="900" loading="lazy" alt="A Markdown outline and a file tree with file type icons next to the open README"></a>
+                  <a href="screenshots/agent-side-question.png"><img src="screenshots/agent-side-question.png" width="1200" height="760" loading="lazy" alt="A side question answered in a panel above the message box"></a>
                 </div>
-                <p class="carousel-caption">Explorer shows a Markdown outline and a file tree.</p>
+                <p class="carousel-caption">Ask a side question without adding it to the conversation.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="7 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="7 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/terminal.png"><img src="screenshots/terminal.png" width="1400" height="900" loading="lazy" alt="Two terminal panes below the editor, one running git status and the other listing files"></a>
+                  <a href="screenshots/agent-fork-tree.png"><img src="screenshots/agent-fork-tree.png" width="1200" height="760" loading="lazy" alt="The Agents sidebar with a session and its fork nested under it"></a>
                 </div>
-                <p class="carousel-caption">Terminal splits show git status and a file list.</p>
+                <p class="carousel-caption">Fork a session and see its forks as a tree.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="8 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="8 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/source-control.png"><img src="screenshots/source-control.png" width="1400" height="900" loading="lazy" alt="Staged and unstaged changes above a Git graph with commit, branch, and tag labels"></a>
+                  <a href="screenshots/explorer-agent-marks.png"><img src="screenshots/explorer-agent-marks.png" width="1200" height="760" loading="lazy" alt="The explorer with pen and eye marks on files an agent edited and read"></a>
                 </div>
-                <p class="carousel-caption">Source control shows changes and a Git graph.</p>
+                <p class="carousel-caption">The explorer marks what agents read and edited.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="9 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="9 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/search.png"><img src="screenshots/search.png" width="1400" height="900" loading="lazy" alt="Search results for tide grouped by file, with the README open beside them"></a>
+                  <a href="screenshots/viewer-table.png"><img src="screenshots/viewer-table.png" width="1200" height="760" loading="lazy" alt="A CSV file in the table viewer with Previous, Next and Open With"></a>
                 </div>
-                <p class="carousel-caption">Workspace search shows results for tide.</p>
+                <p class="carousel-caption">CSV files open as tables that page through any size.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="10 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="10 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/palette.png"><img src="screenshots/palette.png" width="1400" height="900" loading="lazy" alt="The command palette lists Quick Open and search actions with their keyboard shortcuts"></a>
+                  <a href="screenshots/viewer-archive.png"><img src="screenshots/viewer-archive.png" width="1200" height="760" loading="lazy" alt="A zip archive opened as a folder tree"></a>
                 </div>
-                <p class="carousel-caption">The command palette shows actions and shortcuts.</p>
+                <p class="carousel-caption">Archives open as folders, without extracting.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="11 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="11 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/agents.png"><img src="screenshots/agents.png" width="1400" height="900" loading="lazy" alt="The Agents menu offers commands to start Codex, Claude, or Cursor Agent"></a>
+                  <a href="screenshots/extension-form-block.png"><img src="screenshots/extension-form-block.png" width="1200" height="760" loading="lazy" alt="An extension's notes board opened on a .note file"></a>
                 </div>
-                <p class="carousel-caption">Agent sessions start Codex, Claude, or Cursor Agent.</p>
+                <p class="carousel-caption">Extensions add their own blocks and openers.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="12 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="12 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/settings.png"><img src="screenshots/settings.png" width="1400" height="900" loading="lazy" alt="Local editor settings show font size, word wrap, and Format on save"></a>
+                  <a href="screenshots/ports-block.png"><img src="screenshots/ports-block.png" width="1200" height="760" loading="lazy" alt="The Ports block listing a Python server started in a terminal"></a>
                 </div>
-                <p class="carousel-caption">Settings show font size, word wrap, and Format on save.</p>
+                <p class="carousel-caption">Ports that terminal programs listen on open locally or over an SSH tunnel.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="13 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="13 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/lsp-lint.png"><img src="screenshots/lsp-lint.png" width="1400" height="900" loading="lazy" alt="Ruff and ty squiggles in a Python file, with the Problems panel and error counts in the status bar"></a>
+                  <a href="screenshots/sidebar-source-control.png"><img src="screenshots/sidebar-source-control.png" width="1200" height="760" loading="lazy" alt="Source Control with changes grouped by folder and the commit graph"></a>
                 </div>
-                <p class="carousel-caption">The Problems panel shows Ruff and ty errors.</p>
+                <p class="carousel-caption">Source Control shows changes and the commit graph.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="14 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="14 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/lsp-hover.png"><img src="screenshots/lsp-hover.png" width="1400" height="900" loading="lazy" alt="A hover tooltip on a type error shows the ty message, the function signature, and its docstring"></a>
+                  <a href="screenshots/palette.png"><img src="screenshots/palette.png" width="1200" height="760" loading="lazy" alt="The command palette filtered to terminal commands"></a>
                 </div>
-                <p class="carousel-caption">Hover shows a type error, a signature, and a docstring.</p>
+                <p class="carousel-caption">The command palette lists every action with its key.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="15 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="15 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/lsp-format-before.png"><img src="screenshots/lsp-format-before.png" width="1400" height="900" loading="lazy" alt="A Python function before Format Document, with missing spaces and an if statement on one line"></a>
+                  <a href="screenshots/settings-extensions.png"><img src="screenshots/settings-extensions.png" width="1200" height="760" loading="lazy" alt="Settings with Install from Git and the demo extension"></a>
                 </div>
-                <p class="carousel-caption">This view is before Format Document.</p>
+                <p class="carousel-caption">Install extensions from Git and turn them on per workspace.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="16 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="16 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/lsp-format-after.png"><img src="screenshots/lsp-format-after.png" width="1400" height="900" loading="lazy" alt="The same function after Format Document, with spaces around operators and the if body on its own line"></a>
+                  <a href="screenshots/lsp-lint.png"><img src="screenshots/lsp-lint.png" width="1400" height="900" loading="lazy" alt="Ruff and ty findings in the editor and the Problems panel"></a>
                 </div>
-                <p class="carousel-caption">This view is after Format Document.</p>
+                <p class="carousel-caption">Managed language servers report problems as you type.</p>
               </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="17 of 18">
+              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="17 of 17">
                 <div class="carousel-media">
-                  <a href="screenshots/lsp-imports-before.png"><img src="screenshots/lsp-imports-before.png" width="1400" height="900" loading="lazy" alt="A Python file before Organize Imports, with import statements in mixed order"></a>
+                  <a href="screenshots/lsp-hover.png"><img src="screenshots/lsp-hover.png" width="1400" height="900" loading="lazy" alt="A hover tooltip from ty with a type and docs"></a>
                 </div>
-                <p class="carousel-caption">This view is before Organize Imports.</p>
-              </div>
-              <div class="carousel-slide" role="group" aria-roledescription="slide" aria-label="18 of 18">
-                <div class="carousel-media">
-                  <a href="screenshots/lsp-imports-after.png"><img src="screenshots/lsp-imports-after.png" width="1400" height="900" loading="lazy" alt="The same Python file after Organize Imports, with standard imports grouped above from-imports"></a>
-                </div>
-                <p class="carousel-caption">This view is after Organize Imports.</p>
+                <p class="carousel-caption">Hover a name for its type and docs.</p>
               </div>
             </div>
           </div>
@@ -167,24 +162,23 @@
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M9.5 5.5 16 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <div class="carousel-dots" role="group" aria-label="Choose a screenshot">
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 1 of 18" aria-current="true"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 2 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 3 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 4 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 5 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 6 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 7 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 8 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 9 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 10 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 11 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 12 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 13 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 14 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 15 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 16 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 17 of 18"></button>
-              <button type="button" class="carousel-dot" aria-label="Go to screenshot 18 of 18"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 1 of 17" aria-current="true"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 2 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 3 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 4 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 5 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 6 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 7 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 8 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 9 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 10 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 11 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 12 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 13 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 14 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 15 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 16 of 17"></button>
+              <button type="button" class="carousel-dot" aria-label="Go to screenshot 17 of 17"></button>
             </div>
           </div>
           <div class="carousel-live visually-hidden" aria-live="polite" aria-atomic="true"></div>
@@ -200,76 +194,109 @@
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4m-4-12 2 2-2 2m5 0h3"/></svg>
             Remote workspaces
           </h3>
-          <p>Work over SSH or use outpost from a WSL terminal. Reopen a local workspace in its dev container.</p>
+          <p>Work on a local folder, a Linux host over SSH, WSL or a dev container. The app installs the matching daemon on the host, and terminals, agents and unsaved edits survive a dropped connection. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/architecture/connections.md">Read more</a></p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M3 12h9"/></svg>
+            One dock for every block
+          </h3>
+          <p>Files, viewers, settings, diffs, agent sessions, explorers, terminals and extension views are tabs that split and move together. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/blocks.md">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-7 0v11M7 13h3m-3 3h3"/></svg>
-            Editor
+            Editor and viewers
           </h3>
-          <p>Edit large files in tabs and splits. Find and replace text, use multiple cursors, and fold lines.</p>
+          <p>Edit large files in tabs and splits with multiple cursors and folding. Tables, images, hex, archives and colored logs open in their own viewers. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/ui/editor-and-viewers.md">Read more</a></p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4m-2 0h4m-5 9v1m6-1v1M3 12v3m18-3v3"/></svg>
+            Agent sessions
+          </h3>
+          <p>Claude Code, Codex, Cursor, Gemini and GitHub Copilot in a native chat view, with tool cards, approvals from any window, changes, artifacts, forks and side questions. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/agents.md">Read more</a></p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2-13-4 16"/></svg>
+            Agents drive the workspace
+          </h3>
+          <p>Every terminal and session is a block with typed methods. An agent can open a terminal beside itself, type into it and wait for it with <code>outpost block</code>. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/agents/SKILL.md">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
-            Terminal
+            Terminals that keep running
           </h3>
-          <p>The daemon manages terminal tabs and splits. Terminal sessions stay active when the client disconnects.</p>
+          <p>The daemon owns each shell. Programs can report their state, which shows in Activity, and register how to resume after a restart. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/terminals.md">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="7" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="7" r="2"/><path d="M7 7v10m10-8c0 5-10 3-10 8"/></svg>
             Source control
           </h3>
-          <p>Review diffs and the Git graph. Stage or revert a hunk, or resolve merge conflicts.</p>
-        </article>
-        <article class="feature">
-          <h3>
-            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4m-2 0h4m-5 9v1m6-1v1M3 12v3m18-3v3"/></svg>
-            Agents
-          </h3>
-          <p>The Agent Manager opens agent sessions in a native chat view. View tool cards, answer approval requests, and send follow-up prompts. The manager supports Codex and Claude Code. Cursor, Gemini, and GitHub Copilot use the Agent Client Protocol (ACP).</p>
+          <p>Review diffs and the commit graph, stage or revert a hunk, resolve conflicts, and switch Git worktrees. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/ui/sidebar.md#source-control">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 3h6m-3-3v6"/></svg>
             Extensions
           </h3>
-          <p>Use <code>extension.json</code> to add commands to the palette and mark text in the editor with highlighters.</p>
+          <p>Add commands, keys, highlighters, languages, form and terminal blocks, openers, settings and event handlers. Install them from a Git URL. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/extensions.md">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2-13-4 16"/></svg>
             Managed language servers
           </h3>
-          <p>The daemon checks SHA256 and installs Ruff, ty, Tombi, clangd, rust-analyzer, and a JSON language server in its cache. See errors in Problems, hover for types, and format or sort imports from the palette.</p>
+          <p>The daemon checks SHA256 and installs Ruff, ty, Tombi, clangd, rust-analyzer and a JSON server in its cache, shared by every window on a workspace. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/behavior/language-servers.md">Read more</a></p>
+        </article>
+        <article class="feature">
+          <h3>
+            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>
+            Ports and links
+          </h3>
+          <p>Dev servers started in a terminal show up in Ports and open through an SSH tunnel. Links printed on a remote host open in your browser. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/behavior/ports.md">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg>
             Themes and languages
           </h3>
-          <p>Use the default light theme or add your own, and choose English, German, or Persian for the UI. Set <code>files.associations</code> or run Change Language Mode.</p>
-        </article>
-        <article class="feature">
-          <h3>
-            <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V5h7l2 2h9v10h-3M3 10h6l2 2h7v8H3z"/></svg>
-            Worktrees
-          </h3>
-          <p>Create, switch, and remove Git worktree workspaces from the project switcher.</p>
+          <p>Use the light or dark theme or your own, and English, German or Persian for the UI. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/settings.md#themes-and-display-language">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 9-11h-6z"/></svg>
             CLI automation
           </h3>
-          <p>Open a file and wait with <code>outpost open --wait</code>. Use <code>outpost run</code> for palette actions and <code>outpost show</code> to display text.</p>
+          <p>Open a file and wait with <code>outpost open --wait</code>, run palette actions with <code>outpost run</code>, and follow events with <code>outpost events</code>. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/architecture/protocol.md#client-commands">Read more</a></p>
         </article>
       </div>
       <p class="trust-note">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4 3 7 7 10 4-3 7-6 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
-        <span><strong>Workspace trust.</strong> A new workspace stays restricted until you trust it.</span>
+        <span><strong>Workspace trust.</strong> A new workspace runs none of its own tools until you trust it. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/trust.md">How trust works</a></span>
       </p>
+    </section>
+
+    <section class="section container" id="how" aria-labelledby="how-title">
+      <h2 id="how-title">How it works</h2>
+      <div class="how-grid">
+        <article class="how">
+          <h3>The daemon owns the workspace</h3>
+          <p><code>outpostd</code> runs on the machine with the code, one per user. It keeps the files and buffers, terminals, Git, language servers, agent sessions and extensions, so they outlive any window.</p>
+        </article>
+        <article class="how">
+          <h3>The app is a native view</h3>
+          <p>The desktop app draws the window with Native Shell, without a browser engine. It talks to the daemon over a Unix socket or SSH and rebuilds itself after a reconnect.</p>
+        </article>
+        <article class="how">
+          <h3>Everything is a block</h3>
+          <p>Each pane is a block with an id and typed methods. The same blocks open as tabs in the dock and answer <code>outpost block</code> from scripts and agents.</p>
+        </article>
+      </div>
+      <p class="how-more"><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/architecture/README.md">Read the architecture overview</a></p>
     </section>
 
     <section class="section container" id="install" aria-labelledby="install-title">
@@ -306,11 +333,14 @@
       <div class="container docs-inner">
         <h2 id="docs-title">Docs</h2>
         <ul class="docs-links">
-          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/README.md">README <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/README.md">Documentation index <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/architecture/README.md">Architecture <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/README.md">Concepts <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/behavior/README.md">Behavior <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/ui/README.md">The window <span aria-hidden="true">↗</span></a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/building.md">Build from source <span aria-hidden="true">↗</span></a></li>
-          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/ROADMAP.md">Roadmap <span aria-hidden="true">↗</span></a></li>
-          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/DESIGN.md">Design <span aria-hidden="true">↗</span></a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/PROTOCOL.md">Protocol <span aria-hidden="true">↗</span></a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/ROADMAP.md">Roadmap <span aria-hidden="true">↗</span></a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/releases">Releases <span aria-hidden="true">↗</span></a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/LICENSE">MIT License <span aria-hidden="true">↗</span></a></li>
         </ul>
