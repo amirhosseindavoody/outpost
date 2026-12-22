@@ -27,6 +27,17 @@ import {
 import { remapMovedPath } from "./explorerOps";
 import { LargeFileView, openLargeFile, type LargeFile } from "./LargeFile";
 import {
+  BUILT_IN_OPENERS,
+  EDITOR_OPENER,
+  LARGE_OPENER,
+  MARKDOWN_OPENER,
+  rankOpeners,
+  resourceFromOpenError,
+  type Opener,
+  type OpenerOverrides,
+  type Resource,
+} from "./blocks/openers";
+import {
   bookmarkDecorations,
   nextBookmark,
   previousBookmark,
@@ -172,6 +183,7 @@ export function createFileEditor(
   const closing = signal<string | null>(null);
   const connected = signal(true);
   const languageContext = signal<LanguageContext>({ associations: {}, extensionLanguages: [], overrides: {} });
+  const openerOverrides = signal<OpenerOverrides>({});
   const refs = new Map<string, EditorRef>();
   const timers = new Map<string, number>();
   const nav = createNavigationHistory();
@@ -446,17 +458,35 @@ export function createFileEditor(
     if (path && previewPath() === path) previewPath.set(null);
   }
 
-  async function open(path: string, location?: FileLocation, recordHistory = true, preview = false) {
+  /** The openers that can show `path`, the one `open` would use first. */
+  function openersFor(path: string, resource?: Resource): Opener[] {
+    return rankOpeners(resource ?? { path }, BUILT_IN_OPENERS, openerOverrides());
+  }
+
+  /** Opens `path` through the opener registry (src/blocks/openers.ts), or
+   * with the opener `openerId` names ("Open With…"). */
+  async function open(path: string, location?: FileLocation, recordHistory = true, preview = false, openerId?: string) {
     const origin = recordHistory ? await currentLocation() : null;
     const existing = find(path);
     let targetPath = existing?.path;
+    const pick = (resource: Resource) => {
+      const ranked = openersFor(path, resource);
+      return (openerId ? ranked.find((opener) => opener.id === openerId) : undefined) ?? ranked[0] ?? null;
+    };
+    let opener = existing ? null : pick({ path });
+    if (opener?.id === LARGE_OPENER) {
+      await openLarge(path);
+      return;
+    }
     if (!targetPath) {
       let openedText: string;
       try {
         openedText = await WorkspaceHost.bufferOpen(path);
       } catch (failure) {
         const message = failure instanceof Error ? failure.message : String(failure);
-        if (message.includes("larger than 1 MiB")) {
+        const learned = resourceFromOpenError(path, message);
+        opener = learned ? pick(learned) : null;
+        if (opener?.id === LARGE_OPENER) {
           await openLarge(path);
           return;
         }
@@ -466,6 +496,8 @@ export function createFileEditor(
       if (!find(snapshot.path)) store({ ...snapshot, value: snapshot.text });
       targetPath = snapshot.path;
     }
+    if (opener?.id === MARKDOWN_OPENER || (existing && openerId === MARKDOWN_OPENER)) setMarkdownMode("preview", targetPath);
+    else if (openerId === EDITOR_OPENER) setMarkdownMode("source", targetPath);
     if (recordHistory && origin && (origin.path !== targetPath || location?.line !== undefined)) {
       const destLine = location?.line ?? cursors()[targetPath]?.line ?? 1;
       const destCol = location?.column ?? cursors()[targetPath]?.column ?? 1;
@@ -1470,6 +1502,8 @@ export function createFileEditor(
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
     languageContext,
     setLanguageContext: (ctx: LanguageContext) => languageContext.set(ctx),
+    setOpenerOverrides: (next: OpenerOverrides) => openerOverrides.set(next),
+    openersFor,
     languageHint: (path: string) => {
       const hint = editorLanguageHint(path, languageContext());
       const name = path.split("/").pop() ?? path;

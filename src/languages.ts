@@ -103,7 +103,7 @@ function isGlob(pattern: string): boolean {
   return pattern.includes("*") || pattern.includes("?");
 }
 
-function matchesGlob(name: string, pattern: string): boolean {
+export function matchesGlob(name: string, pattern: string): boolean {
   let n = 0;
   let p = 0;
   let star = -1;

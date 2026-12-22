@@ -425,6 +425,9 @@ function App() {
     setAnimationStyle(effective().animation);
   });
   effect(() => {
+    editor.setOpenerOverrides(effective().openers);
+  });
+  effect(() => {
     editor.setLanguageContext({
       associations: effective().fileAssociations,
       extensionLanguages: enabledExtensionLanguages(extensions(), workspaceTrust()?.choice === "trusted"),
@@ -1892,6 +1895,16 @@ function App() {
     if (!explorerSelectMode()) explorerSelection.set([]);
   }
 
+  /** "Open With…" for the active file, from the command palette. */
+  function openActiveWithMenu() {
+    const path = editor.selected();
+    if (!path) return;
+    void Menu.popup(editor.openersFor(path).map((opener, index) => ({
+      label: index === 0 ? t("menu.openWithDefault", { name: opener.label }) : opener.label,
+      onSelect: () => { void openFileWith(path, opener.id); },
+    }))).catch(reportError);
+  }
+
   async function revealActiveFile() {
     const path = editor.selected();
     if (!path || path.startsWith("untitled:")) return;
@@ -1955,7 +1968,16 @@ function App() {
     const here = isDirectory ? path : parentFolder(path);
     selectionAnchor = path;
     selectionCursor = path;
+    const openers = isDirectory ? [] : editor.openersFor(path);
     void Menu.popup([
+      !isDirectory && openers.length > 0 && {
+        label: t("menu.openWith"),
+        submenu: openers.map((opener, index) => ({
+          label: index === 0 ? t("menu.openWithDefault", { name: opener.label }) : opener.label,
+          onSelect: () => { void openFileWith(path, opener.id); },
+        })),
+      },
+      !isDirectory && openers.length > 0 && { type: "separator" as const },
       { label: t("menu.newFile"), onSelect: () => startCreating(false, here) },
       { label: t("menu.newFolder"), onSelect: () => startCreating(true, here) },
       { type: "separator" },
@@ -2045,6 +2067,18 @@ function App() {
     if (!path) return;
     if (editor.markdownMode(path) === "preview") editor.setMarkdownMode("split", path);
     editor.refs.get(path)?.goToLine(Math.max(0, line - 1));
+  }
+
+  /** Opens `path` with the opener `openerId` names, as "Open With…" does. */
+  function openFileWith(path: string, openerId: string) {
+    return run(async () => {
+      await editor.open(path, undefined, true, false, openerId);
+      activeDiffId.set(null);
+      historyOpen.set(false);
+      searchReplacePreview.set(null);
+      settingsOpen.set(null);
+      dashboardPinned.set(false);
+    });
   }
 
   function openFile(path: string, location?: FileLocation, preview = false) {
@@ -3012,6 +3046,7 @@ function App() {
     { id: "explorer-cut", label: "Cut explorer selection", detail: "Explorer", icon: "arrow-left-right", run: cutExplorerSelection },
     { id: "explorer-paste", label: "Paste explorer cut", detail: "Explorer", icon: "save", run: () => { void pasteCutEntries(); } },
     { id: "reveal-active-file", label: "Reveal active file", detail: "Explorer", icon: "folder-open", run: () => { void revealActiveFile(); } },
+    { id: "open-with", label: t("command.openActiveWith"), english: "Open active file with…", detail: "Editor", icon: "files", disabled: !editor.selected(), run: () => openActiveWithMenu() },
     { id: "filter-explorer", label: "Filter explorer", detail: "Explorer", icon: "filter", run: () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); } },
     { id: "explorer", label: "Show Explorer", detail: "View", icon: "files", shortcut: shortcut("explorer"), run: () => switchSidebar("explorer") },
     { id: "source-control", label: "Show Source Control", detail: "View", icon: "git-branch", shortcut: shortcut("sourceControl"), run: () => switchSidebar("git") },

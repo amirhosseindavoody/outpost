@@ -1,0 +1,201 @@
+// The opener registry: every way outpost can show a file, and the rule that
+// picks one. Opening anything (the explorer, quick open, a terminal link,
+// `outpost open`, an agent's tool call, a search result) asks this registry
+// which opener to use instead of each place deciding for itself.
+//
+// An opener matches a resource by its extension, a glob, its sniffed kind and
+// its size. When several match, a setting such as
+// `"openers": { "*.csv": "dev.outpost.table" }` wins (the user's client.json,
+// then the workspace's .outpost/settings.json), then the highest priority.
+// "Open With…" lists every opener that matches.
+
+import { matchesGlob } from "../languages";
+import { isPlainObject } from "../settings";
+import type { IconName } from "../Icon";
+
+/** What a file holds, as far as anyone has looked. */
+export type ResourceKind = "text" | "image" | "archive" | "binary" | "unknown";
+
+export type Resource = {
+  /** Workspace-relative path, or a virtual one such as `untitled:1`. */
+  path: string;
+  /** Size in bytes when known. */
+  size?: number;
+  kind?: ResourceKind;
+};
+
+export type OpenerMatch = {
+  /** Lower-case extensions without the dot (`csv`, `tar.gz`). */
+  extensions?: readonly string[];
+  /** Globs on the file name (`Dockerfile*`). */
+  globs?: readonly string[];
+  kinds?: readonly ResourceKind[];
+  /** Matches only when the size is known and at least this many bytes. */
+  minSize?: number;
+  /** Matches when the size is unknown or below this many bytes. */
+  maxSize?: number;
+  /** Path prefixes before `:` (`untitled`); a plain path has none. */
+  schemes?: readonly string[];
+};
+
+export type Opener = {
+  id: string;
+  label: string;
+  detail?: string;
+  icon?: IconName;
+  /** Higher wins among matches. The text editor is 0. */
+  priority: number;
+  match: OpenerMatch;
+};
+
+/** The size the daemon keeps a file in one buffer up to (1 MiB). */
+export const LARGE_FILE_BYTES = 1024 * 1024;
+
+export const EDITOR_OPENER = "dev.outpost.editor";
+export const MARKDOWN_OPENER = "dev.outpost.markdown";
+export const LARGE_OPENER = "dev.outpost.large";
+
+const MARKDOWN_EXTENSIONS = ["md", "markdown", "mdown", "mkd", "mdx"];
+
+export const BUILT_IN_OPENERS: readonly Opener[] = [
+  {
+    id: EDITOR_OPENER,
+    label: "Text editor",
+    detail: "Edit the file with language tools",
+    icon: "code",
+    priority: 0,
+    match: { kinds: ["text", "unknown"], maxSize: LARGE_FILE_BYTES },
+  },
+  {
+    id: MARKDOWN_OPENER,
+    label: "Markdown preview",
+    detail: "Show the rendered document",
+    icon: "eye",
+    priority: -10,
+    match: { extensions: MARKDOWN_EXTENSIONS, kinds: ["text", "unknown"], maxSize: LARGE_FILE_BYTES },
+  },
+  {
+    id: LARGE_OPENER,
+    label: "Large file view",
+    detail: "Read and edit a window of the file at a time",
+    icon: "rows-2",
+    priority: 50,
+    match: { kinds: ["text", "unknown"], minSize: LARGE_FILE_BYTES },
+  },
+];
+
+/** The file name of a path. */
+export function fileName(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? path;
+  return name || path;
+}
+
+/** Every extension of a name, longest first: `a.tar.gz` → `tar.gz`, `gz`. */
+export function extensionsOf(path: string): string[] {
+  const parts = fileName(path).toLowerCase().split(".");
+  if (parts.length < 2) return [];
+  const rest = parts[0] === "" ? parts.slice(2) : parts.slice(1);
+  const out: string[] = [];
+  for (let i = 0; i < rest.length; i++) out.push(rest.slice(i).join("."));
+  return out.filter(Boolean);
+}
+
+function schemeOf(path: string): string | null {
+  const match = /^([a-z][a-z0-9+.-]*):(?!\/\/|\\)/i.exec(path);
+  // A Windows drive letter (C:) is not a scheme.
+  if (!match || match[1]!.length < 2) return null;
+  return match[1]!.toLowerCase();
+}
+
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "avif", "tif", "tiff"];
+const ARCHIVE_EXTENSIONS = ["zip", "tar", "tar.gz", "tgz", "tar.bz2", "tar.xz", "gz", "7z", "rar", "jar"];
+const BINARY_EXTENSIONS = ["bin", "exe", "dll", "so", "dylib", "o", "a", "class", "wasm", "pdf", "woff", "woff2", "ttf", "otf", "sqlite", "db", "pyc"];
+
+/** A guess from the name alone, for when nothing has looked inside. */
+export function guessKind(path: string): ResourceKind {
+  const exts = extensionsOf(path);
+  if (exts.some((ext) => IMAGE_EXTENSIONS.includes(ext))) return "image";
+  if (exts.some((ext) => ARCHIVE_EXTENSIONS.includes(ext))) return "archive";
+  if (exts.some((ext) => BINARY_EXTENSIONS.includes(ext))) return "binary";
+  return "unknown";
+}
+
+/** Whether `opener` can show `resource`. */
+export function openerMatches(opener: Opener, resource: Resource): boolean {
+  const rule = opener.match;
+  const scheme = schemeOf(resource.path);
+  if (rule.schemes ? !scheme || !rule.schemes.includes(scheme) : scheme !== null && scheme !== "untitled") return false;
+  const kind = resource.kind ?? guessKind(resource.path);
+  if (rule.kinds && !rule.kinds.includes(kind)) return false;
+  if (rule.minSize !== undefined && (resource.size === undefined || resource.size < rule.minSize)) return false;
+  if (rule.maxSize !== undefined && resource.size !== undefined && resource.size >= rule.maxSize) return false;
+  const exts = extensionsOf(resource.path);
+  const name = fileName(resource.path).toLowerCase();
+  const byExtension = rule.extensions ? exts.some((ext) => rule.extensions!.includes(ext)) : null;
+  const byGlob = rule.globs ? rule.globs.some((glob) => matchesGlob(name, glob.toLowerCase())) : null;
+  if (byExtension === null && byGlob === null) return true;
+  return byExtension === true || byGlob === true;
+}
+
+/** Opener ids chosen by setting, by file pattern: the user's over the workspace's. */
+export type OpenerOverrides = Record<string, string>;
+
+function overridesFrom(root: Record<string, unknown>): OpenerOverrides {
+  const value = root.openers;
+  if (!isPlainObject(value)) return {};
+  const out: OpenerOverrides = {};
+  for (const [pattern, id] of Object.entries(value)) {
+    if (typeof id === "string" && pattern.trim() && id.trim()) out[pattern.trim()] = id.trim();
+  }
+  return out;
+}
+
+/** The `openers` settings: workspace first, then the client's over it. */
+export function parseOpenerOverrides(client: Record<string, unknown>, workspace: Record<string, unknown>): OpenerOverrides {
+  return { ...overridesFrom(workspace), ...overridesFrom(client) };
+}
+
+/** The opener a setting names for `path`: an exact name first, then the
+ * longest matching glob. */
+export function overrideFor(path: string, overrides: OpenerOverrides): string | undefined {
+  const name = fileName(path).toLowerCase();
+  let best: { id: string; score: number } | undefined;
+  for (const [pattern, id] of Object.entries(overrides)) {
+    const lower = pattern.toLowerCase();
+    if (lower === name || lower === path.toLowerCase()) return id;
+    const target = lower.includes("/") ? path.toLowerCase() : name;
+    if (!matchesGlob(target, lower)) continue;
+    if (!best || pattern.length > best.score) best = { id, score: pattern.length };
+  }
+  return best?.id;
+}
+
+/** Every opener that can show `resource`, the one to use first. */
+export function rankOpeners(resource: Resource, openers: readonly Opener[] = BUILT_IN_OPENERS, overrides: OpenerOverrides = {}): Opener[] {
+  const matching = openers.filter((opener) => openerMatches(opener, resource));
+  const chosen = overrideFor(resource.path, overrides);
+  return matching
+    .map((opener, index) => ({ opener, index }))
+    .sort((a, b) => {
+      const ao = a.opener.id === chosen ? 1 : 0;
+      const bo = b.opener.id === chosen ? 1 : 0;
+      if (ao !== bo) return bo - ao;
+      if (a.opener.priority !== b.opener.priority) return b.opener.priority - a.opener.priority;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.opener);
+}
+
+/** The opener to use for `resource`, or null when none can show it. */
+export function chooseOpener(resource: Resource, openers: readonly Opener[] = BUILT_IN_OPENERS, overrides: OpenerOverrides = {}): Opener | null {
+  return rankOpeners(resource, openers, overrides)[0] ?? null;
+}
+
+/** What a failed buffer open says about the file, until the daemon can stat
+ * it: a file over the buffer limit, or one with bytes that are not text.
+ * This is the only place that reads those messages. */
+export function resourceFromOpenError(path: string, message: string): Resource | null {
+  if (message.includes("larger than 1 MiB")) return { path, size: LARGE_FILE_BYTES + 1, kind: "text" };
+  if (/binary files cannot be viewed|NUL byte|not valid UTF-8/i.test(message)) return { path, kind: "binary" };
+  return null;
+}
