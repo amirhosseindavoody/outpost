@@ -114,7 +114,7 @@ import { rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, popoverStyle, setAnimationStyle } from "./src/ui";
-import { viewerTarget } from "./src/blocks/openers";
+import { isViewerPath, viewerTarget } from "./src/blocks/openers";
 import { blockId, isBlockPath, parseBlockId } from "./src/blocks/registry";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
 import {
@@ -557,7 +557,7 @@ function App() {
       editor.applyPersistedViews(saved.editorViews);
       editor.applyPersistedExtras(saved.editorExtras);
       for (const path of saved.tabs) {
-        if (isVirtualBufferPath(path)) continue;
+        if (transientTab(path)) continue;
         try {
           await editor.open(path);
         } catch {
@@ -598,10 +598,14 @@ function App() {
     }
   }
 
+  // Tabs that are not files on disk (a virtual buffer, a block, a viewer)
+  // are not saved with the layout: nothing could reopen them as they were.
+  const transientTab = (path: string) => isVirtualBufferPath(path) || isBlockPath(path) || isViewerPath(path);
+
   effect(() => {
     const ws = workspace();
-    const hasVirtual = editor.files().some((file) => isVirtualBufferPath(file.path));
-    const tabs = editor.files().map((file) => file.path).filter((path) => !isVirtualBufferPath(path));
+    const hasVirtual = editor.files().some((file) => transientTab(file.path));
+    const tabs = editor.files().map((file) => file.path).filter((path) => !transientTab(path));
     const selectedFile = editor.selected();
     const activeFile = selectedFile && tabs.includes(selectedFile) ? selectedFile : null;
     const currentFolder = folder();
@@ -609,14 +613,14 @@ function App() {
     const activeSidebar = sidebar();
     const terminals = terminalLayout();
     const scrollback = terminalScrollback();
-    const pinnedTabs = editor.pinned().filter((path) => !isVirtualBufferPath(path));
+    const pinnedTabs = editor.pinned().filter((path) => !transientTab(path));
     const editorLayout: PersistedEditorLayout | undefined = hasVirtual
       ? serializeDockLayout(syncEditorLayout(editor.dockLayout(), tabs, activeFile, new Set(pinnedTabs)))
       : editor.persistedLayout();
     const editorSearch = editor.persistedSearchOptions();
     const rawViews = editor.persistedViews();
     const editorViews = rawViews && hasVirtual
-      ? Object.fromEntries(Object.entries(rawViews).filter(([path]) => !isVirtualBufferPath(path)))
+      ? Object.fromEntries(Object.entries(rawViews).filter(([path]) => !transientTab(path)))
       : rawViews;
     const persistedViews = editorViews && Object.keys(editorViews).length ? editorViews : undefined;
     const persistedDiffs: PersistedDiffTab[] = diffTabs().map((tab) => {
