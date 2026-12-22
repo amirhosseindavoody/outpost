@@ -9,7 +9,8 @@ export type OscAction =
   | { type: "title"; title: string }
   | { type: "clipboard"; text: string }
   | { type: "cwd"; path: string }
-  | { type: "activity"; activity: Activity; message?: string };
+  | { type: "activity"; activity: Activity; message?: string }
+  | { type: "resume"; command: string; cwd?: string };
 
 export type OscScan = {
   visible: string;
@@ -96,6 +97,32 @@ export function parseOsc7501(rest: string): OscAction | undefined {
   return text ? { type: "activity", activity, message: text } : { type: "activity", activity };
 }
 
+export const RESUME_COMMAND_LIMIT = 1024;
+
+/**
+ * OSC 7577, the program resume protocol: `OSC 7577 ; [cwd=<dir> ;] <command> ST`.
+ * A program registers the command that brings it back after its shell is
+ * lost, for example when the daemon restarts; an empty command clears it.
+ * Outpost offers the command again in the new shell and runs it only when
+ * the user presses Resume, because any output, even a file shown with cat,
+ * can carry this sequence.
+ */
+export function parseOsc7577(rest: string): OscAction | undefined {
+  let body = rest;
+  let cwd: string | undefined;
+  if (/^cwd=/i.test(body)) {
+    const split = body.indexOf(";");
+    const value = split < 0 ? body.slice(4) : body.slice(4, split);
+    body = split < 0 ? "" : body.slice(split + 1);
+    if (!value.startsWith("/") || /[\u0000-\u001f\u007f]/.test(value) || value.length > 1024) return;
+    cwd = value;
+  }
+  if (/^(cmd|command)=/i.test(body)) body = body.slice(body.indexOf("=") + 1);
+  const command = body.trim();
+  if (command.length > RESUME_COMMAND_LIMIT || /[\u0000-\u001f\u007f]/.test(command)) return;
+  return cwd ? { type: "resume", command, cwd } : { type: "resume", command };
+}
+
 function interpretOsc(body: string): OscAction | undefined {
   const split = body.indexOf(";");
   const code = (split < 0 ? body : body.slice(0, split)).trim();
@@ -106,6 +133,7 @@ function interpretOsc(body: string): OscAction | undefined {
     return path ? { type: "cwd", path } : undefined;
   }
   if (code === "7501") return parseOsc7501(rest);
+  if (code === "7577") return parseOsc7577(rest);
   if (code !== "52") return;
   const targetSplit = rest.indexOf(";");
   const payload = targetSplit < 0 ? rest : rest.slice(targetSplit + 1);

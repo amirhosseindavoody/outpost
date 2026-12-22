@@ -91,7 +91,10 @@ You can open a preview tab, rename an item, cut and paste, and set ignore rules.
 ### Terminal
 
 The daemon manages terminal tabs and splits, and you can search the scrollback.
-Terminal sessions stay active after the client disconnects.
+Terminal sessions stay active after the client disconnects. If the daemon
+restarts, the window opens new shells in their place, and a program that
+registered a resume command with OSC 7577 (see docs/agents/SKILL.md) gets a
+Resume button there.
 
 ![Terminal tabs](docs/screenshots/terminal.png)
 

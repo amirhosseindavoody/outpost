@@ -4,6 +4,7 @@ import {
   findInScrollback,
   lastScrollbackLine,
   matchLabel,
+  resumeLine,
   retainScrollback,
   sanitizeTerminalScrollback,
   stepMatch,
@@ -35,4 +36,17 @@ test("round-trips bounded terminal scrollback in workspace state", () => {
     terminalScrollback: saved,
   });
   expect(extractWorkspaceState(doc, "local:/repo")?.terminalScrollback).toEqual(saved);
+});
+
+test("keeps a valid resume command and quotes its directory", () => {
+  const saved = sanitizeTerminalScrollback([
+    { id: "a", title: "", cwd: "/w", policy: "follow", text: "", resume: { command: "claude --resume 42", cwd: "/w/it's here" } },
+    { id: "b", title: "", cwd: "/w", policy: "follow", text: "", resume: { command: "rm\nx", cwd: "/w" } },
+    { id: "c", title: "", cwd: "/w", policy: "follow", text: "", resume: { command: "ls", cwd: "relative" } },
+  ]);
+  expect(saved[0].resume).toEqual({ command: "claude --resume 42", cwd: "/w/it's here" });
+  expect(saved[1].resume).toBe(undefined);
+  expect(saved[2].resume).toBe(undefined);
+  expect(resumeLine(saved[0].resume!)).toBe("cd -- '/w/it'\\''s here' && claude --resume 42\r");
+  expect(resumeLine({ command: "top", cwd: "" })).toBe("top\r");
 });
