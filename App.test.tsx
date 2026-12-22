@@ -5224,6 +5224,8 @@ test("opens images, binary files, tables and broken links in viewers", async () 
     modules: {
       "outpost-native": {
         ...modules()["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: [{ name: "data", kind: "directory" }, ...root] }),
+        "WorkspaceHost.openTarget": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: [{ name: "data", kind: "directory" }, ...root] }),
         "WorkspaceHost.list": (path: string) => JSON.stringify(path === "data" ? [
           { name: "cities.csv", kind: "file" },
           { name: "dangling", kind: "file" },
