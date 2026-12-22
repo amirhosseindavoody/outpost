@@ -89,6 +89,13 @@ cp "$repo/docs/fixtures/edge-cases/sample.zip" "$repo/docs/fixtures/edge-cases/c
 mkdir -p .outpost/extensions
 cp -r "$repo/docs/examples/demo.notes" .outpost/extensions/
 printf 'buy milk\ncall the plumber\n' >data/todo.note
+# An extension whose requirement the host lacks, to show it greyed out.
+mkdir -p .outpost/extensions/demo.graph
+cat >.outpost/extensions/demo.graph/extension.json <<'JSON'
+{ "outpost": 1, "id": "demo.graph", "name": "Graph view", "version": "0.1.0",
+  "description": "Draws the module graph with Graphviz", "requires": ["program:dot-not-installed"],
+  "contributes": { "commands": [{ "id": "draw", "title": "Draw module graph", "run": ["dot-not-installed", "-V"], "output": "buffer" }] } }
+JSON
 
 cat >"$XDG_CONFIG_HOME/outpost/config.json" <<JSON
 { "agents": [{ "name": "Mock", "command": "$repo/target/debug/outpostd", "args": ["--agent-mock", "acp"] }] }

@@ -209,3 +209,25 @@ test("terminal activity, ports and a link from a terminal", async () => {
   await shot(app, "url-offer");
   await app.press("id:url-offer-dismiss");
 }, 240_000);
+
+test("the workspace rail, a terminal in the dock, an extension that can't run", async () => {
+  const app = await open("../../App.tsx");
+  await app.press("id:project-switcher");
+  await app.waitFor("id:workspace-rail");
+  await shot(app, "ui-workspace-rail");
+  await app.keyboard.press("Escape");
+  await app.wait(300);
+  const title = app.texts().find((text) => text.includes("@") && text.includes(": "))!;
+  await app.rightClick(`text:${title}`);
+  await app.chooseMenuItem("Move to Editor Area");
+  await app.waitFor("label:Move to Panel", { timeout: 10_000 });
+  await shot(app, "terminal-in-dock");
+  await app.press("label:Move to Panel");
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-view");
+  await app.press("id:settings-scope-local");
+  await app.press("id:settings-category-extensions");
+  await app.press("id:reload-extensions");
+  await app.waitUntil(() => says(app, "Graph view"), { timeout: 10_000 });
+  await shot(app, "settings-extension-requires");
+}, 90_000);
