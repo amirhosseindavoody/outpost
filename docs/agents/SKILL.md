@@ -40,6 +40,17 @@ printf '\033]7501;blocked;Approve the migration?\007'
 printf '\033]7501;done;All tests pass\007'
 ```
 
+A long-running program can also register how to start it again with OSC 7577.
+If the shell is lost, for example because the daemon restarted, the window
+shows the command in the new shell and runs it in the same directory when the
+user presses Resume. Send an empty command when the program exits normally:
+
+```sh
+printf '\033]7577;claude --resume %s\007' "$session"
+printf '\033]7577;cwd=/root/project/app;npm run dev\007'
+printf '\033]7577;\007'   # nothing to resume
+```
+
 ## Agent sessions
 
 ```sh

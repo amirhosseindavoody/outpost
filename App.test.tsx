@@ -461,6 +461,62 @@ test("searches scrollback, captures keys, holds output, restarts, and restores t
   await restored.waitFor("text:held-line");
 });
 
+test("offers a program's resume command in the shell that replaces a lost one", async () => {
+  const stubs = modules();
+  let stateJson = "{}";
+  const first = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientState": () => stateJson,
+        "WorkspaceHost.clientStateUpdate": (json: string) => { stateJson = json; return json; },
+        "WorkspaceHost.ptyList": () => "[]",
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": (_id: string, offset: number) => JSON.stringify({
+          text: offset ? "" : "agent started\r\n\x1b]7577;claude --resume 42\x07",
+          offset: 64,
+          dropped: 0,
+          eof: false,
+          cwd: "/home/dev/project/app",
+        }),
+      },
+    },
+  });
+  await first.press("id:new-terminal");
+  await first.waitFor("text:agent started");
+  await first.waitUntil(() => stateJson.includes("claude --resume 42"));
+  expect(first.shows("id:terminal-resume-1")).toBe(false);
+  const saved = stateJson;
+  const inputs: string[] = [];
+  const restored = await open("./App.tsx", {
+    width: 1100,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.clientState": () => saved,
+        "WorkspaceHost.clientStateUpdate": (json: string) => json,
+        "WorkspaceHost.ptyList": () => "[]",
+        "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "restored", command: "/bin/bash", agent: null }),
+        "WorkspaceHost.ptyExchange": (_id: string, _offset: number, input: string) => {
+          if (input) inputs.push(input);
+          return JSON.stringify({ text: "", offset: 1, dropped: 0, eof: false, cwd: "/home/dev/project" });
+        },
+        "WorkspaceHost.ptyClose": () => {},
+      },
+    },
+  });
+  await restored.waitFor("id:terminal-resume-restored");
+  await restored.waitFor("text:claude --resume 42");
+  expect(inputs.some((input) => input.includes("claude"))).toBe(false);
+  await restored.press("id:terminal-resume-run-restored");
+  await restored.waitUntil(() => inputs.some((input) => input.includes("claude --resume 42\r")));
+  expect(inputs.find((input) => input.includes("claude"))).toBe("cd -- '/home/dev/project/app' && claude --resume 42\r");
+  expect(restored.shows("id:terminal-resume-restored")).toBe(false);
+});
+
 test("recognizes a path and its one-based location at the clicked column", async () => {
   const log = 'error: "some folder/main.rs":28:9: details';
   expect(terminalLocationAt(log, 16)).toEqual({ path: "some folder/main.rs", line: 28, column: 9 });

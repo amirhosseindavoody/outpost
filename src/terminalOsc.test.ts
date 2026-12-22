@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { OSC52_MAX_BYTES, parseOsc7Path, scanTerminalOsc } from "./terminalOsc";
+import { OSC52_MAX_BYTES, parseOsc7577, parseOsc7Path, scanTerminalOsc } from "./terminalOsc";
 
 function encodeBase64(text: string): string {
   const bytes = new TextEncoder().encode(text);
@@ -57,4 +57,18 @@ test("OSC 7501 reports a program's activity", () => {
     { type: "activity", activity: "blocked", message: "Allow rm -rf build?" },
     { type: "activity", activity: "done", message: "All tests pass" },
   ]);
+});
+
+test("OSC 7577 registers and clears a program's resume command", () => {
+  const scanned = scanTerminalOsc("", "a\x1b]7577;claude --resume 42\x07b\x1b]7577;cwd=/home/dev/project/app;npm run dev\x1b\\c\x1b]7577;\x07");
+  expect(scanned.visible).toBe("abc");
+  expect(scanned.actions).toEqual([
+    { type: "resume", command: "claude --resume 42" },
+    { type: "resume", command: "npm run dev", cwd: "/home/dev/project/app" },
+    { type: "resume", command: "" },
+  ]);
+  expect(parseOsc7577("cmd=vim notes.md")).toEqual({ type: "resume", command: "vim notes.md" });
+  expect(parseOsc7577("cwd=relative;ls")).toBe(undefined);
+  expect(parseOsc7577("echo a\u0007b")).toBe(undefined);
+  expect(parseOsc7577("x".repeat(2000))).toBe(undefined);
 });

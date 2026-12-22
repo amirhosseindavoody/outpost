@@ -11,8 +11,10 @@ import {
   lastScrollbackLine,
   matchLabel,
   plainTerminalText,
+  resumeLine,
   retainScrollback,
   stepMatch,
+  type ResumeCommand,
   type SavedTerminalScrollback,
   type ScrollPolicy,
 } from "./terminalScroll";
@@ -332,6 +334,8 @@ export function TerminalPane(props: {
   const initialPolicies = new Map<string, ScrollPolicy>();
   const captureIds = new Set<string>();
   const startupLines = new Map<string, string>();
+  /** Resume commands that programs registered in shells the daemon lost. */
+  const resumeOffers = signal<Record<string, ResumeCommand>>({});
   const sessionAction = signal<{ id: string; name: SessionAction; nonce: number } | null>(null);
   let publishTimer: number | undefined;
   const closedLocally = new Set<string>();
@@ -364,7 +368,9 @@ export function TerminalPane(props: {
       && prev.cwd === next.cwd
       && prev.policy === next.policy
       && prev.text === next.text
+      && JSON.stringify(prev.resume ?? null) === JSON.stringify(next.resume ?? null)
     ) return;
+    if (!next.resume) delete next.resume;
     records.set(id, next);
     publishScrollback();
   }
@@ -449,12 +455,14 @@ export function TerminalPane(props: {
         }
         if (prior?.cwd) directories.set(session.id, prior.cwd);
         if (prior?.policy === "hold") initialPolicies.set(session.id, "hold");
+        if (prior?.resume) resumeOffers.set({ ...resumeOffers(), [session.id]: prior.resume });
         spawned.push(session);
         rememberRecord(session.id, {
           title: prior?.title ?? "",
           cwd: prior?.cwd ?? "",
           policy: prior?.policy === "hold" ? "hold" : "follow",
           text: prior?.text ? `Previous shell ended.\n${prior.text}` : "",
+          resume: prior?.resume,
         });
       }
       if (!spawned.length) return false;
@@ -627,6 +635,12 @@ export function TerminalPane(props: {
         active: pane.active === id ? session.id : pane.active,
       };
     }));
+    const resume = records.get(id)?.resume;
+    if (resume) {
+      resumeOffers.set({ ...resumeOffers(), [session.id]: resume });
+      rememberRecord(session.id, { resume });
+    }
+    if (resumeOffers()[id]) answerResume(id, true);
     directories.delete(id);
     records.delete(id);
     replays.delete(id);
@@ -644,7 +658,8 @@ export function TerminalPane(props: {
     try {
       await WorkspaceHost.ptyClose(id);
     } catch (failure) {
-      if (!disposed) props.onError(failure);
+      // A shell the daemon lost (it restarted) is already gone.
+      if (!disposed && !/unknown workspace PTY/.test(String((failure as Error)?.message ?? failure))) props.onError(failure);
     }
   }
 
@@ -779,11 +794,27 @@ export function TerminalPane(props: {
   });
 
   function terminalDirectory(id: string, cwd: string) {
+    const resume = records.get(id)?.resume;
+    // A resume command that arrived before the shell's first directory report.
+    if (resume && !resume.cwd) rememberRecord(id, { resume: { ...resume, cwd } });
     rememberRecord(id, { cwd });
     if (directories.get(id) !== cwd) {
       directories.set(id, cwd);
       if (focused() === id) props.onDirectory(cwd);
     }
+  }
+
+  /** A program registered (or with an empty command, cleared) its resume command. */
+  function terminalResume(id: string, command: string, cwd?: string) {
+    const resume = command ? { command, cwd: cwd ?? directories.get(id) ?? records.get(id)?.cwd ?? "" } : undefined;
+    rememberRecord(id, { resume });
+  }
+
+  function answerResume(id: string, run: boolean) {
+    const offers = { ...resumeOffers() };
+    delete offers[id];
+    resumeOffers.set(offers);
+    if (!run) rememberRecord(id, { resume: undefined });
   }
 
   function terminalTitle(id: string, title: string) {
@@ -908,6 +939,9 @@ export function TerminalPane(props: {
                       onDirectory={(cwd) => terminalDirectory(tab().id, cwd)}
                       onTranscript={(text) => rememberRecord(tab().id, { text })}
                       onPolicy={(policy) => rememberRecord(tab().id, { policy })}
+                      onResume={(command, cwd) => terminalResume(tab().id, command, cwd)}
+                      resumeOffer={() => resumeOffers()[tab().id]}
+                      onResumeAnswer={(run) => answerResume(tab().id, run)}
                       onCapture={(active) => sessionCapture(tab().id, active)}
                       replay={replays.get(tab().id) ?? ""}
                       startupLine={startupLines.get(tab().id)}
@@ -963,6 +997,11 @@ export function TerminalSession(props: {
   replayNote?: string;
   startupLine?: string;
   initialPolicy?: ScrollPolicy;
+  /** A program asked, with OSC 7577, to be started again with this command. */
+  onResume?: (command: string, cwd?: string) => void;
+  /** The resume command of a program the previous shell ran, waiting for an answer. */
+  resumeOffer?: () => ResumeCommand | undefined;
+  onResumeAnswer?: (run: boolean) => void;
   action?: () => { id: string; name: SessionAction; nonce: number } | null;
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
@@ -1208,6 +1247,7 @@ export function TerminalSession(props: {
   function applyOsc(action: OscAction) {
     if (action.type === "title") props.onTitle?.(action.title);
     else if (action.type === "activity") props.onActivity?.(action.activity, action.message);
+    else if (action.type === "resume") props.onResume?.(action.command, action.cwd);
     else if (action.type === "cwd") {
       oscDirectory = action.path;
       props.onDirectory(action.path);
@@ -1305,11 +1345,15 @@ export function TerminalSession(props: {
       schedule(0);
       return;
     }
-    status.set(disconnect ? "Terminal disconnected" : "Shell unavailable");
+    // The daemon no longer has this PTY, most often because it restarted:
+    // say so in the pane, where Restart shell is, not as a window error.
+    const lost = !disconnect && /unknown workspace PTY/.test(String((failure as Error)?.message ?? failure));
+    status.set(disconnect ? "Terminal disconnected" : lost ? "This shell ended when the daemon restarted" : "Shell unavailable");
     if (!disconnect) {
       stopped = true;
       ended.set(true);
     }
+    if (lost) return;
     if (disconnect || !props.connected || props.connected()) props.onError(failure);
   }
 
@@ -1482,6 +1526,20 @@ export function TerminalSession(props: {
 
   return (
     <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, flexDirection: "column", display: props.visible ? "flex" : "none" }}>
+      <If when={props.resumeOffer?.()}>
+        <View testID={"terminal-resume-" + props.id} style={{ minHeight: 32, paddingHorizontal: space.base, paddingVertical: space.tight, flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Icon name="refresh-cw" size={layout.iconXs} color={colors.muted} />
+          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>The previous shell ran</Text>
+          <Text testID={"terminal-resume-command-" + props.id} style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: fontSize.sm, fontFamily: font }}>{props.resumeOffer?.()?.command ?? ""}</Text>
+          <Button testID={"terminal-resume-run-" + props.id} onPress={() => {
+            const offer = props.resumeOffer?.();
+            if (!offer) return;
+            send(resumeLine(offer));
+            props.onResumeAnswer?.(true);
+          }}><Text style={buttonText}>Resume</Text></Button>
+          <Button testID={"terminal-resume-dismiss-" + props.id} onPress={() => props.onResumeAnswer?.(false)}><Text style={buttonText}>Dismiss</Text></Button>
+        </View>
+      </If>
       <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
         <View
           selectable

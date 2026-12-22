@@ -18,7 +18,27 @@ export type SavedTerminalScrollback = {
   cwd: string;
   policy: ScrollPolicy;
   text: string;
+  /** The command a program registered with OSC 7577, and where it ran. */
+  resume?: ResumeCommand;
 };
+
+export type ResumeCommand = { command: string; cwd: string };
+
+/** The shell line that runs a resume command in its directory. */
+export function resumeLine(resume: ResumeCommand): string {
+  const quoted = "'" + resume.cwd.replace(/'/g, "'\\''") + "'";
+  return resume.cwd ? `cd -- ${quoted} && ${resume.command}\r` : `${resume.command}\r`;
+}
+
+function sanitizeResume(value: unknown): ResumeCommand | undefined {
+  if (!value || typeof value !== "object") return;
+  const record = value as Record<string, unknown>;
+  const command = typeof record.command === "string" ? record.command.trim() : "";
+  const cwd = typeof record.cwd === "string" ? record.cwd : "";
+  if (!command || command.length > 1024 || /[\u0000-\u001f\u007f]/.test(command)) return;
+  if (cwd && (!cwd.startsWith("/") || cwd.length > 1024 || /[\u0000-\u001f\u007f]/.test(cwd))) return;
+  return { command, cwd };
+}
 
 export function plainTerminalText(text: string): string {
   return text
@@ -91,6 +111,7 @@ export function sanitizeTerminalScrollback(value: unknown): SavedTerminalScrollb
       cwd: typeof record.cwd === "string" ? record.cwd.slice(0, 1024) : "",
       policy: record.policy === "hold" ? "hold" : "follow",
       text: typeof record.text === "string" ? retainScrollback(record.text) : "",
+      ...(sanitizeResume(record.resume) ? { resume: sanitizeResume(record.resume) } : {}),
     });
   }
   return saved;
