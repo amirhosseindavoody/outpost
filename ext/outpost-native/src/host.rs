@@ -478,6 +478,36 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// Ports that programs in this workspace's terminals listen on:
+    /// `[{port, address, pid, command, pty}]`.
+    pub async fn listening_ports() -> Result<String, String> {
+        blocking(crate::forward::listening_ports)
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Make a workspace port reachable from this computer (an SSH tunnel for a
+    /// remote workspace): `{port, local_port, url, tunnel}`.
+    pub async fn forward_port(port: u32) -> Result<String, String> {
+        blocking(move || crate::forward::forward(u16::try_from(port).map_err(|_| "bad port")?))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// Stop the tunnel of a forwarded port.
+    pub async fn stop_forward(port: u32) -> Result<(), String> {
+        blocking(move || crate::forward::stop(u16::try_from(port).map_err(|_| "bad port")?))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// The ports with a running tunnel, as `[[port, local_port]]`.
+    pub async fn port_tunnels() -> Result<String, String> {
+        blocking(crate::forward::tunnels)
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
     /// List a zip or tar archive's members: `{entries: [{path, kind, size}], truncated}`.
     pub async fn fs_archive_list(path: String) -> Result<String, String> {
         blocking(move || {

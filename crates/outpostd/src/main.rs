@@ -27,6 +27,7 @@ mod large;
 mod lsp;
 #[cfg(unix)]
 mod memory;
+mod ports;
 #[cfg(unix)]
 mod pty;
 #[cfg(unix)]
