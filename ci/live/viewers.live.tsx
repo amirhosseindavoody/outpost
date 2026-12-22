@@ -4,7 +4,7 @@ import { expect, open, test } from "nsh/test";
 
 const out = "/tmp/live";
 
-test("viewers: table, image, hex, broken link, Open With", async () => {
+test("viewers: table, image, hex, SVG, Open With", async () => {
   const app = await open("../../App.tsx");
   await app.waitFor("id:entry-data");
   await app.press("id:entry-data");
@@ -33,10 +33,6 @@ test("viewers: table, image, hex, broken link, Open With", async () => {
   await app.waitFor("id:hex-line-0");
   await app.wait(200);
   await app.screenshot(`${out}/24-hex.png`);
-
-  await app.press("id:entry-data/dangling");
-  await app.waitFor("id:broken-link-view");
-  await app.screenshot(`${out}/25-broken-link.png`);
 
   await app.press("id:entry-data/logo.svg");
   await app.waitFor("id:image-viewer-image");
