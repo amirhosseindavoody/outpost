@@ -7092,10 +7092,12 @@ test("moves a terminal into the dock and back, and lists its OSC 7501 activity",
   // The status bar counts what waits on you; the list puts it under Blocked.
   await app.waitUntil(() => app.texts().includes("1 waiting"));
   await app.press("id:status-activity");
+  await app.waitFor("id:editor-tab-block:activity");
   await app.waitFor("id:activity-group-blocked");
   await app.waitFor("id:activity-item-1");
   expect(app.texts()).toContain("Approve the migration?");
   await app.press("id:activity-close");
+  await app.waitUntil(() => !app.shows("id:activity-list"));
 
   await app.rightClick("id:terminal-tab-1");
   await app.chooseMenuItem("Move to Editor Area");

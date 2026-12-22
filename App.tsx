@@ -3225,13 +3225,12 @@ function App() {
     });
   });
   // Shells moved from the terminal panel into the dock, by PTY id.
-  const terminalBlocks = signal<Record<string, { session: PtySession; title: string }>>({});
+  const terminalBlocks = signal<Record<string, { session: PtySession; title: string; scrollback: string }>>({});
   const panelTerminals = signal<Array<{ id: string; title: string }>>([]);
   const terminalActivity = signal<Record<string, { activity: Activity; message?: string; updatedMs: number }>>({});
-  const activityOpen = signal(false);
 
-  function moveTerminalToDock(session: PtySession, title: string) {
-    terminalBlocks.set({ ...terminalBlocks(), [session.id]: { session, title } });
+  function moveTerminalToDock(session: PtySession, title: string, scrollback: string) {
+    terminalBlocks.set({ ...terminalBlocks(), [session.id]: { session, title, scrollback } });
     editor.openBlock(blockId("terminal", session.id), { title, icon: "terminal" });
   }
 
@@ -3263,8 +3262,15 @@ function App() {
     return sortActivity([...terminals, ...sessions]);
   };
 
+  // The Activity list is a block too, so it shows above a terminal (whose
+  // surface draws over anything floating) and can sit beside your work.
+  const ACTIVITY_BLOCK = blockId("activity");
+  function toggleActivity() {
+    if (editor.selected() === ACTIVITY_BLOCK) editor.closeBlock(ACTIVITY_BLOCK);
+    else editor.openBlock(ACTIVITY_BLOCK, { title: t("activity.title"), icon: "list-checks" });
+  }
+
   function openActivityItem(item: ActivityItem) {
-    activityOpen.set(false);
     if (item.kind === "agent") {
       clearCenterOverlays();
       structuredAgents.openSession(item.id);
@@ -3349,6 +3355,13 @@ function App() {
         </View>
       );
     }
+    if (parsed.kind === "activity") {
+      return (
+        <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
+          <ActivityList items={activityItems()} onOpen={openActivityItem} onClose={() => editor.closeBlock(ACTIVITY_BLOCK)} />
+        </View>
+      );
+    }
     if (parsed.kind === "terminal" && parsed.key) {
       const key = parsed.key;
       return (
@@ -3364,6 +3377,8 @@ function App() {
           <View style={{ flex: 1, minHeight: 0 }}>
             <TerminalSession
               id={key}
+              replay={terminalBlocks()[key]?.scrollback ?? ""}
+              replayNote=""
               visible
               focused={editor.selected() === id}
               fontSize={() => effective().terminalFontSize}
@@ -4684,7 +4699,7 @@ function App() {
               <Button
                 testID="status-activity"
                 accessibilityLabel={t("activity.title")}
-                onPress={() => activityOpen.set(!activityOpen())}
+                onPress={toggleActivity}
                 hoverStyle={{ backgroundColor: colors.accent }}
                 style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
               >
@@ -4693,11 +4708,6 @@ function App() {
                   {attentionCount(activityItems()) ? t("activity.waiting", { count: attentionCount(activityItems()) }) : t("activity.title")}
                 </Text>
               </Button>
-              <If when={activityOpen()}>
-                <Appear style={{ ...popoverStyle, position: "absolute", bottom: 24, left: 0, width: 320, maxHeight: 360, zIndex: 20 }}>
-                  <ActivityList items={activityItems()} onOpen={openActivityItem} onClose={() => activityOpen.set(false)} />
-                </Appear>
-              </If>
             </View>
             <Button
               testID="status-problems"

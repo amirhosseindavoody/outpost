@@ -301,7 +301,7 @@ export function TerminalPane(props: {
   /** The panel's shells and their titles, whenever they change. */
   onSessions?: (sessions: Array<{ id: string; title: string }>) => void;
   /** The user moved a shell out of the panel, into the editor's dock. */
-  onMoveToDock?: (session: PtySession, title: string) => void;
+  onMoveToDock?: (session: PtySession, title: string, scrollback: string) => void;
   onActionsReady?: (actions: {
     spawn: () => Promise<void>;
     runLine: (line: string) => Promise<void>;
@@ -740,7 +740,7 @@ export function TerminalPane(props: {
     if (!next.length) next = [{ key: ++paneKey, tabs: [], active: null }];
     panes.set(next);
     if (focused() === id) remember(mruCandidate(next.flatMap((pane) => pane.tabs)));
-    props.onMoveToDock?.(tab, title);
+    props.onMoveToDock?.(tab, title, records.get(id)?.text ?? "");
   }
 
   function adopt(session: PtySession) {
@@ -949,6 +949,8 @@ export function TerminalSession(props: {
   onPolicy?: (policy: ScrollPolicy) => void;
   onCapture?: (active: boolean) => void;
   replay?: string;
+  /** What the status line says while it shows `replay`; nothing when empty. */
+  replayNote?: string;
   startupLine?: string;
   initialPolicy?: ScrollPolicy;
   action?: () => { id: string; name: SessionAction; nonce: number } | null;
@@ -1530,7 +1532,7 @@ export function TerminalSession(props: {
                 transcript.set(retainScrollback(props.replay));
                 props.onTranscript?.(transcript());
                 terminal.write(props.replay.replace(/\n/g, "\r\n"));
-                status.set("Showing saved scrollback from the previous shell.");
+                status.set(props.replayNote ?? "Showing saved scrollback from the previous shell.");
               }
               schedule(0);
             }}

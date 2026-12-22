@@ -14,6 +14,7 @@ test("a terminal's OSC 7501 status shows in Activity, and the terminal moves int
   await app.screenshot(`${out}/60-activity-list.png`);
   expect(app.texts()).toContain("Approve the migration?");
   await app.press("id:activity-close");
+  await app.waitUntil(() => !app.shows("id:activity-list"));
   // The shell names its tab (OSC 0); its menu moves it into the dock.
   const title = app.texts().find((text) => text.includes("@") && text.includes(": "))!;
   await app.rightClick(`text:${title}`);
