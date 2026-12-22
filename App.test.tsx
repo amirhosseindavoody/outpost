@@ -5165,6 +5165,49 @@ test("opens the command palette with Animation off and still runs a command", as
   await app.waitUntil(() => !app.shows("id:command-palette"));
 });
 
+test("opens a file through the opener registry, with Open With and an openers setting", async () => {
+  let clientJson = "{}";
+  const app = await open("App.tsx", {
+    platform: "linux",
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.rightClick("id:entry-README.md");
+  await app.chooseMenuItem("Open With > Markdown preview");
+  await app.waitFor("id:markdown-preview");
+
+  await app.press("id:open-command-palette");
+  await app.type("id:palette-query", "Open active file with");
+  await app.waitFor("id:palette-open-with");
+  await app.press("id:palette-open-with");
+  await app.chooseMenuItem("Text editor (default)");
+  await app.waitUntil(() => !app.shows("id:markdown-preview"));
+  await app.waitFor("id:file-view");
+});
+
+test("an openers setting opens Markdown in the preview", async () => {
+  const app = await open("App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: JSON.stringify({ openers: { "*.md": "dev.outpost.markdown" } }) }),
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:markdown-preview");
+});
+
 test("keeps UI zoom separate from content zoom", async () => {
   const stubs = modules();
   let clientJson = JSON.stringify({ appearance: { uiZoom: 120, contentZoom: 150 } });
