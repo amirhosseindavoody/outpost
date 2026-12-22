@@ -417,6 +417,7 @@ export const fa: Catalog = {
   "menu.newFile": "فایل جدید",
   "menu.newFolder": "پوشه جدید",
   "menu.rename": "تغییر نام",
+  "menu.mentionInAgent": "اشاره در جلسهٔ عامل",
   "menu.cut": "برش",
   "menu.paste": "چسباندن",
   "menu.copyPath": "کپی مسیر",

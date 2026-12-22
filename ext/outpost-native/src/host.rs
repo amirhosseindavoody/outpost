@@ -501,6 +501,33 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// The files the workspace's agent sessions read or edited in the last
+    /// 15 minutes: `{now_ms, touches}`.
+    pub async fn agent_touches() -> Result<String, String> {
+        blocking(|| {
+            with_client_request(Request::AgentTouches, |response| match response {
+                Response::AgentTouches { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected agent touches response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Tell the daemon what the explorer has selected, for agents that ask.
+    pub async fn selection_set(paths: Vec<String>) -> Result<(), String> {
+        blocking(move || {
+            with_client_request(Request::SelectionSet { paths }, |response| match response {
+                Response::Ok => Ok(()),
+                _ => Err("Unexpected selection response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Make a workspace port reachable from this computer (an SSH tunnel for a
     /// remote workspace): `{port, local_port, url, tunnel}`.
     pub async fn forward_port(port: u32) -> Result<String, String> {

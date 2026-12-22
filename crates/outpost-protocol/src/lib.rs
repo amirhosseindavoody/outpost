@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 48;
+pub const VERSION: u32 = 49;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -69,6 +69,14 @@ pub enum Request {
     /// permission requests. Every window and the CLI can answer one with
     /// `AgentPermission`; the first answer wins.
     PromptList,
+    /// The files the workspace's agent sessions read or edited in the last
+    /// 15 minutes, for the explorer's marks.
+    AgentTouches,
+    /// The paths selected in a window's explorer, workspace-relative. The files
+    /// block's `selection` method returns the latest one.
+    SelectionSet {
+        paths: Vec<String>,
+    },
     /// The members of a zip or tar archive in the workspace, folders included.
     ArchiveList {
         path: String,
@@ -1658,6 +1666,15 @@ pub enum Response {
     Prompts {
         prompts: Vec<PendingPrompt>,
     },
+    AgentTouches {
+        /// The daemon's clock, so a client can tell how old each touch is.
+        now_ms: u64,
+        touches: Vec<AgentTouch>,
+        /// The sessions the touches name, with their status, so a window
+        /// can badge folders without loading the session list.
+        #[serde(default)]
+        sessions: Vec<AgentTouchSession>,
+    },
     ArchiveEntries {
         entries: Vec<ArchiveEntry>,
         /// The listing stopped at its limit of members.
@@ -1973,6 +1990,30 @@ pub enum AgentSetupAction {
     Remove,
 }
 
+/// A file an agent session read or edited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentTouch {
+    /// Relative to the workspace root.
+    pub path: String,
+    pub session: String,
+    pub kind: AgentTouchKind,
+    pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentTouchSession {
+    pub id: String,
+    pub title: String,
+    pub status: AgentStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTouchKind {
+    Read,
+    Edited,
+}
+
 /// One place where agents look for outpost's skill and session hook.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSetupEntry {
@@ -2173,6 +2214,10 @@ mod tests {
             Request::AgentSetup {
                 action: AgentSetupAction::Install,
             },
+            Request::AgentTouches,
+            Request::SelectionSet {
+                paths: vec!["src/main.rs".into()],
+            },
             Request::DaemonStatus,
             Request::DaemonStop,
             Request::WorkspaceConfig,
@@ -2353,6 +2398,20 @@ mod tests {
             Response::DaemonConfig {
                 path: Some("/home/dev/.config/outpost/config.json".into()),
                 json: "{}".into(),
+            },
+            Response::AgentTouches {
+                now_ms: 1_700_000_000_000,
+                touches: vec![AgentTouch {
+                    path: "src/main.rs".into(),
+                    session: "1a-2".into(),
+                    kind: AgentTouchKind::Edited,
+                    at_ms: 1_699_999_990_000,
+                }],
+                sessions: vec![AgentTouchSession {
+                    id: "1a-2".into(),
+                    title: "Tidy".into(),
+                    status: AgentStatus::WaitingApproval,
+                }],
             },
             Response::AgentSetup {
                 agents: vec![AgentSetupEntry {

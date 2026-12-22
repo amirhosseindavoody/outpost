@@ -99,6 +99,8 @@ outpost block call "$id" answer '{"request":"7"}'                     # decline
 ```sh
 outpost block call files list '{"path":"src"}'
 outpost block call files read '{"path":"README.md"}'
+outpost block call files selection      # what the user selected in the explorer
+outpost block call files touched        # files agent sessions read or edited lately
 outpost block call workspace open '{"path":"src/main.rs","line":12}'
 outpost block call workspace run '{"action":"open-settings"}'
 ```

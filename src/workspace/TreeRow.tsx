@@ -3,9 +3,12 @@
 // explorer block in the dock draw their rows with this, so they look alike.
 import { Text, View } from "nsh";
 import type { ExplorerTreeRow } from "../explorerOps";
+import type { FileMark, FolderBadge } from "../state/agentTouches";
 import { FileIcon } from "../fileIcons";
 import { Icon } from "../Icon";
 import { colors, fontSize, layout, space } from "../theme";
+import { opacityTransition } from "../ui/tokens";
+import { StatusDot } from "../ui/marks";
 
 export const TREE_INDENT = 12;
 export const TREE_CHEVRON = 12;
@@ -22,6 +25,10 @@ export function TreeRowContent(props: {
   nameColor: string;
   /** The git status code, or null for none. */
   git: string | null;
+  /** What agent sessions did to this file lately, if anything. */
+  agent?: FileMark | null;
+  /** For a folder: a busy agent session is working in it, or waits on approval. */
+  badge?: FolderBadge | null;
   testID?: string;
 }) {
   const isFolder = () => props.row.entry.kind === "directory";
@@ -39,6 +46,25 @@ export function TreeRowContent(props: {
       </View>
       <FileIcon testID={props.testID ? "entry-icon-" + props.testID : undefined} name={props.row.entry.name} kind={props.row.entry.kind} open={props.row.open} size={layout.icon} />
       <Text class="truncate" style={{ flex: 1, marginLeft: space.tight, color: props.nameColor, fontSize: fontSize.base }}>{props.row.entry.name}</Text>
+      <If when={props.agent}>
+        <View
+          testID={props.testID ? "entry-agent-" + props.testID : undefined}
+          accessibilityLabel={`${props.agent!.kind === "edited" ? "Edited" : "Read"} by ${props.agent!.sessions.join(", ")}`}
+          style={{ opacity: props.agent!.strength, ...opacityTransition() }}
+        >
+          <Icon name={props.agent!.kind === "edited" ? "file-pen" : "eye"} size={layout.iconXs} color={props.agent!.kind === "edited" ? colors.primary : colors.subtle} />
+        </View>
+      </If>
+      <If when={props.badge}>
+        <View
+          testID={props.testID ? "entry-agent-badge-" + props.testID : undefined}
+          accessibilityLabel={props.badge === "blocked" ? "An agent session here waits for approval" : "An agent session is working here"}
+          style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 4, height: 14, borderRadius: 7, backgroundColor: props.badge === "blocked" ? colors.warningBg : colors.primaryBg }}
+        >
+          <Icon name="bot" size={10} color={props.badge === "blocked" ? colors.warning : colors.primary} />
+          <StatusDot activity={props.badge === "blocked" ? "blocked" : "working"} size={5} />
+        </View>
+      </If>
       <If when={props.git !== null}>
         <If when={isFolder()} else={
           <Text testID={props.testID ? "entry-git-" + props.testID : undefined} style={{ color: props.nameColor, fontSize: fontSize.label, fontFamily: "Geist Mono", fontWeight: 600, minWidth: 12, textAlign: "center" }}>
