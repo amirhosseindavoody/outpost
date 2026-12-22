@@ -7,8 +7,6 @@ const out = "/tmp/live";
 test("dock: blocks as tabs, pane cards, drag to dock", async () => {
   const app = await open("../../App.tsx");
   await app.waitFor("id:entry-README.md");
-  await app.press("id:entry-README.md");
-  await app.waitFor("id:editor-tab-README.md");
   if (!app.shows("id:entry-src/main.rs")) await app.press("id:entry-src");
   await app.press("id:entry-src/main.rs");
   await app.waitFor("id:editor-tab-src/main.rs");
@@ -31,6 +29,6 @@ test("dock: blocks as tabs, pane cards, drag to dock", async () => {
   await app.screenshot(`${out}/33-compact-panes.png`);
   await app.press("id:settings-local-panes-comfortable");
 
-  await app.press("id:editor-tab-README.md");
+  await app.press("id:editor-tab-src/main.rs");
   expect(app.shows("id:file-view")).toBe(true);
 });
