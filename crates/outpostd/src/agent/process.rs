@@ -39,6 +39,16 @@ impl Process {
                 env.iter()
                     .map(|(key, value)| (key.as_str(), value.as_str())),
             );
+        // The agent finds `outpost` on PATH, as a terminal's shell does.
+        let base = env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "PATH")
+            .map(|(_, value)| value.into())
+            .or_else(|| std::env::var_os("PATH"));
+        if let Some(path) = crate::cli::terminal_path(base) {
+            command.env("PATH", path);
+        }
         // SAFETY: runs in the forked child before exec. `setsid` is async-signal-safe
         // and makes this process a group leader so cancel can signal descendants.
         unsafe {

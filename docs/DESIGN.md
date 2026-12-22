@@ -101,6 +101,8 @@ Keybindings resolve in the order `user[context] > user[global] > default[context
 
 The Agent Manager runs a structured session on the daemon. Cursor, Gemini, and GitHub Copilot use ACP. Codex uses `exec --json`. Claude Code uses `stream-json`, or ACP when the command is `claude-code-acp`. The view shows the prompt, the reply, tool calls, approvals, and diffs.
 
+Every program the daemon starts in a workspace, a terminal's shell or an agent session, gets `OUTPOST=1`, `OUTPOST_BLOCK` (its block id, such as `terminal:<id>` or `agent:<id>`), `OUTPOST_ROOT` and the `outpost` command on `PATH`. Settings ▸ Agents ▸ **Teach agents to use outpost** installs a stub skill and a session hook for Claude Code, Codex, OpenCode and Pi on the daemon's host, in the same places Rex uses, so an agent started there reads `docs/agents/SKILL.md` through `outpost __skill` and learns which block it runs in. Turning it off removes only outpost's files and hooks. See [Protocol](PROTOCOL.md) for what it changes.
+
 The daemon uses tool locations and arguments to fill in generic ACP titles. For files in the workspace, it shows paths from the workspace root. It includes line numbers when the agent supplies them.
 
 The daemon starts Copilot with `--acp`. Copilot loads repository instructions in this mode. The daemon starts Copilot only in a trusted workspace. It passes a selected model ID with `--model` and reads the model list from the ACP session.

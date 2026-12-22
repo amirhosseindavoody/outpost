@@ -36,6 +36,7 @@ import {
 
 import { compileHighlighters, flattenColorTokens, type ExtensionEntry } from "./extensions";
 import { rtlLabel, t } from "./i18n";
+import { agentSetupLine, parseAgentSetup, setupOn, type AgentSetup } from "./state/agentSetup";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import { parseAnimationStyle, parsePaneStyle, Segmented, Switch as UiSwitch, type AnimationStyle, type PaneStyle } from "./ui";
 
@@ -164,6 +165,31 @@ export function SettingsView(props: {
     ? props.initialCategory!
     : SCOPE_CATEGORIES[initialScope][0]!.id;
   const category = signal<string>(validInitialCategory);
+  // Settings ▸ Agents: the skill and session hook that teach coding agents
+  // on the daemon's host to use `outpost`.
+  const agentSetup = signal<AgentSetup | null>(null);
+  const agentSetupBusy = signal(false);
+  const agentSetupMessage = signal("");
+  async function runAgentSetup(action: "status" | "install" | "remove") {
+    if (typeof (WorkspaceHost as { agentSetup?: unknown }).agentSetup !== "function") {
+      agentSetupMessage.set("This outpost cannot set up agents.");
+      return;
+    }
+    agentSetupBusy.set(true);
+    try {
+      const setup = parseAgentSetup(await WorkspaceHost.agentSetup(action));
+      agentSetup.set(setup);
+      agentSetupMessage.set(action === "status" ? "" : setup && setup.changed.length > 0 ? setup.changed.join("\n") : "Nothing to change.");
+    } catch (failure) {
+      agentSetupMessage.set(failure instanceof Error ? failure.message : String(failure));
+      if (action !== "status") void runAgentSetup("status");
+    } finally {
+      agentSetupBusy.set(false);
+    }
+  }
+  effect(() => {
+    if (scope() === "daemon" && category() === "agents") void runAgentSetup("status");
+  });
   const rawMode = signal(false);
   // Settings is a dock tab now, so it can sit in a narrow split: under this
   // width the categories become a column of icons.
@@ -932,6 +958,28 @@ export function SettingsView(props: {
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => daemonAgents.set(value)} style={{ ...inputStyle, width: 260 }} />
                     </SettingRow>
+                  </View>
+                  <View style={cardStyle}>
+                    <SettingRow first testID="settings-agent-setup" label="Teach agents to use outpost"
+                      description="Adds a skill and a session hook for Claude Code, Codex, OpenCode and Pi on this daemon's host, so an agent in an outpost terminal knows the outpost command. Turning it off removes only outpost's files and hooks.">
+                      <SettingSwitch
+                        testID="settings-agent-setup-switch"
+                        label="Teach agents to use outpost"
+                        checked={setupOn(agentSetup())}
+                        onChange={(checked) => { if (!agentSetupBusy()) void runAgentSetup(checked ? "install" : "remove"); }}
+                      />
+                    </SettingRow>
+                    <View style={{ paddingHorizontal: space.section, paddingBottom: space.comfy, gap: space.tight }}>
+                      <Each of={agentSetup()?.agents ?? []} key={(agent) => agent.name}>
+                        {(agent) => (
+                          <Text testID={"settings-agent-setup-" + agent().name.split(/[^A-Za-z]+/)[0].toLowerCase()}
+                            style={{ color: colors.muted, fontSize: fontSize.sm }}>{agentSetupLine(agent())}</Text>
+                        )}
+                      </Each>
+                      <If when={agentSetupMessage() !== ""}>
+                        <Text testID="settings-agent-setup-message" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{agentSetupMessage()}</Text>
+                      </If>
+                    </View>
                   </View>
                 </View>
               </If>

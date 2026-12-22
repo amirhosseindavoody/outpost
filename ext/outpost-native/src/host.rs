@@ -807,6 +807,29 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// Whether the coding agents on the daemon's host have outpost's skill and
+    /// session hook; `action` "install" or "remove" changes that. JSON with
+    /// `agents` (`name`, `present`, `skill_path`, `skill`, `hook_path`, `hook`)
+    /// and `changed`.
+    pub async fn agent_setup(action: String) -> Result<String, String> {
+        blocking(move || {
+            let action = match action.as_str() {
+                "status" => outpost_protocol::AgentSetupAction::Status,
+                "install" => outpost_protocol::AgentSetupAction::Install,
+                "remove" => outpost_protocol::AgentSetupAction::Remove,
+                other => return Err(format!("unknown agent setup action {other}")),
+            };
+            with_client_request(Request::AgentSetup { action }, |response| match response {
+                Response::AgentSetup { .. } => {
+                    serde_json::to_string(&response).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected agent setup response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Read the open workspace's .outpost/settings.json file.
     pub async fn workspace_config() -> Result<String, String> {
         blocking(move || workspace_config_request(Request::WorkspaceConfig))

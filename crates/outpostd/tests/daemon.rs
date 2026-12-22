@@ -226,7 +226,7 @@ fn terminals_reach_the_window_with_the_outpost_command() {
             "agents": [{
                 "name": "Path",
                 "command": "/bin/sh",
-                "args": ["-c", "command -v outpost"]
+                "args": ["-c", "command -v outpost; echo \"block=$OUTPOST_BLOCK\""]
             }]
         }),
     );
@@ -273,6 +273,29 @@ fn terminals_reach_the_window_with_the_outpost_command() {
         "{}",
         String::from_utf8_lossy(&output)
     );
+    // It knows the block it runs in, for an agent's session hook.
+    assert!(
+        String::from_utf8_lossy(&output).contains(&format!("block=terminal:{}", session.id)),
+        "{}",
+        String::from_utf8_lossy(&output)
+    );
+    let start = Command::new(&shim)
+        .arg("__session-start")
+        .env("OUTPOST_BLOCK", format!("terminal:{}", session.id))
+        .env("OUTPOST_ROOT", &root)
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&start.stdout).contains("You're running in an outpost workspace")
+    );
+    let quiet = Command::new(&shim)
+        .arg("__session-start")
+        .env_remove("OUTPOST_BLOCK")
+        .output()
+        .unwrap();
+    assert!(quiet.status.success() && quiet.stdout.is_empty());
+    let guide = Command::new(&shim).arg("__skill").output().unwrap();
+    assert!(String::from_utf8_lossy(&guide.stdout).contains("outpost block list"));
 
     // `outpost open` there opens the file in the window of this workspace.
     let opened = Command::new(&shim)

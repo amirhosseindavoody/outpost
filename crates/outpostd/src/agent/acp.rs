@@ -224,6 +224,11 @@ pub(crate) fn start(
     env: Vec<(String, String)>,
     follow_up: bool,
 ) -> Result<()> {
+    let mut env = env;
+    env.extend(crate::pty::outpost_environment(
+        &format!("agent:{}", session.id),
+        &session.root,
+    ));
     let mut launch = session.launch.clone();
     launch.trust_workspace = crate::trust::is_trusted(&session.root);
     // Copilot loads repository instructions in ACP mode without a trust prompt.
