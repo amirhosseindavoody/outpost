@@ -1,0 +1,72 @@
+# Settings and keybindings
+
+Settings are split across three files by **who should control them**. The Settings form (`Ctrl+,`) edits all three, each under its own scope tab.
+
+| Scope | File | Lives on | Controls |
+| --- | --- | --- | --- |
+| **Local** | `client.json` | Your machine | Editor and terminal font size, word wrap, format on save, explorer hidden patterns, interface (pane style, animation), keybindings, theme, display language, opener choices, file associations. |
+| **Daemon** | `config.json` | The workspace host | The default shell and its arguments, language servers, agents. |
+| **Workspace** | `<root>/.outpost/settings.json` | The workspace host | Overrides for one workspace: font sizes, word wrap, explorer hidden patterns, opener choices, file associations. |
+
+The daemon refuses `terminal.shell`, `terminal.args` and `lsp` in a workspace file, whether or not the workspace is trusted. Anything that starts a program is set by the host's user, not by the repository you opened.
+
+Where a setting exists in more than one scope, the workspace value wins over the local one for that workspace. Saving in Settings applies at once; daemon changes reach new shells and changed language servers without a restart (`outpost reload` does the same from a terminal).
+
+![The Local scope of the Settings form](../images/settings-local-editor.png)
+
+See [paths for each file](../architecture/files-on-disk.md) and [the Settings form](../ui/settings.md).
+
+## Keybindings
+
+`keybindings` in `client.json` is a list of rules, each with a `key`, an `action` and a `context`: `global`, `editor` or `terminal`. A key resolves in this order:
+
+1. your rule for the focused context,
+2. your global rule,
+3. the default for the focused context,
+4. the default global rule.
+
+Set `"action": null` to unbind a key. Extension keybindings come after all of these, so an extension never takes a key that outpost or you already use.
+
+Some defaults (`mod` is Ctrl on Linux and Windows):
+
+| Key | Action |
+| --- | --- |
+| `mod+p` | Quick Open |
+| `mod+shift+p` | Command palette |
+| `mod+shift+f` / `mod+shift+r` | Search in files / Replace in files |
+| `mod+,` | Settings |
+| `mod+s` / `mod+shift+s` | Save / Save all |
+| `mod+b` / `mod+shift+g` | Explorer / Source Control |
+| `mod+shift+m` | Toggle Markdown preview |
+| `alt+shift+f` | Format document |
+| `f2` | Rename symbol |
+| `shift+f12` / `mod+f12` | References / Implementations |
+| `mod+shift+o` / `mod+t` | Symbols in the file / in the workspace |
+| `alt+[` / `alt+]` | Navigate back / forward |
+| `ctrl+shift+t` (in a terminal) | New terminal |
+| `ctrl+alt+pagedown` / `pageup` | Next / previous workspace |
+
+The Keybindings category in Settings adds a rule from a keystroke, an action id and a context, unbinds a key, and offers presets.
+
+## Zoom
+
+**Content zoom** (palette: Increase or Decrease content zoom) changes the editor and terminal font sizes. **UI zoom** is saved in the client settings and scales the status bar text; Native Shell 0.9 doesn't scale the rest of the window chrome. **Reset zoom** returns both to 100%. Terminal colors are not remapped by themes or zoom.
+
+## Themes and display language
+
+A theme is a JSON file in `themes/` next to `client.json`. It can extend `light` (the default) or `dark` and override colors:
+
+```json
+{
+  "outpost": 1,
+  "name": "Ocean",
+  "extends": "dark",
+  "colors": { "background": "#102030", "foreground": "#d6e8f5" }
+}
+```
+
+**Select Theme** picks one. The display language is English, German or Persian: **Select Display Language**, or `locale` in `client.json` (`auto` or a tag such as `de` or `de-AT`). `auto` reads `LC_ALL`, then `LC_MESSAGES`, then `LANG`; Windows, `C`, `POSIX` and languages without a catalog use English. Both take effect after a restart, because the app reads them when it starts.
+
+## File associations
+
+`files.associations` in the local or workspace settings maps file patterns to languages; a workspace entry replaces the same pattern. **Change Language Mode** sets the language of the open file for this session, and an extension can add languages of its own.

@@ -1,0 +1,65 @@
+# Code layout
+
+```
+.
+├── App.tsx                  the window: composes every pane
+├── src/                     the TSX app
+│   ├── blocks/              block and opener registries, viewers, extension blocks
+│   ├── state/               logic without UI: commands, hosts, ports, prompts, activity
+│   ├── workspace/           dock blocks: explorer block, activity list, ports list
+│   ├── ui/                  design system: tokens, buttons, controls, panels
+│   ├── settings/            the extension manager in Settings
+│   └── locales/             English, German and Persian strings
+├── crates/
+│   ├── outpost-protocol/    frames, requests, responses, events, block CLI
+│   ├── outpostd/            the daemon
+│   └── outpost/             the CLI and the client library
+├── ext/outpost-native/      the Rust module the TSX app calls
+├── ci/live/                 live runs that drive the real app on a debug runner
+├── scripts/                 install, package and debug-runner scripts
+├── site/                    the project website (published to the gh-pages branch)
+└── docs/                    these pages
+```
+
+## Protocol crate: `crates/outpost-protocol`
+
+Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Response`, stream frames and events, and the protocol `VERSION`. `local.rs` finds the runtime folder and does attach-or-start. `blockcli.rs` implements `outpost block` and `outpost api`, so the CLI and `outpostd` print the same thing. `agentguide.rs` holds the guide that `outpost __skill` prints. `window.rs` holds the client-command shapes.
+
+## Daemon: `crates/outpostd/src`
+
+| Module | Owns |
+| --- | --- |
+| `server.rs` | The socket, `--stdio`, and the request loop for each connection. |
+| `stream.rs`, `events.rs` | Subscribed connections and the shared pulse that wakes them. |
+| `workspace.rs` | The open root and path checks (a directory handle keeps paths inside it). |
+| `buffer.rs`, `checkpoint.rs`, `textfile.rs` | Shared buffers, draft checkpoints, encodings and line endings. |
+| `large.rs` | Files over 1 MiB: a piece table on disk plus a journal. |
+| `pty.rs`, `shell.rs` | Terminals, the shell to start, and the environment it gets. |
+| `git.rs`, `graph.rs`, `worktree.rs` | Git status, diffs, hunks, the commit graph and worktrees. |
+| `search.rs`, `workspace_edit.rs` | Quick open, search and replace, and multi-file edits with rollback. |
+| `lsp.rs`, `lsp/` | Language server processes, installs and their lifecycle. |
+| `agent/` | Agent sessions: ACP, Codex and Claude JSON lines, processes, the mock agent. |
+| `agent_setup.rs` | Teach agents to use outpost: stub skills and session hooks. |
+| `blocks.rs` | The block registry: kinds, methods, schemas, `block_call`. |
+| `extensions.rs` | Manifests, installs from Git, settings, event handlers and requirements. |
+| `commands.rs` | The client-command queue behind `outpost open`, `run` and `show`. |
+| `archive.rs` | Zip and tar archives read as folders. |
+| `ports.rs` | Ports that programs in workspace terminals listen on. |
+| `trust.rs` | Trust choices and environment activation. |
+| `install.rs` | The last step of an upgrade on an SSH host. |
+| `memory.rs` | The memory samples written to `memory.log`. |
+| `cli.rs` | `outpostd open`, `run`, `show`, `block`, `api`, `layout`, `events`. |
+
+## CLI: `crates/outpost/src`
+
+`main.rs` parses the command line and starts the app. `remote.rs` probes and installs the daemon on SSH hosts, `remotes.rs` reads saved names, `devcontainer.rs` runs dev containers, and `update.rs` implements `outpost update`. `lib.rs` is the client library, including `Client::subscribe`, which splits a connection into an event sender and receiver.
+
+## Native module: `ext/outpost-native/src`
+
+`host.rs` holds the `WorkspaceHost` methods the TSX app calls. `connection.rs` owns the request connection and reconnect state, `stream.rs` the event connection and its inbox, and `peers.rs` the extra hosts in a window. `forward.rs` runs SSH port tunnels. `config.rs` reads and writes `client.json` and `state.json`, `terminal.rs` decodes terminal text, `viewer.rs` turns image bytes (SVG drawn with resvg) into what the image viewer shows, `mermaid.rs` draws Mermaid diagrams for the Markdown preview, and `devcontainer.rs` runs container jobs.
+
+## Tests
+
+- `cargo test --locked` covers the crates; `cargo test --manifest-path ext/outpost-native/Cargo.toml` covers the native module.
+- `nsh check` type-checks the TSX app, and `nsh test` runs the `*.test.tsx` and `*.test.ts` files headless.
+- `ci/live/*.live.tsx` drive the running app on a debug runner. `ci/live/docs-screenshots.live.tsx` takes the screenshots in `docs/images`.

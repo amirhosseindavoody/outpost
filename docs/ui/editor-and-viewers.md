@@ -1,0 +1,47 @@
+# Editor and viewers
+
+A file in the dock is shown by the opener the [opener registry](../concepts/openers.md) picks: the text editor for most files, a viewer for tables, images, archives, binaries and colored logs.
+
+## The text editor
+
+![A Python file in the editor, with breadcrumbs above it](../images/ui-window.png)
+
+- **Above the text**: back and forward, breadcrumbs (folders, then the file), and on the right whether the file is saved and the formatting button.
+- **Gutter**: line numbers and fold arrows. The editor folds by indentation.
+- **Editing**: multiple cursors (`Alt+Shift` drag for a column selection, `Ctrl+Alt` drag on Linux), add a cursor above or below, select the next occurrence, toggle comments, move and duplicate lines. Other copies of the selected word are highlighted.
+- **Find and replace** in the file (`Ctrl+F`, `Ctrl+Alt+F`), and **Query replace** (`Ctrl+Shift+H`) to confirm each match.
+- **Language features** from the workspace's language servers: errors and warnings, hover, completion, signature help, go to definition (`F12` or `Ctrl+click`), references, implementations, rename (`F2`), code actions (`Ctrl+.`), formatting (`Alt+Shift+F`). See [language servers](../behavior/language-servers.md).
+- **Extras**: bookmarks, macros of up to 32 commands, whitespace, indent guides and column rulers, kept per file. The palette has small Emacs and Vim command sets.
+- **The right-click menu** has fold and unfold, comment, cursors, find, references, rename, symbols, and back and forward.
+
+When the file changes on disk under unsaved edits, a bar above the text offers **Compare**, **Reload disk** and **Keep my edits**. See [files and saving](../behavior/files-and-saving.md#conflicts).
+
+## Markdown
+
+`.md`, `.markdown` and `.mdx` tabs switch between **Source**, **Preview** and **Split** (`Ctrl+Shift+M` toggles the preview). The preview is native, with no browser: GitHub-flavored Markdown with tables, task checkboxes you can tick (they edit the source), alerts, footnotes, highlighted code, KaTeX math, and Mermaid diagrams drawn as images. Links to workspace files open them; web links open in your browser. **Contents** in the explorer lists the file's headings and follows the caret.
+
+## Viewers
+
+Every viewer has a bar with the opener's name, what the file is (rows and columns, pixel size, bytes), **Previous** and **Next** for paged viewers, and **Open With** to pick another opener.
+
+| Viewer | |
+| --- | --- |
+| ![Table viewer](../images/viewer-table.png) | **Table**: CSV, TSV and similar files, 200 rows a page, with a row number column. Pages through files of any size. |
+| ![Image viewer](../images/viewer-image.png) | **Image**: PNG, JPEG, GIF, WebP and SVG at their size, with **Actual size**. |
+| ![Hex viewer](../images/viewer-hex.png) | **Hex**: offsets, bytes and printable text, a page at a time, with **Go to offset**. |
+| ![Archive viewer](../images/viewer-archive.png) | **Archive**: a zip or tar file as a folder tree. Click a text member to read it; **Extract** copies one next to the archive. |
+| ![Colored output viewer](../images/viewer-colored-output.png) | **Colored output**: a log with terminal colors, drawn in color with the other escape codes removed. |
+
+## Large files
+
+A file over 1 MiB opens in the **large file view**: one page of the file at a time, with go to line and search, and edits saved in place. See [files and saving](../behavior/files-and-saving.md#large-files).
+
+## Diffs
+
+A diff tab (from Source Control, a commit, a conflict or an agent's change) shows the old and new text side by side or inline. From Source Control, single hunks can be staged, unstaged or reverted from the diff.
+
+## Extension blocks on files
+
+An extension's opener can send files to one of its blocks. The demo extension opens `.note` files in its notes board:
+
+![The demo notes board opened on data/todo.note](../images/extension-form-block.png)

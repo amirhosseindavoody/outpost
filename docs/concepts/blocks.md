@@ -1,0 +1,66 @@
+# Blocks and the dock
+
+A **block** is any unit of the workspace that can be shown and driven. A file in the editor is a block; so are an explorer, a terminal, an agent session, a diff, the settings form, a table viewer and an extension's view. Treating them all the same way is what lets every one of them open as a tab, split, move between groups, and be driven by a script.
+
+Blocks exist in two places, which share ids where they overlap.
+
+## In the window: dock blocks
+
+Everything in the [dock](#the-dock) has a dock id:
+
+| Dock id | Block |
+| --- | --- |
+| a workspace path, such as `src/main.rs` | A file, shown by the opener the [opener registry](openers.md) picks. |
+| `untitled:<n>` | An untitled buffer. |
+| `block:settings` | The settings form. |
+| `block:history` | Git history. |
+| `block:replace` | The replace-in-files preview. |
+| `block:diff:<path>` | A diff of one file. |
+| `block:agent:<session>` | An agent session. |
+| `block:files:<n>` | An explorer opened in the dock, or another host's explorer. |
+| `block:terminal:<pty>` | A terminal moved from the terminal panel into the dock. |
+| `block:activity` | The activity list. |
+| `block:ports` | The listening ports list. |
+| `block:ext:<extension>/<block>` | An extension's block, or `…@<path>` when it was opened on a file. |
+
+A kind with one instance (settings, history) has no key; a kind with many has one.
+
+## On the daemon: the block registry
+
+The daemon describes the workspace as typed blocks with methods, so that a script or an agent can drive it without a window:
+
+| Block id | Kind | Some of its methods |
+| --- | --- | --- |
+| `terminal:<pty>` | `terminal` | `send`, `snapshot`, `read`, `format`, `close` |
+| `agent:<session>` | `agent` | `prompt`, `transcript`, `status`, `answer`, `cancel`, `close` |
+| `files` | `files` | `list`, `stat`, `read`, `selection`, `touched` |
+| `workspace` | `workspace` | `open`, `run`, `show`, `prompts` |
+| `ext:<extension>/<block>` | an extension's kind | the methods its manifest declares |
+
+Each method has a description and JSON Schemas for its input and output, and the daemon checks the input before it runs the method. Each block reports an **activity** when it knows one: `idle`, `working`, `blocked`, `error` or `done`.
+
+```sh
+outpost api list                     # every kind and its methods
+outpost block list                   # the blocks open now
+outpost block new terminal --beside  # a terminal next to the caller's own block
+outpost block call terminal:3 snapshot '{"lines":40}' --raw
+outpost block wait agent:7 --for done,blocked
+```
+
+`outpost block list --json`, `api describe <kind>` and the rest are in the [agent guide](../agents/SKILL.md). Exact method lists come from `outpost api list`, which always matches the running daemon.
+
+## The dock
+
+The dock is the centre of the window. It holds tab groups that split left, right, up and down. Any block can open there, beside files:
+
+- Tabs can be dragged within a group, into another group, or to a group's edge to split it.
+- A block that a script opens with `--show` appears in the dock; with `--beside <id>` it opens in a group to the right of that block.
+- The dock layout is saved per workspace in the window's state, and a copy is kept on the daemon so a second window on the workspace can start from the same arrangement.
+
+![Settings opened as a tab and dragged into a split beside a file](../images/dock-split.png)
+
+The sidebar, the terminal panel and the status bar are not part of the dock. The terminal panel holds terminals by default; a terminal can move into the dock and back. See [the dock](../ui/dock.md) for the controls.
+
+## Why blocks
+
+Before blocks, each pane was wired by hand and each feature had its own requests. With one registry, a new viewer or an extension's view gets tabs, splits, Open With, the palette and scripting for free, and an agent can ask the workspace what it can do with `outpost api list`.
