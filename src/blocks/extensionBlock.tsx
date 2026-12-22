@@ -136,12 +136,13 @@ export function ExtensionBlockView(props: {
   const busy = signal(false);
   const inputs = signal<Record<string, string>>({});
 
-  function show(value: unknown) {
+  /** Draws `value`. Inputs keep what was typed unless a method just used it. */
+  function show(value: unknown, keepInputs = true) {
     const parsed = parseFormView(value);
     if (!parsed) throw new Error(`${props.title} printed no view (it needs {"items": [...]})`);
     view.set(parsed);
     const next: Record<string, string> = {};
-    for (const item of parsed.items) if (item.type === "input") next[item.name] = inputs()[item.name] ?? item.value;
+    for (const item of parsed.items) if (item.type === "input") next[item.name] = keepInputs ? inputs()[item.name] ?? item.value : item.value;
     inputs.set(next);
   }
 
@@ -151,8 +152,9 @@ export function ExtensionBlockView(props: {
     try {
       const result = await callBlock(props.blockId, method, args);
       // A method may answer with a new view; otherwise draw the block again.
-      if (method !== "render" && parseFormView(result)) show(result);
-      else show(method === "render" ? result : await callBlock(props.blockId, "render", props.path === undefined ? {} : { path: props.path }));
+      if (method === "render") show(result);
+      else if (parseFormView(result)) show(result, false);
+      else show(await callBlock(props.blockId, "render", props.path === undefined ? {} : { path: props.path }), false);
     } catch (error) {
       failure.set(errorText(error));
     } finally {
