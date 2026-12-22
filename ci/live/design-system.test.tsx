@@ -6,7 +6,7 @@ import { expect, open, test } from "nsh/test";
 const out = "/tmp/live";
 
 test("design system: palette, Settings > Interface, animation off", async () => {
-  const app = await open("App.tsx");
+  const app = await open("../../App.tsx");
   await app.waitFor("id:entry-README.md");
 
   await app.press("id:open-command-palette");
