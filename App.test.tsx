@@ -512,7 +512,8 @@ test("offers a program's resume command in the shell that replaces a lost one", 
   await restored.waitFor("text:claude --resume 42");
   expect(inputs.some((input) => input.includes("claude"))).toBe(false);
   await restored.press("id:terminal-resume-run-restored");
-  await restored.waitUntil(() => inputs.some((input) => input.includes("cd -- '/home/dev/project/app' && claude --resume 42\r")));
+  await restored.waitUntil(() => inputs.some((input) => input.includes("claude --resume 42\r")));
+  expect(inputs.find((input) => input.includes("claude"))).toBe("cd -- '/home/dev/project/app' && claude --resume 42\r");
   expect(restored.shows("id:terminal-resume-restored")).toBe(false);
 });
 
