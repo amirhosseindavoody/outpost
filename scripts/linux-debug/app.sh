@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Builds and runs the outpost desktop app on a Linux debug session's virtual
+# display, and drives it with nsh test --attach. Every run uses its own config
+# and state folders under $DBG_WORK/home, so nothing carries over from the
+# runner's own files.
+#
+#   "$DBG_TOOLS/app.sh" checkout REF       # checks out a branch or commit of origin to build
+#   "$DBG_TOOLS/app.sh" build              # cargo build --locked
+#   "$DBG_TOOLS/app.sh" demo [DIR]         # makes a small project at DIR (default $DBG_WORK/demo)
+#   "$DBG_TOOLS/app.sh" start [DIR]        # starts outpost on DIR and waits for its window
+#   "$DBG_TOOLS/app.sh" drive FILE.tsx     # runs a test file against the running app
+#   "$DBG_TOOLS/app.sh" check              # nsh check and nsh test, as CI runs them
+#   "$DBG_TOOLS/app.sh" log                # the app's log so far
+#   "$DBG_TOOLS/app.sh" stop
+set -euo pipefail
+
+session=${GITHUB_WORKSPACE:-$(git -C "$(dirname "$0")" rev-parse --show-toplevel)}
+work=${DBG_WORK:-/tmp/linux-debug-work}
+# What gets built: a checkout of its own (see checkout) once there is one, so
+# that the session's own branch stays clean for the runner; else the session's.
+repo=$session
+[ -d "$work/outpost/.git" ] || [ -f "$work/outpost/.git" ] && repo=$work/outpost
+home=$work/home
+mkdir -p "$home/config" "$home/state" "$home/cache" "$home/data"
+export XDG_CONFIG_HOME=$home/config XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache XDG_DATA_HOME=$home/data
+export DISPLAY=${DISPLAY:-:99}
+export PATH="$HOME/.cargo/bin:$HOME/.nsh/bin:$PATH"
+cd "$repo"
+
+demo() {
+    local dir=${1:-$work/demo}
+    mkdir -p "$dir/src" "$dir/data"
+    cat >"$dir/README.md" <<'MD'
+# Demo project
+
+A small project for trying outpost by hand.
+MD
+    printf 'fn main() {\n    println!("hello from outpost");\n}\n' >"$dir/src/main.rs"
+    printf 'city,country,population\nTokyo,Japan,37400068\nDelhi,India,28514000\nShanghai,China,25582000\n' >"$dir/data/cities.csv"
+    printf 'name\tscore\nada\t98\nlinus\t91\n' >"$dir/data/scores.tsv"
+    printf '{"name":"outpost","blocks":["editor","files","agent"],"nested":{"depth":2}}' >"$dir/data/minified.json"
+    head -c 4096 /dev/urandom >"$dir/data/firmware.bin"
+    convert -size 160x100 gradient:'#416fd2-#f7c948' "$dir/data/dunes.png" 2>/dev/null || true
+    [ -d "$dir/.git" ] || git -C "$dir" -c init.defaultBranch=main init -q
+    echo "$dir"
+}
+
+case ${1:-} in
+    checkout)
+        shift
+        ref=${1:?checkout needs a branch or commit}
+        git -C "$session" fetch -q origin "$ref"
+        sha=$(git -C "$session" rev-parse FETCH_HEAD)
+        if [ -e "$work/outpost/.git" ]; then
+            git -C "$work/outpost" checkout -q --detach "$sha"
+        else
+            git -C "$session" worktree add -q --detach "$work/outpost" "$sha"
+        fi
+        git -C "$work/outpost" log --oneline -1
+        ;;
+    build)
+        cargo build --locked
+        ;;
+    demo)
+        shift; demo "$@"
+        ;;
+    start)
+        shift
+        dir=${1:-$work/demo}
+        [ -d "$dir" ] || demo "$dir" >/dev/null
+        "$0" stop
+        nohup dbus-run-session -- ./target/debug/outpost "$dir" >"$work/app.log" 2>&1 &
+        echo $! >"$work/app.pid"
+        for i in $(seq 1 1800); do
+            if win=$(xdotool search --onlyvisible --name outpost 2>/dev/null | head -1) && [ -n "$win" ]; then
+                echo "outpost window is up after $((i / 2))s"
+                sleep 3
+                # With no window manager the first size never reaches the
+                # app; set it again so it lays out at the window's size.
+                xdotool windowsize "$win" 1200 760
+                sleep 1
+                exit 0
+            fi
+            sleep 0.5
+        done
+        echo "no outpost window after 15 minutes; log:" >&2
+        tail -50 "$work/app.log" >&2
+        exit 1
+        ;;
+    drive)
+        shift
+        mkdir -p /tmp/live
+        # nsh test --attach runs test files (*.test.tsx); a live run is kept as
+        # *.live.tsx so that plain nsh test skips it, and copied for the run.
+        file=${1:?drive needs a test file}
+        shift
+        case $file in
+            *.live.tsx)
+                run=${file%.live.tsx}.attach.test.tsx
+                cp "$file" "$run"
+                trap 'rm -f "$run"' EXIT
+                file=$run
+                ;;
+        esac
+        nsh test --attach "$file" "$@"
+        if [ -n "${DBG_OUT:-}" ]; then cp /tmp/live/*.png "$DBG_OUT/" 2>/dev/null || true; rm -f /tmp/live/*.png; fi
+        ;;
+    check)
+        nsh check
+        nsh test
+        ;;
+    log)
+        cat "$work/app.log"
+        ;;
+    stop)
+        if [ -f "$work/app.pid" ]; then kill "$(cat "$work/app.pid")" 2>/dev/null || true; fi
+        pkill -f "nsh run" 2>/dev/null || true
+        pkill -f "target/debug/outpost " 2>/dev/null || true
+        pkill -x outpostd 2>/dev/null || true
+        for i in $(seq 1 20); do xdotool search --onlyvisible --name outpost >/dev/null 2>&1 || break; sleep 0.5; done
+        ;;
+    *)
+        sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+        exit 2
+        ;;
+esac

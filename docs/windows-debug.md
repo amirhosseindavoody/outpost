@@ -67,6 +67,24 @@ scripts/windows-debug.sh run 'ssh linux "ps -ef | grep outpostd"'
 
 The client installs `outpostd` into `~/.local/share/outpost/bin` on the host the first time it connects. The host needs a readable `/proc/locks`, so WSL1 does not work.
 
+## Drive a GUI by hand
+
+`input.ps1` clicks, drags and types on the runner's desktop, for a client that nothing else can drive there:
+
+```powershell
+. "$env:DBG_TOOLS/input.ps1"
+Focus-Window outpost
+Send-Keys '^+p'          # SendKeys syntax: ^ Ctrl, + Shift, % Alt, {ESC}
+Send-Click 548 49
+Send-Drag 400 90 800 400; Send-Release
+```
+
+To try a client built from your own commit, run `& "$env:DBG_TOOLS/build-client.ps1"` with a long timeout (about 10 minutes, plus 10 the first time while it installs Native Shell). A client whose protocol differs from the latest release needs a matching Linux daemon: build `outpostd` for `x86_64-unknown-linux-musl`, send it with `put`, and start the client with `$env:OUTPOST_DAEMON_ARTIFACT` set to it.
+
+## A Linux session
+
+`scripts/linux-debug.sh` takes the same commands and drives an Ubuntu runner through the branch `claude/linux-debug`, with bash commands instead of PowerShell. The runner has an X display at `:99` (1280x800), the desktop build dependencies and Native Shell. `"$DBG_TOOLS/screenshot.sh" NAME` saves a screenshot, and `"$DBG_TOOLS/app.sh"` checks out a branch, builds outpost, starts it on a demo project and drives it with `nsh test --attach` (see the script's header). `ci/live/*.live.tsx` holds the runs used to try changes in the real app.
+
 ## Ending a session
 
 A session ends when you run `stop`, when its time limit passes (`--minutes`, at most 340), or when no command has come for `--idle` minutes. GitHub ends any job at 6 hours. Cancelling the run in the Actions tab also ends it. In every case the workflow keeps the artifact and deletes the branch. If the runner never started, the branch stays; delete it by hand before you start the next session.

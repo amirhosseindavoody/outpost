@@ -3,6 +3,7 @@ import { Button, Tooltip, type AccessibilityRole } from "nsh/base";
 import { Text, type JSX } from "nsh";
 import { rtlLabel } from "./i18n";
 import { colors, layout, radius, styles } from "./theme";
+import { colorTransition } from "./ui/tokens";
 
 import arrowDown from "../assets/icons/arrow-down.svg";
 import arrowLeftRight from "../assets/icons/arrow-left-right.svg";
@@ -212,6 +213,7 @@ export function IconButton(props: {
           borderRadius: radius.base,
           alignItems: "center",
           justifyContent: "center",
+          ...colorTransition(),
         },
         props.style,
       ]}

@@ -113,6 +113,7 @@ import {
 import { localizeCommand, rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
+import { Appear, popoverStyle, setAnimationStyle } from "./src/ui";
 import {
   adjacentWorkspaceIndex,
   canRemoveWorktree,
@@ -420,6 +421,9 @@ function App() {
   }, (path) => clientCommands.finishWait(path));
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
+  effect(() => {
+    setAnimationStyle(effective().animation);
+  });
   effect(() => {
     editor.setLanguageContext({
       associations: effective().fileAssociations,
@@ -3139,7 +3143,7 @@ function App() {
               placement="bottom"
               align="start"
               offset={4}
-              popupStyle={[styles.popover, { width: 320, maxHeight: 640 }]}
+              popupStyle={popoverStyle({ width: 320, maxHeight: 640 })}
               trigger={
                 <Button
                   testID="project-switcher"
@@ -3170,7 +3174,7 @@ function App() {
                 </Button>
               }
             >
-              <View testID="workspace-rail" style={{ minHeight: 0, maxHeight: 600 }}>
+              <Appear testID="workspace-rail" style={{ minHeight: 0, maxHeight: 600 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.snug, paddingBottom: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
                   <Text style={{ color: colors.muted, flex: 1, fontSize: fontSize.label, fontWeight: 600 }}>WORKSPACES</Text>
                   <IconButton
@@ -3401,7 +3405,7 @@ function App() {
                     </View>
                   </View>
                 </If>
-              </View>
+              </Appear>
             </Popover>
           </View>
           <View style={{ flex: 1, alignItems: "center", minWidth: 0 }}>

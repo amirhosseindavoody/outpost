@@ -1,0 +1,73 @@
+name: Linux debug session
+
+# A live Ubuntu runner with a virtual display that you drive one bash command at
+# a time, to try the Linux desktop app by hand. scripts/linux-debug.sh starts a
+# session by pushing the branch claude/linux-debug with .linux-debug/start.json,
+# sends commands as files under .linux-debug/cmd/ and reads what comes back
+# under .linux-debug/out/. See docs/windows-debug.md.
+#
+# The repository is public, so everything that goes through the branch, the
+# commands, their output and the screenshots, is public. Never send secrets.
+on:
+  push:
+    branches: ["claude/linux-debug"]
+    paths: [".linux-debug/start.json"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-debug-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  session:
+    name: Live Linux session
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      DISPLAY: ":99"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-debug
+          workspaces: |
+            .
+            ext/outpost-native
+      - name: Install desktop build dependencies and a virtual display
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang pkgconf xvfb x11-utils imagemagick xdotool dbus-x11
+      - name: Restore Native Shell
+        id: nsh
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/nsh
+          key: nsh-cli-0.9.0-${{ runner.os }}
+      - name: Install Native Shell
+        if: steps.nsh.outputs.cache-hit != 'true'
+        run: cargo install nsh-cli --version 0.9.0 --locked
+      - name: Start the virtual display
+        run: |
+          nohup Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >"$RUNNER_TEMP/xvfb.log" 2>&1 &
+          for i in $(seq 1 20); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.5; done
+          xdpyinfo | grep dimensions
+      - name: Run the commands that arrive on the branch
+        shell: pwsh
+        run: ./scripts/windows-debug/serve.ps1
+      - name: Keep the session's commands and output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-debug-${{ github.run_id }}
+          path: .linux-debug/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Delete the session branch
+        if: always()
+        run: git push origin --delete "$GITHUB_REF_NAME" || true

@@ -1,4 +1,5 @@
 import { sanitizeRulers } from "./editorView";
+import { parseAnimationStyle, type AnimationStyle } from "./ui/tokens";
 
 export type ConfigPayload = {
   path: string | null;
@@ -62,6 +63,8 @@ export type EffectiveSettings = {
   keybindings: KeybindingRule[];
   uiZoom: number;
   contentZoom: number;
+  /** Settings > Interface > Animation: `appearance.animation` in client.json. */
+  animation: AnimationStyle;
   fileAssociations: Record<string, string>;
 };
 
@@ -275,6 +278,7 @@ export function resolveEffectiveSettings(
     keybindings: parseKeybindings(client.keybindings),
     uiZoom,
     contentZoom,
+    animation: parseAnimationStyle(appearance.animation),
     fileAssociations: { ...associationsFrom(client), ...associationsFrom(workspace) },
   };
 }

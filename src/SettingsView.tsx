@@ -1,5 +1,5 @@
 import { Scroll, Text, View, effect, signal, type JSX } from "nsh";
-import { Button, Editor, Input, Switch, Tab, Tabs } from "nsh/base";
+import { Button, Editor, Input, Tab, Tabs } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { formatRulerText, parseRulerText } from "./editorView";
 import { Icon, IconButton, type IconName } from "./Icon";
@@ -37,6 +37,7 @@ import {
 import { compileHighlighters, flattenColorTokens, type ExtensionEntry } from "./extensions";
 import { rtlLabel, t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
+import { parseAnimationStyle, Segmented, Switch as UiSwitch, type AnimationStyle } from "./ui";
 
 export type SettingsScope = "local" | "daemon" | "workspace";
 type CategoryItem = { id: string; label: string; icon: IconName };
@@ -46,6 +47,7 @@ const SCOPE_CATEGORIES: Record<SettingsScope, CategoryItem[]> = {
     { id: "editor", label: t("settings.category.editor"), icon: "code" },
     { id: "terminal", label: t("settings.category.terminal"), icon: "terminal" },
     { id: "explorer", label: t("settings.category.explorer"), icon: "folder-open" },
+    { id: "interface", label: t("settings.category.interface"), icon: "sparkles" },
     { id: "keybindings", label: t("settings.category.keybindings"), icon: "command" },
     { id: "extensions", label: t("settings.category.extensions"), icon: "command" },
   ],
@@ -135,31 +137,7 @@ function SettingSwitch(props: {
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
-  return (
-    <Switch
-      testID={props.testID}
-      accessibilityLabel={props.label}
-      checked={props.checked}
-      onChange={({ checked }) => props.onChange(checked)}
-      trackStyle={{
-        width: 36,
-        height: 20,
-        borderRadius: 10,
-        padding: 2,
-        justifyContent: "center",
-        backgroundColor: props.checked ? colors.primary : colors.selected,
-        borderWidth: 1,
-        borderColor: props.checked ? colors.primary : colors.border,
-      }}
-      thumbStyle={{
-        width: 14,
-        height: 14,
-        borderRadius: 7,
-        backgroundColor: colors.foreground,
-        transform: [{ translateX: props.checked ? 16 : 0 }],
-      }}
-    />
-  );
+  return <UiSwitch testID={props.testID} label={props.label} checked={props.checked} onChange={props.onChange} />;
 }
 
 export function SettingsView(props: {
@@ -203,6 +181,7 @@ export function SettingsView(props: {
   const localRulers = signal("");
   const localHiddenPatterns = signal("");
   const localAssociations = signal("");
+  const localAnimation = signal<AnimationStyle>("snappy");
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
   const kbAction = signal<string>("commands");
@@ -247,6 +226,8 @@ export function SettingsView(props: {
       ? formatPatterns(exp.hiddenPatterns.filter((x): x is string => typeof x === "string"))
       : "");
     localAssociations.set(formatAssociations(associationsInDocument(doc)));
+    const look = isPlainObject(doc.appearance) ? doc.appearance : {};
+    localAnimation.set(parseAnimationStyle(look.animation));
     userBindings.set(parseKeybindings(doc.keybindings));
   }
 
@@ -357,6 +338,10 @@ export function SettingsView(props: {
       setOrDelete(explorer, "hiddenPatterns", localHiddenPatterns().trim() ? patterns : undefined);
       pruneEmptySection(doc, "explorer");
       writeAssociations(doc, localAssociations());
+
+      const look = ensureNestedObject(doc, "appearance");
+      setOrDelete(look, "animation", localAnimation() === "snappy" ? undefined : localAnimation());
+      pruneEmptySection(doc, "appearance");
 
       const bindings = userBindings();
       if (bindings.length > 0) doc.keybindings = bindings;
@@ -746,6 +731,27 @@ export function SettingsView(props: {
                       <Input testID="settings-local-hidden-patterns" value={localHiddenPatterns()} placeholder=".git"
                         autoCorrect={false} autoCapitalize="none"
                         onChange={({ value }) => localHiddenPatterns.set(value)} style={{ ...inputStyle, width: 220 }} />
+                    </SettingRow>
+                  </View>
+                </View>
+              </If>
+
+              <If when={scope() === "local" && category() === "interface"}>
+                <View style={{ gap: space.cozy }}>
+                  <Text style={sectionHeaderStyle}>{t("settings.section.interface")}</Text>
+                  <View style={cardStyle}>
+                    <SettingRow first testID="settings-local-animation-row" label={t("settings.animation.label")} description={t("settings.animation.description")}>
+                      <Segmented
+                        testID="settings-local-animation"
+                        label={t("settings.animation.label")}
+                        value={localAnimation()}
+                        options={[
+                          { value: "snappy", label: t("settings.animation.snappy") },
+                          { value: "natural", label: t("settings.animation.natural") },
+                          { value: "off", label: t("settings.animation.off") },
+                        ]}
+                        onChange={(value) => localAnimation.set(value)}
+                      />
                     </SettingRow>
                   </View>
                 </View>

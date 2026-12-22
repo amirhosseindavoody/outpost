@@ -1,0 +1,106 @@
+// Form controls on their nsh/base counterparts: a switch whose knob slides
+// (a spring under Natural), and a segmented control whose fills ease.
+
+import { Text, View } from "nsh";
+import { Button, Switch as BaseSwitch } from "nsh/base";
+import { rtlLabel } from "../i18n";
+import { colorTransition, colors, fontSize, radius, shadow, size, slideTransition, space } from "./tokens";
+
+export function Switch(props: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  disabled?: boolean;
+  testID?: string;
+}) {
+  const s = size.switch;
+  return (
+    <BaseSwitch
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      checked={props.checked}
+      disabled={props.disabled}
+      onChange={({ checked }) => props.onChange(checked)}
+      trackStyle={{
+        width: s.w,
+        height: s.h,
+        borderRadius: s.h / 2,
+        padding: 2,
+        justifyContent: "center",
+        backgroundColor: props.checked ? colors.primary : colors.selected,
+        borderWidth: 1,
+        borderColor: props.checked ? colors.primary : colors.border,
+        opacity: props.disabled ? 0.45 : 1,
+        ...colorTransition(),
+      }}
+      thumbStyle={{
+        width: s.knob,
+        height: s.knob,
+        borderRadius: s.knob / 2,
+        backgroundColor: props.checked ? "#ffffff" : colors.foreground,
+        boxShadow: shadow.knob,
+        transform: [{ translateX: props.checked ? s.w - s.knob - 6 : 0 }],
+        ...slideTransition(),
+      }}
+    />
+  );
+}
+
+export type SegmentOption<T extends string> = { value: T; label: string };
+
+/** A row of mutually exclusive choices in a pill track. */
+export function Segmented<T extends string>(props: {
+  value: T;
+  options: readonly SegmentOption<T>[];
+  onChange: (value: T) => void;
+  label: string;
+  testID?: string;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      role="radiogroup"
+      accessibilityLabel={props.label}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        height: size.segmented,
+        padding: 2,
+        gap: 2,
+        borderRadius: radius.md,
+        backgroundColor: colors.accent,
+        borderWidth: 1,
+        borderColor: colors.border,
+      }}
+    >
+      <Each of={[...props.options]} key={(option) => option.value}>
+        {(option) => {
+          const on = () => option().value === props.value;
+          return (
+            <Button
+              testID={props.testID ? `${props.testID}-${option().value}` : undefined}
+              role="radio"
+              selected={on()}
+              accessibilityLabel={option().label}
+              onPress={() => props.onChange(option().value)}
+              style={{
+                height: size.segmented - 6,
+                paddingHorizontal: space.comfy,
+                borderRadius: radius.base,
+                justifyContent: "center",
+                backgroundColor: on() ? colors.elevated : "transparent",
+                boxShadow: on() ? shadow.knob : "none",
+                ...colorTransition(),
+              }}
+              hoverStyle={{ backgroundColor: on() ? colors.elevated : colors.selected }}
+            >
+              <Text style={{ color: on() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: on() ? 600 : 500, ...rtlLabel }}>
+                {option().label}
+              </Text>
+            </Button>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}

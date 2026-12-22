@@ -4,7 +4,8 @@ import { agentStatusText, type PtySession } from "./TerminalPane";
 import { parseConfiguredAgents } from "./agentTranscript";
 import { Icon, IconButton } from "./Icon";
 import { rtlLabel, t } from "./i18n";
-import { colors, fontSize, layout, radius, space, styles } from "./theme";
+import { colors, fontSize, layout, radius, space } from "./theme";
+import { Appear, popoverStyle } from "./ui";
 
 export function configuredAgents(json: string): string[] {
   return parseConfiguredAgents(json).map((agent) => agent.name);
@@ -48,7 +49,7 @@ export function AgentsPanel(props: {
             placement="bottom"
             align="end"
             offset={4}
-            popupStyle={[styles.popover, { width: 200 }]}
+            popupStyle={popoverStyle({ width: 200 })}
             trigger={
               <IconButton
                 testID="new-agent"
@@ -63,7 +64,7 @@ export function AgentsPanel(props: {
               />
             }
           >
-            <View testID="agent-launcher-menu" style={{ gap: space.tight }}>
+            <Appear testID="agent-launcher-menu" style={{ gap: space.tight }}>
               <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.cozy, paddingVertical: space.tight }}>
                 START SESSION
               </Text>
@@ -93,7 +94,7 @@ export function AgentsPanel(props: {
                   )}
                 </Each>
               </If>
-            </View>
+            </Appear>
           </Popover>
           <IconButton testID="refresh-agents" icon="refresh-cw" label="Refresh agents" disabled={props.busy} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
           <IconButton testID="agents-settings" icon="sliders-horizontal" label="Agent settings" size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onSettings} />

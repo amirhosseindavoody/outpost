@@ -6,6 +6,7 @@ import { resolveMarkdownTarget } from "./MarkdownPreview";
 import { Icon, IconButton, type IconName } from "./Icon";
 import { rtlLabel, t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
+import { Appear, popoverStyle } from "./ui";
 import {
   agentAcceptsModel,
   agentModelChoices,
@@ -623,7 +624,7 @@ function AgentComposer(props: {
               placement="bottom"
               align="start"
               offset={4}
-              popupStyle={{ backgroundColor: colors.elevated, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: space.tight, width: 280 }}
+              popupStyle={popoverStyle({ padding: space.tight, gap: 0, width: 280 })}
               trigger={
                 <Button testID="agent-pick-agent" style={fieldButton}>
                   <Icon name="bot" size={layout.iconXs} color={colors.primary} />
@@ -632,6 +633,7 @@ function AgentComposer(props: {
                 </Button>
               }
             >
+              <Appear>
               <Each of={props.store.picker()} key={(agent) => agent.name}>
                 {(agent) => (
                   <Button
@@ -644,6 +646,7 @@ function AgentComposer(props: {
                   </Button>
                 )}
               </Each>
+              </Appear>
             </Popover>
           </Field>
           <If when={chosen()?.syntheticMock}>

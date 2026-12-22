@@ -16,6 +16,8 @@ import { createNavigationHistory } from "./src/navigation";
 import { formatEditorSearchStatus, previewReplacementText } from "./src/editorSearch";
 import { groupSearchMatches, parseGlobList } from "./src/SearchPanel";
 import { colors } from "./src/theme";
+import { duration, motion, parseAnimationStyle } from "./src/ui";
+import { resolveEffectiveSettings } from "./src/settings";
 import type { AgentEvent } from "./src/agentTranscript";
 import type { LspInstallStatus } from "./src/workspaceEvents";
 
@@ -1678,6 +1680,9 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   await app.press("id:settings-category-explorer");
   await app.waitFor("id:settings-local-hidden-patterns");
   await app.type("id:settings-local-hidden-patterns", ".git, *.pyc, dist");
+  await app.press("id:settings-category-interface");
+  await app.waitFor("id:settings-local-animation");
+  await app.press("id:settings-local-animation-natural");
   await app.press("id:settings-category-keybindings");
   await app.waitFor("id:settings-kb-key");
   await app.type("id:settings-kb-key", "mod+j");
@@ -1691,6 +1696,7 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   expect(savedClient.editor.fontSize).toBe(16);
   expect(savedClient.terminal.fontSize).toBe(15);
   expect(savedClient.editor.wordWrap).toBe(true);
+  expect(savedClient.appearance).toEqual({ animation: "natural" });
   expect(savedClient.explorer.hiddenPatterns).toEqual([".git", "*.pyc", "dist"]);
   expect(savedClient.keybindings).toEqual([{ key: "mod+j", action: "toggleWrap", context: "editor" }]);
   expect(app.shows("id:entry-dist")).toBe(false);
@@ -5126,6 +5132,37 @@ test("keeps language tools off until the workspace is trusted", async () => {
   await app.waitFor("id:workspace-env");
   expect(app.texts()).toContain("venv");
   await app.waitUntil(() => lspCalls > 0);
+});
+
+test("scales motion by the animation setting", () => {
+  expect(duration(motion.popover, "snappy")).toBe(160);
+  expect(duration(motion.popover, "natural")).toBe(256);
+  expect(duration(motion.popover, "off")).toBe(0);
+  expect(parseAnimationStyle("natural")).toBe("natural");
+  expect(parseAnimationStyle("fast")).toBe("snappy");
+  expect(resolveEffectiveSettings(JSON.stringify({ appearance: { animation: "off" } }), "{}").animation).toBe("off");
+  expect(resolveEffectiveSettings("{}", "{}").animation).toBe("snappy");
+});
+
+test("opens the command palette with Animation off and still runs a command", async () => {
+  const app = await open("App.tsx", {
+    width: 1100,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...modules()["outpost-native"],
+        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: JSON.stringify({ appearance: { animation: "off" } }) }),
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:open-command-palette");
+  await app.waitFor("id:command-palette");
+  expect(app.shows("id:command-palette-backdrop")).toBe(true);
+  await app.type("id:palette-query", "Search in workspace");
+  await app.waitFor("id:palette-workspace-search");
+  await app.press("id:palette-workspace-search");
+  await app.waitUntil(() => !app.shows("id:command-palette"));
 });
 
 test("keeps UI zoom separate from content zoom", async () => {
