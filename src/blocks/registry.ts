@@ -1,7 +1,8 @@
 // Blocks: every surface in the centre dock is an instance of a block kind.
 // A file tab is the editor block (or a viewer, see openers.ts); settings, a
 // diff, Git history, the replace preview and an agent session are blocks
-// too, so they open as tabs beside files, split and move like them.
+// too, so they open as tabs beside files, split and move like them. So is
+// an explorer (`files`): the sidebar has one, and more can open in the dock.
 //
 // An instance's dock id is `block:<kind>` for a kind that has one instance
 // (settings, history) and `block:<kind>:<key>` for one with many (a diff per
@@ -11,7 +12,9 @@ import type { IconName } from "../Icon";
 
 export const BLOCK_PREFIX = "block:";
 
-export type BlockKind = "settings" | "history" | "replace" | "diff" | "agent";
+export type BlockKind = "settings" | "history" | "replace" | "diff" | "agent" | "files";
+
+export const BLOCK_KINDS: readonly BlockKind[] = ["settings", "history", "replace", "diff", "agent", "files"];
 
 export type BlockInfo = {
   title: string;
@@ -35,7 +38,7 @@ export function parseBlockId(id: string): { kind: BlockKind; key: string | null 
   const rest = id.slice(BLOCK_PREFIX.length);
   const colon = rest.indexOf(":");
   const kind = (colon < 0 ? rest : rest.slice(0, colon)) as BlockKind;
-  if (!["settings", "history", "replace", "diff", "agent"].includes(kind)) return null;
+  if (!BLOCK_KINDS.includes(kind)) return null;
   return { kind, key: colon < 0 ? null : rest.slice(colon + 1) };
 }
 
