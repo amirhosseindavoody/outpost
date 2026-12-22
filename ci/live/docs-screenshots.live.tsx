@@ -31,7 +31,10 @@ async function openPath(app: App, path: string) {
   }
   await app.waitFor(`id:entry-${path}`);
   await app.press(`id:entry-${path}`);
-  await app.waitFor(`id:editor-tab-${path}`, { timeout: 15_000 });
+  // A file tab's id is its path; a viewer's is `view:<path>`; an extension
+  // block opened on a file has a block id, so only wait for something to open.
+  await app.waitUntil(() => app.shows(`id:editor-tab-${path}`) || app.shows(`id:editor-tab-view:${path}`) || says(app, `: ${path.split("/").pop()}`), { timeout: 15_000 });
+  await app.wait(800);
 }
 
 test("the window: explorer, editor, terminal panel and status bar", async () => {
@@ -94,7 +97,7 @@ test("viewers picked by the opener registry", async () => {
   await shot(app, "viewer-archive");
   await openPath(app, "data/colors.log");
   await shot(app, "viewer-colored-output");
-  await app.rightClick("id:editor-tab-data/colors.log");
+  await app.rightClick("id:editor-tab-view:data/colors.log");
   await shot(app, "dock-tab-menu");
   await app.keyboard.press("Escape");
 }, 180_000);
@@ -143,6 +146,8 @@ test("an extension block opened on a file", async () => {
 
 test("an agent session: conversation, changes, artifacts, side question, fork", async () => {
   const app = await open("../../App.tsx");
+  await palette(app, "Close all tabs");
+  await app.wait(500);
   await app.press("id:tab-agents");
   await app.waitFor("id:agent-new-session", { timeout: 20_000 });
   await app.press("id:agent-new-session");
@@ -167,7 +172,7 @@ test("an agent session: conversation, changes, artifacts, side question, fork", 
   await shot(app, "agent-side-question");
   await app.press("id:agent-side-close");
   await app.press("id:agent-fork");
-  await app.waitFor("id:agent-forked-from", { timeout: 20_000 });
+  await app.waitUntil(() => says(app, "This fork"), { timeout: 20_000 });
   await app.type("id:agent-follow-up", "Run the tests");
   await app.press("id:agent-send");
   await app.waitFor("id:prompt-bar", { timeout: 30_000 });
