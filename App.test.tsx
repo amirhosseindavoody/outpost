@@ -6736,7 +6736,10 @@ test("the agent panel tracks changes and artifacts, forks a conversation and ask
   await app.waitUntil(() => app.value("id:agent-follow-up") === "Now add a changelog");
 
   // The fork links back to its parent, and the parent lists the fork.
+  console.log("DBG before", ["s1", "s2", "s3"].map((id) => `${id}:${app.shows("id:editor-tab-block:agent:" + id)}:${app.shows("id:block-agent-" + id)}`).join(" "));
   await app.press("id:agent-open-parent");
+  await app.wait(500);
+  console.log("DBG after", ["s1", "s2", "s3"].map((id) => `${id}:${app.shows("id:editor-tab-block:agent:" + id)}:${app.shows("id:block-agent-" + id)}`).join(" "), app.shows("id:agent-breadcrumb"));
   await app.waitUntil(() => !app.shows("id:agent-breadcrumb"));
   await app.press("id:agent-tab-artifacts");
   await app.press("id:agent-artifact-fork-s2");
