@@ -1,11 +1,12 @@
 import { Overlay, Scroll, Text, View, effect, keymap, signal } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Input } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton, type IconName } from "./Icon";
 import { rtlLabel, t } from "./i18n";
-import { colors, font, fontSize, layout, radius, space } from "./theme";
+import { colors, fontSize, layout, space } from "./theme";
+import { Kbd, PanelFrame, PanelRow, Scrim } from "./ui";
 
 export type PaletteMode = "commands" | "themes" | "languages" | "displayLanguages" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
 export type Command = {
@@ -85,24 +86,6 @@ export function commandMatchesQuery(command: { label: string; english?: string }
   if (!needle) return true;
   if (fuzzy(command.label, needle)) return true;
   return Boolean(command.english && fuzzy(command.english, needle));
-}
-
-function KbdChip(props: { keys: string; highlighted?: boolean; testID?: string }) {
-  return (
-    <View
-      testID={props.testID}
-      style={{
-        paddingHorizontal: space.cozy,
-        paddingVertical: 2,
-        borderRadius: radius.base,
-        backgroundColor: props.highlighted ? colors.accent : colors.surface,
-        borderWidth: 1,
-        borderColor: colors.border,
-      }}
-    >
-      <Text style={{ color: colors.muted, fontFamily: font.mono, fontSize: fontSize.label }}>{props.keys}</Text>
-    </View>
-  );
 }
 
 export function CommandPalette(props: {
@@ -273,33 +256,8 @@ export function CommandPalette(props: {
         paddingHorizontal: space.group,
       }}
     >
-      <View
-        testID="command-palette-backdrop"
-        focusable={false}
-        onPress={props.close}
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: 0,
-          bottom: 0,
-          backgroundColor: "rgba(40, 42, 48, 0.28)",
-        }}
-      />
-      <View
-        testID="command-palette"
-        style={{
-          width: layout.paletteWidth,
-          maxWidth: "100%",
-          maxHeight: 440,
-          backgroundColor: colors.elevated,
-          borderRadius: radius.lg,
-          borderWidth: 1,
-          borderColor: colors.border,
-          boxShadow: "0 16px 48px rgba(0, 0, 0, 0.18)",
-          overflow: "hidden",
-        }}
-      >
+      <Scrim testID="command-palette-backdrop" onPress={props.close} />
+      <PanelFrame testID="command-palette" width={layout.paletteWidth} maxWidth="100%" maxHeight={440}>
         <View
           style={{
             flexDirection: "row",
@@ -348,24 +306,11 @@ export function CommandPalette(props: {
                 {(row, index) => {
                   const isSelected = () => selected() === index();
                   return (
-                    <Button
+                    <PanelRow
                       testID={"palette-" + row().key.replace(/:/g, "-")}
                       onPress={() => execute(row())}
                       selected={isSelected()}
                       disabled={row().disabled}
-                      disabledStyle={{ opacity: 0.45 }}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: space.base,
-                        paddingHorizontal: space.base,
-                        paddingVertical: space.cozy,
-                        minHeight: 34,
-                        borderRadius: radius.md,
-                        backgroundColor: isSelected() ? colors.selected : "transparent",
-                      }}
-                      selectedStyle={{ backgroundColor: colors.selected }}
-                      hoverStyle={{ backgroundColor: colors.accent }}
                     >
                       <View style={{ width: layout.icon, height: layout.icon, alignItems: "center", justifyContent: "center" }}>
                         <If when={row().fileIcon} else={<Icon name={row().icon ?? "command"} size={layout.iconSm} color={isSelected() ? colors.foreground : colors.muted} />}>
@@ -383,9 +328,9 @@ export function CommandPalette(props: {
                         </If>
                       </View>
                       <If when={row().shortcut || isSelected()}>
-                        <KbdChip testID={"palette-kbd-" + row().key} keys={row().shortcut || "↵"} highlighted={isSelected()} />
+                        <Kbd testID={"palette-kbd-" + row().key} keys={row().shortcut || "↵"} highlighted={isSelected()} />
                       </If>
-                    </Button>
+                    </PanelRow>
                   );
                 }}
               </Each>
@@ -406,15 +351,15 @@ export function CommandPalette(props: {
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.section }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
-              <KbdChip keys="↑↓" />
+              <Kbd keys="↑↓" />
               <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>Move</Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
-              <KbdChip keys="↵" />
+              <Kbd keys="↵" />
               <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>Select</Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
-              <KbdChip keys="Esc" />
+              <Kbd keys="Esc" />
               <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>Close</Text>
             </View>
           </View>
@@ -430,7 +375,7 @@ export function CommandPalette(props: {
             </Text>
           </If>
         </View>
-      </View>
+      </PanelFrame>
     </Overlay>
   );
 }
