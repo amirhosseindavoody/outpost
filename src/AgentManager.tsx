@@ -79,7 +79,7 @@ function ageLabel(updatedMs: number, nowMs: number): string {
   return t(`agent.time.${age.unit}`, { count: age.count });
 }
 
-function sessionTitle(view: AgentView): string {
+export function sessionTitle(view: AgentView): string {
   return sessionTitleText(view.info.title, view.transcript.items) || t("agent.untitled");
 }
 
@@ -101,6 +101,8 @@ export function AgentSidebar(props: {
   onScope?: (scope: AgentScope) => void;
   /** Switches the window to `root` and opens session `id` there. */
   onOpenInWorkspace?: (root: string, id: string) => void;
+  /** Opens session `id`'s context menu (Open to the Side) at `at`. */
+  onSessionMenu?: (id: string, at?: { x: number; y: number }) => void;
   terminal: JSX.Element;
 }) {
   const mode = signal<"sessions" | "terminal">("sessions");
@@ -151,6 +153,7 @@ export function AgentSidebar(props: {
       selected={props.store.screen() === "session" && props.store.selectedId() === treeRow().view.info.id}
       busy={props.store.busy()}
       onOpen={() => { props.onShowChat(); props.store.openSession(treeRow().view.info.id); }}
+      onMenu={props.onSessionMenu ? (at) => props.onSessionMenu?.(treeRow().view.info.id, at) : undefined}
       onFold={() => toggleFold(treeRow().view.info.id)}
       onDelete={() => { void props.store.close(treeRow().view.info.id); }}
     />
@@ -346,6 +349,7 @@ function SessionRow(props: {
   busy: boolean;
   elsewhere?: string;
   onOpen: () => void;
+  onMenu?: (at?: { x: number; y: number }) => void;
   onFold: () => void;
   onDelete?: () => void;
 }) {
@@ -384,6 +388,7 @@ function SessionRow(props: {
         selected={props.selected}
         accessibilityLabel={props.elsewhere}
         onPress={props.onOpen}
+        onContextMenu={(event) => props.onMenu?.(event.pagePosition)}
         hoverStyle={{ backgroundColor: props.selected ? colors.selected : colors.accent }}
         style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
       >
@@ -492,13 +497,17 @@ export function AgentChat(props: {
   onOpenFile: (path: string) => void;
   onSettings: () => void;
   onTrustWorkspace?: () => void;
+  /** Shows this session whatever the store has selected: a session's own block in the dock. */
+  sessionId?: string;
+  /** What the transcript's back button does; the store's list by default. */
+  onBack?: () => void;
 }) {
   return (
-    <View testID="agent-chat" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
-      <If when={props.store.screen() === "new"} else={
-        <If when={props.store.screen() === "session" && props.store.selectedId()}>
+    <View testID={props.sessionId ? "agent-chat-" + props.sessionId : "agent-chat"} style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
+      <If when={!props.sessionId && props.store.screen() === "new"} else={
+        <If when={props.sessionId || (props.store.screen() === "session" && props.store.selectedId())}>
           {() => {
-            const id = () => props.store.selectedId() ?? "";
+            const id = () => props.sessionId ?? props.store.selectedId() ?? "";
             const view = () => props.store.views()[id()];
             return (
               <If when={view()}>
@@ -511,6 +520,7 @@ export function AgentChat(props: {
                     onOpenTerminal={props.onOpenTerminal}
                     onOpenFile={props.onOpenFile}
                     onTrustWorkspace={props.onTrustWorkspace}
+                    onBack={props.onBack}
                   />
                 )}
               </If>
@@ -754,6 +764,7 @@ function AgentTranscript(props: {
   onOpenTerminal: (agentName: string) => void;
   onOpenFile: (path: string) => void;
   onTrustWorkspace?: () => void;
+  onBack?: () => void;
 }) {
   const openRows = signal<Record<string, boolean>>({});
   const tab = signal<"chat" | "changes" | "artifacts">("chat");
@@ -854,7 +865,7 @@ function AgentTranscript(props: {
   return (
     <View testID="agent-session-view" style={{ flex: 1, minHeight: 0 }}>
       <View style={chatHeader}>
-        <IconButton testID="agent-back" icon="chevron-left" label={t("agent.back")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.store.closeView()} />
+        <IconButton testID="agent-back" icon="chevron-left" label={t("agent.back")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onBack ? props.onBack() : props.store.closeView()} />
         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
           <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>{sessionTitle(props.view())}</Text>
           <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
