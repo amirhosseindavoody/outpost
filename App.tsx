@@ -3445,7 +3445,8 @@ function App() {
               connected={() => connectionState() === "connected"}
               onTitle={(title) => {
                 const entry = terminalBlocks()[key];
-                if (!entry || !title || entry.title === title) return;
+                // An extension's tui block keeps its own title.
+                if (!entry || entry.ownsShell || !title || entry.title === title) return;
                 terminalBlocks.set({ ...terminalBlocks(), [key]: { ...entry, title } });
                 editor.openBlock(id, { title, icon: "terminal" }, false);
               }}
