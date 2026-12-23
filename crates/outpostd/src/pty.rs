@@ -1,5 +1,5 @@
 use crate::{
-    shell::{Config, Shell},
+    shell::{AgentConfig, Config, Shell},
     workspace::Workspace,
 };
 use anyhow::{Context, Result, anyhow, ensure};
@@ -84,6 +84,40 @@ impl Sessions {
         size: TerminalSize,
         extra_env: &[(String, String)],
     ) -> Result<PtySession> {
+        self.spawn_launch(workspace, config, agent, None, size, extra_env)
+    }
+
+    /// A terminal that runs `argv` (a package's terminal block) instead of
+    /// the shell.
+    pub fn spawn_program(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        name: &str,
+        argv: &[String],
+        size: TerminalSize,
+        extra_env: &[(String, String)],
+    ) -> Result<PtySession> {
+        ensure!(!argv.is_empty(), "a terminal program needs a command");
+        let program = AgentConfig {
+            name: name.to_owned(),
+            command: argv[0].clone(),
+            args: argv[1..].to_vec(),
+            backend: None,
+            models: Vec::new(),
+        };
+        self.spawn_launch(workspace, config, None, Some(program), size, extra_env)
+    }
+
+    fn spawn_launch(
+        &mut self,
+        workspace: &Workspace,
+        config: &Config,
+        agent: Option<String>,
+        program: Option<AgentConfig>,
+        size: TerminalSize,
+        extra_env: &[(String, String)],
+    ) -> Result<PtySession> {
         ensure!(
             self.sessions.len() < 64,
             "daemon PTY limit reached; close an existing session"
@@ -107,7 +141,11 @@ impl Sessions {
             workspace.path(),
         ));
         let extra_env = env.as_slice();
-        let (shell, command) = if let Some(name) = agent.as_ref() {
+        let (shell, command) = if let Some(program) = program.as_ref() {
+            // A package's terminal block goes by its kind's title.
+            let (shell, _) = Shell::spawn_agent(workspace, program, size.rows, size.cols, extra_env)?;
+            (shell, program.name.clone())
+        } else if let Some(name) = agent.as_ref() {
             let agent = config
                 .agents
                 .iter()

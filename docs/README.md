@@ -31,7 +31,6 @@ These pages are grouped by the question they answer. Each page is short and link
 - [Openers and viewers](concepts/openers.md)
 - [Terminals](concepts/terminals.md)
 - [Agent sessions](concepts/agents.md)
-- [Extensions](concepts/extensions.md)
 - [Settings and keybindings](concepts/settings.md)
 
 ## What to expect: [behavior](behavior/README.md)
@@ -40,7 +39,6 @@ These pages are grouped by the question they answer. Each page is short and link
 - [Files, buffers and saving](behavior/files-and-saving.md)
 - [Terminals](behavior/terminals.md)
 - [Agent sessions](behavior/agents.md)
-- [Extensions](behavior/extensions.md)
 - [Language servers](behavior/language-servers.md)
 - [Ports and tunnels](behavior/ports.md)
 - [Limits](behavior/limits.md): every size, count and timeout in one table.

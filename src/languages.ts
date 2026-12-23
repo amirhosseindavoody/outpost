@@ -80,7 +80,7 @@ const REPRESENTATIVE_IDS: Record<string, string> = Object.fromEntries(
   Object.entries(LANGUAGE_FILES).map(([id, file]) => [file, id]),
 );
 
-export type ExtensionLanguage = {
+export type AddedLanguage = {
   id: string;
   extensions: string[];
   filenames: string[];
@@ -89,7 +89,7 @@ export type ExtensionLanguage = {
 
 export type LanguageContext = {
   associations: Record<string, string>;
-  extensionLanguages: readonly ExtensionLanguage[];
+  addedLanguages: readonly AddedLanguage[];
   overrides?: Readonly<Record<string, string>>;
 };
 
@@ -157,10 +157,10 @@ function associationId(name: string, associations: Record<string, string>): stri
   return best?.id;
 }
 
-function extensionMatch(name: string, languages: readonly ExtensionLanguage[]): ExtensionLanguage | undefined {
+function extensionMatch(name: string, languages: readonly AddedLanguage[]): AddedLanguage | undefined {
   const lower = name.toLowerCase();
-  let byName: ExtensionLanguage | undefined;
-  let byExt: ExtensionLanguage | undefined;
+  let byName: AddedLanguage | undefined;
+  let byExt: AddedLanguage | undefined;
   let extLen = -1;
   for (const language of languages) {
     if (!byName && language.filenames.some((file) => file === name || file.toLowerCase() === lower)) {
@@ -177,7 +177,7 @@ function extensionMatch(name: string, languages: readonly ExtensionLanguage[]): 
   return byName ?? byExt;
 }
 
-function hintFor(id: string, languages: readonly ExtensionLanguage[], fileName: string): string {
+function hintFor(id: string, languages: readonly AddedLanguage[], fileName: string): string {
   if (LANGUAGE_FILES[id]) return LANGUAGE_FILES[id];
   const contributed = languages.find((language) => language.id.toLowerCase() === id);
   const mapped = contributed?.mapsTo ? cleanId(contributed.mapsTo) : "";
@@ -193,12 +193,12 @@ function hintFor(id: string, languages: readonly ExtensionLanguage[], fileName: 
 export function resolveLanguage(
   fileName: string,
   associations: Record<string, string>,
-  extensionLanguages: readonly ExtensionLanguage[],
+  addedLanguages: readonly AddedLanguage[],
 ): string {
   const name = basename(fileName);
-  const id = associationId(name, associations) ?? extensionMatch(name, extensionLanguages)?.id.toLowerCase();
+  const id = associationId(name, associations) ?? extensionMatch(name, addedLanguages)?.id.toLowerCase();
   if (!id) return name;
-  return hintFor(id, extensionLanguages, name);
+  return hintFor(id, addedLanguages, name);
 }
 
 export function editorLanguageHint(path: string, ctx?: LanguageContext): string {
@@ -207,7 +207,7 @@ export function editorLanguageHint(path: string, ctx?: LanguageContext): string 
   const associations = override
     ? { ...(ctx?.associations ?? {}), [name]: override }
     : ctx?.associations ?? {};
-  return resolveLanguage(name, associations, ctx?.extensionLanguages ?? []);
+  return resolveLanguage(name, associations, ctx?.addedLanguages ?? []);
 }
 
 /** Language id for a resolved hint or an ordinary file name. */
@@ -229,18 +229,18 @@ export function languageLabelFor(hint: string | null | undefined): string {
   return LANGUAGE_LABELS[id] ?? id.toUpperCase();
 }
 
-export function languageChoices(extensionLanguages: readonly ExtensionLanguage[]): LanguageChoice[] {
+export function languageChoices(addedLanguages: readonly AddedLanguage[]): LanguageChoice[] {
   const choices: LanguageChoice[] = [];
   const seen = new Set<string>();
   for (const id of Object.keys(LANGUAGE_FILES)) {
     seen.add(id);
     choices.push({ id, label: LANGUAGE_LABELS[id] ?? id, detail: "Language" });
   }
-  for (const language of extensionLanguages) {
+  for (const language of addedLanguages) {
     const id = language.id.trim().toLowerCase();
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    choices.push({ id, label: LANGUAGE_LABELS[id] ?? language.id, detail: "Extension" });
+    choices.push({ id, label: LANGUAGE_LABELS[id] ?? language.id, detail: "Package" });
   }
   return choices;
 }

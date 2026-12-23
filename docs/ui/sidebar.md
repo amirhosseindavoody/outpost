@@ -13,7 +13,7 @@ The activity bar on the far left picks what the sidebar shows. The button at the
 
 ## Explorer
 
-The workspace's files with Git colors, a filter box, a Markdown contents list for the active file, and sections that extensions add. See [Explorer](explorer.md).
+The workspace's files with Git colors, a filter box, a Markdown contents list for the active file, and sections that packages add. See [Explorer](explorer.md).
 
 ## Source Control
 

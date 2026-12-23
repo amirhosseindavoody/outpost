@@ -20,9 +20,10 @@ outpost keeps your settings and its state in a handful of files. Files on **your
 | Daemon config | `$OUTPOST_CONFIG`, else `$XDG_CONFIG_HOME/outpost/config.json` | Shell and arguments, language servers, agents. Settings that start programs can only be set here. |
 | Workspace settings | `<root>/.outpost/settings.json` | Per-workspace editor, terminal and explorer overrides, and opener choices. The daemon refuses `terminal.shell`, `terminal.args` and `lsp` here. |
 | Trust choices | `workspace-trust.json` in the daemon config folder | Restricted, trusted or blocked, per root. |
-| User extensions | `extensions/<id>/` in the daemon config folder | Extensions for every workspace on this host, including ones installed from Git (with `.outpost-install.json` recording the URL and commit). |
-| Extension settings | `extension-settings/<id>.json` in the daemon config folder | Values of an extension's settings, secrets included. Readable by the daemon's user only. |
-| Workspace extensions | `<root>/.outpost/extensions/<id>/` | Extensions for one workspace; they load only once it is trusted. |
+| User packages | `packages/<id>/` in the daemon config folder | Packages for every workspace on this host, including ones installed from Git (with `.outpost-install.json` recording the URL and commit). |
+| Package settings | `package-settings/<id>.json` in the daemon config folder | Values of a package's settings, secrets included. Readable by the daemon's user only. |
+| Package switches | `package-state.json` in the daemon config folder | Which packages are off, per workspace. |
+| Workspace packages | `<root>/.outpost/packages/<id>/` | Packages for one workspace; they show only once it is trusted. |
 | Draft checkpoints | `$XDG_STATE_HOME/outpost/` (mode `0700`) | Unsaved buffers and untitled buffers, for recovery. |
 | Large-file journals | `$XDG_STATE_HOME/outpost/large/` | Edits to a file over 1 MiB, written before they apply, so a crash can recover them. |
 | Agent transcripts | `$XDG_STATE_HOME/outpost/agents/` | Each session's transcript and the agent's own session id, for resume after a restart. |

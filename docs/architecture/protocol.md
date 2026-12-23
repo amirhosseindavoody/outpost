@@ -31,7 +31,7 @@ Requests fall into families, each with its section in the reference:
 | Agents | `agent_list`, `agent_list_all`, `agent_permission`, `prompt_list`, `agent_touches`, `agent_setup` |
 | Blocks and layout | `block_kinds`, `block_list`, `block_new`, `block_call`, `layout_get`, `layout_set`, `selection_set` |
 | Daemon, workspace and trust | `daemon_status`, `daemon_config_update`, `workspace_config`, `workspace_trust_set` |
-| Extensions | `list_extensions`, `install_extension`, `extension_settings`, `run_extension_command` |
+| Packages | `package_list`, `set_package_enabled`, `install_package`, `package_settings` |
 | Client commands | `client_command_post`, `client_command_poll`, `client_command_done` |
 
 ## The event stream

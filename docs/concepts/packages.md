@@ -2,6 +2,18 @@
 
 A **package** is a folder whose `outpost.json` lists block kinds, and nothing else. Each kind becomes part of the [block registry](blocks.md#the-block-registry) as `<package id>/<kind>`, and each block of it runs as its own program on the workspace's host. That program keeps its own state, pushes what it wants to show whenever it likes, answers calls on its methods, and calls other blocks the same way an agent does. Outpost needs no new code to host it.
 
+Packages are the only way to add to outpost. Everything an add-on used to contribute is something a block kind says about itself:
+
+| To add | A kind… |
+| --- | --- |
+| A pane in the dock | shows a `view` (or runs in a `terminal`). |
+| A sidebar section | shows a `view` with `"place": "sidebar"`. The daemon starts one with the workspace. |
+| A palette command | has a method with `"palette": "Title"`. |
+| A key | has a method with `"key": "mod+shift+n"`. |
+| Something that reacts to events | shows `none`, has `"autostart": true`, and `subscribe`s to topics. |
+| A viewer for a file type | has `"opens": {"extensions", "globs", "priority"}`. |
+| Languages and highlighters | lists `languages` and `highlighters`. |
+
 ## Where packages come from
 
 | Folder | Loads |
@@ -20,6 +32,7 @@ Package blocks run only in trusted workspaces, because their programs run in the
   "name": "Counter",
   "version": "1.0.0",
   "requires": ["program:python3"],
+  "settings": [{ "key": "step", "title": "Step", "type": "text", "default": "1" }],
   "blocks": [
     {
       "kind": "counter",
@@ -27,19 +40,25 @@ Package blocks run only in trusted workspaces, because their programs run in the
       "show": "view",
       "run": ["python3", "${package}/counter.py"],
       "methods": [
-        { "name": "increment", "description": "Adds one.", "input_schema": { "type": "object" } }
+        { "name": "increment", "description": "Adds one.", "input_schema": { "type": "object" },
+          "palette": "Add one to the counter", "key": "mod+alt+i" }
       ]
     }
   ]
 }
 ```
 
-- `show` is `view` (the block pushes a view that the window draws in the dock) or `none` (a service with no pane that runs in the background).
-- `run` is the program and its arguments; `${package}` is the package's folder.
-- `methods` are what callers can call, with JSON schemas. Every block also has `view` and `close`, which the daemon answers itself, and its kind has `new`.
-- `requires` lists `protocol:<n>`, `program:<name>`, `os:<name>` or `client:<feature>`. A package whose requirements aren't met doesn't run.
+- `show` is `view` (the block pushes a view that the window draws), `terminal` (its program runs in a terminal in the dock, with `OUTPOST_BLOCK` and, when it opened a file, `OUTPOST_BLOCK_PATH` set) or `none` (a service with no pane that runs in the background).
+- `place` is `dock` (the default) or `sidebar`, for a view that shows as a section under the explorer.
+- `run` is the program and its arguments; `${package}` is the package's folder. The program also gets `OUTPOST_PACKAGE_DIR` and each setting as `OUTPOST_SETTING_<KEY>` (a switch as `1` or `0`).
+- `methods` are what callers can call, with JSON schemas. Every view or service block also has `view` and `close`, which the daemon answers itself, and its kind has `new`. A method with `palette` shows in the command palette, and one with `key` is bound to that key, unless outpost or you already bind it. When a palette method returns a string or `{"text"}`, the text opens in a buffer.
+- `autostart` starts one block of the kind with the workspace (a service). A sidebar view always starts with the workspace.
+- `opens` makes the kind a viewer: opening a matching file starts a block with `params.path` set, ranked against the built-in viewers by `priority` (the text editor is 0, tables 60, images 70). Open With lists it too.
+- `languages` (`id`, `extensions` like `.wgsl`, `filenames`, `mapsTo`) and `highlighters` (`id`, `pattern`, `scope` glob, `color` as a theme token or `#rrggbb`) are data for the editor.
+- `settings` (`key`, `title`, `description`, `type` of `text`, `switch` or `secret`, `default`) show as a form under the package in **Settings ▸ Packages**. The program gets them in `start` too, secrets left out.
+- `requires` lists `protocol:<n>`, `program:<name>`, `os:<name>` or `client:<feature>` (`view`, `terminal`, `sidebar`, `palette`, `keys`, `opens`, `languages`, `highlighters`, `settings`, `events`). A package whose requirements aren't met doesn't run, and Settings greys it out with what is missing.
 
-`docs/examples/packages/dev.outpost.counter` is a complete package. Copy it into `<config dir>/packages/` to try it: **Open Counter** in the palette starts one in the dock.
+`docs/examples/packages/dev.outpost.counter` and `docs/examples/packages/demo.notes` are complete packages. Copy one into `<config dir>/packages/` (or a workspace's `.outpost/packages/`) to try it: **Open Counter** in the palette starts a counter in the dock, and Demo Notes adds a Notes section to the sidebar, opens `.note` files in its board, and runs a clock in a terminal.
 
 ## How a block talks
 
@@ -47,7 +66,7 @@ A block's program reads and writes JSON lines on stdin and stdout. What it write
 
 | From the daemon | Meaning |
 | --- | --- |
-| `{"type":"start","id","kind","params","root"}` | The first line: the block's id and what `new` was given. |
+| `{"type":"start","id","kind","params","root","settings"}` | The first line: the block's id, what `new` was given (`params.path` when it opened a file) and its package's settings, secrets left out. |
 | `{"type":"call","req":n,"method","args"}` | Someone called a method. Answer with a `result` for the same `req`. |
 | `{"type":"result","req":n,"value"}` or `{…,"error"}` | The answer to a call the block made. |
 | `{"type":"event","topic","data","seq"}` | Something happened in the workspace that the block subscribed to. |
@@ -92,6 +111,17 @@ A view is `{"title"?, "items": [...]}`. An item is one of:
 
 A button, or a list or tree row with a `method`, calls that method with its `args` and `inputs`, what the inputs hold by name. The window draws a new view when the block pushes one. Items the window doesn't know are left out.
 
+## Turning packages on and off, installing and settings
+
+**Settings ▸ Packages** lists every package of the host and, once it is trusted, of the workspace. Each can be turned on or off for this workspace; turning one off stops its blocks. **Install from Git** asks first, then the daemon:
+
+- clones the URL (https, ssh or `user@host:path`) shallowly, with no submodules and no hooks, in at most 2 minutes; `file:` and `ext:` transports are refused;
+- reads the id from its `outpost.json`, checks the manifest and moves it into the host's packages folder, dropping `.git` and recording the URL and commit;
+- refuses an id that is already there, unless you update a package that was itself installed from a URL (its running blocks stop and start again);
+- turns it on for the current workspace.
+
+Remove deletes only packages installed this way, with their settings. Settings are kept on the daemon's host in `package-settings/<id>.json`, readable by the daemon's user only. Secrets are never sent back to the window: the form only shows whether each one is set. From a terminal: `outpost api packages`, `outpost api install <url> [<ref>] [--update]`, `outpost api uninstall <id>`, `outpost api enable <id>`, `outpost api disable <id>` and `outpost api settings <id> [json]`.
+
 ## Limits
 
-At most 32 package blocks run in one workspace. A line is at most 1 MiB, and the daemon keeps a block's last 200 log lines. A package lists at most 32 block kinds of at most 64 methods each.
+At most 32 package blocks run in one workspace. A line is at most 1 MiB, and the daemon keeps a block's last 200 log lines. A package lists at most 32 block kinds of at most 64 methods each, and at most 64 settings. The old `extension.json` format is not read: a manifest has `"outpost": 2` and unknown fields are refused.

@@ -8,17 +8,14 @@
 // (settings, history) and `block:<kind>:<key>` for one with many (a diff per
 // file). Blocks have no daemon buffer behind them. A package block is
 // `block:pkg:<its daemon id>`, such as `block:pkg:dev.example.notes/board:1`.
-// An extension's block is
-// `block:ext:<extension>/<block>`, or `...@<path>` when an opener opened it
-// on a file.
 
 import type { IconName } from "../Icon";
 
 export const BLOCK_PREFIX = "block:";
 
-export type BlockKind = "settings" | "history" | "replace" | "diff" | "agent" | "files" | "terminal" | "activity" | "ext" | "ports" | "pkg";
+export type BlockKind = "settings" | "history" | "replace" | "diff" | "agent" | "files" | "terminal" | "activity" | "ports" | "pkg";
 
-export const BLOCK_KINDS: readonly BlockKind[] = ["settings", "history", "replace", "diff", "agent", "files", "terminal", "activity", "ext", "ports", "pkg"];
+export const BLOCK_KINDS: readonly BlockKind[] = ["settings", "history", "replace", "diff", "agent", "files", "terminal", "activity", "ports", "pkg"];
 
 export type BlockInfo = {
   title: string;
@@ -49,20 +46,4 @@ export function parseBlockId(id: string): { kind: BlockKind; key: string | null 
 /** Kinds whose instances are the same thing as a test id (`block-settings`). */
 export function blockTestId(id: string): string {
   return id.replace(/[^a-z0-9-]+/gi, "-").replace(/-+$/, "");
-}
-
-/** The dock key of an extension block: `<extension>/<block>[@<path>]`. */
-export function extensionBlockKey(extension: string, block: string, path?: string): string {
-  return path === undefined ? `${extension}/${block}` : `${extension}/${block}@${path}`;
-}
-
-/** The parts of an extension block's key, or null. */
-export function parseExtensionBlockKey(key: string): { extension: string; block: string; path?: string } | null {
-  const at = key.indexOf("@");
-  const head = at < 0 ? key : key.slice(0, at);
-  const slash = head.indexOf("/");
-  if (slash <= 0 || slash === head.length - 1) return null;
-  const parts: { extension: string; block: string; path?: string } = { extension: head.slice(0, slash), block: head.slice(slash + 1) };
-  if (at >= 0) parts.path = key.slice(at + 1);
-  return parts;
 }

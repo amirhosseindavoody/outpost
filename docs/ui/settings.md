@@ -10,9 +10,9 @@ Settings opens as a tab in the dock (`Ctrl+,` or the gear at the bottom of the a
 
 | Scope | Categories |
 | --- | --- |
-| Local | Editor, Terminal, Explorer, Interface, Keybindings, Extensions |
-| Daemon | Terminal (shell), Agents, Language servers, Extensions |
-| Workspace | Editor, Terminal, Explorer, Extensions |
+| Local | Editor, Terminal, Explorer, Interface, Keybindings, Packages |
+| Daemon | Terminal (shell), Agents, Language servers, Packages |
+| Workspace | Editor, Terminal, Explorer, Packages |
 
 ## Interface
 
@@ -32,16 +32,14 @@ Each workspace setting can **Inherit** the Local value or override it with **On*
 
 **Agent definitions** is the `agents` list in JSON. **Teach agents to use outpost** installs or removes the stub skill and session hook for Claude Code, Codex, OpenCode and Pi on the daemon's host, and shows each agent's status. See [agent sessions](../concepts/agents.md#teaching-agents-about-outpost).
 
-## Extensions
+## Packages
 
-![The Extensions category with Install from Git and the demo extension](../images/settings-extensions.png)
+![The Packages category with Install from Git and the demo notes package](../images/settings-packages.png)
 
-- **Reload extensions** reads the manifests again.
+- **Reload packages** reads the manifests again.
 - **Install from Git** takes a repository URL and an optional branch or tag; the window asks before the daemon installs it.
-- Each extension has a switch for this workspace, its source (workspace or user) and version, its settings form, and **Uninstall** if it was installed from Git.
-- An extension that can't run is greyed out with the reason:
-
-![An extension greyed out because a program it needs is missing](../images/settings-extension-requires.png)
+- Each package has a switch for this workspace, its source (workspace or user) and version, the keys it binds, the services it runs in the background, its settings form, and **Remove** if it was installed from Git.
+- A package that can't run is greyed out with the reason. See [packages](../concepts/packages.md).
 
 ## Keybindings
 

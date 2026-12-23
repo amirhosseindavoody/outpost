@@ -561,11 +561,6 @@ impl Shell {
                                     "terminal.activity",
                                     serde_json::json!({ "block": block, "state": state, "message": message }),
                                 );
-                                crate::extensions::emit(
-                                    &root,
-                                    "terminal_activity",
-                                    serde_json::json!({ "block": block, "state": state, "message": message }),
-                                );
                             }
                         }
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -576,7 +571,6 @@ impl Shell {
                 crate::events::pulse();
                 if let Some(block) = &block {
                     crate::bus::publish(&root, "terminal.exit", serde_json::json!({ "block": block }));
-                    crate::extensions::emit(&root, "terminal_exit", serde_json::json!({ "block": block }));
                 }
             })?;
         Ok((shell, program))

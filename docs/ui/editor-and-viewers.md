@@ -40,8 +40,8 @@ A file over 1 MiB opens in the **large file view**: one page of the file at a ti
 
 A diff tab (from Source Control, a commit, a conflict or an agent's change) shows the old and new text side by side or inline. From Source Control, single hunks can be staged, unstaged or reverted from the diff.
 
-## Extension blocks on files
+## Package blocks on files
 
-An extension's opener can send files to one of its blocks. The demo extension opens `.note` files in its notes board:
+A package's block kind can open files of its own types. The demo notes package (`docs/examples/packages/demo.notes`) opens `.note` files in its notes board, a block that pushes its own view:
 
-![The demo notes board opened on data/todo.note](../images/extension-form-block.png)
+![The demo notes board opened on data/todo.note](../images/package-notes-board.png)

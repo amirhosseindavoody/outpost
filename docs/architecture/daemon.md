@@ -29,7 +29,7 @@ Per workspace root, shared by every connection to it:
 - **The dock layout** a window last saved, so another window can start from it.
 - **The explorer selection** a window last reported, for agents that ask what the user selected.
 
-For the whole daemon: its configuration file, the extension list, the client-command queue (the last 256 commands that `outpost open`, `run` and `show` posted), and the event pulse.
+For the whole daemon: its configuration file, the package blocks it runs, the client-command queue (the last 256 commands that `outpost open`, `run` and `show` posted), and the event pulse.
 
 ## How it pushes changes
 
@@ -37,7 +37,7 @@ PTY readers, language-server readers, agent sessions and the client-command queu
 
 ## The block registry
 
-The daemon describes its workspace as blocks: `terminal:<id>`, `agent:<id>`, `files` and `workspace`, plus extension blocks. Each kind lists its methods with JSON Schemas for their input and output, and `block_call` checks arguments against the schema before it runs a method. That is what lets a script or an agent in a terminal drive the workspace with `outpost block …` without a window. See [blocks](../concepts/blocks.md).
+The daemon describes its workspace as blocks: `terminal:<id>`, `agent:<id>`, `files` and `workspace`, plus package blocks. Each kind lists its methods with JSON Schemas for their input and output, and `block_call` checks arguments against the schema before it runs a method. That is what lets a script or an agent in a terminal drive the workspace with `outpost block …` without a window. See [blocks](../concepts/blocks.md).
 
 ## Programs it starts
 
@@ -47,7 +47,7 @@ Every terminal shell and agent session the daemon starts in a workspace gets:
 - `outpost` on `PATH`, pointed at this workspace.
 - `BROWSER` set to a script that shows links in the window, unless `BROWSER` is already set.
 
-Extension programs get their settings as `OUTPOST_SETTING_<KEY>` and their folder as `OUTPOST_EXTENSION_DIR`. In a trusted workspace, new terminals also get the project's environment: `.venv/bin`, mise, direnv, pipenv or poetry. See [trust](../concepts/trust.md).
+Package programs get their settings as `OUTPOST_SETTING_<KEY>` and their folder as `OUTPOST_PACKAGE_DIR`. In a trusted workspace, new terminals also get the project's environment: `.venv/bin`, mise, direnv, pipenv or poetry. See [trust](../concepts/trust.md).
 
 ## Lifecycle
 

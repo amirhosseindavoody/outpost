@@ -48,8 +48,8 @@ A transport failure on either connection drops both and starts the reconnect des
 ## How the TSX side is organized
 
 - `App.tsx` composes the window: title bar, activity bar, sidebar, the dock, the terminal panel, the status bar and the notice bars.
-- `src/blocks/` is the client half of [blocks](../concepts/blocks.md): the block registry (`registry.ts`), the [opener registry](../concepts/openers.md) (`openers.ts`), the built-in viewers, extension form blocks, and calls to the daemon's block API (`daemon.ts`).
-- `src/state/` holds logic with no UI: the command table every palette entry comes from (`commands.ts`), hosts, ports, prompts, activity, agent touches, extension installs.
+- `src/blocks/` is the client half of [blocks](../concepts/blocks.md): the block registry (`registry.ts`), the [opener registry](../concepts/openers.md) (`openers.ts`), the built-in viewers, package views, and calls to the daemon's block API (`daemon.ts`).
+- `src/state/` holds logic with no UI: the command table every palette entry comes from (`commands.ts`), hosts, ports, prompts, activity, agent touches, package installs.
 - `src/workspace/` holds the dock blocks drawn from that state: the explorer block, the activity list and the ports list.
 - `src/ui/` is the small design system: tokens (spacing, type, radii, motion), buttons, controls, panels and marks.
 - The remaining `src/*.tsx` files own their panes: `FileEditor.tsx` (the dock and editors), `TerminalPane.tsx`, `AgentManager.tsx`, `SourceControl.tsx`, `SearchPanel.tsx`, `SettingsView.tsx` and so on.

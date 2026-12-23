@@ -1,0 +1,40 @@
+{
+  "outpost": 2,
+  "id": "demo.notes",
+  "name": "Demo Notes",
+  "version": "2.0.0",
+  "description": "A notes board, a sidebar that counts notes, and a clock: one package of blocks",
+  "requires": ["program:python3"],
+  "settings": [
+    { "key": "author", "title": "Author", "description": "Signs each note.", "type": "text", "default": "me" }
+  ],
+  "blocks": [
+    {
+      "kind": "board",
+      "title": "Notes board",
+      "show": "view",
+      "run": ["python3", "${package}/notes.py", "board"],
+      "opens": { "extensions": ["note"], "priority": 80 },
+      "methods": [
+        { "name": "add", "description": "Adds a note", "input_schema": { "type": "object", "properties": { "note": { "type": "string" } } } },
+        { "name": "clear", "description": "Removes every note" },
+        { "name": "summary", "description": "The notes as text", "palette": "Show the notes", "key": "mod+alt+n" }
+      ]
+    },
+    {
+      "kind": "recent",
+      "title": "Notes",
+      "show": "view",
+      "place": "sidebar",
+      "run": ["python3", "${package}/notes.py", "recent"],
+      "subscribe": ["file.saved"],
+      "methods": [{ "name": "open", "description": "Opens a notes file", "input_schema": { "type": "object", "properties": { "path": { "type": "string" } } } }]
+    },
+    {
+      "kind": "clock",
+      "title": "Clock",
+      "show": "terminal",
+      "run": ["sh", "${package}/clock.sh"]
+    }
+  ]
+}

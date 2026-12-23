@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, ClientCommand, EntryKind, ExtensionSource, GitDiffRef,
+    BufferRefreshAction, BufferRevision, ClientCommand, EntryKind, GitDiffRef,
     GitHunkAction, LargeOp, LspFeature, LspPosition, LspServerAction, LspServerState, PtyStatus,
     Request, Response, TerminalSize, TrustChoice, VERSION, WorkspaceEditKind, read_frame,
     write_frame,
@@ -4768,155 +4768,181 @@ fn client_commands_reach_only_the_matching_workspace() {
 }
 
 #[test]
-fn extensions_list_trust_enablement_and_commands() {
+fn packages_list_trust_enablement_services_and_terminals() {
     let mut daemon = Daemon::start(None);
     let root = daemon.workspace();
-    let user = daemon.temp.path().join("extensions/user.tools");
+    let user = daemon.temp.path().join("packages/user.tools");
     fs::create_dir_all(&user).unwrap();
+    // Answers every call with {"pong": true}, and names itself after its
+    // greeting setting when it starts.
     fs::write(
-        user.join("extension.json"),
+        user.join("block.sh"),
+        r#"while IFS= read -r line; do
+  case "$line" in
+    *'"type":"start"'*) printf '{"type":"title","title":"hi %s"}\n' "$OUTPOST_SETTING_GREETING" ;;
+    *'"type":"call"'*) req=$(printf '%s' "$line" | sed -n 's/.*"req":\([0-9]*\).*/\1/p')
+      printf '{"type":"result","req":%s,"value":{"pong":true}}\n' "$req" ;;
+  esac
+done
+"#,
+    )
+    .unwrap();
+    fs::write(
+        user.join("outpost.json"),
         r#"{
-            "outpost": 1,
-            "id": "user.tools",
-            "name": "User Tools",
-            "version": "1.0.0",
-            "description": "user",
-            "ignored": true,
-            "contributes": {
-                "commands": [{
-                    "id": "echo",
-                    "title": "Echo",
-                    "run": ["/bin/echo", "from-user"],
-                    "output": "buffer"
-                }],
-                "sidebar": [{
-                    "id": "items",
-                    "title": "Items",
-                    "run": ["/bin/echo", "{\"label\":\"One\",\"detail\":\"row\",\"path\":\"README.md\",\"line\":2}"]
-                }]
-            }
+            "outpost": 2, "id": "user.tools", "name": "User Tools", "version": "1.0.0",
+            "settings": [{ "key": "greeting", "title": "Greeting", "type": "text", "default": "there" },
+                         { "key": "token", "title": "Token", "type": "secret" }],
+            "blocks": [
+                { "kind": "board", "title": "Board", "show": "view", "run": ["sh", "${package}/block.sh"],
+                  "methods": [{ "name": "ping", "palette": "Ping the board", "key": "mod+shift+p" }],
+                  "opens": { "extensions": ["note"], "priority": 80 } },
+                { "kind": "svc", "title": "Service", "show": "none", "autostart": true,
+                  "run": ["sh", "${package}/block.sh"], "subscribe": ["file.saved"] },
+                { "kind": "clock", "title": "Clock", "show": "terminal", "run": ["sh", "-c", "echo clock; sleep 30"] }
+            ]
         }"#,
     )
     .unwrap();
-    let workspace = root.join(".outpost/extensions/ws.tools");
+    let workspace = root.join(".outpost/packages/ws.tools");
     fs::create_dir_all(&workspace).unwrap();
     fs::write(
-        workspace.join("extension.json"),
-        r#"{
-            "outpost": 1,
-            "id": "ws.tools",
-            "name": "Workspace Tools",
-            "version": "0.1.0",
-            "description": "workspace",
-            "contributes": {
-                "commands": [{
-                    "id": "echo",
-                    "title": "Echo",
-                    "run": ["/bin/echo", "from-workspace"],
-                    "cwd": "workspace",
-                    "output": "terminal"
-                }]
-            }
-        }"#,
+        workspace.join("outpost.json"),
+        r#"{ "outpost": 2, "id": "ws.tools", "name": "Workspace Tools", "version": "0.1.0",
+             "blocks": [{ "kind": "panel", "title": "Panel", "show": "view", "place": "sidebar",
+                          "run": ["sh", "-c", "cat > /dev/null"] }] }"#,
+    )
+    .unwrap();
+    // The old extension format is refused, not half-read.
+    let old = daemon.temp.path().join("packages/old.ext");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(
+        old.join("outpost.json"),
+        r#"{ "outpost": 1, "id": "old.ext", "name": "Old", "version": "1", "description": "", "contributes": {} }"#,
     )
     .unwrap();
 
     let mut client = daemon.stdio();
     client.open(&root);
-    let Response::Extensions { entries } = client.request(Request::ListExtensions) else {
-        panic!("expected extensions");
+    let Response::Packages { packages } = client.request(Request::PackageList) else {
+        panic!("expected packages");
     };
-    let user_entry = entries
-        .iter()
-        .find(|entry| entry.id == "user.tools")
-        .unwrap();
-    assert_eq!(user_entry.source, ExtensionSource::User);
-    assert!(user_entry.enabled && user_entry.error.is_none());
-    let workspace_entry = entries.iter().find(|entry| entry.id == "ws.tools").unwrap();
-    assert_eq!(workspace_entry.source, ExtensionSource::Workspace);
-    assert_eq!(
-        workspace_entry.error.as_deref(),
-        Some("workspace is not trusted")
-    );
-    assert!(workspace_entry.contributes.commands.is_empty());
-
-    match client.request(Request::RunExtensionCommand {
-        extension: "ws.tools".into(),
-        command: "echo".into(),
+    let tools = packages.iter().find(|item| item.id == "user.tools").unwrap();
+    assert!(tools.enabled && tools.error.is_none(), "{tools:?}");
+    assert_eq!(tools.kinds.len(), 3);
+    assert_eq!(tools.kinds[0].methods[0].palette.as_deref(), Some("Ping the board"));
+    assert_eq!(tools.settings.len(), 2);
+    // Workspace packages are left out until the workspace is trusted.
+    assert!(packages.iter().all(|item| item.id != "ws.tools"));
+    assert!(packages.iter().find(|item| item.id == "old.ext").unwrap().error.is_some());
+    match client.request(Request::BlockNew {
+        kind: "user.tools/board".into(),
+        args: serde_json::json!({}),
     }) {
-        Response::Error { message } => assert!(message.contains("not trusted"), "{message}"),
+        Response::Error { message } => assert!(message.contains("trusted"), "{message}"),
         other => panic!("expected a trust error, got {other:?}"),
-    }
-    match client.request(Request::RunExtensionCommand {
-        extension: "user.tools".into(),
-        command: "echo".into(),
-    }) {
-        Response::ExtensionRun {
-            exit_code, stdout, ..
-        } => {
-            assert_eq!(exit_code, 0);
-            assert_eq!(stdout, "from-user\n");
-        }
-        other => panic!("expected user command output, got {other:?}"),
-    }
-    match client.request(Request::RunExtensionSidebar {
-        extension: "user.tools".into(),
-        sidebar: "items".into(),
-    }) {
-        Response::ExtensionRun { stdout, .. } => {
-            assert!(stdout.contains("\"label\":\"One\""), "{stdout}");
-            assert!(stdout.contains("\"path\":\"README.md\""), "{stdout}");
-            assert!(stdout.contains("\"line\":2"), "{stdout}");
-        }
-        other => panic!("expected sidebar stdout, got {other:?}"),
     }
 
     client.trust();
-    let Response::Extensions { entries } = client.request(Request::ReloadExtensions) else {
-        panic!("expected extensions");
+    // Trusting starts the service and the sidebar block.
+    let Response::Blocks { blocks } = client.request(Request::BlockList) else {
+        panic!("expected blocks");
     };
-    let workspace_entry = entries.iter().find(|entry| entry.id == "ws.tools").unwrap();
-    assert!(workspace_entry.error.is_none(), "{workspace_entry:?}");
-    assert!(workspace_entry.enabled);
-    match client.request(Request::RunExtensionCommand {
-        extension: "ws.tools".into(),
-        command: "echo".into(),
-    }) {
-        Response::ExtensionRun { stdout, .. } => assert_eq!(stdout, "from-workspace\n"),
-        other => panic!("expected workspace command output, got {other:?}"),
+    let service = blocks
+        .iter()
+        .find(|block| block.kind == "user.tools/svc")
+        .expect("the service started with the workspace");
+    assert!(blocks.iter().any(|block| block.kind == "ws.tools/panel"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let Response::Blocks { blocks } = client.request(Request::BlockList) else {
+            panic!("expected blocks");
+        };
+        if blocks.iter().any(|block| block.id == service.id && block.title == "hi there") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the service never read its setting");
+        thread::sleep(Duration::from_millis(50));
     }
+    let Response::BlockResult { value } = client.request(Request::BlockNew {
+        kind: "user.tools/board".into(),
+        args: serde_json::json!({ "params": { "path": "a.note" } }),
+    }) else {
+        panic!("expected a block");
+    };
+    let board = value["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        client.request(Request::BlockCall {
+            id: board.clone(),
+            method: "ping".into(),
+            args: serde_json::json!({}),
+        }),
+        Response::BlockResult {
+            value: serde_json::json!({ "pong": true })
+        }
+    );
+    // A terminal kind's block is a terminal that runs its program.
+    let Response::BlockResult { value } = client.request(Request::BlockNew {
+        kind: "user.tools/clock".into(),
+        args: serde_json::json!({}),
+    }) else {
+        panic!("expected a terminal");
+    };
+    assert!(value["id"].as_str().unwrap().starts_with("terminal:"), "{value}");
 
-    let Response::Extensions { entries } = client.request(Request::SetExtensionEnabled {
-        id: "ws.tools".into(),
+    // Settings: secrets are never read back, only whether they are set.
+    let Response::PackageSettings { values, secrets_set, .. } =
+        client.request(Request::SetPackageSettings {
+            id: "user.tools".into(),
+            values: [
+                ("greeting".to_owned(), serde_json::json!("you")),
+                ("token".to_owned(), serde_json::json!("s3cret")),
+            ]
+            .into(),
+        })
+    else {
+        panic!("expected settings");
+    };
+    assert_eq!(values["greeting"], "you");
+    assert!(!values.contains_key("token"));
+    assert_eq!(secrets_set, ["token"]);
+    assert!(matches!(
+        client.request(Request::SetPackageSettings {
+            id: "user.tools".into(),
+            values: [("greeting".to_owned(), serde_json::json!(true))].into(),
+        }),
+        Response::Error { .. }
+    ));
+
+    // Turning a package off stops its blocks and refuses new ones.
+    let Response::Packages { packages } = client.request(Request::SetPackageEnabled {
+        id: "user.tools".into(),
         enabled: false,
     }) else {
-        panic!("expected extensions");
+        panic!("expected packages");
     };
-    assert!(
-        !entries
-            .iter()
-            .find(|entry| entry.id == "ws.tools")
-            .unwrap()
-            .enabled
-    );
-    match client.request(Request::RunExtensionCommand {
-        extension: "ws.tools".into(),
-        command: "echo".into(),
-    }) {
-        Response::Error { message } => assert!(message.contains("disabled"), "{message}"),
-        other => panic!("expected a disabled error, got {other:?}"),
-    }
+    assert!(!packages.iter().find(|item| item.id == "user.tools").unwrap().enabled);
+    let Response::Blocks { blocks } = client.request(Request::BlockList) else {
+        panic!("expected blocks");
+    };
+    assert!(blocks.iter().all(|block| !block.kind.starts_with("user.tools/")));
+    assert!(matches!(
+        client.request(Request::BlockNew {
+            kind: "user.tools/board".into(),
+            args: serde_json::json!({}),
+        }),
+        Response::Error { .. }
+    ));
 
     drop(client);
     daemon.restart();
     let mut client = daemon.stdio();
     client.open(&root);
-    let Response::Extensions { entries } = client.request(Request::ListExtensions) else {
-        panic!("expected extensions");
+    let Response::Packages { packages } = client.request(Request::PackageList) else {
+        panic!("expected packages");
     };
-    let workspace_entry = entries.iter().find(|entry| entry.id == "ws.tools").unwrap();
-    assert!(!workspace_entry.enabled);
-    assert!(workspace_entry.error.is_none(), "{workspace_entry:?}");
+    assert!(!packages.iter().find(|item| item.id == "user.tools").unwrap().enabled);
+    assert!(packages.iter().find(|item| item.id == "ws.tools").unwrap().enabled);
 }
 
 #[test]

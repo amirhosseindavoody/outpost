@@ -1,6 +1,6 @@
 # The dock
 
-The dock is the centre of the window. Everything that isn't the sidebar, the terminal panel or the status bar opens here as a tab: files and viewers, settings, diffs, Git history, the replace preview, agent sessions, explorers, terminals moved out of the panel, the Activity and Ports lists, and extension blocks. See [blocks](../concepts/blocks.md) for what each kind is.
+The dock is the centre of the window. Everything that isn't the sidebar, the terminal panel or the status bar opens here as a tab: files and viewers, settings, diffs, Git history, the replace preview, agent sessions, explorers, terminals moved out of the panel, the Activity and Ports lists, and package blocks. See [blocks](../concepts/blocks.md) for what each kind is.
 
 ![A file and the Settings block side by side in two groups](../images/dock-split.png)
 

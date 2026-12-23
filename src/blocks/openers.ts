@@ -275,29 +275,34 @@ export function resourceFromOpenError(path: string, message: string): Resource |
   return null;
 }
 
-/** Opener ids from extensions start with this: `ext:<extension>/<opener>`. */
-export const EXTENSION_OPENER_PREFIX = "ext:";
+/** Opener ids from packages start with this: `pkg:<package>/<kind>`, the kind that opens the file. */
+export const PACKAGE_OPENER_PREFIX = "pkg:";
 
-export function isExtensionOpener(id: string): boolean {
-  return id.startsWith(EXTENSION_OPENER_PREFIX);
+export function isPackageOpener(id: string): boolean {
+  return id.startsWith(PACKAGE_OPENER_PREFIX);
 }
 
-/** Openers for an extension's `contributes.openers`, each showing a file in
- * one of its blocks. Extensions are matched like a built-in by name. */
-export function extensionOpeners(
-  items: ReadonlyArray<{ extension: { id: string; name: string }; opener: { id: string; title: string; extensions: readonly string[]; globs: readonly string[]; priority: number } }>,
+/** The package kind a package opener starts. */
+export function packageOpenerKind(id: string): string {
+  return id.slice(PACKAGE_OPENER_PREFIX.length);
+}
+
+/** Openers for package kinds with `opens`, each opening a file in a new
+ * block of that kind. Extensions are matched like a built-in by name. */
+export function packageOpeners(
+  items: ReadonlyArray<{ kind: string; title: string; packageName: string; opens: { extensions: readonly string[]; globs: readonly string[]; priority: number } }>,
 ): Opener[] {
-  return items.map(({ extension, opener }) => {
+  return items.map(({ kind, title, packageName, opens }) => {
     const match: OpenerMatch = {};
-    const extensions = opener.extensions.map((ext) => ext.replace(/^\./, "").toLowerCase()).filter(Boolean);
+    const extensions = opens.extensions.map((ext) => ext.replace(/^\./, "").toLowerCase()).filter(Boolean);
     if (extensions.length) match.extensions = extensions;
-    if (opener.globs.length) match.globs = opener.globs;
+    if (opens.globs.length) match.globs = opens.globs;
     return {
-      id: `${EXTENSION_OPENER_PREFIX}${extension.id}/${opener.id}`,
-      label: opener.title,
-      detail: extension.name,
+      id: `${PACKAGE_OPENER_PREFIX}${kind}`,
+      label: title,
+      detail: packageName,
       icon: "package",
-      priority: opener.priority,
+      priority: opens.priority,
       match,
     };
   });

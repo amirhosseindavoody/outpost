@@ -4,7 +4,7 @@ One overlay does several jobs. Open it from the command search in the title bar 
 
 | Mode | Key | Lists |
 | --- | --- | --- |
-| **Commands** | `Ctrl+Shift+P` | Every built-in action, extension commands, workspace commands and dev container actions, each with its group and key. |
+| **Commands** | `Ctrl+Shift+P` | Every built-in action, package commands, workspace commands and dev container actions, each with its group and key. |
 | **Quick Open** | `Ctrl+P` | Files in the workspace, ranked by how well the path matches. |
 | **Symbols in the file** | `Ctrl+Shift+O` | The active file's symbols from its language server. |
 | **Symbols in the workspace** | `Ctrl+T` | Symbols across the workspace. |
@@ -21,7 +21,7 @@ Built-in commands are one table in `src/state/commands.ts`, grouped as Navigatio
 
 The palette also lists:
 
-- **Extension commands**, and an **Open <block>** entry for each extension block.
+- **Package commands** (methods a package lists with a palette title), and an **Open <block>** entry for each package kind that opens in the dock.
 - **Workspace commands** from `.outpost/commands.json`, which run in a terminal.
 - **Dev container** actions for a local workspace with a dev container config.
 - Small **Emacs** and **Vim** command sets.

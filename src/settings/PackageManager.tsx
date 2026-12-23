@@ -1,9 +1,9 @@
-// Settings ▸ Extensions: install an extension from a Git URL, remove one that
-// was installed that way, and fill in an extension's own settings.
+// Settings ▸ Packages: install a package from a Git URL, remove one that was
+// installed that way, and fill in a package's own settings.
 import { signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input } from "nsh/base";
-import { isGitUrl, type ExtensionEntry, type ExtensionSettingSpec } from "../extensions";
-import { extensionInstallAvailable, extensionSettings, installExtension, saveExtensionSettings, settingsChanges, uninstallExtension } from "../state/extensionInstall";
+import { isGitUrl, type PackageEntry, type PackageSetting } from "../packages";
+import { installPackage, packageInstallAvailable, packageSettings, savePackageSettings, settingsChanges, uninstallPackage } from "../state/packageInstall";
 import { colors, fontSize, radius, space } from "../theme";
 import { Switch as UiSwitch } from "../ui";
 
@@ -24,10 +24,10 @@ function message(failure: unknown): string {
 }
 
 /** The Install from Git card. `host` names where the daemon runs, for the question. */
-export function ExtensionInstallCard(props: {
+export function PackageInstallCard(props: {
   host: string;
   disabled: boolean;
-  onInstalled: (entries: ExtensionEntry[]) => void;
+  onInstalled: (entries: PackageEntry[]) => void;
 }) {
   const url = signal("");
   const gitRef = signal("");
@@ -40,8 +40,8 @@ export function ExtensionInstallCard(props: {
       return;
     }
     const answer = await AlertDialog.show({
-      title: "Install this extension?",
-      description: `${target} will be copied to ${props.host}, and its commands and blocks will run there in every workspace where it is on. Install only extensions you trust.`,
+      title: "Install this package?",
+      description: `${target} will be copied to ${props.host}, and its blocks will run there in every workspace where it is on. Install only packages you trust.`,
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "install", label: "Install" },
@@ -51,14 +51,14 @@ export function ExtensionInstallCard(props: {
     busy.set(true);
     note.set("Installing…");
     try {
-      let entries: ExtensionEntry[];
+      let entries: PackageEntry[];
       try {
-        entries = await installExtension(target, gitRef(), false);
+        entries = await installPackage(target, gitRef(), false);
       } catch (failure) {
         if (!message(failure).includes("update it instead")) throw failure;
         const again = await AlertDialog.show({
-          title: "Update the installed extension?",
-          description: "An extension with this id is already installed from a URL. Updating replaces it with this one and keeps its settings.",
+          title: "Update the installed package?",
+          description: "A package with this id is already installed from a URL. Updating replaces it with this one and keeps its settings.",
           actions: [
             { id: "cancel", label: "Cancel", role: "cancel" },
             { id: "update", label: "Update" },
@@ -68,7 +68,7 @@ export function ExtensionInstallCard(props: {
           note.set("");
           return;
         }
-        entries = await installExtension(target, gitRef(), true);
+        entries = await installPackage(target, gitRef(), true);
       }
       props.onInstalled(entries);
       url.set("");
@@ -81,35 +81,35 @@ export function ExtensionInstallCard(props: {
     }
   }
   return (
-    <If when={extensionInstallAvailable()}>
-      <View testID="ext-install-card" style={{ gap: space.snug, padding: space.section, backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
+    <If when={packageInstallAvailable()}>
+      <View testID="pkg-install-card" style={{ gap: space.snug, padding: space.section, backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500 }}>Install from Git</Text>
         <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
-          A repository with an extension.json at its root. It is installed for every workspace on this host.
+          A repository with an outpost.json at its root. It is installed for every workspace on this host.
         </Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.snug, alignItems: "center" }}>
-          <Input testID="ext-install-url" value={url()} placeholder="https://github.com/you/tool.git" autoCorrect={false} autoCapitalize="none"
+          <Input testID="pkg-install-url" value={url()} placeholder="https://github.com/you/tool.git" autoCorrect={false} autoCapitalize="none"
             onChange={({ value }) => url.set(value)} style={{ ...inputStyle, flexGrow: 1, minWidth: 220 }} />
-          <Input testID="ext-install-ref" value={gitRef()} placeholder="Branch or tag (optional)" autoCorrect={false} autoCapitalize="none"
+          <Input testID="pkg-install-ref" value={gitRef()} placeholder="Branch or tag (optional)" autoCorrect={false} autoCapitalize="none"
             onChange={({ value }) => gitRef.set(value)} style={{ ...inputStyle, width: 170 }} />
-          <Button testID="ext-install" disabled={props.disabled || busy() || !url().trim()} onPress={() => { void install(); }}
+          <Button testID="pkg-install" disabled={props.disabled || busy() || !url().trim()} onPress={() => { void install(); }}
             style={{ ...button, backgroundColor: colors.primary }}>
             <Text style={{ color: "#ffffff", fontSize: fontSize.sm, fontWeight: 500 }}>Install</Text>
           </Button>
         </View>
         <If when={note()}>
-          <Text testID="ext-install-note" style={{ color: colors.muted, fontSize: fontSize.sm }}>{note()}</Text>
+          <Text testID="pkg-install-note" style={{ color: colors.muted, fontSize: fontSize.sm }}>{note()}</Text>
         </If>
       </View>
     </If>
   );
 }
 
-/** Under an extension's row: Settings and, for one installed from a URL, Remove. */
-export function ExtensionRowTools(props: {
-  entry: ExtensionEntry;
+/** Under a package's row: Settings and, for one installed from a URL, Remove. */
+export function PackageRowTools(props: {
+  entry: PackageEntry;
   disabled: boolean;
-  onChanged: (entries: ExtensionEntry[]) => void;
+  onChanged: (entries: PackageEntry[]) => void;
 }) {
   const open = signal(false);
   const saved = signal<Record<string, string | boolean>>({});
@@ -118,10 +118,12 @@ export function ExtensionRowTools(props: {
   const cleared = signal<string[]>([]);
   const note = signal("");
   const id = () => props.entry.id;
-  const settings = () => props.entry.contributes.settings ?? [];
+  const settings = () => props.entry.settings;
+  const keys = () => props.entry.kinds.flatMap((kind) => kind.methods.filter((method) => method.key).map((method) => `${method.key} runs ${method.palette ?? method.name}`));
+  const services = () => props.entry.kinds.filter((kind) => kind.autostart).map((kind) => kind.subscribe.length ? `${kind.title} (on ${kind.subscribe.join(", ")})` : kind.title);
 
   async function load() {
-    const state = await extensionSettings(id());
+    const state = await packageSettings(id());
     saved.set(state?.values ?? {});
     secretsSet.set(state?.secretsSet ?? []);
     form.set({ ...(state?.values ?? {}) });
@@ -141,10 +143,10 @@ export function ExtensionRowTools(props: {
     }
   }
   async function save() {
-    const kinds = Object.fromEntries(settings().map((setting) => [setting.key, setting.kind])) as Record<string, ExtensionSettingSpec["kind"]>;
+    const kinds = Object.fromEntries(settings().map((setting) => [setting.key, setting.kind])) as Record<string, PackageSetting["kind"]>;
     const changes = settingsChanges(kinds, saved(), form(), cleared());
     try {
-      const state = await saveExtensionSettings(id(), changes);
+      const state = await savePackageSettings(id(), changes);
       saved.set(state?.values ?? {});
       secretsSet.set(state?.secretsSet ?? []);
       form.set({ ...(state?.values ?? {}) });
@@ -157,7 +159,7 @@ export function ExtensionRowTools(props: {
   async function remove() {
     const answer = await AlertDialog.show({
       title: `Remove ${props.entry.name || id()}?`,
-      description: "This deletes the extension's folder and its saved settings on this host.",
+      description: "This deletes the package's folder and its saved settings on this host.",
       actions: [
         { id: "cancel", label: "Cancel", role: "cancel" },
         { id: "remove", label: "Remove", role: "destructive" },
@@ -165,7 +167,7 @@ export function ExtensionRowTools(props: {
     });
     if (answer.action !== "remove") return;
     try {
-      props.onChanged(await uninstallExtension(id()));
+      props.onChanged(await uninstallPackage(id()));
     } catch (failure) {
       note.set(message(failure));
     }
@@ -173,35 +175,32 @@ export function ExtensionRowTools(props: {
   return (
     <View style={{ gap: space.snug }}>
       <If when={props.entry.installedFrom}>
-        <Text testID={"ext-from-" + id()} class="truncate" style={{ color: colors.subtle, fontSize: fontSize.sm }}>{`From ${props.entry.installedFrom}`}</Text>
+        <Text testID={"pkg-from-" + id()} class="truncate" style={{ color: colors.subtle, fontSize: fontSize.sm }}>{`From ${props.entry.installedFrom}`}</Text>
       </If>
-      <If when={(props.entry.contributes.keybindings ?? []).length > 0}>
-        <Text testID={"ext-keys-" + id()} style={{ color: colors.subtle, fontSize: fontSize.sm }}>
-          {"Keys: " + (props.entry.contributes.keybindings ?? []).map((binding) => {
-            const command = props.entry.contributes.commands.find((item) => item.id === binding.command);
-            return `${binding.key} runs ${command?.title ?? binding.command}`;
-          }).join(", ")}
+      <If when={keys().length > 0}>
+        <Text testID={"pkg-keys-" + id()} style={{ color: colors.subtle, fontSize: fontSize.sm }}>
+          {"Keys: " + keys().join(", ")}
         </Text>
       </If>
-      <If when={(props.entry.contributes.events ?? []).length > 0}>
-        <Text testID={"ext-events-" + id()} style={{ color: colors.subtle, fontSize: fontSize.sm }}>
-          {"Runs on: " + Array.from(new Set((props.entry.contributes.events ?? []).flatMap((handler) => handler.on))).join(", ")}
+      <If when={services().length > 0}>
+        <Text testID={"pkg-services-" + id()} style={{ color: colors.subtle, fontSize: fontSize.sm }}>
+          {"Runs in the background: " + services().join(", ")}
         </Text>
       </If>
       <View style={{ flexDirection: "row", gap: space.snug }}>
         <If when={settings().length > 0 && !props.entry.error}>
-          <Button testID={"ext-settings-" + id()} disabled={props.disabled} onPress={() => { void toggle(); }} style={{ ...button, backgroundColor: colors.selected }}>
+          <Button testID={"pkg-settings-" + id()} disabled={props.disabled} onPress={() => { void toggle(); }} style={{ ...button, backgroundColor: colors.selected }}>
             <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{open() ? "Hide settings" : "Settings"}</Text>
           </Button>
         </If>
         <If when={props.entry.installedFrom}>
-          <Button testID={"ext-remove-" + id()} disabled={props.disabled} onPress={() => { void remove(); }} style={{ ...button, backgroundColor: colors.selected }}>
+          <Button testID={"pkg-remove-" + id()} disabled={props.disabled} onPress={() => { void remove(); }} style={{ ...button, backgroundColor: colors.selected }}>
             <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>Remove</Text>
           </Button>
         </If>
       </View>
       <If when={open()}>
-        <View testID={"ext-settings-form-" + id()} style={{ gap: space.cozy, paddingTop: space.snug }}>
+        <View testID={"pkg-settings-form-" + id()} style={{ gap: space.cozy, paddingTop: space.snug }}>
           <Each of={settings()} key={(setting) => setting.key}>
             {(setting) => {
               const key = () => setting().key;
@@ -217,19 +216,19 @@ export function ExtensionRowTools(props: {
                     </If>
                   </View>
                   <If when={setting().kind === "switch"}>
-                    <UiSwitch testID={`ext-setting-${id()}-${key()}`} label={setting().title} checked={value() === true}
+                    <UiSwitch testID={`pkg-setting-${id()}-${key()}`} label={setting().title} checked={value() === true}
                       onChange={(checked) => setValue(checked)} />
                   </If>
                   <If when={setting().kind === "text"}>
-                    <Input testID={`ext-setting-${id()}-${key()}`} value={typeof value() === "string" ? value() as string : ""}
+                    <Input testID={`pkg-setting-${id()}-${key()}`} value={typeof value() === "string" ? value() as string : ""}
                       autoCorrect={false} autoCapitalize="none" onChange={({ value: next }) => setValue(next)} style={{ ...inputStyle, width: 220 }} />
                   </If>
                   <If when={setting().kind === "secret"}>
-                    <Input testID={`ext-setting-${id()}-${key()}`} masked value={typeof value() === "string" ? value() as string : ""}
+                    <Input testID={`pkg-setting-${id()}-${key()}`} masked value={typeof value() === "string" ? value() as string : ""}
                       placeholder={isSet() ? "Saved; type to replace" : "Not set"} autoCorrect={false} autoCapitalize="none"
                       onChange={({ value: next }) => setValue(next)} style={{ ...inputStyle, width: 180 }} />
                     <If when={isSet()}>
-                      <Button testID={`ext-setting-clear-${id()}-${key()}`} onPress={() => cleared.set([...cleared(), key()])} style={button}>
+                      <Button testID={`pkg-setting-clear-${id()}-${key()}`} onPress={() => cleared.set([...cleared(), key()])} style={button}>
                         <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Clear</Text>
                       </Button>
                     </If>
@@ -239,14 +238,14 @@ export function ExtensionRowTools(props: {
             }}
           </Each>
           <View style={{ flexDirection: "row" }}>
-            <Button testID={"ext-settings-save-" + id()} onPress={() => { void save(); }} style={{ ...button, backgroundColor: colors.primary }}>
+            <Button testID={"pkg-settings-save-" + id()} onPress={() => { void save(); }} style={{ ...button, backgroundColor: colors.primary }}>
               <Text style={{ color: "#ffffff", fontSize: fontSize.sm, fontWeight: 500 }}>Save settings</Text>
             </Button>
           </View>
         </View>
       </If>
       <If when={note()}>
-        <Text testID={"ext-note-" + id()} style={{ color: colors.muted, fontSize: fontSize.sm }}>{note()}</Text>
+        <Text testID={"pkg-note-" + id()} style={{ color: colors.muted, fontSize: fontSize.sm }}>{note()}</Text>
       </If>
     </View>
   );

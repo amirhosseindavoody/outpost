@@ -30,8 +30,8 @@ test("dock ids map to block ids and back", () => {
   // The daemon's own blocks keep their ids, so the window doesn't report them.
   expect(blockIdOfDock("block:terminal:3")).toBe(null);
   expect(blockIdOfDock("block:agent:7")).toBe(null);
-  expect(blockIdOfDock("block:ext:tools.notes/board")).toBe(null);
-  expect(blockIdOfDock("view:x.bin", "ext:tools/x")).toBe(null);
+  expect(blockIdOfDock("block:pkg:tools.notes/board:1")).toBe(null);
+  expect(blockIdOfDock("view:x.bin", "pkg:tools/x")).toBe(null);
   expect(dockIdOfBlock("terminal:3")).toBe(null);
 });
 

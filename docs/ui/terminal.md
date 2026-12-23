@@ -18,7 +18,7 @@ When the shell exits, the pane offers **Restart**. After a daemon restart the sa
 
 ## Terminal blocks in the dock
 
-**Move to Editor Area** turns a terminal into a dock tab, which splits and moves like any other block. Its header shows the title, the reported state and **Move to Panel**. A terminal a script opens with `outpost block new terminal --show` (or an extension's tui block) also opens here.
+**Move to Editor Area** turns a terminal into a dock tab, which splits and moves like any other block. Its header shows the title, the reported state and **Move to Panel**. A terminal a script opens with `outpost block new terminal --show` (or a package's terminal block) also opens here.
 
 ![A terminal moved into the dock](../images/terminal-in-dock.png)
 

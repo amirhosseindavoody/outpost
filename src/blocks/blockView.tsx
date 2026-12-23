@@ -23,7 +23,7 @@ import { ICONS, Icon, type IconName } from "../Icon";
 import { FileIcon } from "../fileIcons";
 import { Button, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
 import { watchWorkspaceEvents } from "../workspaceEvents";
-import { callBlock } from "./daemon";
+import { callBlock, daemonBlocks } from "./daemon";
 import { fsStat, type FileStat } from "./fs";
 import { ImageViewer } from "./viewers";
 
@@ -354,7 +354,7 @@ export function ViewItems(props: {
 type Answer = { tree?: unknown; title?: string; activity?: string | null; exited?: boolean; log?: string[] };
 
 /** A package block in the dock: draws what its program pushes. */
-export function PackageBlockView(props: { blockId: string; title: string; testID: string }) {
+export function PackageBlockView(props: { blockId: string; title: string; testID: string; compact?: boolean }) {
   const view = signal<BlockViewTree | null>(null);
   const title = signal(props.title);
   const exited = signal(false);
@@ -418,6 +418,39 @@ export function PackageBlockView(props: { blockId: string; title: string; testID
     stop();
   });
 
+  const body = () => (
+    <>
+      <If when={failure() || exited()}>
+        <View testID={props.testID + "-error"} style={{ flexDirection: "row", gap: space.cozy, alignItems: "flex-start" }}>
+          <Icon name="circle-alert" size={layout.icon} color={colors.destructive} />
+          <Text style={{ flex: 1, color: colors.destructive, fontSize: fontSize.sm }}>
+            {failure() || `The block's program stopped${lastLog() ? `: ${lastLog()}` : "."}`}
+          </Text>
+        </View>
+      </If>
+      <ViewItems
+        items={view()?.items ?? []}
+        inputs={inputs()}
+        busy={busy() || exited()}
+        testID={props.testID}
+        onInput={(name, value) => inputs.set({ ...inputs(), [name]: value })}
+        onAction={(act) => void run(act)}
+      />
+      <If when={!view() && !failure() && !exited()}>
+        <WorkingDots testID={props.testID + "-loading"} />
+      </If>
+    </>
+  );
+
+  if (props.compact) {
+    // In the sidebar: no header of its own, and a height of its own.
+    return (
+      <Scroll testID={props.testID} style={{ maxHeight: 360 }} contentStyle={{ paddingHorizontal: space.base, paddingBottom: space.cozy, gap: space.cozy }}>
+        {body()}
+      </Scroll>
+    );
+  }
+
   return (
     <View testID={props.testID} style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, height: 30, paddingHorizontal: space.comfy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
@@ -430,26 +463,55 @@ export function PackageBlockView(props: { blockId: string; title: string; testID
         </If>
       </View>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: space.page, gap: space.comfy }}>
-        <If when={failure() || exited()}>
-          <View testID={props.testID + "-error"} style={{ flexDirection: "row", gap: space.cozy, alignItems: "flex-start" }}>
-            <Icon name="circle-alert" size={layout.icon} color={colors.destructive} />
-            <Text style={{ flex: 1, color: colors.destructive, fontSize: fontSize.sm }}>
-              {failure() || `The block's program stopped${lastLog() ? `: ${lastLog()}` : "."}`}
-            </Text>
-          </View>
-        </If>
-        <ViewItems
-          items={view()?.items ?? []}
-          inputs={inputs()}
-          busy={busy() || exited()}
-          testID={props.testID}
-          onInput={(name, value) => inputs.set({ ...inputs(), [name]: value })}
-          onAction={(act) => void run(act)}
-        />
-        <If when={!view() && !failure() && !exited()}>
-          <WorkingDots testID={props.testID + "-loading"} />
-        </If>
+        {body()}
       </Scroll>
+    </View>
+  );
+}
+
+/**
+ * A package's view block placed in the sidebar: a section with the kind's
+ * title over the view of the one block of that kind the daemon started
+ * with the workspace.
+ */
+export function PackageSidebarSection(props: { kind: string; title: string; testID: string }) {
+  const id = signal<string | null>(null);
+  const open = signal(true);
+  let disposed = false;
+  async function find() {
+    try {
+      const block = (await daemonBlocks()).find((item) => item.kind === props.kind);
+      if (!disposed) id.set(block?.id ?? null);
+    } catch {
+      if (!disposed) id.set(null);
+    }
+  }
+  effect(() => {
+    void props.kind;
+    void find();
+  });
+  const stop = watchWorkspaceEvents({ blocks: () => void find() });
+  cleanup(() => {
+    disposed = true;
+    stop();
+  });
+  return (
+    <View testID={props.testID} style={{ borderTopWidth: 1, borderColor: colors.border }}>
+      <Pressable
+        testID={props.testID + "-toggle"}
+        accessibilityLabel={props.title}
+        onPress={() => open.set(!open())}
+        hoverStyle={{ backgroundColor: colors.accent }}
+        style={{ height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, borderRadius: radius.base }}
+      >
+        <Icon name={open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
+        <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{props.title}</Text>
+      </Pressable>
+      <If when={open()}>
+        <If when={id()} else={<Text style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.base, paddingBottom: space.cozy }}>Starting…</Text>}>
+          <PackageBlockView blockId={id()!} title={props.title} testID={props.testID + "-view"} compact />
+        </If>
+      </If>
     </View>
   );
 }

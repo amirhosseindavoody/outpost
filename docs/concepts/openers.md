@@ -23,7 +23,7 @@ Before it opens a file, the app asks the daemon what the file is (`fs_stat`): it
 | Text editor | `dev.outpost.editor` | text up to 1 MiB | 0 |
 | Markdown preview | `dev.outpost.markdown` | `.md`, `.markdown`, `.mdx` (as an Open With choice; Markdown tabs also have their own Source, Preview and Split views) | -10 |
 | Hex | `dev.outpost.hex` | any file; the default only for binary files no other opener takes | -50 |
-| An extension's opener | `ext:<extension>/<opener>` | the extensions and names its manifest lists, at the priority it sets | set by the extension |
+| A package kind's `opens` | `pkg:<package>/<kind>` | the extensions and globs it lists, at the priority it sets | set by the package |
 
 | | |
 | --- | --- |
@@ -41,6 +41,6 @@ Before it opens a file, the app asks the daemon what the file is (`fs_stat`): it
 
 `docs/fixtures/edge-cases` has files that test how each viewer copes with odd input: a BOM, CRLF, Latin-1, a NUL byte, a picture named `.txt`, a truncated PNG.
 
-## Extension openers
+## Package openers
 
-An extension's manifest can list `openers` that send files with given extensions or names to one of its blocks. They appear in Open With beside the built-in viewers, and with a high enough priority they become the default. See [extensions](extensions.md).
+A package's block kind can list `opens`, the file extensions or globs it opens; opening such a file starts a block of that kind on it. Those kinds appear in Open With beside the built-in viewers, and with a high enough priority they become the default. See [packages](packages.md).

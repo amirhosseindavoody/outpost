@@ -34,7 +34,7 @@ import {
   LARGE_OPENER,
   MARKDOWN_OPENER,
   rankOpeners,
-  isExtensionOpener,
+  isPackageOpener,
   resourceFromOpenError,
   VIEWER_OPENERS,
   viewerPath,
@@ -199,12 +199,12 @@ export function createFileEditor(
   const dockLayout = signal<DockAreaLayout | null>(null);
   const closing = signal<string | null>(null);
   const connected = signal(true);
-  const languageContext = signal<LanguageContext>({ associations: {}, extensionLanguages: [], overrides: {} });
+  const languageContext = signal<LanguageContext>({ associations: {}, addedLanguages: [], overrides: {} });
   const openerOverrides = signal<OpenerOverrides>({});
-  /** Openers extensions contribute (contributes.openers), each showing a file in one of their blocks. */
+  /** Openers of package kinds with `opens`, each opening a file in a new block of that kind. */
   const extraOpeners = signal<Opener[]>([]);
-  /** Opens a file with an extension's opener; set by the app. */
-  let extensionOpenHandler: ((openerId: string, path: string) => void) | null = null;
+  /** Opens a file with a package opener; set by the app. */
+  let packageOpenHandler: ((openerId: string, path: string) => void) | null = null;
   /** Viewer tabs (`view:<path>`): the opener each shows and its file's stat. */
   const viewers = signal<Record<string, { opener: string; stat: FileStat }>>({});
   /** Block tabs (`block:<kind>`, see src/blocks/registry.ts): their titles. */
@@ -629,8 +629,8 @@ export function createFileEditor(
       await openLarge(path);
       return;
     }
-    if (opener && isExtensionOpener(opener.id) && extensionOpenHandler) {
-      extensionOpenHandler(opener.id, path);
+    if (opener && isPackageOpener(opener.id) && packageOpenHandler) {
+      packageOpenHandler(opener.id, path);
       return;
     }
     if (!targetPath) {
@@ -1675,7 +1675,7 @@ export function createFileEditor(
     setLanguageContext: (ctx: LanguageContext) => languageContext.set(ctx),
     setOpenerOverrides: (next: OpenerOverrides) => openerOverrides.set(next),
     setExtraOpeners: (next: Opener[]) => extraOpeners.set(next),
-    onExtensionOpen: (handler: (openerId: string, path: string) => void) => { extensionOpenHandler = handler; },
+    onPackageOpen: (handler: (openerId: string, path: string) => void) => { packageOpenHandler = handler; },
     openersFor,
     viewerOf: (path: string) => viewers()[path] ?? null,
     openBlock,
@@ -1769,7 +1769,7 @@ export function FileEditor(props: {
   onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
   onStatusChange?: (status: EditorStatusInfo) => void;
   clientWaitPaths?: () => readonly string[];
-  extensionDecorations?: (path: string, value: string) => EditorDecoration[];
+  packageDecorations?: (path: string, value: string) => EditorDecoration[];
   liveBaseText?: (path: string) => string | null | undefined;
   mergeStages?: (path: string) => { base: string | null; current: string | null; incoming: string | null } | null;
   onError: (failure: unknown) => void;
@@ -1868,7 +1868,7 @@ export function FileEditor(props: {
   };
 
   function editorDecorations(path: string, value: string) {
-    const items = [...logDecorations(path, value), ...(props.extensionDecorations?.(path, value) ?? [])];
+    const items = [...logDecorations(path, value), ...(props.packageDecorations?.(path, value) ?? [])];
     const stages = props.mergeStages?.(path);
     if (stages) {
       items.push(...conflictDecorations(parseMergeConflicts(value), conflictIndex(), {

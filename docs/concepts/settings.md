@@ -25,7 +25,7 @@ See [paths for each file](../architecture/files-on-disk.md) and [the Settings fo
 3. the default for the focused context,
 4. the default global rule.
 
-Set `"action": null` to unbind a key. Extension keybindings come after all of these, so an extension never takes a key that outpost or you already use.
+Set `"action": null` to unbind a key. Package keys come after all of these, so a package never takes a key that outpost or you already use.
 
 Some defaults (`mod` is Ctrl on Linux and Windows):
 
@@ -69,4 +69,4 @@ A theme is a JSON file in `themes/` next to `client.json`. It can extend `light`
 
 ## File associations
 
-`files.associations` in the local or workspace settings maps file patterns to languages; a workspace entry replaces the same pattern. **Change Language Mode** sets the language of the open file for this session, and an extension can add languages of its own.
+`files.associations` in the local or workspace settings maps file patterns to languages; a workspace entry replaces the same pattern. **Change Language Mode** sets the language of the open file for this session, and a package can add languages of its own.

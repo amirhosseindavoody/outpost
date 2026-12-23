@@ -1547,17 +1547,6 @@ impl Session {
                     "status": status,
                 }),
             );
-            crate::extensions::emit(
-                &self.root,
-                "agent_status",
-                serde_json::json!({
-                    "block": format!("agent:{}", info.id),
-                    "session": info.id,
-                    "agent": info.agent,
-                    "title": info.title,
-                    "status": status,
-                }),
-            );
         }
         if matches!(
             event.body,

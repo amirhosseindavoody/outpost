@@ -15,6 +15,8 @@ pub const USAGE: &str = "Usage: outpost block kinds [--json]
        outpost block send <id> <text> [--submit]
        outpost block wait <id> [--for <states>] [--quiet <seconds>] [--timeout <seconds>]
        outpost api list | describe <kind> | packages
+       outpost api install <git-url> [<ref>] [--update] | uninstall <id>
+       outpost api enable <id> | disable <id> | settings <id> [json-values]
        outpost layout";
 
 fn parse_args(text: Option<&String>) -> Result<Value, String> {
@@ -28,6 +30,18 @@ fn parse_args(text: Option<&String>) -> Result<Value, String> {
 
 fn pretty(value: &impl serde::Serialize) -> Result<String, String> {
     serde_json::to_string_pretty(value).map_err(|error| error.to_string())
+}
+
+fn packages_reply(response: Response, json: bool) -> Result<String, String> {
+    match response {
+        Response::Packages { packages } if json => pretty(&packages),
+        Response::Packages { packages } => Ok(packages
+            .iter()
+            .map(|package| format!("{}\t{}\t{}", package.id, package.version, if package.enabled { "on" } else { "off" }))
+            .collect::<Vec<_>>()
+            .join("\n")),
+        _ => Err("unexpected package response".into()),
+    }
 }
 
 fn kinds(
@@ -68,7 +82,7 @@ pub fn run(
 
 /// The options that take a value, and the flags, of the block commands.
 const VALUE_OPTIONS: &[&str] = &["--for", "--quiet", "--timeout"];
-const FLAGS: &[&str] = &["--json", "--raw", "--show", "--submit", "--beside"];
+const FLAGS: &[&str] = &["--json", "--raw", "--show", "--submit", "--beside", "--update"];
 
 /// `run`, with the clock's pause and the environment passed in, for tests.
 pub fn run_with(
@@ -102,6 +116,7 @@ pub fn run_with(
     }
     let json = flags.contains(&"--json");
     let raw = flags.contains(&"--raw");
+    let update = flags.contains(&"--update");
     if flags.contains(&"--beside") && beside.is_none() {
         beside = Some(env("OUTPOST_BLOCK").filter(|id| !id.is_empty()).ok_or(
             "--beside needs an id, or OUTPOST_BLOCK set in a terminal or session outpost started",
@@ -219,7 +234,13 @@ pub fn run_with(
                     let state = match (&package.error, package.missing.is_empty()) {
                         (Some(error), _) => format!("error: {error}"),
                         (None, false) => format!("needs {}", package.missing.join(", ")),
-                        (None, true) => package.kinds.join(" "),
+                        (None, true) if !package.enabled => "off".to_owned(),
+                        (None, true) => package
+                            .kinds
+                            .iter()
+                            .map(|kind| format!("{}/{}", package.id, kind.kind))
+                            .collect::<Vec<_>>()
+                            .join(" "),
                     };
                     format!(
                         "{}\t{}\t{}\t{}",
@@ -230,6 +251,33 @@ pub fn run_with(
                 .join("\n")),
             _ => Err("unexpected package response".into()),
         },
+        ("api", [install, url, rest @ ..]) if *install == "install" && rest.len() <= 1 => {
+            let git_ref = rest.first().map(|name| name.to_string());
+            packages_reply(send(Request::InstallPackage { url: url.to_string(), git_ref, update })?, json)
+        }
+        ("api", [word, id]) if matches!(word.as_str(), "uninstall" | "enable" | "disable") => {
+            let request = match word.as_str() {
+                "uninstall" => Request::UninstallPackage { id: id.to_string() },
+                other => Request::SetPackageEnabled { id: id.to_string(), enabled: other == "enable" },
+            };
+            packages_reply(send(request)?, json)
+        }
+        ("api", [settings, id, rest @ ..]) if *settings == "settings" && rest.len() <= 1 => {
+            let request = match rest.first() {
+                None => Request::PackageSettings { id: id.to_string() },
+                Some(values) => Request::SetPackageSettings {
+                    id: id.to_string(),
+                    values: serde_json::from_str(values)
+                        .map_err(|error| format!("settings must be a JSON object: {error}"))?,
+                },
+            };
+            match send(request)? {
+                Response::PackageSettings { values, secrets_set, .. } => {
+                    pretty(&serde_json::json!({ "values": values, "secrets_set": secrets_set }))
+                }
+                _ => Err("unexpected package response".into()),
+            }
+        }
         ("api", [describe, kind]) if *describe == "describe" => {
             let kinds = kinds(send)?;
             let found = kinds
