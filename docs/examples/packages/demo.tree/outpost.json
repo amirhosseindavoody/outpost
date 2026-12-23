@@ -1,0 +1,26 @@
+{
+  "outpost": 2,
+  "id": "demo.tree",
+  "name": "Demo file tree",
+  "version": "1.0.0",
+  "description": "A file explorer built only on the public block API: files.list, workspace.open and file.saved. Make it the explorer with roles.explorer.",
+  "requires": ["program:python3"],
+  "blocks": [
+    {
+      "kind": "tree",
+      "title": "File tree",
+      "icon": "files",
+      "show": "view",
+      "roles": ["explorer"],
+      "subscribe": ["file.saved"],
+      "run": ["python3", "${package}/tree.py"],
+      "methods": [
+        { "name": "open", "description": "Opens a file in the window", "input_schema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } },
+        { "name": "toggle", "description": "Opens or closes a folder", "input_schema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } },
+        { "name": "reveal", "description": "Opens the folders down to a path and selects it", "input_schema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] } },
+        { "name": "selection", "description": "The selected path" },
+        { "name": "refresh", "description": "Reads the folders again", "palette": "Refresh the file tree" }
+      ]
+    }
+  ]
+}
