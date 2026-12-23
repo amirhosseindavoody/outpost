@@ -3257,22 +3257,27 @@ function App() {
 
   // Tells the daemon what this window shows, so agents and `outpost block`
   // can list and call files in the editor, viewers, diffs and settings.
-  let windowBlocksTimer: number | undefined;
+  // Each connection reports once, then again only when the tabs change.
+  let windowBlocksSent = "";
   effect(() => {
     const connected = connectionState() === "connected";
     const root = workspace()?.root ?? null;
-    const tabs = [
+    void workspaceGeneration();
+    if (!connected || !root) {
+      windowBlocksSent = "";
+      return;
+    }
+    const blocks = windowBlockInstances([
       ...editor.files().map((file) => ({ dockId: file.path, title: tabLabel(file.path), viewerOpener: editor.viewerOf(file.path)?.opener ?? null })),
       ...editor.openBlocks().map((id) => ({ dockId: id, title: editor.blockInfo(id)?.title ?? id })),
-    ];
-    clearTimeout(windowBlocksTimer);
-    if (!connected || !root) return;
-    const blocks = windowBlockInstances(tabs);
-    windowBlocksTimer = setTimeout(() => {
-      void reportWindowBlocks(blocks).catch(() => {
-        // An older daemon, or a dropped connection that reconnects and reports again.
-      });
-    }, 200);
+    ]);
+    const json = JSON.stringify(blocks);
+    if (json === windowBlocksSent) return;
+    windowBlocksSent = json;
+    void reportWindowBlocks(blocks).catch(() => {
+      // An older daemon, or a dropped connection that reconnects and reports again.
+      windowBlocksSent = "";
+    });
   });
 
   const clientCommands = createClientCommandRunner({
