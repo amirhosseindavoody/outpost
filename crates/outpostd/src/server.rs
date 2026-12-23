@@ -38,6 +38,7 @@ impl ServerState {
     fn shutdown(&self) {
         self.shutdown.call_once(|| {
             self.lsp.shutdown();
+            crate::runtime::shutdown();
             let _ = fs::remove_file(&self.socket_path);
             self.memory.write_summary();
         });
@@ -407,6 +408,7 @@ impl Session {
                 activity: Some(crate::blocks::agent_activity(session.status).to_owned()),
             });
         }
+        blocks.extend(crate::runtime::list(self.workspace()?.path()));
         // What the workspace's windows show: files in the editor, viewers,
         // diffs, settings.
         for block in crate::blocks::window_blocks(&self.root()?) {
@@ -462,7 +464,19 @@ impl Session {
         buffers: &Mutex<Buffers>,
         state: &ServerState,
     ) -> Result<serde_json::Value> {
-        crate::blocks::check_args(kind, "new", &args)?;
+        if crate::packages::is_package_kind(kind) {
+            let root = self.workspace()?.path().to_path_buf();
+            let found = crate::packages::kind(&root, kind)
+                .with_context(|| format!("no package block kind {kind} can run here"))?;
+            crate::blocks::check_args_in(
+                &crate::packages::kind_info(&found).methods,
+                kind,
+                "new",
+                &args,
+            )?;
+        } else {
+            crate::blocks::check_args(kind, "new", &args)?;
+        }
         let text = |name: &str| {
             args.get(name)
                 .and_then(serde_json::Value::as_str)
@@ -543,6 +557,16 @@ impl Session {
                     _ => bail!("unexpected agent response"),
                 }
             }
+            kind if crate::packages::is_package_kind(kind) => {
+                let root = self.workspace()?.path().to_path_buf();
+                let found = crate::packages::kind(&root, kind)
+                    .with_context(|| format!("no package block kind {kind} can run here"))?;
+                let params = args
+                    .get("params")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                serde_json::json!({ "id": crate::runtime::start(&root, &found, params)? })
+            }
             other => bail!("{other} blocks are not created with block_new"),
         })
     }
@@ -562,6 +586,24 @@ impl Session {
         if let Some(methods) = crate::blocks::window_methods(&self.root()?, kind) {
             crate::blocks::check_args_in(&methods, kind, method, &args)?;
             return self.window_call(id, method, args, state);
+        }
+        if crate::packages::is_package_kind(kind) {
+            let root = self.workspace()?.path().to_path_buf();
+            if let Some(found) = crate::packages::kind(&root, kind) {
+                crate::blocks::check_args_in(
+                    &crate::packages::kind_info(&found).methods,
+                    kind,
+                    method,
+                    &args,
+                )?;
+            } else {
+                // Its package went away; it can still be viewed and closed.
+                ensure!(
+                    crate::packages::BUILT_IN_METHODS.contains(&method),
+                    "the package of {id} is gone, so it only takes view and close"
+                );
+            }
+            return crate::runtime::call(&root, id, method, args);
         }
         crate::blocks::check_args(kind, method, &args)?;
         let text = |name: &str| {
@@ -984,10 +1026,18 @@ impl Session {
                     for (extension, block) in crate::extensions::blocks(workspace.path())? {
                         kinds.push(crate::blocks::extension_kind(&extension, &block));
                     }
+                    kinds.extend(
+                        crate::packages::kinds(workspace.path())
+                            .iter()
+                            .map(crate::packages::kind_info),
+                    );
                     kinds.extend(crate::blocks::window_kinds(&self.root()?));
                 }
                 Response::BlockKinds { kinds }
             }
+            Request::PackageList => Response::Packages {
+                packages: crate::packages::infos(self.workspace()?.path()),
+            },
             Request::BlockList => Response::Blocks {
                 blocks: self.block_list(config, buffers, state)?,
             },
@@ -1008,6 +1058,10 @@ impl Session {
                     crate::blocks::window_methods(&self.root()?, &block.kind)
                 {
                     methods
+                } else if crate::packages::is_package_kind(&block.kind) {
+                    crate::packages::kind(self.workspace()?.path(), &block.kind)
+                        .map(|kind| crate::packages::kind_info(&kind).methods)
+                        .unwrap_or_default()
                 } else {
                     crate::blocks::methods_of(&block.kind)?
                 };

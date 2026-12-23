@@ -1440,7 +1440,7 @@ fn preferred<'a>(
 }
 
 /// A requirement the manifest may list.
-fn valid_requirement(requirement: &str) -> bool {
+pub(crate) fn valid_requirement(requirement: &str) -> bool {
     let Some((kind, value)) = requirement.split_once(':') else {
         return false;
     };
@@ -1457,7 +1457,7 @@ fn valid_requirement(requirement: &str) -> bool {
 }
 
 /// Whether this daemon meets a requirement. `client:` ones are the window's.
-fn daemon_meets(requirement: &str) -> bool {
+pub(crate) fn daemon_meets(requirement: &str) -> bool {
     let Some((kind, value)) = requirement.split_once(':') else {
         return false;
     };
@@ -1603,7 +1603,7 @@ fn read_capped(mut input: impl Read, limit: usize, exceeded: &AtomicBool) -> io:
     }
 }
 
-fn command_program(root: &Path, program: &str) -> Result<PathBuf> {
+pub(crate) fn command_program(root: &Path, program: &str) -> Result<PathBuf> {
     ensure!(!program.is_empty(), "command argv must not be empty");
     ensure!(!program.contains('\0'), "command argv must not contain NUL");
     let path = Path::new(program);

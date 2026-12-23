@@ -29,9 +29,13 @@ mod large;
 mod lsp;
 #[cfg(unix)]
 mod memory;
+#[cfg(unix)]
+mod packages;
 mod ports;
 #[cfg(unix)]
 mod pty;
+#[cfg(unix)]
+mod runtime;
 #[cfg(unix)]
 mod search;
 #[cfg(unix)]

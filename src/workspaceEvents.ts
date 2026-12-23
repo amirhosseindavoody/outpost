@@ -24,6 +24,8 @@ export type WorkspaceEventListener = {
   ptys?: () => void;
   /** A structured agent session was added, removed, or changed status. */
   agents?: () => void;
+  /** A package block started, stopped, or pushed a view, title or activity. */
+  blocks?: () => void;
   /** Transcript events pushed since the previous wait. The caller dedupes by `seq`. */
   agentEvents?: (events: readonly AgentEvent[]) => void;
   /** Client commands as `{"commands": [...]}`, the shape of `clientCommandPoll`. */
@@ -41,6 +43,7 @@ type Pushed = {
   commands: unknown[];
   agents?: number;
   agent_events?: AgentEvent[];
+  blocks?: number;
 };
 
 /** How long one wait lasts before the loop asks again. */
@@ -55,6 +58,7 @@ let running = false;
 let lspSeen = 0;
 let ptysSeen = 0;
 let agentsSeen = 0;
+let blocksSeen = 0;
 /** Turns false when the native module cannot stream, so listeners poll instead. */
 const supported = signal(true);
 
@@ -106,6 +110,9 @@ async function run() {
       const agents = typeof pushed.agents === "number" ? pushed.agents : agentsSeen;
       const agentEvents = Array.isArray(pushed.agent_events) ? pushed.agent_events : [];
       const agentsChanged = agents !== agentsSeen;
+      const blocks = typeof pushed.blocks === "number" ? pushed.blocks : blocksSeen;
+      const blocksChanged = blocks !== blocksSeen;
+      blocksSeen = blocks;
       lspSeen = pushed.lsp;
       ptysSeen = pushed.ptys;
       agentsSeen = agents;
@@ -115,6 +122,7 @@ async function run() {
         if (lspChanged) listener.lsp?.();
         if (ptysChanged) listener.ptys?.();
         if (agentsChanged) listener.agents?.();
+        if (blocksChanged) listener.blocks?.();
         if (agentEvents.length) listener.agentEvents?.(agentEvents);
         if (commands) listener.commands?.(commands);
       }

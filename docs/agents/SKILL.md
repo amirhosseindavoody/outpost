@@ -119,3 +119,15 @@ outpost block call editor:src/main.rs save
 outpost block call table:data/cities.csv describe
 outpost block call settings close
 ```
+
+## Package blocks
+
+Packages add block kinds named `<package>/<kind>`, such as `dev.outpost.counter/counter`. `outpost api list` shows them with their methods. Each block runs as its own program:
+
+```sh
+id=$(outpost block new dev.outpost.counter/counter --show)
+outpost block call "$id" increment
+outpost block call "$id" view      # the view it pushed last, its title, activity and log
+outpost block call "$id" close
+```
+

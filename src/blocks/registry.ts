@@ -6,7 +6,9 @@
 //
 // An instance's dock id is `block:<kind>` for a kind that has one instance
 // (settings, history) and `block:<kind>:<key>` for one with many (a diff per
-// file). Blocks have no daemon buffer behind them. An extension's block is
+// file). Blocks have no daemon buffer behind them. A package block is
+// `block:pkg:<its daemon id>`, such as `block:pkg:dev.example.notes/board:1`.
+// An extension's block is
 // `block:ext:<extension>/<block>`, or `...@<path>` when an opener opened it
 // on a file.
 
@@ -14,9 +16,9 @@ import type { IconName } from "../Icon";
 
 export const BLOCK_PREFIX = "block:";
 
-export type BlockKind = "settings" | "history" | "replace" | "diff" | "agent" | "files" | "terminal" | "activity" | "ext" | "ports";
+export type BlockKind = "settings" | "history" | "replace" | "diff" | "agent" | "files" | "terminal" | "activity" | "ext" | "ports" | "pkg";
 
-export const BLOCK_KINDS: readonly BlockKind[] = ["settings", "history", "replace", "diff", "agent", "files", "terminal", "activity", "ext", "ports"];
+export const BLOCK_KINDS: readonly BlockKind[] = ["settings", "history", "replace", "diff", "agent", "files", "terminal", "activity", "ext", "ports", "pkg"];
 
 export type BlockInfo = {
   title: string;
