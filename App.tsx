@@ -1992,13 +1992,11 @@ function App() {
     if (!path || path.startsWith("untitled:")) return;
     const chosen = effective().roles.explorer;
     if (chosen && isPackageKind(chosen)) {
-      let id = (await daemonBlocks()).find((item) => item.kind === chosen)?.id;
-      if (!id) {
-        id = await newBlock(chosen);
-        const kind = packageKinds().find((item) => item.kind === chosen);
-        if (kind) editor.openBlock(blockId("pkg", id), { title: kind.title, icon: "package" });
-      }
+      const id = (await daemonBlocks()).find((item) => item.kind === chosen)?.id ?? await newBlock(chosen);
       await callBlock(id, "reveal", { path });
+      // A dock kind's block comes to the front; a sidebar one shows in its section.
+      const kind = packageKinds().find((item) => item.kind === chosen);
+      if (kind) editor.openBlock(blockId("pkg", id), { title: kind.title, icon: "package" });
       return;
     }
     await revealInSidebar(path);

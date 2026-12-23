@@ -61,7 +61,7 @@ A **role** is a job that built-in features hand to whichever kind fills it, so a
 | Role | Needs | Filled by default by | Used by |
 | --- | --- | --- | --- |
 | `viewer` | | the editor and the table, image, hex, colored-output and archive viewers | Open With. A package kind with `opens` fills it without listing it. |
-| `explorer` | `reveal`, `selection` | the sidebar's tree (`explorer`) | Reveal in Explorer |
+| `explorer` | `reveal`, `selection` | the sidebar's tree (`explorer`) | Reveal in Explorer. The example package `demo.tree` is an explorer built on the public API alone. |
 | `preview` | | the Markdown preview (`preview:<path>`) | Open Markdown preview, `Ctrl+Shift+M` and Open With ▸ Markdown preview. A package kind gets the file as `params.path`, and can subscribe to `file.saved` to redraw. |
 | `formatter` | `format` | (language servers that format) | Format Document and format on save, for the extensions the kind lists in `formats`, before any language server. `format` gets `{"path", "text"}` and answers `{"text"}`. With several, `roles.formatter` picks. |
 | `language` | | the `lsp` block, which runs the language servers | A package kind with this role is a language server: it shows `none`, its `run` is the server's command line, and `languages` says what it serves. The `lsp` block starts it beside the configured servers, as `<package>/<kind>`. |

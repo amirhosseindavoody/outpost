@@ -61,7 +61,7 @@ Package blocks run only in trusted workspaces, because their programs run in the
 - `settings` (`key`, `title`, `description`, `type` of `text`, `switch` or `secret`, `default`) show as a form under the package in **Settings ▸ Packages**. The program gets them in `start` too, secrets left out.
 - `requires` lists `protocol:<n>`, `program:<name>`, `os:<name>` or `client:<feature>` (`view`, `terminal`, `sidebar`, `palette`, `keys`, `opens`, `languages`, `highlighters`, `settings`, `events`). A package whose requirements aren't met doesn't run, and Settings greys it out with what is missing.
 
-`docs/examples/packages/dev.outpost.counter` and `docs/examples/packages/demo.notes` are complete packages. Copy one into `<config dir>/packages/` (or a workspace's `.outpost/packages/`) to try it: **Open Counter** in the palette starts a counter in the dock, and Demo Notes adds a Notes section to the sidebar, opens `.note` files in its board, and runs a clock in a terminal.
+`docs/examples/packages/dev.outpost.counter` and `docs/examples/packages/demo.notes` are complete packages. Copy one into `<config dir>/packages/` (or a workspace's `.outpost/packages/`) to try it: **Open Counter** in the palette starts a counter in the dock, and Demo Notes adds a Notes section to the sidebar, opens `.note` files in its board, and runs a clock in a terminal. `demo.format` formats `.note` and `.txt` files. `demo.tree` is a whole file explorer built only on the public API (`files.list`, `workspace.open`, `file.saved`), and with `{"roles": {"explorer": "demo.tree/tree"}}` it takes over Reveal in Explorer.
 
 ## How a block talks
 
