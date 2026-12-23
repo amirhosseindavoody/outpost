@@ -1,5 +1,5 @@
 // Not a *.test.tsx file, so plain `nsh test` leaves it out: it needs the
-// running app (scripts/linux-debug/app.sh) on a trusted workspace that is a
+// running app (scripts/linux-debug/app.sh) on a workspace that is a
 // Rust package with an error-free src/main.rs, on a host with cargo. The
 // borrow error is one only `cargo check` finds, so rust-analyzer has it after
 // a save and not before.
@@ -15,6 +15,11 @@ const error = "use of moved value: `text`";
 test("a compiler error shows after a save and clears after the fix", async () => {
   const app = await open("../../App.tsx");
   await app.waitFor("id:entry-src", { timeout: 60_000 });
+  if (app.shows("id:status-trust") && says(app, "Restricted")) {
+    await app.press("id:status-trust");
+    await app.chooseMenuItem("Trust workspace");
+    await app.waitUntil(() => !says(app, "Restricted"), { timeout: 10_000 });
+  }
   if (!app.shows("id:entry-src/main.rs")) await app.press("id:entry-src");
   await app.waitFor("id:entry-src/main.rs", { timeout: 15_000 });
   await app.press("id:entry-src/main.rs");
