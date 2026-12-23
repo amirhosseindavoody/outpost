@@ -2670,28 +2670,30 @@ test("renders Markdown preview and split mode with Mermaid diagrams and link rou
   await app.waitFor("id:entry-src/main.rs");
   await app.press("id:entry-src/main.rs");
   await app.waitFor("id:file-view");
-  expect(app.shows("id:markdown-mode-preview")).toBe(false);
+  expect(app.shows("id:markdown-open-preview")).toBe(false);
 
   // Open docs/guide.md in the Explorer tree.
   await app.waitFor("id:entry-docs");
   await app.press("id:entry-docs");
   await app.waitFor("id:entry-docs/guide.md");
   await app.press("id:entry-docs/guide.md");
-  await app.waitFor("id:markdown-mode-preview");
+  await app.waitFor("id:markdown-open-preview");
 
-  // Preview mode hides the source editor and draws the Mermaid block as an image.
-  await app.press("id:markdown-mode-preview");
+  // The preview is a block of its own: it opens to the right of the source and draws the Mermaid block as an image.
+  await app.press("id:markdown-open-preview");
   await app.waitFor("id:markdown-preview");
-  expect(app.shows("id:file-view")).toBe(false);
+  expect(app.shows("id:block-preview-docs-guide-md")).toBe(true);
   await app.waitFor("id:mermaid-diagram");
   expect(app.shows("id:mermaid-card")).toBe(true);
   expect(app.texts()).toContain("Preview Guide");
   expect(app.texts()).toContain("42");
   expect(app.texts()).toContain("Mermaid diagram");
-  expect(app.texts().some((text) => text.includes("A --> B"))).toBe(false);
+  // The source tab beside it shows each line on its own; the card's source is one block.
+  const cardSource = (text: string) => text.includes("graph TD") && text.includes("A --> B");
+  expect(app.texts().some(cardSource)).toBe(false);
   // Source shows the text in place of the drawing, and Diagram brings it back.
   await app.press("id:mermaid-toggle-source");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("A --> B")));
+  await app.waitUntil(() => app.texts().some(cardSource));
   expect(app.shows("id:mermaid-diagram")).toBe(false);
   await app.press("id:mermaid-toggle-source");
   await app.waitFor("id:mermaid-diagram");
@@ -2700,11 +2702,9 @@ test("renders Markdown preview and split mode with Mermaid diagrams and link rou
   await app.press("id:mermaid-copy");
   await app.waitUntil(() => app.clipboard() === "graph TD\n  A --> B");
 
-  // Split mode shows source and preview together, updating preview live on edits.
-  await app.press("id:markdown-mode-split");
-  await app.waitFor("id:file-view");
-  expect(app.shows("id:markdown-preview")).toBe(true);
-  await app.type("id:file-view", "\nLiveHeading\n");
+  // The source stays beside it, and the preview follows edits as they are typed.
+  expect(app.shows("id:file-view-docs/guide.md")).toBe(true);
+  await app.type("id:file-view-docs/guide.md", "\nLiveHeading\n");
   await app.waitUntil(() => app.texts().some((text) => text.includes("LiveHeading")));
 
   // External link calls openUrl; anchor shows inline notice; workspace-relative link opens target file in editor.
@@ -2716,18 +2716,17 @@ test("renders Markdown preview and split mode with Mermaid diagrams and link rou
   await app.press("id:markdown-preview >> text:Main");
   await app.waitUntil(() => app.value("id:file-view") === "fn main() {}");
 
-  // Command palette and Mod+Shift+M toggle Markdown preview back and forth.
-  await app.press("id:editor-tab-docs/guide.md");
-  await app.waitFor("id:markdown-mode-split");
+  // The command palette and Mod+Shift+M go from the file to its preview and back.
+  await app.press("id:entry-docs/guide.md");
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("LiveHeading"));
   await app.press("id:open-command-palette");
   await app.waitFor("id:palette-markdown-preview");
   await app.press("id:palette-markdown-preview");
-  await app.waitFor("id:markdown-preview");
-  expect(app.shows("id:file-view")).toBe(false);
+  await app.waitUntil(() => !app.shows("id:file-view"));
+  expect(app.shows("id:markdown-preview")).toBe(true);
 
   await app.keyboard.press("mod+shift+m");
-  await app.waitFor("id:file-view");
-  expect(app.shows("id:markdown-preview")).toBe(false);
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("LiveHeading"));
 });
 
 
@@ -5094,8 +5093,8 @@ test("shows a Mermaid block as source when it cannot be drawn", async () => {
   });
   await app.waitFor("id:entry-flow.md");
   await app.press("id:entry-flow.md");
-  await app.waitFor("id:markdown-mode-preview");
-  await app.press("id:markdown-mode-preview");
+  await app.waitFor("id:markdown-open-preview");
+  await app.press("id:markdown-open-preview");
   await app.waitFor("id:mermaid-error");
   expect(app.shows("id:mermaid-fallback")).toBe(true);
   expect(app.shows("id:mermaid-diagram")).toBe(false);
@@ -5235,14 +5234,14 @@ test("opens a file through the opener registry, with Open With and an openers se
   await app.rightClick("id:entry-README.md");
   await app.chooseMenuItem("Open With > Markdown preview");
   await app.waitFor("id:markdown-preview");
+  // Only the preview opened, in a tab of its own.
+  expect(app.shows("id:file-view")).toBe(false);
+  expect(app.shows("id:editor-tab-block:preview:README.md")).toBe(true);
 
-  await app.press("id:open-command-palette");
-  await app.type("id:palette-query", "Open active file with");
-  await app.waitFor("id:palette-open-with");
-  await app.press("id:palette-open-with");
-  await app.chooseMenuItem("Text editor (default)");
-  await app.waitUntil(() => !app.shows("id:markdown-preview"));
+  await app.rightClick("id:entry-README.md");
+  await app.chooseMenuItem("Open With > Text editor (default)");
   await app.waitFor("id:file-view");
+  await app.waitUntil(() => !app.shows("id:markdown-preview"));
 });
 
 test("an openers setting opens Markdown in the preview", async () => {

@@ -21,7 +21,7 @@ Before it opens a file, the app asks the daemon what the file is (`fs_stat`): it
 | Colored output | `dev.outpost.ansi` | text that holds terminal color codes, such as a build log | 55 |
 | Large file view | `dev.outpost.large` | text over 1 MiB | 50 |
 | Text editor | `dev.outpost.editor` | text up to 1 MiB | 0 |
-| Markdown preview | `dev.outpost.markdown` | `.md`, `.markdown`, `.mdx` (as an Open With choice; Markdown tabs also have their own Source, Preview and Split views) | -10 |
+| Markdown preview | `dev.outpost.markdown` | `.md`, `.markdown`, `.mdx` (as an Open With choice; it opens the preview block, also reachable from the Markdown tab's own button) | -10 |
 | Hex | `dev.outpost.hex` | any file; the default only for binary files no other opener takes | -50 |
 | A package kind's `opens` | `pkg:<package>/<kind>` | the extensions and globs it lists, at the priority it sets | set by the package |
 

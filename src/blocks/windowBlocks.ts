@@ -159,6 +159,7 @@ export const WINDOW_KINDS: readonly BlockKindInfo[] = [
   kind("hex", "Hex", "A file shown as bytes.", COMMON, ["viewer"]),
   kind("ansi", "Colored output", "Text with terminal color codes, such as a build log.", COMMON, ["viewer"]),
   kind("archive", "Archive", "A zip or tar archive shown as a folder.", COMMON, ["viewer"]),
+  kind("preview", "Markdown preview", "A Markdown file drawn, following the editor's text as you type.", COMMON, ["preview"]),
   kind("diff", "Diff", "The changes to one file."),
   kind("explorer", "Explorer", "A file tree: `explorer` is the sidebar's, `explorer:<n>` one opened in the dock.", EXPLORER_METHODS, ["explorer"]),
   kind("settings", "Settings", "The settings form."),
@@ -169,7 +170,7 @@ export const WINDOW_KINDS: readonly BlockKindInfo[] = [
 ];
 
 /** Dock block kinds the window reports under their own name. */
-const SAME_NAME = new Set(["diff", "settings", "history", "replace", "activity", "ports"]);
+const SAME_NAME = new Set(["diff", "preview", "settings", "history", "replace", "activity", "ports"]);
 
 /**
  * The public block id of a dock id, or null when the dock id is the daemon's
@@ -373,7 +374,7 @@ export async function runWindowCall(host: WindowBlockHost, id: string, method: s
   if (kindName === "explorer") return runExplorerCall(host, id, dockId, method, args);
   switch (method) {
     case "describe": {
-      const path = kindName === "editor" || Object.values(VIEWER_KINDS).includes(kindName) ? id.slice(colon + 1) : undefined;
+      const path = kindName === "editor" || kindName === "preview" || Object.values(VIEWER_KINDS).includes(kindName) ? id.slice(colon + 1) : undefined;
       return { id, kind: kindName, title: host.title(dockId), ...(path ? { path } : {}), selected: host.selected() === dockId };
     }
     case "focus":

@@ -11,7 +11,7 @@ import type { SymbolPaletteItem } from "./CommandPalette";
 import { createNavigationHistory, type NavLocation } from "./navigation";
 import { createLanguageTools, LanguagePanels, WorkspaceEditPreviewPane, language, languageLabel } from "./LanguageTools";
 import { editorLanguageHint, type LanguageContext } from "./languages";
-import { isMarkdownFile, MarkdownPreview, type MarkdownViewMode } from "./MarkdownPreview";
+import { isMarkdownFile } from "./MarkdownPreview";
 import { logDecorations } from "./logHighlight";
 import { computeLiveGutterDecorations } from "./gitDiff";
 import { conflictDecorations, parseMergeConflicts } from "./mergeConflicts";
@@ -205,6 +205,7 @@ export function createFileEditor(
   const extraOpeners = signal<Opener[]>([]);
   /** Opens a file with a package opener; set by the app. */
   let packageOpenHandler: ((openerId: string, path: string) => void) | null = null;
+  let markdownPreviewHandler: ((path: string) => void) | null = null;
   /** Viewer tabs (`view:<path>`): the opener each shows and its file's stat. */
   const viewers = signal<Record<string, { opener: string; stat: FileStat }>>({});
   /** Block tabs (`block:<kind>`, see src/blocks/registry.ts): their titles. */
@@ -419,7 +420,6 @@ export function createFileEditor(
   const wrapDefault = signal(false);
   const storageWrap = signal<boolean | null>(null);
   const wraps = signal<Record<string, boolean>>({});
-  const markdownModes = signal<Record<string, MarkdownViewMode>>({});
   const savePathRequest = signal<{ path: string; closeAfter: boolean } | null>(null);
   const findOpen = signal(false);
   const replaceOpen = signal(false);
@@ -476,21 +476,6 @@ export function createFileEditor(
 
   function wrap(path = selected()) {
     return path ? wraps()[path] ?? wrapDefault() : wrapDefault();
-  }
-
-  function markdownMode(path = selected()): MarkdownViewMode {
-    return path ? markdownModes()[path] ?? "source" : "source";
-  }
-
-  function setMarkdownMode(mode: MarkdownViewMode, path = selected()) {
-    if (!path || !isMarkdownFile(path)) return;
-    markdownModes.set({ ...markdownModes(), [path]: mode });
-  }
-
-  function toggleMarkdownPreview(target: "preview" | "split" = "preview") {
-    const path = selected();
-    if (!path || !isMarkdownFile(path)) return;
-    setMarkdownMode(markdownMode(path) === target ? "source" : target, path);
   }
 
   function applyDefaultWrap(enabled: boolean, resetTabs = false) {
@@ -608,7 +593,11 @@ export function createFileEditor(
       return open(viewerTarget(path), location, recordHistory, preview, openerId ?? shown?.opener);
     }
     const origin = recordHistory ? await currentLocation() : null;
-    const existing = openerId && openerId !== EDITOR_OPENER && openerId !== MARKDOWN_OPENER ? undefined : find(path);
+    if (openerId === MARKDOWN_OPENER && markdownPreviewHandler) {
+      markdownPreviewHandler(path);
+      return;
+    }
+    const existing = openerId && openerId !== EDITOR_OPENER ? undefined : find(path);
     let targetPath = existing?.path;
     const pick = (resource: Resource) => {
       const ranked = openersFor(path, resource);
@@ -627,6 +616,10 @@ export function createFileEditor(
     }
     if (opener?.id === LARGE_OPENER) {
       await openLarge(path);
+      return;
+    }
+    if (opener?.id === MARKDOWN_OPENER && markdownPreviewHandler) {
+      markdownPreviewHandler(path);
       return;
     }
     if (opener && isPackageOpener(opener.id) && packageOpenHandler) {
@@ -651,8 +644,6 @@ export function createFileEditor(
       if (!find(snapshot.path)) store({ ...snapshot, value: snapshot.text });
       targetPath = snapshot.path;
     }
-    if (opener?.id === MARKDOWN_OPENER || (existing && openerId === MARKDOWN_OPENER)) setMarkdownMode("preview", targetPath);
-    else if (openerId === EDITOR_OPENER && !isViewerPath(targetPath)) setMarkdownMode("source", targetPath);
     if (recordHistory && origin && (origin.path !== targetPath || location?.line !== undefined)) {
       const destLine = location?.line ?? cursors()[targetPath]?.line ?? 1;
       const destCol = location?.column ?? cursors()[targetPath]?.column ?? 1;
@@ -1406,7 +1397,6 @@ export function createFileEditor(
     replaceNotice.set("");
     searchOptionsCustomized = false;
     wraps.set({});
-    markdownModes.set({});
     cursors.set({});
     nav.clear();
     applyPersistedExtras(undefined);
@@ -1676,6 +1666,8 @@ export function createFileEditor(
     setOpenerOverrides: (next: OpenerOverrides) => openerOverrides.set(next),
     setExtraOpeners: (next: Opener[]) => extraOpeners.set(next),
     onPackageOpen: (handler: (openerId: string, path: string) => void) => { packageOpenHandler = handler; },
+    /** Who opens a Markdown preview, for the Markdown preview opener. */
+    onMarkdownPreview: (handler: (path: string) => void) => { markdownPreviewHandler = handler; },
     openersFor,
     viewerOf: (path: string) => viewers()[path] ?? null,
     openBlock,
@@ -1703,7 +1695,6 @@ export function createFileEditor(
     pinned, isPinned, togglePin, moveTab, canSplit, split, previewPath, isPreview: (path: string | null) => Boolean(path && previewPath() === path), moveTree,
     dockLayout, applyDockLayout, persistedLayout: () => serializeDockLayout(dockLayout()), restoreLayout,
     closeDraft, cancelClose, closing, resolve, refs, wrap, storageWrap, applyDefaultWrap, toggleWrap,
-    markdownMode, setMarkdownMode, toggleMarkdownPreview,
     findOpen, replaceOpen, queryReplaceMode, findQuery, replaceText, findOptions, findResult, currentMatchText, replaceNotice, findFocusSeq,
     applyPersistedSearchOptions, persistedSearchOptions, openFind, closeFind, updateFindQuery, toggleFindOption,
     findNext, findPrevious, replaceCurrent, skipMatch, replaceAllMatches, startQueryReplace, refreshCurrentMatchText,
@@ -1779,6 +1770,8 @@ export function FileEditor(props: {
   dashboardOpen?: () => boolean;
   /** Draws a block tab's content (settings, a diff, history...). */
   renderBlock?: (id: string) => JSX.Element;
+  /** Opens the Markdown preview of a file beside it. */
+  onOpenPreview?: (path: string) => void;
   /** Pane cards (Comfortable) or edge to edge (Compact). */
   paneStyle?: () => PaneStyle;
   dashboard?: JSX.Element;
@@ -2398,7 +2391,6 @@ export function FileEditor(props: {
           }}
           renderPanel={(panel) => {
             const file = () => editor.files().find((entry) => entry.path === panel.id);
-            const mode = () => isMarkdownFile(panel.id) ? editor.markdownMode(panel.id) : "source";
             const isSelected = () => editor.selected() === panel.id;
             const segments = () => pathBreadcrumbSegments(panel.id);
             const viewer = () => editor.viewerOf(panel.id);
@@ -2487,21 +2479,15 @@ export function FileEditor(props: {
                       {file() && dirty(file()!) ? "Unsaved" : "Saved"}
                     </Text>
                     <If when={isMarkdownFile(panel.id)}>
-                      <View style={{ flexDirection: "row", gap: space.tight, backgroundColor: colors.surface, padding: space.hair, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}>
-                        <IconButton testID={isSelected() ? "markdown-mode-source" : "markdown-mode-source-" + panel.id} icon="code" label="Source" tooltip="Markdown source" selected={mode() === "source"}
-                          size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("source", panel.id)} />
-                        <IconButton testID={isSelected() ? "markdown-mode-preview" : "markdown-mode-preview-" + panel.id} icon="eye" label="Preview" tooltip="Markdown preview" selected={mode() === "preview"}
-                          size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("preview", panel.id)} />
-                        <IconButton testID={isSelected() ? "markdown-mode-split" : "markdown-mode-split-" + panel.id} icon="columns-2" label="Split preview" tooltip="Split source and preview" selected={mode() === "split"}
-                          size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.setMarkdownMode("split", panel.id)} />
-                      </View>
+                      <IconButton testID={isSelected() ? "markdown-open-preview" : "markdown-open-preview-" + panel.id} icon="columns-2" label={t("command.toggleMarkdownSplit")} tooltip={t("command.toggleMarkdownSplit")}
+                        size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenPreview?.(panel.id)} />
                     </If>
                     <If when={!isUntitledPath(panel.id) && !notBuffer(panel.id)}>
                       <IconButton testID={isSelected() ? "lsp-format" : "lsp-format-" + panel.id} icon="sparkles" label={t("command.formatDocument")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format(panel.id))} />
                     </If>
                   </View>
                   <View style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>
-                    <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: mode() === "preview" ? "none" : "flex" }}>
+                    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
                       <Editor
                         testID={isSelected() ? "file-view" : "file-view-" + panel.id}
                         ref={(ref) => {
@@ -2567,18 +2553,6 @@ export function FileEditor(props: {
                         style={{ flex: 1, minHeight: 0 }}
                       />
                     </View>
-                    <If when={isMarkdownFile(panel.id) && mode() !== "source"}>
-                      <View style={{ flex: 1, minWidth: 0, minHeight: 0, borderLeftWidth: mode() === "split" ? 1 : 0, borderColor: colors.border }}>
-                        <MarkdownPreview
-                          path={panel.id}
-                          markdown={file()!.value}
-                          fontSize={editorFontSize()}
-                          onEdit={(next) => editor.edit(panel.id, next)}
-                          onOpenFile={(targetPath, location) => editor.open(targetPath, location)}
-                          onError={props.onError}
-                        />
-                      </View>
-                    </If>
                   </View>
                 </View>
               </If>

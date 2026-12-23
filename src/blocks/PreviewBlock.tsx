@@ -1,0 +1,73 @@
+// The Markdown preview as a block of its own (`block:preview:<path>`, the
+// public block `preview:<path>`). It follows the editor's text while the
+// file is open there, so it updates as you type; otherwise it reads the
+// file's buffer from the daemon and reads it again each time its tab is
+// shown. It fills the `preview` role; `roles.preview` can name a package
+// kind instead (see App's openMarkdownPreview).
+import { effect, signal, Text, View } from "nsh";
+import { WorkspaceHost } from "outpost-native";
+import { MarkdownPreview } from "../MarkdownPreview";
+import type { FileLocation } from "../TerminalPane";
+import { colors, fontSize, space } from "../theme";
+
+export const PREVIEW_PREFIX = "block:preview:";
+
+/** The dock id of the preview of `path`. */
+export function previewBlockId(path: string): string {
+  return PREVIEW_PREFIX + path;
+}
+
+/** The file a preview's dock id shows, or null for any other dock id. */
+export function previewTarget(dockId: string): string | null {
+  return dockId.startsWith(PREVIEW_PREFIX) ? dockId.slice(PREVIEW_PREFIX.length) : null;
+}
+
+export function PreviewBlock(props: {
+  path: string;
+  /** The editor's text of the file while it is open there. */
+  source: () => string | undefined;
+  /** Whether the preview's tab is the one shown, to read the file again. */
+  shown: () => boolean;
+  fontSize: number;
+  onEdit: (next: string) => void;
+  onOpenFile: (path: string, location?: FileLocation) => Promise<void>;
+  onError: (failure: unknown) => void;
+}) {
+  const loaded = signal<string | null>(null);
+  const failure = signal("");
+
+  async function load() {
+    try {
+      const snapshot = JSON.parse(await WorkspaceHost.bufferOpen(props.path)) as { text?: unknown };
+      loaded.set(typeof snapshot.text === "string" ? snapshot.text : "");
+      failure.set("");
+    } catch (error) {
+      failure.set(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  effect(() => {
+    if (props.shown() && props.source() === undefined) void load();
+  });
+
+  const text = () => props.source() ?? loaded();
+
+  return (
+    <View testID={"block-preview-" + props.path.replace(/[^a-z0-9-]+/gi, "-")} style={{ flex: 1, minHeight: 0 }}>
+      {failure() && text() === null ? (
+        <View style={{ padding: space.group }}>
+          <Text testID="preview-error" style={{ color: colors.destructive, fontSize: fontSize.sm }}>{failure()}</Text>
+        </View>
+      ) : (
+        <MarkdownPreview
+          path={props.path}
+          markdown={text() ?? ""}
+          fontSize={props.fontSize}
+          onEdit={props.onEdit}
+          onOpenFile={props.onOpenFile}
+          onError={props.onError}
+        />
+      )}
+    </View>
+  );
+}

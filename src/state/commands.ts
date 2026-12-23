@@ -90,7 +90,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "lsp-restart", label: "Restart language server", group: "LSP", icon: "refresh-cw" },
   { id: "wrap", label: "Toggle word wrap", group: "Editor", icon: "wrap-text", key: "toggleWrap" },
   { id: "markdown-preview", label: "Toggle Markdown preview", group: "Markdown", icon: "eye", key: "toggleMarkdownPreview" },
-  { id: "markdown-split", label: "Toggle Markdown split preview", group: "Markdown", icon: "columns-2" },
+  { id: "markdown-split", label: "Open Markdown preview to the side", group: "Markdown", icon: "columns-2" },
   { id: "markdown-contents", label: "Toggle Markdown contents", group: "Markdown", icon: "list-checks" },
   { id: "zoom-content-in", label: "Increase content zoom", group: "Appearance", icon: "chevron-up" },
   { id: "zoom-content-out", label: "Decrease content zoom", group: "Appearance", icon: "chevron-down" },
