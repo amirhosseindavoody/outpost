@@ -11,6 +11,7 @@ import {
   packageCommands,
   packageKeyBindings,
   packageLanguages,
+  packageFormatterFor,
   packageKindsWithRole,
   packageOpenerKinds,
   packageSidebarKinds,
@@ -106,6 +107,22 @@ test("palette commands, keys, sidebar sections and openers come from usable kind
   expect(packageKindsWithRole(entries, true, "explorer")).toEqual([{ kind: "dev.notes/recent", title: "Recent notes" }]);
   expect(packageKindsWithRole(entries, true, "viewer").map((item) => item.kind)).toEqual(["dev.notes/board", "dev.notes/clock"]);
   expect(packageKindsWithRole(entries, false, "viewer")).toEqual([]);
+});
+
+test("finds the formatter for a file by its extension", () => {
+  const formatter = (id: string, formats: string[]) => ({
+    kind: id, title: id.toUpperCase(), show: "none", run: ["./fmt"], roles: ["formatter"], formats,
+    methods: [{ name: "format" }],
+  });
+  const entries = parsePackageList(JSON.stringify({
+    type: "packages",
+    packages: [{ id: "dev.fmt", name: "Fmt", version: "1", source: "user", path: "/p", enabled: true, kinds: [formatter("zig", ["zig"]), formatter("any", ["zig", "ZON"])] }],
+  }));
+  expect(packageFormatterFor(entries, true, "src/main.zig")).toEqual({ kind: "dev.fmt/zig", title: "ZIG" });
+  expect(packageFormatterFor(entries, true, "src/main.zig", "dev.fmt/any")).toEqual({ kind: "dev.fmt/any", title: "ANY" });
+  expect(packageFormatterFor(entries, true, "build.zon")?.kind).toBe("dev.fmt/any");
+  expect(packageFormatterFor(entries, true, "README.md")).toBe(null);
+  expect(packageFormatterFor(entries, false, "src/main.zig")).toBe(null);
 });
 
 test("a method's text result opens in a buffer; anything else is a notice", () => {

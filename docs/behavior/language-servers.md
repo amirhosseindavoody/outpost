@@ -16,6 +16,10 @@ A server starts when a matching file opens in a **trusted** workspace. Restricte
 
 `lsp.servers` in the daemon config can turn a server off (`"enabled": false`), point at your own copy (`"path"`), try the daemon's `PATH` first (`"preferPath": true`), or define a server with its own command, languages, features and timeout. An empty list turns language servers off. Saving in Settings or `outpost reload` applies a change without restarting the daemon. See [building](../building.md#language-servers) for examples.
 
+A [package](../concepts/packages.md) can add a server too: a kind with the `language` role, whose `run` is the server's command and whose `languages` say what it serves. It starts beside the configured servers as `<package>/<kind>`, when the package is on and the workspace trusted. The servers are the `lsp` block, so scripts and agents can list them, restart one or read its log with `outpost block call lsp status`, `control` and `logs`.
+
+Format Document asks a package's **formatter** first, when one lists the file's extension (see [roles](../concepts/blocks.md#roles)), and a language server only when none does.
+
 ## Shared per workspace
 
 All connections to the same workspace root share one process per server, so two windows don't start two rust-analyzers. Language requests use a connection of their own, so a slow server never holds up typing or terminals. A request waits 3 seconds for an answer, unless the server's `timeout_ms` (100 to 120000) says otherwise.

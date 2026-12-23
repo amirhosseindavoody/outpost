@@ -35,6 +35,7 @@ The registry describes the workspace as typed blocks with methods, so that a scr
 | `agent:<session>` | `agent` | `prompt`, `transcript`, `status`, `answer`, `cancel`, `close` |
 | `files` | `files` | `list`, `stat`, `read`, `selection`, `touched` |
 | `workspace` | `workspace` | `open`, `run`, `show`, `prompts` |
+| `lsp` | `lsp` | `status`, `control` (start, stop or restart a server), `logs` |
 | `<package>/<kind>:<n>` | a [package](packages.md)'s kind | `view`, `close` and the methods its manifest declares |
 | `editor:<path>` (window) | `editor` | `describe`, `focus`, `close`, `text`, `selection`, `goto`, `save` |
 | `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:` (window) | the viewer's kind | `describe`, `focus`, `close` |
@@ -62,8 +63,8 @@ A **role** is a job that built-in features hand to whichever kind fills it, so a
 | `viewer` | | the editor and the table, image, hex, colored-output and archive viewers | Open With. A package kind with `opens` fills it without listing it. |
 | `explorer` | `reveal`, `selection` | the sidebar's tree (`explorer`) | Reveal in Explorer |
 | `preview` | | the Markdown preview (`preview:<path>`) | Open Markdown preview, `Ctrl+Shift+M` and Open With ▸ Markdown preview. A package kind gets the file as `params.path`, and can subscribe to `file.saved` to redraw. |
-| `formatter` | `format` | | (set aside for Format Document) |
-| `language` | | | (set aside for language servers) |
+| `formatter` | `format` | (language servers that format) | Format Document and format on save, for the extensions the kind lists in `formats`, before any language server. `format` gets `{"path", "text"}` and answers `{"text"}`. With several, `roles.formatter` picks. |
+| `language` | | the `lsp` block, which runs the language servers | A package kind with this role is a language server: it shows `none`, its `run` is the server's command line, and `languages` says what it serves. The `lsp` block starts it beside the configured servers, as `<package>/<kind>`. |
 | `agent` | `prompt`, `status` | agent sessions | |
 | `terminal` | `send`, `snapshot` | terminals | |
 

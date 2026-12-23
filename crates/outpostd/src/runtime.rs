@@ -109,6 +109,11 @@ pub fn start(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result
         "{} runs in a terminal",
         kind.kind
     );
+    ensure!(
+        !kind.manifest.roles.iter().any(|role| role == "language"),
+        "{} is a language server, which the lsp block runs",
+        kind.kind
+    );
     spawn(root, kind, params)
 }
 

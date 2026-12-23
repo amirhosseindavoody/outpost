@@ -37,6 +37,7 @@ import {
   usablePackage,
   type PackageCommand,
   type PackageEntry,
+  packageFormatterFor,
 } from "./src/packages";
 import { listPackages, setPackageEnabled as savePackageEnabled } from "./src/state/packageInstall";
 import { DiffPane, type DiffTabItem } from "./src/DiffPane";
@@ -1958,6 +1959,18 @@ function App() {
   }
 
   editor.onMarkdownPreview((path) => { void openMarkdownPreview(path).catch(reportError); });
+
+  // Format Document asks the formatter role first: a package kind that
+  // formats the file's extension (roles.formatter picks among several),
+  // on its running block or a new one. Its `format` answers `{"text"}`.
+  editor.onFormat(async (path, text) => {
+    const found = packageFormatterFor(packages(), workspaceTrust()?.choice === "trusted", path, effective().roles.formatter);
+    if (!found) return null;
+    const id = (await daemonBlocks()).find((item) => item.kind === found.kind)?.id ?? await newBlock(found.kind);
+    const value = await callBlock(id, "format", { path, text }) as { text?: unknown } | null;
+    if (typeof value?.text !== "string") throw new Error(`${found.title} returned no text`);
+    return value.text;
+  });
 
   /** Reveals a path in the sidebar's explorer. */
   async function revealInSidebar(path: string) {

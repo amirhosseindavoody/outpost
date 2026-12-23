@@ -206,6 +206,7 @@ export function createFileEditor(
   /** Opens a file with a package opener; set by the app. */
   let packageOpenHandler: ((openerId: string, path: string) => void) | null = null;
   let markdownPreviewHandler: ((path: string) => void) | null = null;
+  let formatterHandler: ((path: string, text: string) => Promise<string | null>) | null = null;
   /** Viewer tabs (`view:<path>`): the opener each shows and its file's stat. */
   const viewers = signal<Record<string, { opener: string; stat: FileStat }>>({});
   /** Block tabs (`block:<kind>`, see src/blocks/registry.ts): their titles. */
@@ -833,6 +834,21 @@ export function createFileEditor(
   }
 
   async function requestFormatting(file: Snapshot, optional: boolean) {
+    // A package's formatter block for the file's extension comes first.
+    if (formatterHandler) {
+      try {
+        const formatted = await formatterHandler(file.path, file.text);
+        if (formatted !== null) {
+          const lines = file.text.split("\n");
+          const whole = { start: { line: 0, character: 0 }, end: { line: lines.length - 1, character: lines[lines.length - 1]!.length } };
+          return applyFormattingEdits(file.text, [{ range: whole, newText: formatted }]);
+        }
+      } catch (failure) {
+        if (!optional || isDisconnectError(failure)) throw failure;
+        onError(failure);
+        return;
+      }
+    }
     const id = language(file.path, languageContext());
     if (!id) {
       if (optional) return;
@@ -1668,6 +1684,8 @@ export function createFileEditor(
     onPackageOpen: (handler: (openerId: string, path: string) => void) => { packageOpenHandler = handler; },
     /** Who opens a Markdown preview, for the Markdown preview opener. */
     onMarkdownPreview: (handler: (path: string) => void) => { markdownPreviewHandler = handler; },
+    /** Who formats a file before its language server: the formatter role. Null means no formatter took it. */
+    onFormat: (handler: (path: string, text: string) => Promise<string | null>) => { formatterHandler = handler; },
     openersFor,
     viewerOf: (path: string) => viewers()[path] ?? null,
     openBlock,

@@ -46,7 +46,7 @@ pub(crate) fn selection(root: &str) -> Option<(Vec<String>, u64)> {
 
 /// Kinds the daemon serves itself; a window can't report a kind by one of
 /// these names.
-const DAEMON_KINDS: [&str; 5] = ["terminal", "agent", "files", "workspace", "ext"];
+const DAEMON_KINDS: [&str; 5] = ["terminal", "agent", "files", "workspace", "lsp"];
 const MAX_WINDOW_KINDS: usize = 64;
 const MAX_WINDOW_METHODS: usize = 64;
 const MAX_WINDOW_BLOCKS: usize = 2000;
@@ -398,6 +398,40 @@ pub fn kinds() -> Vec<BlockKindInfo> {
                         json!({ "text": { "type": "string" }, "base64": { "type": "string" }, "size": { "type": "integer" }, "eof": { "type": "boolean" } }),
                         &["size", "eof"],
                     ),
+                ),
+            ],
+        },
+        BlockKindInfo {
+            roles: vec!["language".into()],
+            kind: "lsp".into(),
+            title: "Language servers".into(),
+            description: "The workspace's language servers: the configured ones and those packages add.".into(),
+            creatable: false,
+            window: false,
+            methods: vec![
+                method(
+                    "status",
+                    "Each language server: its languages, state, process and last error.",
+                    empty(),
+                    object(json!({ "servers": { "type": "array" } }), &["servers"]),
+                ),
+                method(
+                    "control",
+                    "Starts, stops or restarts one language server by name.",
+                    object(
+                        json!({ "server": { "type": "string" }, "action": { "enum": ["start", "stop", "restart"] } }),
+                        &["server", "action"],
+                    ),
+                    object(json!({ "servers": { "type": "array" } }), &["servers"]),
+                ),
+                method(
+                    "logs",
+                    "The last lines a language server wrote to its log.",
+                    object(
+                        json!({ "server": { "type": "string" }, "tail": { "type": "integer", "minimum": 1, "maximum": 200 } }),
+                        &["server"],
+                    ),
+                    object(json!({ "entries": { "type": "array" } }), &["entries"]),
                 ),
             ],
         },

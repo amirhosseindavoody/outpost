@@ -40,6 +40,13 @@ const LOG_LINE_LIMIT: usize = 2048;
 
 type LogBuffer = Arc<Mutex<VecDeque<LspLogEntry>>>;
 
+/// A language server a package's `language` kind runs.
+pub struct PackageServer {
+    pub name: String,
+    pub argv: Vec<String>,
+    pub languages: Vec<String>,
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Config {
     #[serde(default = "defaults", deserialize_with = "deserialize_servers")]
@@ -91,6 +98,35 @@ impl Config {
             );
         }
         Ok(())
+    }
+
+    /// Adds the language servers that packages' `language` kinds run,
+    /// named `<package>/<kind>`, after the configured ones.
+    pub fn with_package_servers(mut self, servers: Vec<PackageServer>) -> Self {
+        use LspFeature::*;
+        for server in servers {
+            let Some((command, args)) = server.argv.split_first() else {
+                continue;
+            };
+            if self.servers.iter().any(|known| known.name == server.name) {
+                continue;
+            }
+            self.servers.push(ServerConfig {
+                name: server.name,
+                command: command.clone(),
+                args: args.to_vec(),
+                languages: server.languages,
+                features: vec![
+                    Diagnostics, Hover, Completion, SignatureHelp, Definition, References,
+                    Implementation, DocumentSymbols, WorkspaceSymbols, Rename, CodeActions, Formatting,
+                ],
+                timeout_ms: None,
+                enabled: true,
+                path: None,
+                prefer_path: false,
+            });
+        }
+        self
     }
 
     fn enabled(&self) -> impl Iterator<Item = &ServerConfig> {
@@ -2116,5 +2152,32 @@ mod tests {
                     .unwrap_err();
             assert!(error.to_string().contains("timeout_ms"), "{error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod package_server_tests {
+    use super::*;
+
+    #[test]
+    fn packages_add_language_servers_after_the_configured_ones() {
+        let server = |name: &str| PackageServer {
+            name: name.into(),
+            argv: vec!["/pkg/zls".into(), "--stdio".into()],
+            languages: vec!["zig".into()],
+        };
+        let config = Config::default().with_package_servers(vec![
+            server("dev.zig/zls"),
+            server("dev.zig/zls"),
+            PackageServer { name: "dev.empty/none".into(), argv: Vec::new(), languages: vec!["x".into()] },
+        ]);
+        let added: Vec<_> = config.servers.iter().filter(|item| item.name.contains('/')).collect();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].command, "/pkg/zls");
+        assert_eq!(added[0].args, ["--stdio"]);
+        assert_eq!(added[0].languages, ["zig"]);
+        assert!(added[0].enabled && added[0].features.contains(&LspFeature::Formatting));
+        assert!(matches!(added[0].source(), Source::Command(_)));
+        assert_eq!(config.servers.last().map(|item| item.name.as_str()), Some("dev.zig/zls"));
     }
 }

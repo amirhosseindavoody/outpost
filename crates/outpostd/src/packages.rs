@@ -445,6 +445,33 @@ fn validate_kind(block: &PackageKind) -> Result<()> {
             );
         }
     }
+    let formatter = block.roles.iter().any(|role| role == "formatter");
+    ensure!(
+        formatter == !block.formats.is_empty(),
+        "block {}: a formatter lists the extensions it formats in formats, and only a formatter has formats",
+        block.kind
+    );
+    ensure!(
+        block.formats.len() <= 32
+            && block
+                .formats
+                .iter()
+                .all(|ext| valid_extension(&format!(".{ext}"))),
+        "block {}: formats are up to 32 extensions without the dot, such as \"zig\"",
+        block.kind
+    );
+    if block.roles.iter().any(|role| role == "language") {
+        ensure!(
+            block.show == PackageShow::None && !block.autostart && block.methods.is_empty(),
+            "block {}: a language server shows none, has no methods and isn't autostarted; the lsp block runs it",
+            block.kind
+        );
+        ensure!(
+            !block.languages.is_empty(),
+            "block {}: a language server lists the languages it serves",
+            block.kind
+        );
+    }
     for language in &block.languages {
         ensure!(
             valid_id(&language.id),
@@ -728,7 +755,8 @@ fn object(properties: Value, required: &[&str]) -> Value {
 /// methods its manifest declares. A terminal kind has `new` only: its
 /// blocks are terminals.
 pub fn kind_info(kind: &Kind) -> BlockKindInfo {
-    let mut methods = vec![BlockMethod {
+    let language = kind.manifest.roles.iter().any(|role| role == "language");
+    let mut methods = if language { Vec::new() } else { vec![BlockMethod {
         name: "new".into(),
         description: format!("Starts a {} block.", kind.manifest.title),
         input_schema: object(
@@ -740,8 +768,8 @@ pub fn kind_info(kind: &Kind) -> BlockKindInfo {
             &[],
         ),
         output_schema: object(json!({ "id": { "type": "string" } }), &["id"]),
-    }];
-    if kind.manifest.show != PackageShow::Terminal {
+    }] };
+    if kind.manifest.show != PackageShow::Terminal && !language {
         methods.push(BlockMethod {
             name: "view".into(),
             description: "The view the block pushed last, its title and activity.".into(),
@@ -777,7 +805,8 @@ pub fn kind_info(kind: &Kind) -> BlockKindInfo {
         } else {
             kind.manifest.description.clone()
         },
-        creatable: true,
+        // A language server runs under the lsp block, not as a block.
+        creatable: !language,
         methods,
         window: false,
         roles: roles_of(&kind.manifest),
@@ -800,6 +829,20 @@ pub fn argv(kind: &Kind) -> Vec<String> {
         .run
         .iter()
         .map(|arg| arg.replace("${package}", &dir))
+        .collect()
+}
+
+/// The language servers that the usable packages of `root` run: each kind
+/// with the `language` role, serving the languages it lists.
+pub fn language_servers(root: &Path) -> Vec<crate::lsp::PackageServer> {
+    kinds(root)
+        .into_iter()
+        .filter(|kind| kind.manifest.roles.iter().any(|role| role == "language"))
+        .map(|kind| crate::lsp::PackageServer {
+            argv: argv(&kind),
+            languages: kind.manifest.languages.iter().map(|language| language.id.clone()).collect(),
+            name: kind.kind,
+        })
         .collect()
 }
 
@@ -1480,6 +1523,33 @@ mod tests {
                 name: "format".into(), description: String::new(), input_schema: None,
                 output_schema: None, palette: None, key: None,
             });
+            kind.formats = vec!["zig".into()];
+        })
+        .is_ok());
+        assert!(check(&|kind| {
+            kind.roles = vec!["formatter".into()];
+            kind.methods.push(outpost_protocol::PackageMethod {
+                name: "format".into(), description: String::new(), input_schema: None,
+                output_schema: None, palette: None, key: None,
+            });
+            kind.formats = vec![".zig".into()];
+        })
+        .is_err());
+        assert!(check(&|kind| kind.formats = vec!["zig".into()]).unwrap_err().contains("formatter"));
+        assert!(check(&|kind| {
+            kind.roles = vec!["language".into()];
+            kind.show = PackageShow::None;
+            kind.methods.clear();
+        })
+        .unwrap_err()
+        .contains("languages it serves"));
+        assert!(check(&|kind| {
+            kind.roles = vec!["language".into()];
+            kind.show = PackageShow::None;
+            kind.methods.clear();
+            kind.languages = vec![outpost_protocol::PackageLanguage {
+                id: "zig".into(), extensions: vec![".zig".into()], filenames: vec![], maps_to: None,
+            }];
         })
         .is_ok());
         let mut viewer = base.blocks[0].clone();
