@@ -222,27 +222,33 @@ fn block_command(command: &str, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// `outpost events [--pty <id>]...`: the workspace's daemon events as JSON lines.
+/// `outpost events [--pty <id>]...`: the workspace's daemon events as JSON
+/// lines; `--topic` follows the workspace's bus instead (file.saved,
+/// agent.status, ...).
 fn events_command(args: &[String]) -> Result<()> {
-    const USAGE: &str = "Usage: outpost events [--pty <id>]...";
-    let mut ptys = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--pty" => ptys.push(rest.next().context(USAGE)?.clone()),
-            _ => bail!(USAGE),
-        }
-    }
+    let parsed = outpost_protocol::blockcli::parse_events_args(args).map_err(|usage| anyhow!(usage))?;
     let mut client = Client::connect(Target::from_env()?)?;
+    let stdout = io::stdout();
+    if !parsed.topics.is_empty() {
+        return outpost_protocol::blockcli::follow_topics(
+            parsed.topics,
+            parsed.after,
+            &mut |request| client.request(request).map_err(|error| format!("{error:#}")),
+            &mut |line| {
+                let mut out = stdout.lock();
+                writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
+            },
+        )
+        .map_err(|message| anyhow!(message));
+    }
     let outpost_protocol::Response::StreamSubscribed =
         client.request(outpost_protocol::Request::StreamSubscribe)?
     else {
         bail!("unexpected subscribe response");
     };
-    for id in ptys {
+    for id in parsed.ptys {
         client.send(&outpost_protocol::Request::StreamPtyAttach { id, offset: 0 })?;
     }
-    let stdout = io::stdout();
     while let Some(response) = client.next_response()? {
         let outpost_protocol::Response::StreamEvent { event } = response else {
             continue;

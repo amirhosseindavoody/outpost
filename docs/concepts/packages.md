@@ -50,6 +50,7 @@ A block's program reads and writes JSON lines on stdin and stdout. What it write
 | `{"type":"start","id","kind","params","root"}` | The first line: the block's id and what `new` was given. |
 | `{"type":"call","req":n,"method","args"}` | Someone called a method. Answer with a `result` for the same `req`. |
 | `{"type":"result","req":n,"value"}` or `{…,"error"}` | The answer to a call the block made. |
+| `{"type":"event","topic","data","seq"}` | Something happened in the workspace that the block subscribed to. |
 
 | From the block | Meaning |
 | --- | --- |
@@ -59,6 +60,16 @@ A block's program reads and writes JSON lines on stdin and stdout. What it write
 | `{"type":"call","req":n,"target","method","args"}` | Calls a method on any block, such as `files` `list` or `editor:src/main.rs` `selection`. |
 | `{"type":"new","req":n,"kind","args"}` | Starts a block. |
 | `{"type":"list","req":n}` | The workspace's blocks. |
+| `{"type":"batch","req":n,"calls":[{target, method, args}, …]}` | Several calls at once; the result is one `{value}` or `{error}` per call. |
+| `{"type":"subscribe","topics":[…]}` | The events to receive from now on, replacing the manifest's `subscribe`. |
+
+### Events
+
+A block hears about the workspace without anyone calling it. List the topics in the kind's `"subscribe"`, or send `subscribe` later: `file.saved`, `selection.changed`, `agent.status`, `agent.touched`, `terminal.activity`, `terminal.exit`, `block.opened`, `block.closed` and `layout.changed`. Scripts and agents follow the same events with `outpost events --topic file.saved,agent.status`.
+
+### The dock
+
+The window serves a `dock` block, so a block can arrange what the user sees: `dock` `list`, `open` (`id`, with `place` `tab`, `right` or `below`, and `beside`), `focus`, `close`, and `swap` (`id`, `into`), which shows a block in another's place. The block that is swapped out keeps running out of sight, and `open` or another swap shows it again.
 
 A block's own calls go through the daemon's socket like any other client's, so a block can do nothing that `outpost block` can't. A call on a block waits 30 seconds for its answer. A program that waits on a call while it reads its stdin on the same thread can't answer calls in the meantime, so run calls on another thread.
 

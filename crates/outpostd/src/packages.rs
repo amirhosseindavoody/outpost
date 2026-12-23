@@ -51,6 +51,9 @@ pub struct KindManifest {
     pub run: Vec<String>,
     #[serde(default)]
     pub methods: Vec<Method>,
+    /// Event topics (see bus.rs) the block gets as `event` lines from its start.
+    #[serde(default)]
+    pub subscribe: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -189,6 +192,13 @@ pub fn validate(manifest: &Manifest, folder: &str) -> Result<()> {
             "block {} has too many methods",
             block.kind
         );
+        for topic in &block.subscribe {
+            ensure!(
+                crate::bus::valid_topic(topic),
+                "block {} subscribes to {topic:?}, which isn't a topic",
+                block.kind
+            );
+        }
         for (at, method) in block.methods.iter().enumerate() {
             ensure!(
                 valid_method(&method.name),

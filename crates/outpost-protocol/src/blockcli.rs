@@ -11,6 +11,7 @@ pub const USAGE: &str = "Usage: outpost block kinds [--json]
        outpost block describe <id>
        outpost block new <kind> [json-args] [--show | --beside[=<id>]]
        outpost block call <id> <method> [json-args] [--raw]
+       outpost block batch <json-array of {id, method, args}>
        outpost block send <id> <text> [--submit]
        outpost block wait <id> [--for <states>] [--quiet <seconds>] [--timeout <seconds>]
        outpost api list | describe <kind> | packages
@@ -261,6 +262,14 @@ pub fn run_with(
                 _ => Err("unexpected block response".into()),
             }
         }
+        ("block", [batch, calls]) if *batch == "batch" => {
+            let calls: Vec<crate::BlockBatchCall> = serde_json::from_str(calls)
+                .map_err(|error| format!("batch takes a JSON array of {{id, method, args}}: {error}"))?;
+            match send(Request::BlockBatch { calls })? {
+                Response::BlockResults { results } => pretty(&results),
+                _ => Err("unexpected block response".into()),
+            }
+        }
         ("block", [call, id, method, rest @ ..]) if *call == "call" && rest.len() <= 1 => {
             let request = Request::BlockCall {
                 id: (*id).clone(),
@@ -374,6 +383,74 @@ pub fn wait_for(
     ))
 }
 
+pub const EVENTS_USAGE: &str =
+    "Usage: outpost events [--pty <id>]... | outpost events --topic <topic>[,<topic>]... [--after <seq>]";
+
+/// What `outpost events` was asked for: terminals to follow on the stream,
+/// or bus topics to poll (see the daemon's bus).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct EventsArgs {
+    pub ptys: Vec<String>,
+    pub topics: Vec<String>,
+    pub after: u64,
+}
+
+pub fn parse_events_args(args: &[String]) -> Result<EventsArgs, String> {
+    let mut parsed = EventsArgs::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--pty" => parsed.ptys.push(rest.next().ok_or(EVENTS_USAGE)?.clone()),
+            "--topic" => parsed.topics.extend(
+                rest.next()
+                    .ok_or(EVENTS_USAGE)?
+                    .split(',')
+                    .filter(|topic| !topic.is_empty())
+                    .map(str::to_owned),
+            ),
+            "--after" => {
+                parsed.after = rest
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .ok_or(EVENTS_USAGE)?
+            }
+            _ => return Err(EVENTS_USAGE.into()),
+        }
+    }
+    if !parsed.ptys.is_empty() && !parsed.topics.is_empty() {
+        return Err("follow terminals with --pty or topics with --topic, not both".into());
+    }
+    Ok(parsed)
+}
+
+/// Polls the bus for `topics` and writes each event as a JSON line, until
+/// `write` fails (the reader went away) or a request fails.
+pub fn follow_topics(
+    topics: Vec<String>,
+    mut after: u64,
+    send: &mut dyn FnMut(Request) -> Result<Response, String>,
+    write: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), String> {
+    loop {
+        match send(Request::EventsPoll {
+            after,
+            topics: topics.clone(),
+            wait_ms: 30_000,
+        })? {
+            Response::BusEvents { events, last } => {
+                for event in &events {
+                    let line = serde_json::to_string(event).map_err(|error| error.to_string())?;
+                    if !write(&line) {
+                        return Ok(());
+                    }
+                }
+                after = events.last().map_or(last, |event| event.seq).max(after);
+            }
+            _ => return Err("unexpected events response".into()),
+        }
+    }
+}
+
 /// One event as a JSON line: terminal output as text rather than base64.
 pub fn event_line(event: &crate::StreamEvent) -> serde_json::Result<String> {
     if !matches!(event, crate::StreamEvent::PtyOutput { .. }) {
@@ -395,6 +472,50 @@ pub fn event_line(event: &crate::StreamEvent) -> serde_json::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_take_terminals_or_topics() {
+        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_events_args(&args(&["--pty", "1", "--pty", "2"])).unwrap().ptys,
+            ["1", "2"]
+        );
+        let parsed = parse_events_args(&args(&["--topic", "file.saved,agent.status", "--after", "9"])).unwrap();
+        assert_eq!(parsed.topics, ["file.saved", "agent.status"]);
+        assert_eq!(parsed.after, 9);
+        assert!(parse_events_args(&args(&["--pty", "1", "--topic", "file.saved"])).is_err());
+        assert!(parse_events_args(&args(&["--after", "x"])).is_err());
+        assert!(parse_events_args(&args(&["--bogus"])).is_err());
+    }
+
+    #[test]
+    fn following_topics_moves_past_each_batch() {
+        let mut asked = Vec::new();
+        let mut written = Vec::new();
+        let mut batches = vec![
+            vec![crate::BusEvent { seq: 4, topic: "file.saved".into(), data: serde_json::json!({"path": "a"}), at_ms: 1 }],
+            vec![crate::BusEvent { seq: 5, topic: "file.saved".into(), data: serde_json::json!({"path": "b"}), at_ms: 2 }],
+        ]
+        .into_iter();
+        follow_topics(
+            vec!["file.saved".into()],
+            0,
+            &mut |request| {
+                if let Request::EventsPoll { after, .. } = request {
+                    asked.push(after);
+                }
+                Ok(Response::BusEvents { events: batches.next().unwrap_or_default(), last: 5 })
+            },
+            &mut |line| {
+                written.push(line.to_owned());
+                written.len() < 2
+            },
+        )
+        .unwrap();
+        assert_eq!(asked, [0, 4]);
+        assert_eq!(written.len(), 2);
+        assert!(written[1].contains("\"b\""));
+    }
 
     #[test]
     fn an_event_line_is_compact_json_with_terminal_text() {

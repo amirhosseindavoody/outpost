@@ -1522,8 +1522,31 @@ impl Session {
             self.generation.fetch_add(1, Ordering::Relaxed);
         }
         crate::events::pulse();
+        if let Some((edited, paths)) = touched_paths(&event.body) {
+            crate::bus::publish(
+                &self.root,
+                "agent.touched",
+                serde_json::json!({
+                    "block": format!("agent:{}", event.session_id),
+                    "session": event.session_id,
+                    "edited": edited,
+                    "paths": paths,
+                }),
+            );
+        }
         if let AgentEventBody::Status { status } = &event.body {
             let info = self.info();
+            crate::bus::publish(
+                &self.root,
+                "agent.status",
+                serde_json::json!({
+                    "block": format!("agent:{}", info.id),
+                    "session": info.id,
+                    "agent": info.agent,
+                    "title": info.title,
+                    "status": status,
+                }),
+            );
             crate::extensions::emit(
                 &self.root,
                 "agent_status",
