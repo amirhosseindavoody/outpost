@@ -120,7 +120,11 @@ export function PackageRowTools(props: {
   const id = () => props.entry.id;
   const settings = () => props.entry.settings;
   const keys = () => props.entry.kinds.flatMap((kind) => kind.methods.filter((method) => method.key).map((method) => `${method.key} runs ${method.palette ?? method.name}`));
-  const roles = () => props.entry.kinds.flatMap((kind) => kind.roles.filter((role) => role !== "viewer").map((role) => `${kind.title} can be the ${role} (roles.${role}: "${props.entry.id}/${kind.kind}")`));
+  const roles = () => props.entry.kinds.flatMap((kind) => kind.roles.filter((role) => role !== "viewer").map((role) => {
+    if (role === "formatter") return `${kind.title} formats ${kind.formats.map((ext) => "." + ext).join(", ")}`;
+    if (role === "language") return `${kind.title} is a language server for ${kind.languages.map((language) => language.id).join(", ")}`;
+    return `${kind.title} can be the ${role} (roles.${role}: "${props.entry.id}/${kind.kind}")`;
+  }));
   const services = () => props.entry.kinds.filter((kind) => kind.autostart).map((kind) => kind.subscribe.length ? `${kind.title} (on ${kind.subscribe.join(", ")})` : kind.title);
 
   async function load() {

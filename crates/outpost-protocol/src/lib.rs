@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 57;
+pub const VERSION: u32 = 58;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -1333,6 +1333,10 @@ pub struct PackageKind {
     /// viewer without saying so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    /// For a `formatter`: the file extensions (without the dot) whose
+    /// Format Document it answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formats: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3112,6 +3116,7 @@ mod tests {
                 languages: Vec::new(),
                 highlighters: Vec::new(),
                 roles: Vec::new(),
+                formats: Vec::new(),
             }],
             settings: Vec::new(),
             requires: Vec::new(),

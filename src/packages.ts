@@ -37,6 +37,8 @@ export type PackageKindSpec = {
   highlighters: PackageHighlighter[];
   /** Roles it fills, such as `explorer` or `formatter`; `viewer` when it opens files. */
   roles: string[];
+  /** For a formatter: the extensions, without the dot, it formats. */
+  formats: string[];
 };
 
 export type PackageSetting = {
@@ -162,6 +164,7 @@ function parseKind(value: unknown): PackageKindSpec | null {
     languages: parseList(value.languages, parseLanguage),
     highlighters: parseList(value.highlighters, parseHighlighter),
     roles: strings(value.roles),
+    formats: strings(value.formats).map((ext) => ext.toLowerCase()),
   };
   if (typeof value.icon === "string") kind.icon = value.icon;
   if (value.opens && !kind.roles.includes("viewer")) kind.roles.push("viewer");
@@ -320,6 +323,21 @@ export function packageLanguages(entries: readonly PackageEntry[]): PackageLangu
 /** Kinds that fill `role`, as `<package>/<kind>`, from usable packages in a trusted workspace. */
 export function packageKindsWithRole(entries: readonly PackageEntry[], trusted: boolean, role: string): Array<{ kind: string; title: string }> {
   return usableKinds(entries, trusted).filter(({ kind }) => kind.roles.includes(role)).map(({ kind, id }) => ({ kind: id, title: kind.title }));
+}
+
+/**
+ * The formatter kind for a file: a usable package kind with the
+ * `formatter` role that lists the file's extension, preferring the one
+ * `roles.formatter` names.
+ */
+export function packageFormatterFor(entries: readonly PackageEntry[], trusted: boolean, path: string, chosen?: string): { kind: string; title: string } | null {
+  const name = path.split("/").pop() ?? path;
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const ext = name.slice(dot + 1).toLowerCase();
+  const fits = usableKinds(entries, trusted).filter(({ kind }) => kind.roles.includes("formatter") && kind.formats.includes(ext));
+  const pick = fits.find(({ id }) => id === chosen) ?? fits[0];
+  return pick ? { kind: pick.id, title: pick.kind.title } : null;
 }
 
 /** Whether a method's result is text to show, and the text. */

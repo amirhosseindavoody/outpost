@@ -71,3 +71,9 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 **Choice:** a feature such as Reveal in Explorer asks for whichever kind fills a role (`explorer`, `viewer`, later `preview`, `formatter`, `language`), picked with the `roles` setting, and calls the role's methods on it. A kind says which roles it fills, and the daemon refuses a package kind that claims a role without its methods.
 
 **Why:** without roles, replacing a built-in pane means changing the code that calls it. With them, a package can take over the explorer (or, later, the Markdown preview and formatting) and every feature that used the built-in follows.
+
+## Language servers and formatters are blocks too
+
+**Choice:** the language-server manager is the daemon's `lsp` block, filling the `language` role, and a package adds a server with a `language` kind (its `run` is the server). A `formatter` kind answers Format Document for the extensions it lists before any language server.
+
+**Why:** adding a language or a formatter was a daemon config edit or a code change. As blocks, they come in packages like everything else, and agents manage the servers through the same `outpost block call` as any other block.

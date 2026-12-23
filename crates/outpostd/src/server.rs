@@ -289,7 +289,9 @@ fn checked_lsp_document(
         unreachable!("buffer open always returns a snapshot")
     };
     ensure!(current == revision, "stale language request revision");
-    Ok((path, text, read_lsp_config(config)?))
+    let lsp_config = read_lsp_config(config)?
+        .with_package_servers(crate::packages::language_servers(workspace.path()));
+    Ok((path, text, lsp_config))
 }
 
 fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<Response> {
@@ -359,6 +361,12 @@ impl Session {
                 id: "files".into(),
                 kind: "files".into(),
                 title: "Files".into(),
+                activity: None,
+            },
+            BlockInstance {
+                id: "lsp".into(),
+                kind: "lsp".into(),
+                title: "Language servers".into(),
                 activity: None,
             },
         ];
@@ -725,6 +733,28 @@ impl Session {
                     _ => bail!("unexpected agent response"),
                 }
             }
+            ("lsp", "status") => match call(self, Request::LspServerStatus)? {
+                Response::LspServerStatuses { servers } => json!({ "servers": servers }),
+                _ => bail!("unexpected language server response"),
+            },
+            ("lsp", "control") => {
+                let action = serde_json::from_value(json!(text("action")))
+                    .context("action is start, stop or restart")?;
+                match call(self, Request::LspServerControl { server: text("server"), action })? {
+                    Response::LspServerStatuses { servers } => json!({ "servers": servers }),
+                    _ => bail!("unexpected language server response"),
+                }
+            }
+            ("lsp", "logs") => match call(
+                self,
+                Request::LspServerLogs {
+                    server: text("server"),
+                    tail: number("tail").map(|tail| tail.min(200) as usize),
+                },
+            )? {
+                Response::LspServerLogEntries { entries, .. } => json!({ "entries": entries }),
+                _ => bail!("unexpected language server response"),
+            },
             ("workspace", "prompts") => match call(self, Request::PromptList)? {
                 Response::Prompts { prompts } => json!({ "prompts": prompts }),
                 _ => bail!("unexpected prompts response"),
@@ -841,6 +871,16 @@ impl Session {
     /// other connection that has the same workspace open.
     fn workspace_servers(&self) -> Result<&crate::lsp::WorkspaceServers> {
         self.lsp.as_ref().context("open a workspace first")
+    }
+
+    /// The language servers to use: the configured ones, and those the
+    /// workspace's packages run.
+    fn lsp_config(&self, config: &Mutex<ConfigState>) -> Result<crate::lsp::Config> {
+        let base = read_lsp_config(config)?;
+        Ok(match &self.workspace {
+            Some(workspace) => base.with_package_servers(crate::packages::language_servers(workspace.path())),
+            None => base,
+        })
     }
 
     fn lsp(&self) -> Result<std::sync::MutexGuard<'_, crate::lsp::Servers>> {
@@ -1537,7 +1577,7 @@ impl Session {
                 paths: crate::lsp::resolve_uris(self.workspace()?, &uris)?,
             },
             Request::LspWorkspaceSymbols { query, language } => {
-                let lsp_config = read_lsp_config(config)?;
+                let lsp_config = self.lsp_config(config)?;
                 self.lsp()?
                     .workspace_symbols(&lsp_config, &query, language.as_deref())?
             }
@@ -1628,7 +1668,7 @@ impl Session {
                 )?
             }
             Request::LspCodeActionResolve { server, action } => {
-                let lsp_config = read_lsp_config(config)?;
+                let lsp_config = self.lsp_config(config)?;
                 self.lsp()?
                     .code_action_resolve(&lsp_config, server, action)?
             }
@@ -1639,7 +1679,7 @@ impl Session {
                 known_revisions,
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
-                let lsp_config = read_lsp_config(config)?;
+                let lsp_config = self.lsp_config(config)?;
                 self.lsp()?.execute_command(
                     workspace,
                     &lsp_config,
@@ -1697,21 +1737,21 @@ impl Session {
             }
             Request::LspServerStatus => {
                 let _ = self.workspace.as_ref().context("open a workspace first")?;
-                let lsp_config = read_lsp_config(config)?;
+                let lsp_config = self.lsp_config(config)?;
                 Response::LspServerStatuses {
                     servers: self.lsp()?.statuses(&lsp_config)?,
                 }
             }
             Request::LspServerLogs { server, tail } => {
                 let _ = self.workspace.as_ref().context("open a workspace first")?;
-                let lsp_config = read_lsp_config(config)?;
+                let lsp_config = self.lsp_config(config)?;
                 Response::LspServerLogEntries {
                     entries: self.lsp()?.logs(&lsp_config, &server, tail)?,
                     server,
                 }
             }
             Request::LspServerControl { server, action } => {
-                let lsp_config = read_lsp_config(config)?;
+                let lsp_config = self.lsp_config(config)?;
                 Response::LspServerStatuses {
                     servers: self.lsp()?.control(&lsp_config, &server, action)?,
                 }

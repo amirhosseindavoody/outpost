@@ -1,0 +1,26 @@
+{
+  "outpost": 2,
+  "id": "demo.format",
+  "name": "Demo formatter",
+  "version": "1.0.0",
+  "description": "Formats .note and .txt files: trailing spaces off, one newline at the end. A formatter is a block too.",
+  "requires": ["program:python3"],
+  "blocks": [
+    {
+      "kind": "tidy",
+      "title": "Tidy text",
+      "show": "none",
+      "roles": ["formatter"],
+      "formats": ["note", "txt"],
+      "run": ["python3", "${package}/tidy.py"],
+      "methods": [
+        {
+          "name": "format",
+          "description": "The text with trailing spaces removed and one newline at the end",
+          "input_schema": { "type": "object", "properties": { "path": { "type": "string" }, "text": { "type": "string" } }, "required": ["text"] },
+          "output_schema": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] }
+        }
+      ]
+    }
+  ]
+}
