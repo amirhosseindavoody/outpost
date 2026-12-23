@@ -35,6 +35,8 @@ export type PackageKindSpec = {
   opens?: PackageOpens;
   languages: PackageLanguage[];
   highlighters: PackageHighlighter[];
+  /** Roles it fills, such as `explorer` or `formatter`; `viewer` when it opens files. */
+  roles: string[];
 };
 
 export type PackageSetting = {
@@ -159,8 +161,10 @@ function parseKind(value: unknown): PackageKindSpec | null {
     autostart: value.autostart === true,
     languages: parseList(value.languages, parseLanguage),
     highlighters: parseList(value.highlighters, parseHighlighter),
+    roles: strings(value.roles),
   };
   if (typeof value.icon === "string") kind.icon = value.icon;
+  if (value.opens && !kind.roles.includes("viewer")) kind.roles.push("viewer");
   if (isRecord(value.opens)) {
     kind.opens = {
       extensions: strings(value.opens.extensions),
@@ -311,6 +315,11 @@ export function packageOpenerKinds(entries: readonly PackageEntry[], trusted: bo
 /** Languages from usable packages, trusted or not: they are data, not programs. */
 export function packageLanguages(entries: readonly PackageEntry[]): PackageLanguage[] {
   return entries.filter(usablePackage).flatMap((entry) => entry.kinds.flatMap((kind) => kind.languages));
+}
+
+/** Kinds that fill `role`, as `<package>/<kind>`, from usable packages in a trusted workspace. */
+export function packageKindsWithRole(entries: readonly PackageEntry[], trusted: boolean, role: string): Array<{ kind: string; title: string }> {
+  return usableKinds(entries, trusted).filter(({ kind }) => kind.roles.includes(role)).map(({ kind, id }) => ({ kind: id, title: kind.title }));
 }
 
 /** Whether a method's result is text to show, and the text. */

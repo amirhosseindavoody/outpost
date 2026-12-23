@@ -44,6 +44,7 @@ test("instances are one per block, with their kind", () => {
   ]);
   expect(blocks).toEqual([
     { id: "dock", kind: "dock", title: "Dock" },
+    { id: "explorer", kind: "explorer", title: "Explorer" },
     { id: "editor:README.md", kind: "editor", title: "README.md" },
     { id: "settings", kind: "settings", title: "Settings" },
   ]);
@@ -71,6 +72,8 @@ function host(): WindowBlockHost & { events: string[] } {
     hidden: () => [],
     open: async (id, place, beside) => { events.push(`open ${id} ${place} ${beside}`); return id; },
     swap: async (id, into) => { events.push(`swap ${id} ${into}`); },
+    reveal: async (dockId, path) => { events.push(`reveal ${dockId ?? "sidebar"} ${path}`); },
+    explorerSelection: (dockId) => dockId ? [] : ["src/a.rs", "data"],
   };
 }
 
@@ -116,6 +119,16 @@ test("calls read and move the editor through the window", async () => {
   expect(JSON.parse(await windowCallResult(h, "settings", "focus", {}))).toEqual({ ok: false, error: "this window shows no block settings" });
   expect(JSON.parse(await windowCallResult(h, "settings", "text", {})).ok).toBe(false);
   expect(JSON.parse(await windowCallResult(h, "editor:src/a.rs", "save", {}))).toEqual({ ok: true, value: { saved: true } });
+});
+
+test("explorers fill the explorer role: reveal and selection", async () => {
+  const h = host();
+  expect(await runWindowCall(h, "explorer", "reveal", { path: "./src/a.rs" })).toEqual({ revealed: "src/a.rs" });
+  expect(await runWindowCall(h, "explorer", "selection", {})).toEqual({ paths: ["src/a.rs", "data"] });
+  expect(h.events).toEqual(["reveal sidebar src/a.rs"]);
+  expect(JSON.parse(await windowCallResult(h, "explorer", "reveal", { path: "../etc" })).ok).toBe(false);
+  expect(WINDOW_KINDS.find((kind) => kind.kind === "explorer")?.roles).toEqual(["explorer"]);
+  expect(WINDOW_KINDS.filter((kind) => kind.roles?.includes("viewer")).map((kind) => kind.kind)).toEqual(["editor", "table", "image", "hex", "ansi", "archive"]);
 });
 
 test("selected text spans lines in either direction", () => {

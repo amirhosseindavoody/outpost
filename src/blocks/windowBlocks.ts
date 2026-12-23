@@ -32,6 +32,8 @@ export type BlockKindInfo = {
   description: string;
   creatable: boolean;
   methods: BlockMethod[];
+  /** Roles the kind fills for built-in features, such as `viewer` or `explorer`. */
+  roles?: string[];
 };
 
 export type BlockInstance = { id: string; kind: string; title: string };
@@ -84,9 +86,25 @@ const EDITOR_METHODS: BlockMethod[] = [
   },
 ];
 
-function kind(name: string, title: string, description: string, methods: BlockMethod[] = COMMON): BlockKindInfo {
-  return { kind: name, title, description, creatable: false, methods };
+function kind(name: string, title: string, description: string, methods: BlockMethod[] = COMMON, roles: string[] = []): BlockKindInfo {
+  return { kind: name, title, description, creatable: false, methods, ...(roles.length ? { roles } : {}) };
 }
+
+const EXPLORER_METHODS: BlockMethod[] = [
+  ...COMMON,
+  {
+    name: "reveal",
+    description: "Opens the tree down to a file or folder and selects it.",
+    input_schema: object({ path: { type: "string", description: "Workspace-relative path." } }, ["path"]),
+    output_schema: object({ revealed: { type: "string" } }),
+  },
+  {
+    name: "selection",
+    description: "The files and folders selected in the tree, workspace-relative.",
+    input_schema: object({}),
+    output_schema: object({ paths: { type: "array", items: { type: "string" } } }),
+  },
+];
 
 /** Viewer openers and the kind of the blocks they open. */
 export const VIEWER_KINDS: Readonly<Record<string, string>> = {
@@ -135,14 +153,14 @@ const DOCK_METHODS: BlockMethod[] = [
 
 export const WINDOW_KINDS: readonly BlockKindInfo[] = [
   kind("dock", "Dock", "The window's dock: list, open, focus, close and swap the blocks it shows.", DOCK_METHODS),
-  kind("editor", "Editor", "A file or untitled buffer open in the text editor.", EDITOR_METHODS),
-  kind("table", "Table", "A CSV or TSV file shown as a table."),
-  kind("image", "Image", "A picture."),
-  kind("hex", "Hex", "A file shown as bytes."),
-  kind("ansi", "Colored output", "Text with terminal color codes, such as a build log."),
-  kind("archive", "Archive", "A zip or tar archive shown as a folder."),
+  kind("editor", "Editor", "A file or untitled buffer open in the text editor.", EDITOR_METHODS, ["viewer"]),
+  kind("table", "Table", "A CSV or TSV file shown as a table.", COMMON, ["viewer"]),
+  kind("image", "Image", "A picture.", COMMON, ["viewer"]),
+  kind("hex", "Hex", "A file shown as bytes.", COMMON, ["viewer"]),
+  kind("ansi", "Colored output", "Text with terminal color codes, such as a build log.", COMMON, ["viewer"]),
+  kind("archive", "Archive", "A zip or tar archive shown as a folder.", COMMON, ["viewer"]),
   kind("diff", "Diff", "The changes to one file."),
-  kind("explorer", "Explorer", "A file tree opened in the dock."),
+  kind("explorer", "Explorer", "A file tree: `explorer` is the sidebar's, `explorer:<n>` one opened in the dock.", EXPLORER_METHODS, ["explorer"]),
   kind("settings", "Settings", "The settings form."),
   kind("history", "Git history", "The repository's commits."),
   kind("replace", "Replace preview", "The changes a replace in files would make."),
@@ -211,8 +229,8 @@ export type DockTab = { dockId: string; title: string; viewerOpener?: string | n
 
 /** The window blocks of the dock's open tabs. */
 export function windowBlockInstances(tabs: readonly DockTab[]): BlockInstance[] {
-  const out: BlockInstance[] = [{ id: "dock", kind: "dock", title: "Dock" }];
-  const seen = new Set<string>(["dock"]);
+  const out: BlockInstance[] = [{ id: "dock", kind: "dock", title: "Dock" }, { id: "explorer", kind: "explorer", title: "Explorer" }];
+  const seen = new Set<string>(["dock", "explorer"]);
   for (const tab of tabs) {
     const id = blockIdOfDock(tab.dockId, tab.viewerOpener);
     if (!id || seen.has(id)) continue;
@@ -256,6 +274,10 @@ export type WindowBlockHost = {
   open(id: string, place: "tab" | "right" | "below", beside: string | null): Promise<string>;
   /** Shows `id` in `into`'s place; `into` keeps running out of sight. */
   swap(id: string, into: string): Promise<void>;
+  /** Reveals `path` in an explorer: the sidebar's (null) or a dock tab's. */
+  reveal(dockId: string | null, path: string): Promise<void>;
+  /** The paths selected in an explorer: the sidebar's (null) or a dock tab's. */
+  explorerSelection(dockId: string | null): string[];
 };
 
 const MAX_TEXT = 1024 * 1024;
@@ -317,14 +339,38 @@ async function runDockCall(host: WindowBlockHost, method: string, args: Record<s
   }
 }
 
+async function runExplorerCall(host: WindowBlockHost, id: string, dockId: string | null, method: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (method) {
+    case "describe":
+      return { id, kind: "explorer", title: dockId ? host.title(dockId) : "Explorer", selected: dockId !== null && host.selected() === dockId };
+    case "focus":
+      if (dockId) host.focus(dockId);
+      return { focused: dockId !== null };
+    case "close":
+      return { closed: dockId ? host.close(dockId) : false };
+    case "reveal": {
+      const path = typeof args.path === "string" ? args.path.replace(/^\.?\/+/, "") : "";
+      if (!path || path.split("/").includes("..")) throw new Error("reveal needs a workspace-relative path");
+      await host.reveal(dockId, path);
+      return { revealed: path };
+    }
+    case "selection":
+      return { paths: host.explorerSelection(dockId) };
+    default:
+      throw new Error(`explorer blocks have no method ${method}`);
+  }
+}
+
 export async function runWindowCall(host: WindowBlockHost, id: string, method: string, args: Record<string, unknown>): Promise<unknown> {
   if (id === "dock") return runDockCall(host, method, args);
+  if (id === "explorer") return runExplorerCall(host, id, null, method, args);
   const dockId = dockIdOfBlock(id);
   if (!dockId || !host.isOpen(dockId)) throw new Error(`this window shows no block ${id}`);
   const colon = id.indexOf(":");
   const kindName = colon < 0 ? id : id.slice(0, colon);
   const known = WINDOW_KINDS.find((item) => item.kind === kindName);
   if (!known?.methods.some((item) => item.name === method)) throw new Error(`${kindName} blocks have no method ${method}`);
+  if (kindName === "explorer") return runExplorerCall(host, id, dockId, method, args);
   switch (method) {
     case "describe": {
       const path = kindName === "editor" || Object.values(VIEWER_KINDS).includes(kindName) ? id.slice(colon + 1) : undefined;

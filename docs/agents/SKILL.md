@@ -16,6 +16,7 @@ with JSON schemas for what they take and return.
 ```sh
 outpost api list                # every kind of block and its methods
 outpost api describe terminal   # one kind, with input and output schemas
+outpost api roles               # jobs such as explorer or viewer, and the kinds that fill them
 outpost block list              # the blocks open now: id, activity, title
 ```
 

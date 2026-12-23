@@ -4,9 +4,9 @@ Settings are split across three files by **who should control them**. The Settin
 
 | Scope | File | Lives on | Controls |
 | --- | --- | --- | --- |
-| **Local** | `client.json` | Your machine | Editor and terminal font size, word wrap, format on save, explorer hidden patterns, interface (pane style, animation), keybindings, theme, display language, opener choices, file associations. |
+| **Local** | `client.json` | Your machine | Editor and terminal font size, word wrap, format on save, explorer hidden patterns, interface (pane style, animation), keybindings, theme, display language, opener choices, [role](blocks.md#roles) choices, file associations. |
 | **Daemon** | `config.json` | The workspace host | The default shell and its arguments, language servers, agents. |
-| **Workspace** | `<root>/.outpost/settings.json` | The workspace host | Overrides for one workspace: font sizes, word wrap, explorer hidden patterns, opener choices, file associations. |
+| **Workspace** | `<root>/.outpost/settings.json` | The workspace host | Overrides for one workspace: font sizes, word wrap, explorer hidden patterns, opener choices, [role](blocks.md#roles) choices, file associations. |
 
 The daemon refuses `terminal.shell`, `terminal.args` and `lsp` in a workspace file, whether or not the workspace is trusted. Anything that starts a program is set by the host's user, not by the repository you opened.
 

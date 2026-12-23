@@ -70,6 +70,8 @@ export type EffectiveSettings = {
   panes: PaneStyle;
   /** `openers`: the opener to use by file pattern, the client's over the workspace's. */
   openers: OpenerOverrides;
+  /** `roles`: the block kind that fills a role (such as `explorer`), the client's over the workspace's. */
+  roles: Record<string, string>;
   fileAssociations: Record<string, string>;
 };
 
@@ -286,8 +288,20 @@ export function resolveEffectiveSettings(
     animation: parseAnimationStyle(appearance.animation),
     panes: parsePaneStyle(appearance.panes),
     openers: parseOpenerOverrides(client, workspace),
+    roles: { ...roleChoices(workspace), ...roleChoices(client) },
     fileAssociations: { ...associationsFrom(client), ...associationsFrom(workspace) },
   };
+}
+
+/** `{"roles": {"explorer": "dev.example.tree/tree"}}`: which kind fills each role. */
+function roleChoices(config: Record<string, unknown>): Record<string, string> {
+  const value = config.roles;
+  if (!isPlainObject(value)) return {};
+  const choices: Record<string, string> = {};
+  for (const [role, kind] of Object.entries(value)) {
+    if (typeof kind === "string" && kind.trim()) choices[role] = kind.trim();
+  }
+  return choices;
 }
 
 function associationMap(value: unknown): Record<string, string> {

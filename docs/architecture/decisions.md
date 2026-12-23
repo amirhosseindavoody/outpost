@@ -65,3 +65,9 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 **Choice:** outpost has no extension format. A package's `outpost.json` lists block kinds and nothing else; a palette command, a key, a sidebar section, an event handler and a file viewer are each something a kind says about itself (`palette`, `key`, `place: sidebar`, `autostart` with `subscribe`, `opens`). The old `extension.json` is not read.
 
 **Why:** two models (blocks with methods, and extensions with nine kinds of contribution and one-shot programs) overlapped and confused. A block that is a long-lived program can keep state, push its view, react to events and call any other block, so everything an extension did is a block, and a new idea needs no new built-in code.
+
+## Built-in features call roles, not kinds
+
+**Choice:** a feature such as Reveal in Explorer asks for whichever kind fills a role (`explorer`, `viewer`, later `preview`, `formatter`, `language`), picked with the `roles` setting, and calls the role's methods on it. A kind says which roles it fills, and the daemon refuses a package kind that claims a role without its methods.
+
+**Why:** without roles, replacing a built-in pane means changing the code that calls it. With them, a package can take over the explorer (or, later, the Markdown preview and formatting) and every feature that used the built-in follows.

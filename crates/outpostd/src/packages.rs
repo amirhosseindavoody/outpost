@@ -419,6 +419,32 @@ fn validate_kind(block: &PackageKind) -> Result<()> {
             );
         }
     }
+    for (at, role) in block.roles.iter().enumerate() {
+        let Some((_, needs)) = outpost_protocol::ROLES.iter().find(|(name, _)| name == role) else {
+            bail!(
+                "block {} lists role {role:?}; roles are {}",
+                block.kind,
+                outpost_protocol::ROLES.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ")
+            );
+        };
+        ensure!(
+            !matches!(role.as_str(), "agent" | "terminal"),
+            "block {}: the {role} role is the built-in kinds'",
+            block.kind
+        );
+        ensure!(
+            block.roles[..at].iter().all(|other| other != role),
+            "block {} lists role {role} twice",
+            block.kind
+        );
+        for method in *needs {
+            ensure!(
+                block.methods.iter().any(|item| item.name == *method),
+                "block {} fills the {role} role, so it needs a {method} method",
+                block.kind
+            );
+        }
+    }
     for language in &block.languages {
         ensure!(
             valid_id(&language.id),
@@ -754,7 +780,17 @@ pub fn kind_info(kind: &Kind) -> BlockKindInfo {
         creatable: true,
         methods,
         window: false,
+        roles: roles_of(&kind.manifest),
     }
+}
+
+/// The roles a kind fills: those it lists, and `viewer` when it opens files.
+pub fn roles_of(kind: &PackageKind) -> Vec<String> {
+    let mut roles = kind.roles.clone();
+    if kind.opens.is_some() && !roles.iter().any(|role| role == "viewer") {
+        roles.push("viewer".into());
+    }
+    roles
 }
 
 /// The program a kind runs, with `${package}` replaced by its folder.
@@ -1435,6 +1471,20 @@ mod tests {
             id: "notes".into(), extensions: vec![".note".into()], filenames: vec![], maps_to: Some("markdown".into()),
         }])
         .is_ok());
+        assert!(check(&|kind| kind.roles = vec!["explorer".into()]).unwrap_err().contains("reveal"));
+        assert!(check(&|kind| kind.roles = vec!["sorcerer".into()]).is_err());
+        assert!(check(&|kind| kind.roles = vec!["terminal".into()]).is_err());
+        assert!(check(&|kind| {
+            kind.roles = vec!["formatter".into()];
+            kind.methods.push(outpost_protocol::PackageMethod {
+                name: "format".into(), description: String::new(), input_schema: None,
+                output_schema: None, palette: None, key: None,
+            });
+        })
+        .is_ok());
+        let mut viewer = base.blocks[0].clone();
+        viewer.opens = Some(outpost_protocol::PackageOpens { extensions: vec!["note".into()], globs: vec![], priority: 1 });
+        assert_eq!(roles_of(&viewer), ["viewer"]);
         let mut with_settings = base.clone();
         with_settings.settings = serde_json::from_value(json!([
             { "key": "ok", "title": "Ok", "type": "switch", "default": true },

@@ -11,6 +11,7 @@ import {
   packageCommands,
   packageKeyBindings,
   packageLanguages,
+  packageKindsWithRole,
   packageOpenerKinds,
   packageSidebarKinds,
   parsePackageList,
@@ -42,7 +43,8 @@ const reply = JSON.stringify({
         { kind: "board", title: "Notes board", show: "view", run: ["./board"],
           methods: [{ name: "add", description: "Adds a note", palette: "Add a note", key: "mod+shift+n" }, { name: "clear" }],
           opens: { extensions: ["note"], globs: [], priority: 80 } },
-        { kind: "recent", title: "Recent notes", show: "view", place: "sidebar", run: ["./recent"] },
+        { kind: "recent", title: "Recent notes", show: "view", place: "sidebar", run: ["./recent"], roles: ["explorer"],
+          methods: [{ name: "reveal" }, { name: "selection" }] },
         { kind: "watch", title: "Watcher", show: "none", autostart: true, subscribe: ["file.saved"], run: ["./watch"],
           languages: [{ id: "note", extensions: [".note"], filenames: [], mapsTo: "markdown" }],
           highlighters: [{ id: "todo", pattern: "TODO|FIXME", scope: "*.rs", color: "#ff8800" }, { id: "bad", pattern: "(", color: "keyword" }] },
@@ -100,6 +102,10 @@ test("palette commands, keys, sidebar sections and openers come from usable kind
   expect(chooseOpener({ path: "a/todo.note", kind: "text" }, all)?.id).toBe("pkg:dev.notes/board");
   expect(chooseOpener({ path: "data/x.csv", kind: "text" }, all)?.id).toBe(TABLE_OPENER);
   expect(packageLanguages(entries)).toEqual([{ id: "note", extensions: [".note"], filenames: [], mapsTo: "markdown" }]);
+  // Roles: listed ones, and viewer for a kind that opens files.
+  expect(packageKindsWithRole(entries, true, "explorer")).toEqual([{ kind: "dev.notes/recent", title: "Recent notes" }]);
+  expect(packageKindsWithRole(entries, true, "viewer").map((item) => item.kind)).toEqual(["dev.notes/board", "dev.notes/clock"]);
+  expect(packageKindsWithRole(entries, false, "viewer")).toEqual([]);
 });
 
 test("a method's text result opens in a buffer; anything else is a notice", () => {

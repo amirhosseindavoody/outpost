@@ -1920,14 +1920,36 @@ function App() {
     }))).catch(reportError);
   }
 
-  async function revealActiveFile() {
-    const path = editor.selected();
-    if (!path || path.startsWith("untitled:")) return;
+  /** Reveals a path in the sidebar's explorer. */
+  async function revealInSidebar(path: string) {
     switchSidebar("explorer");
     await listFolder(parentFolder(path));
     explorerSelection.set([path]);
     selectionAnchor = path;
     selectionCursor = path;
+  }
+
+  /**
+   * Reveal in Explorer goes through the explorer role: the sidebar's own
+   * tree, unless `roles.explorer` names a package kind, whose block (the
+   * running one, or a new one) is asked to `reveal` the path.
+   */
+  async function revealActiveFile() {
+    const selected = editor.selected();
+    const path = selected ? viewerTarget(selected) : null;
+    if (!path || path.startsWith("untitled:")) return;
+    const chosen = effective().roles.explorer;
+    if (chosen && isPackageKind(chosen)) {
+      let id = (await daemonBlocks()).find((item) => item.kind === chosen)?.id;
+      if (!id) {
+        id = await newBlock(chosen);
+        const kind = packageKinds().find((item) => item.kind === chosen);
+        if (kind) editor.openBlock(blockId("pkg", id), { title: kind.title, icon: "package" });
+      }
+      await callBlock(id, "reveal", { path });
+      return;
+    }
+    await revealInSidebar(path);
   }
 
   /** Opens the tree down to the active file, without switching the sidebar. */
@@ -3196,6 +3218,18 @@ function App() {
     }),
     hidden: () => [...hiddenBlocks.entries()].map(([dockId, info]) => ({ id: publicIdOfDock(dockId) ?? dockId, title: info.title })),
     open: (id, place, beside) => showAnyBlock(id, place, beside),
+    reveal: async (dockId, path) => {
+      if (!dockId) return revealInSidebar(path);
+      const tree = explorerBlocks.get(dockId);
+      if (!tree) throw new Error(`${dockId} is not an explorer`);
+      editor.select(dockId);
+      await tree.reveal(path);
+    },
+    explorerSelection: (dockId) => {
+      if (!dockId) return explorerSelection();
+      const picked = explorerBlocks.get(dockId)?.selected();
+      return picked ? [picked] : [];
+    },
     swap: async (id, into) => {
       const intoDock = dockIdOfAny(into);
       if (!intoDock || !windowBlockHost.isOpen(intoDock)) throw new Error(`the dock shows no block ${into}`);

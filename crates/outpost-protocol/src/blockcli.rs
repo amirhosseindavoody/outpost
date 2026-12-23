@@ -14,7 +14,7 @@ pub const USAGE: &str = "Usage: outpost block kinds [--json]
        outpost block batch <json-array of {id, method, args}>
        outpost block send <id> <text> [--submit]
        outpost block wait <id> [--for <states>] [--quiet <seconds>] [--timeout <seconds>]
-       outpost api list | describe <kind> | packages
+       outpost api list [--role <role>] | roles | describe <kind> | packages
        outpost api install <git-url> [<ref>] [--update] | uninstall <id>
        outpost api enable <id> | disable <id> | settings <id> [json-values]
        outpost layout";
@@ -81,7 +81,7 @@ pub fn run(
 }
 
 /// The options that take a value, and the flags, of the block commands.
-const VALUE_OPTIONS: &[&str] = &["--for", "--quiet", "--timeout"];
+const VALUE_OPTIONS: &[&str] = &["--for", "--quiet", "--timeout", "--role"];
 const FLAGS: &[&str] = &["--json", "--raw", "--show", "--submit", "--beside", "--update"];
 
 /// `run`, with the clock's pause and the environment passed in, for tests.
@@ -215,7 +215,10 @@ pub fn run_with(
         ("block", [kinds_word]) | ("api", [kinds_word])
             if *kinds_word == "kinds" || (command == "api" && *kinds_word == "list") =>
         {
-            let kinds = kinds(send)?;
+            let mut kinds = kinds(send)?;
+            if let Some(role) = option("--role") {
+                kinds.retain(|kind| kind.roles.iter().any(|item| item == role));
+            }
             if json {
                 pretty(&kinds)
             } else {
@@ -225,6 +228,24 @@ pub fn run_with(
                     .collect::<Vec<_>>()
                     .join("\n"))
             }
+        }
+        ("api", [roles]) if *roles == "roles" => {
+            let kinds = kinds(send)?;
+            let mut out = Vec::new();
+            for (role, needs) in crate::ROLES {
+                let filled: Vec<_> = kinds
+                    .iter()
+                    .filter(|kind| kind.roles.iter().any(|item| item == role))
+                    .map(|kind| kind.kind.as_str())
+                    .collect();
+                if json {
+                    out.push(serde_json::json!({ "role": role, "methods": needs, "kinds": filled }).to_string());
+                } else {
+                    let methods = if needs.is_empty() { String::new() } else { format!(" ({})", needs.join(", ")) };
+                    out.push(format!("{role}{methods}\t{}", if filled.is_empty() { "-".to_owned() } else { filled.join(" ") }));
+                }
+            }
+            Ok(out.join("\n"))
         }
         ("api", [packages]) if *packages == "packages" => match send(Request::PackageList)? {
             Response::Packages { packages } if json => pretty(&packages),
@@ -600,6 +621,7 @@ mod tests {
                         description: "A shell.".into(),
                         creatable: true,
                         window: false,
+                        roles: vec!["terminal".into()],
                         methods: vec![BlockMethod {
                             name: "send".into(),
                             description: "Types text.".into(),
@@ -679,6 +701,31 @@ mod tests {
                 .starts_with("Usage")
         );
         assert_eq!(sent[2]["args"]["rows"], 30);
+    }
+
+    #[test]
+    fn roles_list_the_kinds_that_fill_them() {
+        let mut send = |request: Request| -> Result<Response, String> {
+            Ok(match request {
+                Request::BlockKinds => Response::BlockKinds {
+                    kinds: vec![BlockKindInfo {
+                        kind: "terminal".into(),
+                        title: "Terminal".into(),
+                        description: "A shell.".into(),
+                        creatable: true,
+                        window: false,
+                        roles: vec!["terminal".into()],
+                        methods: Vec::new(),
+                    }],
+                },
+                _ => Response::Ok,
+            })
+        };
+        let roles = run("api", &strings(&["roles"]), &mut send).unwrap();
+        assert!(roles.contains("terminal (send, snapshot)\tterminal"), "{roles}");
+        assert!(roles.contains("viewer\t-"), "{roles}");
+        assert!(run("api", &strings(&["list", "--role", "viewer"]), &mut send).unwrap().is_empty());
+        assert!(run("api", &strings(&["list", "--role", "terminal"]), &mut send).unwrap().contains("terminal (Terminal)"));
     }
 
     fn strings(items: &[&str]) -> Vec<String> {

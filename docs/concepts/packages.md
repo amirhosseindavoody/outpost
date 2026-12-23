@@ -13,6 +13,7 @@ Packages are the only way to add to outpost. Everything an add-on used to contri
 | Something that reacts to events | shows `none`, has `"autostart": true`, and `subscribe`s to topics. |
 | A viewer for a file type | has `"opens": {"extensions", "globs", "priority"}`. |
 | Languages and highlighters | lists `languages` and `highlighters`. |
+| A built-in job, such as the explorer behind Reveal in Explorer | lists the [roles](blocks.md#roles) it fills, such as `"roles": ["explorer"]`, and has the methods the role needs. |
 
 ## Where packages come from
 
