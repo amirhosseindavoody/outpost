@@ -1,4 +1,4 @@
-use super::{Document, Servers, WorkspaceInstalls, language_for_path};
+use super::{Document, SavedDocument, Servers, WorkspaceInstalls, file_uri, language_for_path};
 use crate::shell::ConfigState;
 use anyhow::{Result, anyhow, ensure};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -82,6 +82,8 @@ struct WorkspaceState {
     closing: Arc<AtomicBool>,
     installs: WorkspaceInstalls,
     prefetch: Mutex<HashSet<&'static str>>,
+    /// Saves the servers have not heard about yet, oldest first.
+    saved: Mutex<VecDeque<SavedDocument>>,
     servers: Mutex<Servers>,
 }
 
@@ -106,6 +108,7 @@ impl Pool {
                 closing: Arc::clone(&closing),
                 installs: installs.clone(),
                 prefetch: Mutex::default(),
+                saved: Mutex::default(),
                 servers: Mutex::new(Servers {
                     root: root.to_owned(),
                     closing,
@@ -156,6 +159,21 @@ impl WorkspaceServers {
         if let Some(language) = language_for_path(path) {
             self.workspace.prefetch.lock().unwrap().insert(language);
         }
+    }
+
+    /// Queues a save for the servers that have the document open. The supervisor
+    /// passes it on, so saving never waits for a server that is busy.
+    pub fn saved(&self, path: &str, text: String, revision: u64) {
+        let Ok(uri) = file_uri(&self.root.join(path)) else {
+            return;
+        };
+        let mut queue = self.workspace.saved.lock().unwrap();
+        queue.retain(|document| document.uri != uri);
+        queue.push_back(SavedDocument {
+            uri,
+            text,
+            revision,
+        });
     }
 
     pub fn lock(&self) -> Result<MutexGuard<'_, Servers>> {
@@ -209,6 +227,10 @@ impl WorkspaceState {
                         servers.prefetch(&config, &languages);
                     }
                     servers.maintain(&config);
+                }
+                let saved = std::mem::take(&mut *self.saved.lock().unwrap());
+                for document in &saved {
+                    servers.document_saved(document);
                 }
             }
             thread::sleep(HEALTH_INTERVAL);

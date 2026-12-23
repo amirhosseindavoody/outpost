@@ -369,3 +369,107 @@ fn rust_analyzer_formatting() {
         "fn main() {\n    let _value = 1;\n}\n",
     );
 }
+
+/// Errors only `cargo check` finds: rust-analyzer runs it at startup and after each save.
+#[test]
+#[ignore = "downloads rust-analyzer into the real daemon cache and uses cargo"]
+fn rust_analyzer_compiler_errors_follow_saves() {
+    let (_daemon, root, mut client) = start("rust-analyzer");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"lsp-live\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    // Broken from the start, and closed until the end.
+    fs::write(
+        root.join("src/moved.rs"),
+        "pub fn moved() {\n    let text = String::new();\n    drop(text);\n    drop(text);\n}\n",
+    )
+    .unwrap();
+    let path = "src/main.rs";
+    let fine = "mod moved;\nfn main() {\n    let count: i32 = 1;\n    println!(\"{count}\");\n    moved::moved();\n}\n";
+    let mut revision = open(&mut client, &root, path, fine);
+    wait_for_server(&mut client, "rust-analyzer");
+    let compiler = |code: &'static str| {
+        move |item: &Value| {
+            item["source"] == "rustc" && item["severity"] == 1 && item["code"] == code
+        }
+    };
+    let mut save = |client: &mut StdioDaemon, text: &str| {
+        for request in [
+            Request::BufferEdit {
+                path: path.into(),
+                revision,
+                text: text.into(),
+            },
+            Request::BufferSave {
+                path: path.into(),
+                revision: revision + 1,
+            },
+        ] {
+            let reply = client.request(request);
+            assert!(matches!(reply, Response::Buffer { .. }), "{reply:?}");
+        }
+        revision += 1;
+        revision
+    };
+
+    let broken = save(&mut client, &fine.replace("= 1;", "= \"one\";"));
+    assert_diagnostic(
+        &mut client,
+        "rust-analyzer",
+        path,
+        "rust",
+        broken,
+        compiler("E0308"),
+    );
+
+    let fixed = save(&mut client, fine);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // The borrow error comes back with the check of the fixed text.
+    loop {
+        let items = feature(
+            &mut client,
+            "rust-analyzer",
+            path,
+            "rust",
+            fixed,
+            LspFeature::Diagnostics,
+        );
+        let reply = client.request(Request::LspWorkspaceDiagnostics);
+        let Response::LspWorkspaceDiagnostics { reports } = reply else {
+            panic!("expected workspace diagnostics: {reply:?}");
+        };
+        let moved = reports.iter().any(|report| {
+            report.path == "src/moved.rs"
+                && report
+                    .items
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(compiler("E0382"))
+        });
+        if items == json!([]) && moved {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{items}: {reports:?}");
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    // Opening the file that Problems lists keeps its error.
+    let reply = client.request(Request::BufferOpen {
+        path: "src/moved.rs".into(),
+    });
+    let Response::Buffer { revision, .. } = reply else {
+        panic!("expected buffer: {reply:?}");
+    };
+    assert_diagnostic(
+        &mut client,
+        "rust-analyzer",
+        "src/moved.rs",
+        "rust",
+        revision,
+        compiler("E0382"),
+    );
+}

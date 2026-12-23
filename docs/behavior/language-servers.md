@@ -37,6 +37,7 @@ When the last connection to a workspace root closes, or the daemon stops, the da
 ## What you see
 
 - Errors and warnings in the editor, counted in the status bar and listed in **Problems** (filter by file, severity and text).
+- Findings that need a compiler, such as the `cargo check` errors rust-analyzer reports, follow a save: the daemon tells each server that has the file open, and asked to hear about it, that the file was saved. They leave a file's list when you edit it, since their positions may no longer fit, and come back with the next save if they still hold.
 - Hover, completion with snippets and auto-imports, signature help, go to definition, references, implementations, document and workspace symbols, rename, code actions, formatting and Organize Imports.
 
 ![Ruff and ty findings with the Problems panel](../screenshots/lsp-lint.png)
