@@ -56,6 +56,15 @@ impl ServerState {
     }
 }
 
+/// Forgets the blocks a window reported when its connection closes.
+struct WindowGuard(u64);
+
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        crate::blocks::drop_window(self.0);
+    }
+}
+
 struct SessionGuard<'a>(&'a AtomicUsize);
 
 impl Drop for SessionGuard<'_> {
@@ -190,6 +199,7 @@ fn serve(
         connection_id: state.next_connection.fetch_add(1, Ordering::Relaxed),
         ..Session::default()
     };
+    let _window = WindowGuard(session.connection_id);
     while let Some(request) = read_frame(&mut input)? {
         if matches!(request, Request::StreamSubscribe) {
             let Some(workspace) = session.workspace.as_ref() else {
@@ -397,7 +407,51 @@ impl Session {
                 activity: Some(crate::blocks::agent_activity(session.status).to_owned()),
             });
         }
+        // What the workspace's windows show: files in the editor, viewers,
+        // diffs, settings.
+        for block in crate::blocks::window_blocks(&self.root()?) {
+            if !blocks.iter().any(|known| known.id == block.id) {
+                blocks.push(block);
+            }
+        }
         Ok(blocks)
+    }
+
+    /// Sends a call on a window's block to the window that shows the
+    /// workspace, and waits for its answer.
+    fn window_call(
+        &mut self,
+        id: &str,
+        method: &str,
+        args: serde_json::Value,
+        state: &ServerState,
+    ) -> Result<serde_json::Value> {
+        const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
+        let command = state.commands()?.post(
+            Some(self.root()?),
+            outpost_protocol::ClientCommand::BlockCall {
+                id: id.to_owned(),
+                method: method.to_owned(),
+                args,
+            },
+        )?;
+        crate::events::pulse();
+        let deadline = Instant::now() + ANSWER_WITHIN;
+        loop {
+            let status = state.commands()?.status(command)?;
+            if status.done {
+                return crate::blocks::window_result(status.result.as_deref().unwrap_or(""));
+            }
+            if Instant::now() >= deadline {
+                // Finished, so no window runs it later.
+                let _ = state.commands()?.done(command, Some("timed out".into()));
+                if status.claimed {
+                    bail!("the window didn't answer {id} {method} in time");
+                }
+                bail!("no window is showing this workspace, so {id} can't be called");
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     fn block_new(
@@ -505,6 +559,10 @@ impl Session {
         use serde_json::{Value, json};
         let (kind, key) = crate::blocks::split_id(id)?;
         ensure!(method != "new", "use block_new to create a block");
+        if let Some(methods) = crate::blocks::window_methods(&self.root()?, kind) {
+            crate::blocks::check_args_in(&methods, kind, method, &args)?;
+            return self.window_call(id, method, args, state);
+        }
         crate::blocks::check_args(kind, method, &args)?;
         let text = |name: &str| {
             args.get(name)
@@ -830,6 +888,11 @@ impl Session {
                     sessions,
                 }
             }
+            Request::WindowBlocks { kinds, blocks } => {
+                let root = self.root()?;
+                crate::blocks::set_window(&root, self.connection_id, kinds, blocks)?;
+                Response::Ok
+            }
             Request::SelectionSet { paths } => {
                 let root = self.root()?;
                 crate::blocks::set_selection(&root, paths, crate::agent::now_ms())?;
@@ -921,6 +984,7 @@ impl Session {
                     for (extension, block) in crate::extensions::blocks(workspace.path())? {
                         kinds.push(crate::blocks::extension_kind(&extension, &block));
                     }
+                    kinds.extend(crate::blocks::window_kinds(&self.root()?));
                 }
                 Response::BlockKinds { kinds }
             }
@@ -940,6 +1004,10 @@ impl Session {
                         .find(|kind| kind.kind == id)
                         .map(|kind| kind.methods)
                         .unwrap_or_default()
+                } else if let Some(methods) =
+                    crate::blocks::window_methods(&self.root()?, &block.kind)
+                {
+                    methods
                 } else {
                     crate::blocks::methods_of(&block.kind)?
                 };

@@ -2,32 +2,32 @@
 
 A **block** is any unit of the workspace that can be shown and driven. A file in the editor is a block; so are an explorer, a terminal, an agent session, a diff, the settings form, a table viewer and an extension's view. Treating them all the same way is what lets every one of them open as a tab, split, move between groups, and be driven by a script.
 
-Blocks exist in two places, which share ids where they overlap.
+There is one registry of blocks. The daemon serves terminals, agent sessions, the workspace's files and the workspace itself; an open window adds the blocks only it can answer for, such as a file in the editor or a table viewer, and reports them to the daemon. Scripts and agents see both kinds in one list and call them the same way.
 
 ## In the window: dock blocks
 
-Everything in the [dock](#the-dock) has a dock id:
+Everything in the [dock](#the-dock) has a dock id inside the window, and a block id that scripts and agents use:
 
-| Dock id | Block |
-| --- | --- |
-| a workspace path, such as `src/main.rs` | A file, shown by the opener the [opener registry](openers.md) picks. |
-| `untitled:<n>` | An untitled buffer. |
-| `block:settings` | The settings form. |
-| `block:history` | Git history. |
-| `block:replace` | The replace-in-files preview. |
-| `block:diff:<path>` | A diff of one file. |
-| `block:agent:<session>` | An agent session. |
-| `block:files:<n>` | An explorer opened in the dock, or another host's explorer. |
-| `block:terminal:<pty>` | A terminal moved from the terminal panel into the dock. |
-| `block:activity` | The activity list. |
-| `block:ports` | The listening ports list. |
-| `block:ext:<extension>/<block>` | An extension's block, or `…@<path>` when it was opened on a file. |
+| Dock id | Block id | Block |
+| --- | --- | --- |
+| a workspace path, such as `src/main.rs` | `editor:src/main.rs`, or the viewer's kind (`table:`, `image:`, `hex:`, `ansi:`, `archive:`) | A file, shown by the opener the [opener registry](openers.md) picks. |
+| `untitled:<n>` | `editor:untitled:<n>` | An untitled buffer. |
+| `block:settings` | `settings` | The settings form. |
+| `block:history` | `history` | Git history. |
+| `block:replace` | `replace` | The replace-in-files preview. |
+| `block:diff:<key>` | `diff:<key>` | A diff of one file. |
+| `block:agent:<session>` | `agent:<session>` | An agent session. |
+| `block:files:<n>` | `explorer:<n>` | An explorer opened in the dock, or another host's explorer. |
+| `block:terminal:<pty>` | `terminal:<pty>` | A terminal moved from the terminal panel into the dock. |
+| `block:activity` | `activity` | The activity list. |
+| `block:ports` | `ports` | The listening ports list. |
+| `block:ext:<extension>/<block>` | `ext:<extension>/<block>` | An extension's block, or `…@<path>` when it was opened on a file. |
 
 A kind with one instance (settings, history) has no key; a kind with many has one.
 
-## On the daemon: the block registry
+## The block registry
 
-The daemon describes the workspace as typed blocks with methods, so that a script or an agent can drive it without a window:
+The registry describes the workspace as typed blocks with methods, so that a script or an agent can drive it. Blocks served by the daemon work without a window; the window's blocks are listed while a window shows them, and calls on them go to that window:
 
 | Block id | Kind | Some of its methods |
 | --- | --- | --- |
@@ -36,6 +36,9 @@ The daemon describes the workspace as typed blocks with methods, so that a scrip
 | `files` | `files` | `list`, `stat`, `read`, `selection`, `touched` |
 | `workspace` | `workspace` | `open`, `run`, `show`, `prompts` |
 | `ext:<extension>/<block>` | an extension's kind | the methods its manifest declares |
+| `editor:<path>` (window) | `editor` | `describe`, `focus`, `close`, `text`, `selection`, `goto`, `save` |
+| `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:` (window) | the viewer's kind | `describe`, `focus`, `close` |
+| `diff:<key>`, `explorer:<n>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |
 
 Each method has a description and JSON Schemas for its input and output, and the daemon checks the input before it runs the method. Each block reports an **activity** when it knows one: `idle`, `working`, `blocked`, `error` or `done`.
 

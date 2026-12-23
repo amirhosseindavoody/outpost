@@ -30,7 +30,15 @@ export interface ClientCommandShowBlock {
   beside: string | null;
 }
 
-export type ClientCommand = ClientCommandOpen | ClientCommandRunAction | ClientCommandShowBuffer | ClientCommandOpenUrl | ClientCommandShowBlock;
+/** `outpost block call` on a block this window serves (see blocks/windowBlocks.ts). */
+export interface ClientCommandBlockCall {
+  type: "block_call";
+  id: string;
+  method: string;
+  args: Record<string, unknown>;
+}
+
+export type ClientCommand = ClientCommandOpen | ClientCommandRunAction | ClientCommandShowBuffer | ClientCommandOpenUrl | ClientCommandShowBlock | ClientCommandBlockCall;
 
 /** A daemon block id a window can show: `terminal:<id>` or `agent:<id>`. */
 export function isShowableBlockId(id: string): boolean {
@@ -86,6 +94,12 @@ function parseCommand(value: unknown): ClientCommand {
     if (typeof value.id !== "string" || !isShowableBlockId(value.id)) throw new Error("Invalid client commands");
     const beside = typeof value.beside === "string" && isShowableBlockId(value.beside) ? value.beside : null;
     return { type: "show_block", id: value.id, beside };
+  }
+  if (value.type === "block_call") {
+    if (typeof value.id !== "string" || value.id.length === 0 || value.id.length > 4200) throw new Error("Invalid client commands");
+    if (typeof value.method !== "string" || !/^[a-z][a-z0-9_]{0,31}$/.test(value.method)) throw new Error("Invalid client commands");
+    const args = isRecord(value.args) ? value.args : {};
+    return { type: "block_call", id: value.id, method: value.method, args };
   }
   throw new Error("Invalid client commands");
 }

@@ -516,6 +516,32 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Tell the daemon which block kinds this window serves and which it shows
+    /// now (`{kinds, blocks}` as JSON), so agents and the CLI can list and
+    /// call them.
+    pub async fn window_blocks(report: String) -> Result<(), String> {
+        #[derive(serde::Deserialize)]
+        struct Report {
+            kinds: Vec<outpost_protocol::BlockKindInfo>,
+            blocks: Vec<outpost_protocol::BlockInstance>,
+        }
+        let report: Report = serde_json::from_str(&report).map_err(|error| error.to_string())?;
+        blocking(move || {
+            with_client_request(
+                Request::WindowBlocks {
+                    kinds: report.kinds,
+                    blocks: report.blocks,
+                },
+                |response| match response {
+                    Response::Ok => Ok(()),
+                    _ => Err("Unexpected window blocks response".into()),
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Tell the daemon what the explorer has selected, for agents that ask.
     pub async fn selection_set(paths: Vec<String>) -> Result<(), String> {
         blocking(move || {

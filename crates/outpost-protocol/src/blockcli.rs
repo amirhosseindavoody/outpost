@@ -411,6 +411,7 @@ mod tests {
                         title: "Terminal".into(),
                         description: "A shell.".into(),
                         creatable: true,
+                        window: false,
                         methods: vec![BlockMethod {
                             name: "send".into(),
                             description: "Types text.".into(),

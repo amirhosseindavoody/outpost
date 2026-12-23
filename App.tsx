@@ -14,7 +14,7 @@ import { AskOverlay } from "./src/AskOverlay";
 import { askAnswer, askMessage, editorAskContext, insertAnswer } from "./src/askContext";
 import type { AgentListScope, Sidebar } from "./src/session";
 import { workspaceRootName } from "./src/agentWork";
-import { createFileEditor, encodingLabel, eolLabel, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
+import { createFileEditor, encodingLabel, eolLabel, FileEditor, tabLabel, type EditorStatusInfo } from "./src/FileEditor";
 import { editorActions } from "./src/editorCommands";
 import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem } from "./src/CommandPalette";
 import { isMutedDirectory } from "./src/fileIcons";
@@ -121,6 +121,7 @@ import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, Button as UiButton, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
 import { extensionOpeners, isViewerPath, viewerTarget } from "./src/blocks/openers";
 import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey } from "./src/blocks/registry";
+import { reportWindowBlocks, windowBlockInstances, windowCallResult, type WindowBlockHost } from "./src/blocks/windowBlocks";
 import { ExtensionBlockView } from "./src/blocks/extensionBlock";
 import { formatBytes } from "./src/blocks/fs";
 import { forwardPort, listeningPorts, newPorts, portTunnels, portsAvailable, stopForward, type ListeningPort } from "./src/state/ports";
@@ -3228,6 +3229,57 @@ function App() {
     }
   }
 
+  /** What a call on one of this window's blocks may do (blocks/windowBlocks.ts). */
+  const windowBlockHost: WindowBlockHost = {
+    isOpen: (dockId) => isBlockPath(dockId)
+      ? editor.openBlocks().includes(dockId)
+      : editor.files().some((file) => file.path === dockId),
+    title: (dockId) => isBlockPath(dockId) ? editor.blockInfo(dockId)?.title ?? dockId : tabLabel(dockId),
+    selected: () => editor.selected(),
+    focus: (dockId) => editor.select(dockId),
+    close: (dockId) => {
+      if (isBlockPath(dockId)) editor.closeBlock(dockId);
+      else editor.close(dockId);
+      return !windowBlockHost.isOpen(dockId);
+    },
+    buffer: (path) => {
+      const file = editor.files().find((item) => item.path === path);
+      return file ? { text: file.value, dirty: file.dirty || file.value !== file.text, revision: file.revision } : null;
+    },
+    selections: (path) => editor.selections(path),
+    goto: (path, line, column) => editor.select(path, { path, line, column }),
+    save: async (path) => {
+      await editor.save(path);
+      const file = editor.files().find((item) => item.path === path);
+      return Boolean(file && !file.dirty && file.value === file.text);
+    },
+  };
+
+  // Tells the daemon what this window shows, so agents and `outpost block`
+  // can list and call files in the editor, viewers, diffs and settings.
+  // Each connection reports once, then again only when the tabs change.
+  let windowBlocksSent = "";
+  effect(() => {
+    const connected = connectionState() === "connected";
+    const root = workspace()?.root ?? null;
+    void workspaceGeneration();
+    if (!connected || !root) {
+      windowBlocksSent = "";
+      return;
+    }
+    const blocks = windowBlockInstances([
+      ...editor.files().map((file) => ({ dockId: file.path, title: tabLabel(file.path), viewerOpener: editor.viewerOf(file.path)?.opener ?? null })),
+      ...editor.openBlocks().map((id) => ({ dockId: id, title: editor.blockInfo(id)?.title ?? id })),
+    ]);
+    const json = JSON.stringify(blocks);
+    if (json === windowBlocksSent) return;
+    windowBlocksSent = json;
+    void reportWindowBlocks(blocks).catch(() => {
+      // An older daemon, or a dropped connection that reconnects and reports again.
+      windowBlocksSent = "";
+    });
+  });
+
   const clientCommands = createClientCommandRunner({
     connected: () => connectionState() === "connected",
     generation: () => workspaceGeneration(),
@@ -3241,6 +3293,7 @@ function App() {
     },
     offerUrl,
     showBlock: showDaemonBlock,
+    callBlock: (id, method, args) => windowCallResult(windowBlockHost, id, method, args),
     focusWindow: () => {
       try {
         Window.get("main")?.focus();

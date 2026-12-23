@@ -21,6 +21,9 @@ export type ClientCommandHost = {
   offerUrl(url: string): Promise<string>;
   /// Shows a daemon block in the dock, beside another when it is there: resolves "shown".
   showBlock(id: string, beside: string | null): Promise<string>;
+  /// Runs a call on a block this window serves: resolves the JSON result
+  /// (`{"ok":true,"value":…}` or `{"ok":false,"error":"…"}`).
+  callBlock(id: string, method: string, args: Record<string, unknown>): Promise<string>;
   focusWindow(): void;
   reportError(failure: unknown): void;
 };
@@ -118,6 +121,10 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
       }
       if (command.type === "show_block") {
         await complete(id, await host.showBlock(command.id, command.beside));
+        return;
+      }
+      if (command.type === "block_call") {
+        await complete(id, await host.callBlock(command.id, command.method, command.args));
         return;
       }
       host.showText(command.title, command.text);
