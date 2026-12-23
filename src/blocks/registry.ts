@@ -13,9 +13,9 @@ import type { IconName } from "../Icon";
 
 export const BLOCK_PREFIX = "block:";
 
-export type BlockKind = "settings" | "history" | "replace" | "diff" | "agent" | "files" | "terminal" | "activity" | "ports" | "pkg";
+export type BlockKind = "settings" | "history" | "replace" | "diff" | "agent" | "files" | "terminal" | "activity" | "ports" | "preview" | "pkg";
 
-export const BLOCK_KINDS: readonly BlockKind[] = ["settings", "history", "replace", "diff", "agent", "files", "terminal", "activity", "ports", "pkg"];
+export const BLOCK_KINDS: readonly BlockKind[] = ["settings", "history", "replace", "diff", "agent", "files", "terminal", "activity", "ports", "preview", "pkg"];
 
 export type BlockInfo = {
   title: string;

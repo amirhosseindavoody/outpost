@@ -21,6 +21,7 @@ test("dock ids map to block ids and back", () => {
     ["view:logo.png", "dev.outpost.image", "image:logo.png"],
     ["block:diff:work:src/a.rs", null, "diff:work:src/a.rs"],
     ["block:files:2", null, "explorer:2"],
+    ["block:preview:docs/guide.md", null, "preview:docs/guide.md"],
     ["block:settings", null, "settings"],
   ];
   for (const [dock, opener, id] of cases) {
@@ -128,6 +129,7 @@ test("explorers fill the explorer role: reveal and selection", async () => {
   expect(h.events).toEqual(["reveal sidebar src/a.rs"]);
   expect(JSON.parse(await windowCallResult(h, "explorer", "reveal", { path: "../etc" })).ok).toBe(false);
   expect(WINDOW_KINDS.find((kind) => kind.kind === "explorer")?.roles).toEqual(["explorer"]);
+  expect(WINDOW_KINDS.find((kind) => kind.kind === "preview")?.roles).toEqual(["preview"]);
   expect(WINDOW_KINDS.filter((kind) => kind.roles?.includes("viewer")).map((kind) => kind.kind)).toEqual(["editor", "table", "image", "hex", "ansi", "archive"]);
 });
 

@@ -18,7 +18,7 @@ When the file changes on disk under unsaved edits, a bar above the text offers *
 
 ## Markdown
 
-`.md`, `.markdown` and `.mdx` tabs switch between **Source**, **Preview** and **Split** (`Ctrl+Shift+M` toggles the preview). The preview is native, with no browser: GitHub-flavored Markdown with tables, task checkboxes you can tick (they edit the source), alerts, footnotes, highlighted code, KaTeX math, and Mermaid diagrams drawn as images. Links to workspace files open them; web links open in your browser. **Contents** in the explorer lists the file's headings and follows the caret.
+The Markdown preview is a block of its own, `preview:<path>`, in a tab beside the file's: the columns button on a `.md`, `.markdown` or `.mdx` tab (or **Open Markdown preview to the side**) opens it to the right, and `Ctrl+Shift+M` goes from a file to its preview and back. It follows the editor's text as you type, and reads the file from the daemon when the file isn't open. **Open With ▸ Markdown preview** opens only the preview. The [`preview` role](../concepts/blocks.md#roles) can hand the job to a package's block instead. The preview is native, with no browser: GitHub-flavored Markdown with tables, task checkboxes you can tick (they edit the source), alerts, footnotes, highlighted code, KaTeX math, and Mermaid diagrams drawn as images. Links to workspace files open them; web links open in your browser. **Contents** in the explorer lists the file's headings and follows the caret.
 
 ## Viewers
 

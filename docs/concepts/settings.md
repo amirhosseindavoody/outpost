@@ -37,7 +37,7 @@ Some defaults (`mod` is Ctrl on Linux and Windows):
 | `mod+,` | Settings |
 | `mod+s` / `mod+shift+s` | Save / Save all |
 | `mod+b` / `mod+shift+g` | Explorer / Source Control |
-| `mod+shift+m` | Toggle Markdown preview |
+| `mod+shift+m` | Go from a Markdown file to its preview and back |
 | `alt+shift+f` | Format document |
 | `f2` | Rename symbol |
 | `shift+f12` / `mod+f12` | References / Implementations |

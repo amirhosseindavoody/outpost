@@ -141,6 +141,7 @@ import {
 } from "./src/worktrees";
 import { emacsBindings, extrasStatus, vimNormalBindings } from "./src/editorExtras";
 import { isMarkdownFile } from "./src/MarkdownPreview";
+import { PreviewBlock, previewBlockId, previewTarget } from "./src/blocks/PreviewBlock";
 import { activeHeadingIndex, markdownHeadings } from "./src/markdownOutline";
 import {
   DEVCONTAINER_LOG_TITLE,
@@ -1920,6 +1921,44 @@ function App() {
     }))).catch(reportError);
   }
 
+  /**
+   * Opens the preview of a Markdown file through the preview role: the
+   * built-in preview block, or the package kind `roles.preview` names,
+   * started on the file. `side` opens the source and puts the preview to
+   * its right.
+   */
+  async function openMarkdownPreview(path: string, side = false) {
+    if (side && !editor.files().some((entry) => entry.path === path)) await editor.open(path);
+    const chosen = effective().roles.preview;
+    const kind = chosen && isPackageKind(chosen) ? packageKinds().find((item) => item.kind === chosen) : undefined;
+    if (kind) {
+      if (side) editor.select(path);
+      await openPackageKind(kind.kind, kind.title, path);
+      const shown = editor.selected();
+      if (side && shown && shown !== path) editor.split("right", shown);
+      return;
+    }
+    const id = previewBlockId(path);
+    const shownAlready = editor.openBlocks().includes(id);
+    if (side && !shownAlready) editor.select(path);
+    editor.openBlock(id, { title: t("blocks.preview", { name: path.split("/").pop() ?? path }), icon: "eye", detail: path });
+    if (side && !shownAlready) editor.split("right", id);
+  }
+
+  /** Mod+Shift+M: from a Markdown file to its preview, and from a preview back to its file. */
+  function toggleMarkdownPreview() {
+    const selected = editor.selected();
+    if (!selected) return;
+    const source = previewTarget(selected);
+    if (source) {
+      void editor.open(source).catch(reportError);
+      return;
+    }
+    if (isMarkdownFile(selected)) void openMarkdownPreview(selected).catch(reportError);
+  }
+
+  editor.onMarkdownPreview((path) => { void openMarkdownPreview(path).catch(reportError); });
+
   /** Reveals a path in the sidebar's explorer. */
   async function revealInSidebar(path: string) {
     switchSidebar("explorer");
@@ -2108,7 +2147,11 @@ function App() {
   function jumpMarkdownHeading(line: number) {
     const path = editor.selected();
     if (!path) return;
-    if (editor.markdownMode(path) === "preview") editor.setMarkdownMode("split", path);
+    const source = previewTarget(path);
+    if (source) {
+      void editor.open(source).then(() => editor.refs.get(source)?.goToLine(Math.max(0, line - 1))).catch(reportError);
+      return;
+    }
     editor.refs.get(path)?.goToLine(Math.max(0, line - 1));
   }
 
@@ -2537,7 +2580,7 @@ function App() {
         void editor.toggleWrap().catch(reportError);
         break;
       case "toggleMarkdownPreview":
-        editor.toggleMarkdownPreview("preview");
+        toggleMarkdownPreview();
         break;
       case "pinTab":
         editor.togglePin();
@@ -2928,8 +2971,11 @@ function App() {
     "lsp-servers": () => editorToolActions?.toggleServers(),
     "lsp-restart": () => editorToolActions?.restartLanguageServers(),
     "wrap": editor.toggleWrap,
-    "markdown-preview": () => editor.toggleMarkdownPreview("preview"),
-    "markdown-split": () => editor.toggleMarkdownPreview("split"),
+    "markdown-preview": () => toggleMarkdownPreview(),
+    "markdown-split": () => {
+      const path = editor.selected();
+      if (path && isMarkdownFile(path)) void openMarkdownPreview(path, true).catch(reportError);
+    },
     "markdown-contents": () => { markdownContents.set(!markdownContents()); switchSidebar("explorer"); },
     "zoom-content-in": () => { void bumpZoom("contentZoom", 10).catch(reportError); },
     "zoom-content-out": () => { void bumpZoom("contentZoom", -10).catch(reportError); },
@@ -3265,6 +3311,8 @@ function App() {
       if (!windowBlockHost.isOpen(dockId) && !windowBlockHost.isOpen(path)) throw new Error(error() || `couldn't open ${path}`);
     } else if (windowBlockHost.isOpen(dockId)) {
       editor.select(dockId);
+    } else if (previewTarget(dockId)) {
+      await openMarkdownPreview(previewTarget(dockId)!);
     } else {
       const result = await showDaemonBlock(publicIdOfDock(dockId) ?? id, null);
       if (result !== "shown") throw new Error(`${id}: ${result}`);
@@ -3287,7 +3335,7 @@ function App() {
       return;
     }
     const blocks = windowBlockInstances([
-      ...editor.files().map((file) => ({ dockId: file.path, title: tabLabel(file.path), viewerOpener: editor.viewerOf(file.path)?.opener ?? null })),
+      ...editor.files().map((file) => ({ dockId: file.path, title: editor.blockInfo(file.path)?.title ?? tabLabel(file.path), viewerOpener: editor.viewerOf(file.path)?.opener ?? null })),
       ...editor.openBlocks().map((id) => ({ dockId: id, title: editor.blockInfo(id)?.title ?? id })),
     ]);
     const json = JSON.stringify(blocks);
@@ -3913,6 +3961,28 @@ function App() {
                   onTrustWorkspace={() => { void setWorkspaceTrust("trusted").catch(reportError); }}
                 />
         </View>
+      );
+    }
+    if (parsed.kind === "preview" && parsed.key) {
+      const path = parsed.key;
+      return (
+        <PreviewBlock
+          path={path}
+          source={() => editor.files().find((entry) => entry.path === path)?.value}
+          shown={() => editor.selected() === id}
+          fontSize={effective().editorFontSize}
+          onEdit={(next) => {
+            void (async () => {
+              if (!editor.files().some((entry) => entry.path === path)) {
+                await editor.open(path);
+                editor.select(id);
+              }
+              editor.edit(path, next);
+            })().catch(reportError);
+          }}
+          onOpenFile={(target, location) => editor.open(target, location)}
+          onError={reportError}
+        />
       );
     }
     if (parsed.kind === "ports") {
@@ -5095,6 +5165,7 @@ function App() {
                     packageDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
+                    onOpenPreview={(path) => { void openMarkdownPreview(path, true).catch(reportError); }}
                     paneStyle={() => effective().panes}
                     dashboard={
                       <Dashboard

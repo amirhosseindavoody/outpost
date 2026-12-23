@@ -39,7 +39,7 @@ The registry describes the workspace as typed blocks with methods, so that a scr
 | `editor:<path>` (window) | `editor` | `describe`, `focus`, `close`, `text`, `selection`, `goto`, `save` |
 | `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:` (window) | the viewer's kind | `describe`, `focus`, `close` |
 | `explorer` (the sidebar's tree) and `explorer:<n>` (window) | `explorer` | `describe`, `focus`, `close`, `reveal`, `selection` |
-| `diff:<key>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |
+| `preview:<path>`, `diff:<key>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |
 
 Each method has a description and JSON Schemas for its input and output, and the daemon checks the input before it runs the method. Each block reports an **activity** when it knows one: `idle`, `working`, `blocked`, `error` or `done`.
 
@@ -61,7 +61,7 @@ A **role** is a job that built-in features hand to whichever kind fills it, so a
 | --- | --- | --- | --- |
 | `viewer` | | the editor and the table, image, hex, colored-output and archive viewers | Open With. A package kind with `opens` fills it without listing it. |
 | `explorer` | `reveal`, `selection` | the sidebar's tree (`explorer`) | Reveal in Explorer |
-| `preview` | | | (set aside for the Markdown preview) |
+| `preview` | | the Markdown preview (`preview:<path>`) | Open Markdown preview, `Ctrl+Shift+M` and Open With ▸ Markdown preview. A package kind gets the file as `params.path`, and can subscribe to `file.saved` to redraw. |
 | `formatter` | `format` | | (set aside for Format Document) |
 | `language` | | | (set aside for language servers) |
 | `agent` | `prompt`, `status` | agent sessions | |
