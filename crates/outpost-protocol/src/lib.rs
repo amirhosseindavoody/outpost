@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 54;
+pub const VERSION: u32 = 55;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -143,6 +143,20 @@ pub enum Request {
         method: String,
         #[serde(default)]
         args: serde_json::Value,
+    },
+    /// Several `block_call`s in one round trip, run in order. Each gets its
+    /// own result; one that fails doesn't stop the rest.
+    BlockBatch {
+        calls: Vec<BlockBatchCall>,
+    },
+    /// The workspace's events on `topics` (or `*`) after sequence `after`,
+    /// waiting up to `wait_ms` (at most 60 000) for the first one.
+    EventsPoll {
+        #[serde(default)]
+        after: u64,
+        topics: Vec<String>,
+        #[serde(default)]
+        wait_ms: u32,
     },
     /// The open workspace's dock layout, as the last client saved it.
     LayoutGet,
@@ -1183,6 +1197,33 @@ pub struct BlockMethod {
     pub output_schema: serde_json::Value,
 }
 
+/// One call of a `block_batch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockBatchCall {
+    pub id: String,
+    pub method: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+}
+
+/// What one call of a `block_batch` returned, or why it failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockBatchResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// One event of the workspace's bus (see `events_poll`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusEvent {
+    pub seq: u64,
+    pub topic: String,
+    pub data: serde_json::Value,
+    pub at_ms: u64,
+}
+
 /// A package found on the host (see `package_list`). `error` says why its
 /// manifest can't be used; `missing` lists the requirements the host can't
 /// meet. Its blocks run only when both are empty.
@@ -1772,6 +1813,14 @@ pub enum Response {
     },
     Packages {
         packages: Vec<PackageInfo>,
+    },
+    BlockResults {
+        results: Vec<BlockBatchResult>,
+    },
+    BusEvents {
+        events: Vec<BusEvent>,
+        /// The last sequence number now; poll again after it.
+        last: u64,
     },
     Blocks {
         blocks: Vec<BlockInstance>,

@@ -14,6 +14,11 @@
 //!   {"type":"call","req":n,"target","method","args"}  call any block
 //!   {"type":"new","req":n,"kind","args"}      start a block
 //!   {"type":"list","req":n}                   the workspace's blocks
+//!   {"type":"batch","req":n,"calls":[{target,method,args}…]}  several calls, one answer
+//!   {"type":"subscribe","topics":[…]}         event topics to get (see bus.rs)
+//!
+//! A block also gets {"type":"event","topic","data","seq"} for each event on
+//! a topic it subscribes to, from its manifest's `subscribe` or a message.
 //!
 //! A block's own calls go through the daemon's socket like any client's, so
 //! a block can do nothing that `outpost block` can't. What it writes to
@@ -56,6 +61,7 @@ struct Instance {
     pending: Mutex<HashMap<u64, mpsc::Sender<Answer>>>,
     next_req: AtomicU64,
     state: Mutex<State>,
+    subscribed: Mutex<Vec<String>>,
 }
 
 struct Runtime {
@@ -146,6 +152,7 @@ fn spawn(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result<Str
             log: VecDeque::new(),
             exited: false,
         }),
+        subscribed: Mutex::new(kind.manifest.subscribe.clone()),
     });
     instances().insert(id.clone(), instance.clone());
     send(
@@ -161,6 +168,11 @@ fn spawn(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result<Str
         thread::spawn(move || read_stderr(instance, stderr));
     }
     changed();
+    crate::bus::publish(
+        root,
+        "block.opened",
+        json!({ "block": id, "kind": kind.kind }),
+    );
     Ok(id)
 }
 
@@ -278,6 +290,43 @@ fn handle(instance: &Arc<Instance>, message: Value) {
             lock(&instance.state).activity = activity;
             changed();
         }
+        Some("subscribe") => {
+            let topics: Vec<String> = message
+                .get("topics")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|topic| crate::bus::valid_topic(topic))
+                .map(str::to_owned)
+                .take(32)
+                .collect();
+            *lock(&instance.subscribed) = topics;
+        }
+        Some("batch") => {
+            let Some(req) = message.get("req").and_then(Value::as_u64) else {
+                return log(instance, "a batch without req was dropped".into());
+            };
+            let calls = match message
+                .get("calls")
+                .map(|calls| serde_json::from_value(calls.clone()))
+            {
+                Some(Ok(calls)) => calls,
+                _ => {
+                    return reply(
+                        instance,
+                        req,
+                        Err("batch needs calls: [{id, method, args}]".into()),
+                    );
+                }
+            };
+            let instance = instance.clone();
+            thread::spawn(move || {
+                let answer = loopback(&instance.root, Request::BlockBatch { calls })
+                    .map_err(|error| format!("{error:#}"));
+                reply(&instance, req, answer);
+            });
+        }
         Some(kind @ ("call" | "new" | "list")) => {
             let Some(req) = message.get("req").and_then(Value::as_u64) else {
                 return log(instance, format!("a {kind} without req was dropped"));
@@ -338,6 +387,7 @@ fn loopback(root: &Path, request: Request) -> Result<Value> {
     Ok(match daemon.request(request)? {
         Response::BlockResult { value } => value,
         Response::Blocks { blocks } => serde_json::to_value(blocks)?,
+        Response::BlockResults { results } => serde_json::to_value(results)?,
         other => serde_json::to_value(other)?,
     })
 }
@@ -411,8 +461,37 @@ pub fn call(root: &Path, id: &str, method: &str, args: Value) -> Result<Value> {
 fn close(instance: &Instance) {
     *lock(&instance.stdin) = None;
     let _ = lock(&instance.child).kill();
-    instances().remove(&instance.id);
+    let removed = instances().remove(&instance.id).is_some();
     changed();
+    if removed {
+        crate::bus::publish(
+            &instance.root,
+            "block.closed",
+            json!({ "block": instance.id }),
+        );
+    }
+}
+
+/// Hands an event to the running blocks of `root` that subscribe to its topic.
+pub fn deliver(root: &Path, event: &crate::bus::Event) {
+    let targets: Vec<_> = instances()
+        .values()
+        .filter(|item| {
+            item.root == root && crate::bus::wants(&lock(&item.subscribed), &event.topic)
+        })
+        .cloned()
+        .collect();
+    for instance in targets {
+        let message = json!({
+            "type": "event",
+            "topic": event.topic,
+            "data": event.data,
+            "seq": event.seq,
+        });
+        if let Err(error) = send(&instance, &message) {
+            log(&instance, format!("{error:#}"));
+        }
+    }
 }
 
 /// Stops every package block, when the daemon exits.

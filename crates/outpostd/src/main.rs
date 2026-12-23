@@ -10,6 +10,8 @@ mod buffer;
 #[cfg(unix)]
 mod checkpoint;
 #[cfg(unix)]
+mod bus;
+#[cfg(unix)]
 mod cli;
 #[cfg(unix)]
 mod commands;

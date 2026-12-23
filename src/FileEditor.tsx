@@ -222,28 +222,56 @@ export function createFileEditor(
   });
 
   /** Shows the block `id` as a tab, selecting it unless `focus` is false. */
+  /** The empty buffer record a block's tab holds. */
+  function blockFile(id: string): FileBuffer {
+    return {
+      path: id,
+      text: "",
+      value: "",
+      revision: 0,
+      dirty: false,
+      conflict: false,
+      exists: true,
+      encoding: "utf-8",
+      bom: false,
+      eol: "lf",
+      readOnly: false,
+      lossy: false,
+    };
+  }
+
   function openBlock(id: string, info: BlockInfo, focus = true) {
     const known = blocks()[id];
     if (!known || known.title !== info.title || known.icon !== info.icon || known.detail !== info.detail) {
       blocks.set({ ...blocks(), [id]: info });
     }
-    if (!find(id)) {
-      store({
-        path: id,
-        text: "",
-        value: "",
-        revision: 0,
-        dirty: false,
-        conflict: false,
-        exists: true,
-        encoding: "utf-8",
-        bom: false,
-        eol: "lf",
-        readOnly: false,
-        lossy: false,
-      });
-    }
+    if (!find(id)) store(blockFile(id));
     if (focus && selected() !== id) select(id);
+  }
+
+  /**
+   * Shows `newId` in `oldId`'s place in the dock. `oldId` leaves the dock
+   * without being closed, so a terminal, agent or package block keeps
+   * running out of sight until something shows it again.
+   */
+  function swapIn(oldId: string, newId: string, info?: BlockInfo): boolean {
+    if (oldId === newId || !find(oldId)) return false;
+    if (info) blocks.set({ ...blocks(), [newId]: info });
+    const replacement = find(newId) ?? blockFile(newId);
+    const remaining = files().filter((file) => file.path !== newId);
+    const pinnedSet = new Set(pinned());
+    let layout = syncEditorLayout(dockLayout(), remaining.map((file) => file.path), oldId, pinnedSet);
+    layout = replacePanelInLayout(layout, oldId, newId);
+    if (isBlockPath(oldId) && blocks()[oldId]) {
+      const next = { ...blocks() };
+      delete next[oldId];
+      blocks.set(next);
+    }
+    files.set(remaining.map((file) => (file.path === oldId ? replacement : file)));
+    pinned.set(pinned().map((path) => (path === oldId ? newId : path)));
+    selected.set(newId);
+    dockLayout.set(selectPanelInLayout(layout, newId));
+    return true;
   }
 
   /** Closes the block `id`'s tab, if it is open. */
@@ -1652,6 +1680,7 @@ export function createFileEditor(
     viewerOf: (path: string) => viewers()[path] ?? null,
     openBlock,
     closeBlock,
+    swapIn,
     blockInfo: (id: string) => blocks()[id] ?? null,
     openBlocks: () => Object.keys(blocks()),
     /** The file tab used last, while it is still open. */

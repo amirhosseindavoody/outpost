@@ -59,6 +59,7 @@ The dock is the centre of the window. It holds tab groups that split left, right
 
 - Tabs can be dragged within a group, into another group, or to a group's edge to split it.
 - A block that a script opens with `--show` appears in the dock; with `--beside <id>` it opens in a group to the right of that block.
+- The window's `dock` block lets a script or a package block do the same: `list`, `open` (as a tab, or split right or below), `focus`, `close`, and `swap`, which shows one block in another's place and keeps the one it replaces running out of sight.
 - The dock layout is saved per workspace in the window's state, and a copy is kept on the daemon so a second window on the workspace can start from the same arrangement.
 
 ![Settings opened as a tab and dragged into a split beside a file](../images/dock-split.png)

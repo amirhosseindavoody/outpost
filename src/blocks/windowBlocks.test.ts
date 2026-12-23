@@ -3,7 +3,9 @@ import { parseClientCommands } from "../clientCommands";
 import {
   WINDOW_KINDS,
   blockIdOfDock,
+  dockIdOfAny,
   dockIdOfBlock,
+  publicIdOfDock,
   runWindowCall,
   textBetween,
   windowBlockInstances,
@@ -41,6 +43,7 @@ test("instances are one per block, with their kind", () => {
     { dockId: "block:terminal:1", title: "bash" },
   ]);
   expect(blocks).toEqual([
+    { id: "dock", kind: "dock", title: "Dock" },
     { id: "editor:README.md", kind: "editor", title: "README.md" },
     { id: "settings", kind: "settings", title: "Settings" },
   ]);
@@ -64,8 +67,39 @@ function host(): WindowBlockHost & { events: string[] } {
     selections: () => [{ anchor: { line: 1, column: 4 }, head: { line: 1, column: 8 } }],
     goto: (path, line, column) => events.push(`goto ${path} ${line}:${column}`),
     save: async () => true,
+    tabs: () => [...open].map((id) => ({ id: publicIdOfDock(id) ?? id, title: id })),
+    hidden: () => [],
+    open: async (id, place, beside) => { events.push(`open ${id} ${place} ${beside}`); return id; },
+    swap: async (id, into) => { events.push(`swap ${id} ${into}`); },
   };
 }
+
+test("any public block id maps to its dock id", () => {
+  expect(dockIdOfAny("terminal:3")).toBe("block:terminal:3");
+  expect(dockIdOfAny("agent:7")).toBe("block:agent:7");
+  expect(dockIdOfAny("dev.outpost.counter/counter:2")).toBe("block:pkg:dev.outpost.counter/counter:2");
+  expect(dockIdOfAny("editor:README.md")).toBe("README.md");
+  expect(dockIdOfAny("nonsense")).toBe(null);
+  expect(publicIdOfDock("block:terminal:3")).toBe("terminal:3");
+  expect(publicIdOfDock("block:pkg:dev.outpost.counter/counter:2")).toBe("dev.outpost.counter/counter:2");
+  expect(publicIdOfDock("README.md")).toBe("editor:README.md");
+});
+
+test("the dock block lists, opens, swaps and closes blocks", async () => {
+  const h = host();
+  expect(await runWindowCall(h, "dock", "list", {})).toEqual({
+    tabs: [{ id: "editor:src/a.rs", title: "src/a.rs" }, { id: "settings", title: "block:settings" }],
+    hidden: [],
+    selected: "editor:src/a.rs",
+  });
+  expect(await runWindowCall(h, "dock", "open", { id: "terminal:2", place: "right" })).toEqual({ opened: "terminal:2" });
+  expect(await runWindowCall(h, "dock", "swap", { id: "agent:1", into: "terminal:2" })).toEqual({ shown: "agent:1", hidden: "terminal:2" });
+  expect(await runWindowCall(h, "dock", "focus", { id: "editor:src/a.rs" })).toEqual({ focused: true });
+  expect(await runWindowCall(h, "dock", "close", { id: "settings" })).toEqual({ closed: true });
+  expect(h.events).toEqual(["open terminal:2 right null", "swap agent:1 terminal:2", "focus src/a.rs"]);
+  expect(JSON.parse(await windowCallResult(h, "dock", "focus", { id: "settings" })).ok).toBe(false);
+  expect(JSON.parse(await windowCallResult(h, "dock", "open", {})).error).toBe("id must be a block id");
+});
 
 test("calls read and move the editor through the window", async () => {
   const h = host();

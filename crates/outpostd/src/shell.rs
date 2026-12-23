@@ -556,6 +556,11 @@ impl Shell {
                             drop(output);
                             crate::events::pulse();
                             if let (Some((state, message)), Some(block)) = (changed, &block) {
+                                crate::bus::publish(
+                                    &root,
+                                    "terminal.activity",
+                                    serde_json::json!({ "block": block, "state": state, "message": message }),
+                                );
                                 crate::extensions::emit(
                                     &root,
                                     "terminal_activity",
@@ -570,6 +575,7 @@ impl Shell {
                 buffer.lock().unwrap().eof = true;
                 crate::events::pulse();
                 if let Some(block) = &block {
+                    crate::bus::publish(&root, "terminal.exit", serde_json::json!({ "block": block }));
                     crate::extensions::emit(&root, "terminal_exit", serde_json::json!({ "block": block }));
                 }
             })?;

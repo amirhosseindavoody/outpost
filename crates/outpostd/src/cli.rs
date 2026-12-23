@@ -92,28 +92,17 @@ fn blocks(command: &str, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-const EVENTS_USAGE: &str = "Usage: outpost events [--pty <id>]...";
-
 /// `outpost events`: the workspace's daemon events as JSON lines, one per
 /// event, so a script can react to terminals, agent sessions and language
 /// servers without polling. `--pty <id>` also follows that terminal's
-/// output, as `pty_output` lines with the text in `text`.
+/// output, as `pty_output` lines with the text in `text`. `--topic` follows
+/// the workspace's bus instead (file.saved, agent.status, ...).
 fn events(args: &[String]) -> Result<()> {
-    let mut ptys = Vec::new();
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--pty" => {
-                ptys.push(args.get(index + 1).context(EVENTS_USAGE)?.clone());
-                index += 2;
-            }
-            "-h" | "--help" => {
-                println!("{EVENTS_USAGE}");
-                return Ok(());
-            }
-            _ => bail!(EVENTS_USAGE),
-        }
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!("{}", outpost_protocol::blockcli::EVENTS_USAGE);
+        return Ok(());
     }
+    let parsed = outpost_protocol::blockcli::parse_events_args(args).map_err(|usage| anyhow!(usage))?;
     let root = match std::env::var("OUTPOST_ROOT") {
         Ok(root) if !root.is_empty() => PathBuf::from(root),
         _ => std::env::current_dir()?,
@@ -124,13 +113,26 @@ fn events(args: &[String]) -> Result<()> {
         .context("path must be UTF-8")?
         .to_owned();
     daemon.request(Request::Open { path })?;
+    let stdout = io::stdout();
+    if !parsed.topics.is_empty() {
+        return outpost_protocol::blockcli::follow_topics(
+            parsed.topics,
+            parsed.after,
+            &mut |request| daemon.request(request).map_err(|error| format!("{error:#}")),
+            &mut |line| {
+                use std::io::Write;
+                let mut out = stdout.lock();
+                writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
+            },
+        )
+        .map_err(|message| anyhow!(message));
+    }
     let Response::StreamSubscribed = daemon.request(Request::StreamSubscribe)? else {
         bail!("unexpected subscribe response");
     };
-    for id in ptys {
+    for id in parsed.ptys {
         write_frame(&mut daemon.0, &Request::StreamPtyAttach { id, offset: 0 })?;
     }
-    let stdout = io::stdout();
     loop {
         let Some(response) = read_frame::<Response>(&mut daemon.0)? else {
             return Ok(());

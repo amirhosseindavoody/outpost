@@ -97,7 +97,44 @@ export const VIEWER_KINDS: Readonly<Record<string, string>> = {
   "dev.outpost.archive": "archive",
 };
 
+const PLACE = { type: "string", description: "tab (default), right or below" };
+
+const DOCK_METHODS: BlockMethod[] = [
+  COMMON[0],
+  {
+    name: "list",
+    description: "The dock's tabs in order, which is selected, and the blocks a swap took out of sight (still running).",
+    input_schema: object({}),
+    output_schema: object({ tabs: { type: "array" }, hidden: { type: "array" }, selected: { type: "string" } }),
+  },
+  {
+    name: "open",
+    description: "Shows a block in the dock: a file (editor:<path>), a terminal, an agent session or a package block. place is tab, right or below; beside is a block to open it next to.",
+    input_schema: object({ id: { type: "string" }, place: PLACE, beside: { type: "string" } }, ["id"]),
+    output_schema: object({ opened: { type: "string" } }),
+  },
+  {
+    name: "focus",
+    description: "Selects a block's tab.",
+    input_schema: object({ id: { type: "string" } }, ["id"]),
+    output_schema: object({ focused: { type: "boolean" } }),
+  },
+  {
+    name: "close",
+    description: "Closes a block's tab. Closing a package block's tab stops it.",
+    input_schema: object({ id: { type: "string" } }, ["id"]),
+    output_schema: object({ closed: { type: "boolean" } }),
+  },
+  {
+    name: "swap",
+    description: "Shows block id in the place of block into; into leaves the dock but keeps running, and a swap back (or open) shows it again.",
+    input_schema: object({ id: { type: "string" }, into: { type: "string" } }, ["id", "into"]),
+    output_schema: object({ shown: { type: "string" }, hidden: { type: "string" } }),
+  },
+];
+
 export const WINDOW_KINDS: readonly BlockKindInfo[] = [
+  kind("dock", "Dock", "The window's dock: list, open, focus, close and swap the blocks it shows.", DOCK_METHODS),
   kind("editor", "Editor", "A file or untitled buffer open in the text editor.", EDITOR_METHODS),
   kind("table", "Table", "A CSV or TSV file shown as a table."),
   kind("image", "Image", "A picture."),
@@ -138,6 +175,26 @@ export function blockIdOfDock(dockId: string, viewerOpener?: string | null): str
   return dockId ? `editor:${dockId}` : null;
 }
 
+/** The public id of any dock id: a window block's, or the daemon's own id
+ * for a terminal, agent session, package or extension block. */
+export function publicIdOfDock(dockId: string, viewerOpener?: string | null): string | null {
+  const own = blockIdOfDock(dockId, viewerOpener);
+  if (own) return own;
+  const match = /^block:(terminal|agent|ext|pkg):(.+)$/.exec(dockId);
+  if (!match) return null;
+  return match[1] === "pkg" ? match[2] : `${match[1]}:${match[2]}`;
+}
+
+/** The dock id of any public block id, the reverse of {@link publicIdOfDock}. */
+export function dockIdOfAny(id: string): string | null {
+  const own = dockIdOfBlock(id);
+  if (own) return own;
+  const match = /^(terminal|agent|ext):(.+)$/.exec(id);
+  if (match) return `block:${match[1]}:${match[2]}`;
+  if (/^[a-z][a-z0-9._-]*\/[a-z][a-z0-9-]*:[0-9]+$/.test(id)) return `block:pkg:${id}`;
+  return null;
+}
+
 /** The dock id of a window block id, or null when it isn't one. */
 export function dockIdOfBlock(id: string): string | null {
   const colon = id.indexOf(":");
@@ -154,8 +211,8 @@ export type DockTab = { dockId: string; title: string; viewerOpener?: string | n
 
 /** The window blocks of the dock's open tabs. */
 export function windowBlockInstances(tabs: readonly DockTab[]): BlockInstance[] {
-  const out: BlockInstance[] = [];
-  const seen = new Set<string>();
+  const out: BlockInstance[] = [{ id: "dock", kind: "dock", title: "Dock" }];
+  const seen = new Set<string>(["dock"]);
   for (const tab of tabs) {
     const id = blockIdOfDock(tab.dockId, tab.viewerOpener);
     if (!id || seen.has(id)) continue;
@@ -191,6 +248,14 @@ export type WindowBlockHost = {
   selections(path: string): Selection[];
   goto(path: string, line: number, column: number): void;
   save(path: string): Promise<boolean>;
+  /** The dock's tabs as public ids, in order. */
+  tabs(): Array<{ id: string; title: string }>;
+  /** Blocks a swap took out of the dock, still running. */
+  hidden(): Array<{ id: string; title: string }>;
+  /** Shows a block by public id; resolves its id, or throws why not. */
+  open(id: string, place: "tab" | "right" | "below", beside: string | null): Promise<string>;
+  /** Shows `id` in `into`'s place; `into` keeps running out of sight. */
+  swap(id: string, into: string): Promise<void>;
 };
 
 const MAX_TEXT = 1024 * 1024;
@@ -212,7 +277,48 @@ export function textBetween(text: string, a: Position, b: Position): string {
 }
 
 /** Runs a call on one of this window's blocks. Throws with a message for the caller. */
+function text(value: unknown, name: string): string {
+  if (typeof value !== "string" || !value) throw new Error(`${name} must be a block id`);
+  return value;
+}
+
+async function runDockCall(host: WindowBlockHost, method: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (method) {
+    case "describe":
+      return { id: "dock", kind: "dock", title: "Dock", selected: false };
+    case "list": {
+      const selected = host.selected();
+      return { tabs: host.tabs(), hidden: host.hidden(), selected: selected ? publicIdOfDock(selected) ?? selected : "" };
+    }
+    case "open": {
+      const place = args.place === "right" || args.place === "below" ? args.place : "tab";
+      const beside = typeof args.beside === "string" && args.beside ? args.beside : null;
+      return { opened: await host.open(text(args.id, "id"), place, beside) };
+    }
+    case "focus": {
+      const dockId = dockIdOfAny(text(args.id, "id"));
+      if (!dockId || !host.isOpen(dockId)) throw new Error(`the dock shows no block ${args.id}`);
+      host.focus(dockId);
+      return { focused: true };
+    }
+    case "close": {
+      const dockId = dockIdOfAny(text(args.id, "id"));
+      if (!dockId || !host.isOpen(dockId)) throw new Error(`the dock shows no block ${args.id}`);
+      return { closed: host.close(dockId) };
+    }
+    case "swap": {
+      const id = text(args.id, "id");
+      const into = text(args.into, "into");
+      await host.swap(id, into);
+      return { shown: id, hidden: into };
+    }
+    default:
+      throw new Error(`dock has no method ${method}`);
+  }
+}
+
 export async function runWindowCall(host: WindowBlockHost, id: string, method: string, args: Record<string, unknown>): Promise<unknown> {
+  if (id === "dock") return runDockCall(host, method, args);
   const dockId = dockIdOfBlock(id);
   if (!dockId || !host.isOpen(dockId)) throw new Error(`this window shows no block ${id}`);
   const colon = id.indexOf(":");

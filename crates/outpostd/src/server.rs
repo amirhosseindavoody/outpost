@@ -937,7 +937,12 @@ impl Session {
             }
             Request::SelectionSet { paths } => {
                 let root = self.root()?;
-                crate::blocks::set_selection(&root, paths, crate::agent::now_ms())?;
+                crate::blocks::set_selection(&root, paths.clone(), crate::agent::now_ms())?;
+                crate::bus::publish(
+                    std::path::Path::new(&root),
+                    "selection.changed",
+                    serde_json::json!({ "paths": paths }),
+                );
                 Response::Ok
             }
             Request::ArchiveList { path } => {
@@ -1013,6 +1018,11 @@ impl Session {
                         .ensure_no_drafts_under(workspace, &path)?;
                 }
                 workspace.write_range(&path, offset, &data, create)?;
+                crate::bus::publish(
+                    workspace.path(),
+                    "file.saved",
+                    serde_json::json!({ "path": path }),
+                );
                 crate::extensions::emit(
                     workspace.path(),
                     "file_saved",
@@ -1077,6 +1087,60 @@ impl Session {
             Request::BlockCall { id, method, args } => Response::BlockResult {
                 value: self.block_call(&id, &method, args, config, buffers, state)?,
             },
+            Request::BlockBatch { calls } => {
+                ensure!(calls.len() <= 64, "a batch holds at most 64 calls");
+                let mut results = Vec::with_capacity(calls.len());
+                for call in calls {
+                    results.push(
+                        match self.block_call(&call.id, &call.method, call.args, config, buffers, state) {
+                            Ok(value) => outpost_protocol::BlockBatchResult {
+                                value: Some(value),
+                                error: None,
+                            },
+                            Err(error) => outpost_protocol::BlockBatchResult {
+                                value: None,
+                                error: Some(format!("{error:#}")),
+                            },
+                        },
+                    );
+                }
+                Response::BlockResults { results }
+            }
+            Request::EventsPoll {
+                after,
+                topics,
+                wait_ms,
+            } => {
+                ensure!(
+                    !topics.is_empty() && topics.len() <= 32,
+                    "name 1 to 32 topics, or *"
+                );
+                for topic in &topics {
+                    ensure!(
+                        crate::bus::valid_topic(topic),
+                        "{topic} isn't a topic; topics are {}",
+                        crate::bus::TOPICS.join(", ")
+                    );
+                }
+                let (events, last) = crate::bus::wait(
+                    self.workspace()?.path(),
+                    after,
+                    &topics,
+                    std::time::Duration::from_millis(u64::from(wait_ms.min(60_000))),
+                );
+                Response::BusEvents {
+                    events: events
+                        .into_iter()
+                        .map(|event| outpost_protocol::BusEvent {
+                            seq: event.seq,
+                            topic: event.topic,
+                            data: event.data,
+                            at_ms: event.at_ms,
+                        })
+                        .collect(),
+                    last,
+                }
+            }
             Request::LayoutGet => {
                 let root = self.root()?;
                 let layouts = state
@@ -1097,7 +1161,12 @@ impl Session {
                     .layouts
                     .lock()
                     .map_err(|_| anyhow!("layout state unavailable"))?
-                    .insert(root, layout);
+                    .insert(root.clone(), layout);
+                crate::bus::publish(
+                    std::path::Path::new(&root),
+                    "layout.changed",
+                    serde_json::json!({}),
+                );
                 Response::Ok
             }
             Request::ExplorerRename {
@@ -1698,6 +1767,11 @@ impl Session {
                     .lock()
                     .map_err(|_| anyhow!("buffer state unavailable"))?
                     .save(self.workspace()?, &path, revision)?;
+                crate::bus::publish(
+                    self.workspace()?.path(),
+                    "file.saved",
+                    serde_json::json!({ "path": path }),
+                );
                 crate::extensions::emit(
                     self.workspace()?.path(),
                     "file_saved",

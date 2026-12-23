@@ -118,6 +118,21 @@ outpost block call editor:src/main.rs goto '{"line":40}'
 outpost block call editor:src/main.rs save
 outpost block call table:data/cities.csv describe
 outpost block call settings close
+outpost block call dock list                                   # the dock's tabs, and blocks a swap hid
+outpost block call dock open '{"id":"terminal:3","place":"right"}'
+outpost block call dock swap '{"id":"agent:2","into":"terminal:3"}'   # terminal 3 keeps running
+```
+
+Several calls in one go, each answered even if one fails:
+
+```sh
+outpost block batch '[{"id":"files","method":"selection"},{"id":"workspace","method":"prompts"}]'
+```
+
+To react instead of polling, follow the workspace's events as JSON lines:
+
+```sh
+outpost events --topic file.saved,agent.status
 ```
 
 ## Package blocks

@@ -120,8 +120,8 @@ import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, s
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, Button as UiButton, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
 import { extensionOpeners, isViewerPath, viewerTarget } from "./src/blocks/openers";
-import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey } from "./src/blocks/registry";
-import { reportWindowBlocks, windowBlockInstances, windowCallResult, type WindowBlockHost } from "./src/blocks/windowBlocks";
+import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey, type BlockInfo } from "./src/blocks/registry";
+import { dockIdOfAny, publicIdOfDock, reportWindowBlocks, windowBlockInstances, windowCallResult, type WindowBlockHost } from "./src/blocks/windowBlocks";
 import { ExtensionBlockView } from "./src/blocks/extensionBlock";
 import { PackageBlockView } from "./src/blocks/blockView";
 import { callBlock, daemonBlockKinds, daemonBlocks, daemonLayout, isPackageKind, newBlock, saveDaemonLayout, type DaemonKind } from "./src/blocks/daemon";
@@ -3266,7 +3266,55 @@ function App() {
       const file = editor.files().find((item) => item.path === path);
       return Boolean(file && !file.dirty && file.value === file.text);
     },
+    tabs: () => editor.files().flatMap((file) => {
+      const id = publicIdOfDock(file.path, editor.viewerOf(file.path)?.opener ?? null);
+      return id ? [{ id, title: isBlockPath(file.path) ? editor.blockInfo(file.path)?.title ?? id : tabLabel(file.path) }] : [];
+    }),
+    hidden: () => [...hiddenBlocks.entries()].map(([dockId, info]) => ({ id: publicIdOfDock(dockId) ?? dockId, title: info.title })),
+    open: (id, place, beside) => showAnyBlock(id, place, beside),
+    swap: async (id, into) => {
+      const intoDock = dockIdOfAny(into);
+      if (!intoDock || !windowBlockHost.isOpen(intoDock)) throw new Error(`the dock shows no block ${into}`);
+      const intoInfo = isBlockPath(intoDock) ? editor.blockInfo(intoDock) : null;
+      await showAnyBlock(id, "tab", null);
+      const idDock = dockIdOfAny(id)!;
+      const info = isBlockPath(idDock) ? editor.blockInfo(idDock) ?? undefined : undefined;
+      if (!editor.swapIn(intoDock, idDock, info)) throw new Error(`couldn't put ${id} in the place of ${into}`);
+      // Out of sight, not closed: a terminal, agent or package block keeps running.
+      if (intoInfo) hiddenBlocks.set(intoDock, intoInfo);
+    },
   };
+
+  /** Blocks a dock swap took out of sight, by dock id, so they can come back. */
+  const hiddenBlocks = new Map<string, BlockInfo>();
+
+  /**
+   * Shows a block by its public id: a file (`editor:<path>` or a viewer's
+   * id), a terminal, an agent session, a package block, or one a swap hid.
+   */
+  async function showAnyBlock(id: string, place: "tab" | "right" | "below", beside: string | null): Promise<string> {
+    const dockId = dockIdOfAny(id);
+    if (!dockId) throw new Error(`${id} isn't a block the dock can show`);
+    const besideDock = beside ? dockIdOfAny(beside) : null;
+    if (besideDock && windowBlockHost.isOpen(besideDock)) editor.select(besideDock);
+    const hidden = hiddenBlocks.get(dockId);
+    if (hidden) {
+      hiddenBlocks.delete(dockId);
+      editor.openBlock(dockId, hidden);
+    } else if (!isBlockPath(dockId)) {
+      const path = dockId.startsWith("view:") ? dockId.slice("view:".length) : dockId;
+      await openFile(path);
+      if (!windowBlockHost.isOpen(dockId) && !windowBlockHost.isOpen(path)) throw new Error(error() || `couldn't open ${path}`);
+    } else if (windowBlockHost.isOpen(dockId)) {
+      editor.select(dockId);
+    } else {
+      const result = await showDaemonBlock(publicIdOfDock(dockId) ?? id, null);
+      if (result !== "shown") throw new Error(`${id}: ${result}`);
+    }
+    const shown = windowBlockHost.isOpen(dockId) ? dockId : dockId.startsWith("view:") ? dockId.slice(5) : dockId;
+    if (place !== "tab") editor.split(place === "below" ? "bottom" : "right", shown);
+    return publicIdOfDock(shown, editor.viewerOf(shown)?.opener ?? null) ?? id;
+  }
 
   // Tells the daemon what this window shows, so agents and `outpost block`
   // can list and call files in the editor, viewers, diffs and settings.
