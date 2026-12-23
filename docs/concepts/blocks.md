@@ -38,7 +38,8 @@ The registry describes the workspace as typed blocks with methods, so that a scr
 | `<package>/<kind>:<n>` | a [package](packages.md)'s kind | `view`, `close` and the methods its manifest declares |
 | `editor:<path>` (window) | `editor` | `describe`, `focus`, `close`, `text`, `selection`, `goto`, `save` |
 | `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:` (window) | the viewer's kind | `describe`, `focus`, `close` |
-| `diff:<key>`, `explorer:<n>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |
+| `explorer` (the sidebar's tree) and `explorer:<n>` (window) | `explorer` | `describe`, `focus`, `close`, `reveal`, `selection` |
+| `diff:<key>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |
 
 Each method has a description and JSON Schemas for its input and output, and the daemon checks the input before it runs the method. Each block reports an **activity** when it knows one: `idle`, `working`, `blocked`, `error` or `done`.
 
@@ -51,6 +52,29 @@ outpost block wait agent:7 --for done,blocked
 ```
 
 `outpost block list --json`, `api describe <kind>` and the rest are in the [agent guide](../agents/SKILL.md). Exact method lists come from `outpost api list`, which always matches the running daemon.
+
+## Roles
+
+A **role** is a job that built-in features hand to whichever kind fills it, so a package can take a job over without outpost knowing about it. A kind lists the roles it fills, and a role that features call into names the methods the kind must have:
+
+| Role | Needs | Filled by default by | Used by |
+| --- | --- | --- | --- |
+| `viewer` | | the editor and the table, image, hex, colored-output and archive viewers | Open With. A package kind with `opens` fills it without listing it. |
+| `explorer` | `reveal`, `selection` | the sidebar's tree (`explorer`) | Reveal in Explorer |
+| `preview` | | | (set aside for the Markdown preview) |
+| `formatter` | `format` | | (set aside for Format Document) |
+| `language` | | | (set aside for language servers) |
+| `agent` | `prompt`, `status` | agent sessions | |
+| `terminal` | `send`, `snapshot` | terminals | |
+
+The `roles` setting picks the kind for a role, the client's over the workspace's: `{"roles": {"explorer": "dev.example.tree/tree"}}` makes Reveal in Explorer call that kind's `reveal` (on its running block, or on a new one in the dock) instead of selecting the file in the sidebar. `agent` and `terminal` are for outpost's own kinds; a package can't claim them.
+
+```sh
+outpost api roles                 # each role, the methods it needs and the kinds that fill it
+outpost api list --role viewer    # only the kinds that fill one role
+outpost block call explorer reveal '{"path":"src/main.rs"}'
+outpost block call explorer selection
+```
 
 ## The dock
 

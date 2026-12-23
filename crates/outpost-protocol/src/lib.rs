@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 56;
+pub const VERSION: u32 = 57;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -1176,7 +1176,23 @@ pub struct BlockKindInfo {
     /// window that shows the workspace.
     #[serde(default, skip_serializing_if = "is_false")]
     pub window: bool,
+    /// What the kind does for built-in features, each a set of methods it
+    /// promises (see [`ROLES`]): a `viewer` opens files, an `explorer`
+    /// reveals a path and has a selection, a `formatter` formats text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
 }
+
+/// The roles a block kind can fill, and the methods each one promises.
+pub const ROLES: &[(&str, &[&str])] = &[
+    ("viewer", &[]),
+    ("preview", &[]),
+    ("formatter", &["format"]),
+    ("language", &[]),
+    ("explorer", &["reveal", "selection"]),
+    ("agent", &["prompt", "status"]),
+    ("terminal", &["send", "snapshot"]),
+];
 
 /// A method of a block kind: what it does and the JSON schemas of its
 /// arguments and its result.
@@ -1313,6 +1329,10 @@ pub struct PackageKind {
     /// Patterns the editor colours.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub highlighters: Vec<PackageHighlighter>,
+    /// Roles it fills (see [`ROLES`]); a kind that `opens` files is a
+    /// viewer without saying so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2358,6 +2378,7 @@ mod tests {
                     creatable: false,
                     methods: Vec::new(),
                     window: true,
+                    roles: vec!["viewer".into()],
                 }],
                 blocks: vec![BlockInstance {
                     id: "editor:src/main.rs".into(),
@@ -3090,6 +3111,7 @@ mod tests {
                 opens: None,
                 languages: Vec::new(),
                 highlighters: Vec::new(),
+                roles: Vec::new(),
             }],
             settings: Vec::new(),
             requires: Vec::new(),

@@ -231,6 +231,7 @@ fn session_schema() -> Value {
 pub fn kinds() -> Vec<BlockKindInfo> {
     vec![
         BlockKindInfo {
+            roles: vec!["terminal".into()],
             kind: "terminal".into(),
             title: "Terminal".into(),
             description: "A shell the daemon runs in the workspace.".into(),
@@ -294,6 +295,7 @@ pub fn kinds() -> Vec<BlockKindInfo> {
             ],
         },
         BlockKindInfo {
+            roles: vec!["agent".into()],
             kind: "agent".into(),
             title: "Agent session".into(),
             description: "A structured agent session (ACP or Cursor) in the workspace.".into(),
@@ -351,6 +353,7 @@ pub fn kinds() -> Vec<BlockKindInfo> {
             ],
         },
         BlockKindInfo {
+            roles: Vec::new(),
             kind: "files".into(),
             title: "Files".into(),
             description: "The workspace's files: list, inspect and read them.".into(),
@@ -399,6 +402,7 @@ pub fn kinds() -> Vec<BlockKindInfo> {
             ],
         },
         BlockKindInfo {
+            roles: Vec::new(),
             kind: "workspace".into(),
             title: "Workspace window".into(),
             description: "The outpost windows showing this workspace.".into(),
@@ -661,6 +665,7 @@ mod tests {
 
     fn editor_kind() -> BlockKindInfo {
         BlockKindInfo {
+            roles: vec!["viewer".into()],
             kind: "editor".into(),
             title: "Editor".into(),
             description: "A text buffer.".into(),
