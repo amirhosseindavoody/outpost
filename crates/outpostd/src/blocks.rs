@@ -540,7 +540,12 @@ pub fn check_args_in(
         .unwrap_or_default();
     for (name, value) in given {
         let Some(property) = properties.get(name) else {
-            bail!("{kind}.{method} takes no argument {name}");
+            // A schema that doesn't close its object (a package's own) takes
+            // more arguments than it names, such as a view's `inputs`.
+            if schema["additionalProperties"] == Value::Bool(false) {
+                bail!("{kind}.{method} takes no argument {name}");
+            }
+            continue;
         };
         let ok = match property["type"].as_str() {
             Some("string") => value.is_string(),
@@ -752,6 +757,10 @@ mod tests {
         assert!(window_methods("/elsewhere", "editor").is_none());
         let methods = window_methods(root, "editor").unwrap();
         assert!(check_args_in(&methods, "editor", "goto", &json!({ "line": 3 })).is_ok());
+        // An open schema takes arguments it doesn't name; a closed one doesn't.
+        let open = [method("add", "", json!({ "type": "object" }), empty())];
+        assert!(check_args_in(&open, "pkg/kind", "add", &json!({ "inputs": {} })).is_ok());
+        assert!(check_args("terminal", "snapshot", &json!({ "inputs": {} })).is_err());
         assert!(check_args_in(&methods, "editor", "goto", &json!({})).is_err());
         drop_window(9002);
         assert_eq!(window_blocks(root).len(), 1);

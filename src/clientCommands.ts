@@ -40,9 +40,9 @@ export interface ClientCommandBlockCall {
 
 export type ClientCommand = ClientCommandOpen | ClientCommandRunAction | ClientCommandShowBuffer | ClientCommandOpenUrl | ClientCommandShowBlock | ClientCommandBlockCall;
 
-/** A daemon block id a window can show: `terminal:<id>` or `agent:<id>`. */
+/** A daemon block id a window can show: `terminal:<id>`, `agent:<id>` or a package block's `<package>/<kind>:<n>`. */
 export function isShowableBlockId(id: string): boolean {
-  return /^(terminal|agent):[A-Za-z0-9._-]{1,128}$/.test(id);
+  return /^(terminal|agent):[A-Za-z0-9._-]{1,128}$/.test(id) || /^[a-z][a-z0-9._-]{0,127}\/[a-z][a-z0-9-]{0,31}:[0-9]{1,12}$/.test(id);
 }
 
 /** Whether `url` is a web link the window may offer to open: http or https only. */

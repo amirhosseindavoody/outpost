@@ -28,6 +28,8 @@ const AGENT_EVENT_LIMIT: usize = 4000;
 /// Agents generation last returned to the UI. The wait blocks until it changes
 /// or new transcript events arrive, without a new argument on `workspace_next`.
 static AGENTS_SEEN: AtomicU64 = AtomicU64::new(0);
+/// Package blocks generation last returned to the UI, the same way.
+static BLOCKS_SEEN: AtomicU64 = AtomicU64::new(0);
 
 static SENDER: Mutex<Option<Connection>> = Mutex::new(None);
 static INBOX: LazyLock<(Mutex<Inbox>, Condvar)> =
@@ -52,6 +54,7 @@ struct Inbox {
     commands: Vec<QueuedClientCommand>,
     agents: u64,
     agent_events: VecDeque<AgentEvent>,
+    blocks: u64,
 }
 
 #[derive(Default)]
@@ -82,6 +85,7 @@ pub(crate) struct WorkspaceEvents {
     pub commands: Vec<QueuedClientCommand>,
     pub agents: u64,
     pub agent_events: Vec<AgentEvent>,
+    pub blocks: u64,
 }
 
 fn inbox() -> MutexGuard<'static, Inbox> {
@@ -107,6 +111,7 @@ pub(crate) fn close() {
                 ..Inbox::default()
             };
             AGENTS_SEEN.store(0, Ordering::Relaxed);
+            BLOCKS_SEEN.store(0, Ordering::Relaxed);
             INBOX.1.notify_all();
         }
         *connection = None;
@@ -232,6 +237,7 @@ fn file(inbox: &mut Inbox, event: StreamEvent) {
             inbox.agent_events.push_back(event);
         }
         StreamEvent::AgentsChanged { generation } => inbox.agents = generation,
+        StreamEvent::BlocksChanged { generation } => inbox.blocks = generation,
         // A frame this window sent was rejected; the stream itself is fine.
         StreamEvent::Error { message } => eprintln!("outpost event stream: {message}"),
     }
@@ -386,12 +392,14 @@ pub(crate) fn workspace_next(
         Ok(stream.epoch)
     })?;
     let agents_seen = AGENTS_SEEN.load(Ordering::Relaxed);
+    let blocks_seen = BLOCKS_SEEN.load(Ordering::Relaxed);
     let mut inbox = wait(epoch, timeout, |inbox| {
         inbox.commands.retain(|command| command.id > commands_after);
         inbox.lsp != lsp_seen
             || !inbox.lsp_installs.is_empty()
             || inbox.roster != ptys_seen
             || inbox.agents != agents_seen
+            || inbox.blocks != blocks_seen
             || !inbox.agent_events.is_empty()
             || !inbox.commands.is_empty()
     })?;
@@ -403,10 +411,13 @@ pub(crate) fn workspace_next(
             commands: Vec::new(),
             agents: agents_seen,
             agent_events: Vec::new(),
+            blocks: blocks_seen,
         });
     }
     let agents = inbox.agents;
     AGENTS_SEEN.store(agents, Ordering::Relaxed);
+    let blocks = inbox.blocks;
+    BLOCKS_SEEN.store(blocks, Ordering::Relaxed);
     Ok(WorkspaceEvents {
         lsp: inbox.lsp,
         lsp_installs: std::mem::take(&mut inbox.lsp_installs)
@@ -418,6 +429,7 @@ pub(crate) fn workspace_next(
         agent_events: std::mem::take(&mut inbox.agent_events)
             .into_iter()
             .collect(),
+        blocks,
     })
 }
 

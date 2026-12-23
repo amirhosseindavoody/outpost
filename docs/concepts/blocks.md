@@ -36,6 +36,7 @@ The registry describes the workspace as typed blocks with methods, so that a scr
 | `files` | `files` | `list`, `stat`, `read`, `selection`, `touched` |
 | `workspace` | `workspace` | `open`, `run`, `show`, `prompts` |
 | `ext:<extension>/<block>` | an extension's kind | the methods its manifest declares |
+| `<package>/<kind>:<n>` | a [package](packages.md)'s kind | `view`, `close` and the methods its manifest declares |
 | `editor:<path>` (window) | `editor` | `describe`, `focus`, `close`, `text`, `selection`, `goto`, `save` |
 | `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:` (window) | the viewer's kind | `describe`, `focus`, `close` |
 | `diff:<key>`, `explorer:<n>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |

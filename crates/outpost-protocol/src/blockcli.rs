@@ -13,7 +13,7 @@ pub const USAGE: &str = "Usage: outpost block kinds [--json]
        outpost block call <id> <method> [json-args] [--raw]
        outpost block send <id> <text> [--submit]
        outpost block wait <id> [--for <states>] [--quiet <seconds>] [--timeout <seconds>]
-       outpost api list | describe <kind>
+       outpost api list | describe <kind> | packages
        outpost layout";
 
 fn parse_args(text: Option<&String>) -> Result<Value, String> {
@@ -210,6 +210,25 @@ pub fn run_with(
                     .join("\n"))
             }
         }
+        ("api", [packages]) if *packages == "packages" => match send(Request::PackageList)? {
+            Response::Packages { packages } if json => pretty(&packages),
+            Response::Packages { packages } => Ok(packages
+                .iter()
+                .map(|package| {
+                    let state = match (&package.error, package.missing.is_empty()) {
+                        (Some(error), _) => format!("error: {error}"),
+                        (None, false) => format!("needs {}", package.missing.join(", ")),
+                        (None, true) => package.kinds.join(" "),
+                    };
+                    format!(
+                        "{}\t{}\t{}\t{}",
+                        package.id, package.version, package.source, state
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")),
+            _ => Err("unexpected package response".into()),
+        },
         ("api", [describe, kind]) if *describe == "describe" => {
             let kinds = kinds(send)?;
             let found = kinds

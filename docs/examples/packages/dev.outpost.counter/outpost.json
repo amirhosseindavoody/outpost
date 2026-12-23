@@ -1,0 +1,26 @@
+{
+  "outpost": 2,
+  "id": "dev.outpost.counter",
+  "name": "Counter",
+  "version": "1.0.0",
+  "description": "A small package block: a counter, the workspace's open blocks and its top folder.",
+  "requires": ["program:python3"],
+  "blocks": [
+    {
+      "kind": "counter",
+      "title": "Counter",
+      "description": "Counts presses, lists the workspace's blocks and focuses one when you press it.",
+      "icon": "package",
+      "show": "view",
+      "run": ["python3", "${package}/counter.py"],
+      "methods": [
+        { "name": "increment", "description": "Adds one.", "input_schema": { "type": "object" } },
+        { "name": "reset", "description": "Back to zero.", "input_schema": { "type": "object" } },
+        { "name": "count", "description": "The count now.", "input_schema": { "type": "object" },
+          "output_schema": { "type": "object", "properties": { "count": { "type": "integer" } } } },
+        { "name": "focus", "description": "Selects another block's tab.", "input_schema": { "type": "object" } },
+        { "name": "refresh", "description": "Reads the workspace's blocks and files again.", "input_schema": { "type": "object" } }
+      ]
+    }
+  ]
+}

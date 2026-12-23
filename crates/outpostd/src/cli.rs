@@ -155,11 +155,11 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
     std::path::absolute(path).with_context(|| format!("resolve {}", path.display()))
 }
 
-struct Daemon(UnixStream);
+pub(crate) struct Daemon(UnixStream);
 
 impl Daemon {
     /// The running daemon of this user. It does not start one: a window needs one already.
-    fn connect() -> Result<Self> {
+    pub(crate) fn connect() -> Result<Self> {
         let socket = local::runtime_dir()
             .context("resolve outpostd runtime directory")?
             .join("outpostd.sock");
@@ -177,7 +177,7 @@ impl Daemon {
         Ok(daemon)
     }
 
-    fn request(&mut self, request: Request) -> Result<Response> {
+    pub(crate) fn request(&mut self, request: Request) -> Result<Response> {
         write_frame(&mut self.0, &request)?;
         match read_frame(&mut self.0)?.context("outpostd closed the connection")? {
             Response::Error { message } => bail!(message),

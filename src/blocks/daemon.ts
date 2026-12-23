@@ -19,6 +19,27 @@ export async function daemonBlocks(): Promise<DaemonBlock[]> {
   return Array.isArray(answer.blocks) ? answer.blocks as DaemonBlock[] : [];
 }
 
+export type DaemonKind = { kind: string; title: string; description: string; creatable: boolean; window?: boolean };
+
+/** Every block kind the workspace has: the daemon's, packages' and windows'. */
+export async function daemonBlockKinds(): Promise<DaemonKind[]> {
+  const answer = await ask({ type: "block_kinds" });
+  return Array.isArray(answer.kinds) ? answer.kinds as DaemonKind[] : [];
+}
+
+/** Whether `kind` is a package's (`<package>/<kind>`). */
+export function isPackageKind(kind: string): boolean {
+  return /^[a-z][a-z0-9._-]*\/[a-z][a-z0-9-]*$/.test(kind);
+}
+
+/** Starts a block of `kind` and returns its id. */
+export async function newBlock(kind: string, args: Record<string, unknown> = {}): Promise<string> {
+  const answer = await ask({ type: "block_new", kind, args });
+  const value = answer.value as { id?: unknown } | undefined;
+  if (typeof value?.id !== "string") throw new Error(`no ${kind} block started`);
+  return value.id;
+}
+
 export async function callBlock(id: string, method: string, args: Record<string, unknown> = {}): Promise<unknown> {
   const answer = await ask({ type: "block_call", id, method, args });
   return answer.value;

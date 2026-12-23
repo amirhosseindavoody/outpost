@@ -15,6 +15,7 @@ The words outpost uses, what each one means, and where to read more.
 | **Activity** | The state a block reports: idle, working, blocked, error or done. | [Terminals](terminals.md#reporting-state) |
 | **Agent session** | A coding agent (Claude Code, Codex, Cursor, Gemini, Copilot…) run by the daemon, with a transcript, tool calls and approvals. | [Agent sessions](agents.md) |
 | **Fork, side question** | A copy of a session from a point, and a question asked beside a session without joining its conversation. | [Agent sessions](agents.md#forks-and-side-questions) |
+| **Package** | A folder with `outpost.json` that lists block kinds; each block runs as its own program, pushes its view and calls other blocks. | [Packages](packages.md) |
 | **Extension** | A folder with `extension.json` that adds commands, highlighters, sidebar sections, languages, blocks, openers, settings, keys and event handlers. | [Extensions](extensions.md) |
 | **Settings scopes** | Local (your machine), daemon (the host) and workspace (one root). | [Settings and keybindings](settings.md) |
 | **Client command** | A request from the CLI for a window to do something: open a file, run an action, show text or a link. | [The protocol](../architecture/protocol.md#client-commands) |

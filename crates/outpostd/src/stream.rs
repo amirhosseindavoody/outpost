@@ -220,6 +220,7 @@ fn push(
     let mut roster_generation = 0u64;
     let mut agent_cursors = BTreeMap::new();
     let mut agent_generation = shared.agents.generation();
+    let mut blocks_generation = crate::runtime::generation();
     loop {
         let seen = crate::events::current();
         if closed.load(Ordering::SeqCst) {
@@ -300,6 +301,11 @@ fn push(
         if generation != agent_generation {
             agent_generation = generation;
             send(output, &event(StreamEvent::AgentsChanged { generation }))?;
+        }
+        let generation = crate::runtime::generation();
+        if generation != blocks_generation {
+            blocks_generation = generation;
+            send(output, &event(StreamEvent::BlocksChanged { generation }))?;
         }
 
         let after = subscriptions(state)?.commands_after;

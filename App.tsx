@@ -123,6 +123,8 @@ import { extensionOpeners, isViewerPath, viewerTarget } from "./src/blocks/opene
 import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey } from "./src/blocks/registry";
 import { reportWindowBlocks, windowBlockInstances, windowCallResult, type WindowBlockHost } from "./src/blocks/windowBlocks";
 import { ExtensionBlockView } from "./src/blocks/extensionBlock";
+import { PackageBlockView } from "./src/blocks/blockView";
+import { callBlock, daemonBlockKinds, daemonBlocks, daemonLayout, isPackageKind, newBlock, saveDaemonLayout, type DaemonKind } from "./src/blocks/daemon";
 import { formatBytes } from "./src/blocks/fs";
 import { forwardPort, listeningPorts, newPorts, portTunnels, portsAvailable, stopForward, type ListeningPort } from "./src/state/ports";
 import { answerAgentPermission } from "./src/agentClient";
@@ -130,7 +132,6 @@ import { answeredElsewhere, barPrompts, listPrompts, promptKey, promptsAvailable
 import { PortsList } from "./src/workspace/PortsList";
 import { baseName, closePeer, copyBetween, copyLocal, dropTarget, listOn, localPathFromUri, openPeer, readTextOn, statOn, type HostResource } from "./src/state/hosts";
 import { buildCommands, type CommandHandler } from "./src/state/commands";
-import { daemonLayout, saveDaemonLayout } from "./src/blocks/daemon";
 import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
 import { agentTouches, agentTouchesAvailable, fileMarks, folderBadges, mentionText, mergeTouchSessions, reportSelection, type AgentTouches, type FileMark, type FolderBadge } from "./src/state/agentTouches";
 import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
@@ -3069,6 +3070,13 @@ function App() {
           icon: "package" as const,
           run: () => openExtensionBlock(extension, block),
         })),
+      ...packageKinds().map((item) => ({
+          id: `package-block:${item.kind}`,
+          label: t("blocks.open", { title: item.title }),
+          detail: item.kind.split("/")[0],
+          icon: "package" as const,
+          run: () => { void openPackageBlock(item).catch(reportError); },
+        })),
       ...extensionPaletteCommands(extensions(), workspaceTrust()?.choice === "trusted").map((item) => ({
           id: item.id,
           label: item.label,
@@ -3187,7 +3195,12 @@ function App() {
     const besideDock = beside ? `block:${beside}` : null;
     if (besideDock && editor.openBlocks().includes(besideDock)) editor.select(besideDock);
     let dockId: string;
-    if (kind === "terminal") {
+    if (isPackageKind(kind)) {
+      const block = (await daemonBlocks()).find((item) => item.id === id);
+      if (!block) return "no such block";
+      dockId = blockId("pkg", id);
+      editor.openBlock(dockId, { title: block.title, icon: "package" });
+    } else if (kind === "terminal") {
       const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
       const session = sessions.find((item) => item.id === key);
       if (!session) return "no such terminal";
@@ -3486,6 +3499,25 @@ function App() {
     }
     terminalBlocks.set({ ...terminalBlocks(), [session.id]: entry });
     editor.openBlock(blockId("terminal", session.id), { title, icon: "terminal" });
+  }
+
+  /** Package block kinds that can run in this workspace, for the palette. */
+  const packageKinds = signal<DaemonKind[]>([]);
+  effect(() => {
+    const connected = connectionState() === "connected";
+    void workspace()?.root;
+    void workspaceTrust()?.choice;
+    if (!connected) return;
+    void daemonBlockKinds().then(
+      (kinds) => packageKinds.set(kinds.filter((item) => isPackageKind(item.kind) && item.creatable)),
+      () => packageKinds.set([]),
+    );
+  });
+
+  /** Starts a package block and shows it in the dock. */
+  async function openPackageBlock(kind: DaemonKind) {
+    const id = await newBlock(kind.kind);
+    editor.openBlock(blockId("pkg", id), { title: kind.title, icon: "package" });
   }
 
   /** Opens an extension's block in the dock, on `path` when an opener opened it.
@@ -3843,6 +3875,8 @@ function App() {
       terminalBlocks.set(next);
       void WorkspaceHost.ptyClose(parsed.key).catch(() => {});
     } else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]) moveTerminalToPanel(parsed.key);
+    // Closing a package block's tab stops its program.
+    else if (parsed.kind === "pkg" && parsed.key) void callBlock(parsed.key, "close").catch(() => {});
     else if (parsed.kind === "diff" && parsed.key && diffTabs().some((tab) => tab.id === parsed.key)) {
       const remaining = diffTabs().filter((tab) => tab.id !== parsed.key);
       diffTabs.set(remaining);
@@ -3926,6 +3960,15 @@ function App() {
             />
           </View>
         </View>
+      );
+    }
+    if (parsed.kind === "pkg" && parsed.key) {
+      return (
+        <PackageBlockView
+          blockId={parsed.key}
+          title={editor.blockInfo(id)?.title ?? parsed.key}
+          testID={"pkg-block-" + blockTestId(parsed.key)}
+        />
       );
     }
     if (parsed.kind === "ext" && parsed.key) {

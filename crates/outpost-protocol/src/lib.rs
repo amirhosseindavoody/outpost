@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 53;
+pub const VERSION: u32 = 54;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -118,6 +118,9 @@ pub enum Request {
     },
     /// The block kinds the daemon serves, each with its methods.
     BlockKinds,
+    /// The packages of this host and the open workspace: what each one is,
+    /// its block kinds, and why it can't run when it can't.
+    PackageList,
     /// The block instances of the open workspace: its terminals, agent
     /// sessions and the workspace's own blocks.
     BlockList,
@@ -660,6 +663,9 @@ pub enum StreamEvent {
     LspActivity { generation: u64 },
     /// The latest stage of a managed language server installation.
     LspInstall { status: LspInstallStatus },
+    /// A package block started, stopped, or pushed a new view, title or
+    /// activity. The client asks for the views it shows again (`view`).
+    BlocksChanged { generation: u64 },
     /// Client commands claimed by this stream.
     ClientCommands { commands: Vec<QueuedClientCommand> },
     /// A stream frame the daemon could not use.
@@ -1175,6 +1181,25 @@ pub struct BlockMethod {
     pub description: String,
     pub input_schema: serde_json::Value,
     pub output_schema: serde_json::Value,
+}
+
+/// A package found on the host (see `package_list`). `error` says why its
+/// manifest can't be used; `missing` lists the requirements the host can't
+/// meet. Its blocks run only when both are empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    /// `workspace` or `user`.
+    pub source: String,
+    pub path: String,
+    pub kinds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 /// One block instance: `<kind>:<key>`, a title, and what it is doing
@@ -1744,6 +1769,9 @@ pub enum Response {
     FsStat(FsStat),
     BlockKinds {
         kinds: Vec<BlockKindInfo>,
+    },
+    Packages {
+        packages: Vec<PackageInfo>,
     },
     Blocks {
         blocks: Vec<BlockInstance>,
@@ -3110,5 +3138,40 @@ mod tests {
                 io::ErrorKind::UnexpectedEof
             );
         }
+    }
+
+    #[test]
+    fn packages_and_block_changes_have_stable_wire_names() {
+        assert_eq!(
+            serde_json::to_value(Request::PackageList).unwrap(),
+            serde_json::json!({ "type": "package_list" })
+        );
+        assert_eq!(
+            serde_json::to_value(StreamEvent::BlocksChanged { generation: 3 }).unwrap()["kind"],
+            "blocks_changed"
+        );
+        let info = PackageInfo {
+            id: "dev.outpost.counter".into(),
+            name: "Counter".into(),
+            version: "1.0.0".into(),
+            description: String::new(),
+            source: "user".into(),
+            path: "/p".into(),
+            kinds: vec!["dev.outpost.counter/counter".into()],
+            error: None,
+            missing: Vec::new(),
+        };
+        let json = serde_json::to_value(Response::Packages {
+            packages: vec![info.clone()],
+        })
+        .unwrap();
+        assert!(json["packages"][0].get("error").is_none());
+        let back: Response = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            back,
+            Response::Packages {
+                packages: vec![info]
+            }
+        );
     }
 }
