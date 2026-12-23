@@ -4,7 +4,7 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 
 ## The daemon owns the workspace
 
-**Choice:** files, buffers, terminals, agents, language servers and extensions live in `outpostd` on the code's host; the window is a view.
+**Choice:** files, buffers, terminals, agents, language servers and package blocks live in `outpostd` on the code's host; the window is a view.
 
 **Why:** remote work is the normal case. A dropped connection, a closed laptop or a second window must not lose a terminal, an agent's work or an unsaved edit.
 
@@ -38,24 +38,30 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 
 **Choice:** every pane is an instance of a block kind with an id, opened through one registry; the daemon describes its terminals, agents, files and window as blocks with JSON Schema methods.
 
-**Why:** a new viewer or an extension's view gets tabs, splits, Open With and the palette without being wired by hand, and scripts and agents can discover and drive the workspace (`outpost api list`).
+**Why:** a new viewer or a package's view gets tabs, splits, Open With and the palette without being wired by hand, and scripts and agents can discover and drive the workspace (`outpost api list`).
 
 **Cost:** two registries (the window's dock blocks and the daemon's blocks) that share ids only where they overlap. See [blocks](../concepts/blocks.md).
 
 ## Settings that start programs stay on the host
 
-**Choice:** the shell, its arguments and language servers can be set only in the daemon config on the host, never in a workspace's `.outpost/settings.json`; workspace extensions load only once the workspace is trusted.
+**Choice:** the shell, its arguments and language servers can be set only in the daemon config on the host, never in a workspace's `.outpost/settings.json`; workspace packages show only once the workspace is trusted, and package blocks run only in a trusted workspace.
 
 **Why:** opening a repository must not run code from it. See [trust](../concepts/trust.md).
 
-## Extension secrets live with the daemon
+## Package secrets live with the daemon
 
-**Choice:** an extension's secret settings are stored in a file on the daemon's host readable only by its user, not in your machine's keychain.
+**Choice:** a package's secret settings are stored in a file on the daemon's host readable only by its user, not in your machine's keychain.
 
-**Why:** the daemon runs the extension's programs and is often a headless remote host with no keychain; sending secrets from the window every time would spread them further.
+**Why:** the daemon runs the package's programs and is often a headless remote host with no keychain; sending secrets from the window every time would spread them further.
 
 ## Agents talk structured protocols
 
 **Choice:** sessions use each agent's structured mode (ACP, Codex `exec --json`, Claude `stream-json`) rather than scraping a terminal.
 
 **Why:** tool calls, diffs, approvals and transcripts become data: the Changes and Artifacts tabs, forks, side questions, explorer marks and approvals from any window all come from it. The agent's own CLI is still one click away with **Open in terminal**.
+
+## One kind of add-on: packages of blocks
+
+**Choice:** outpost has no extension format. A package's `outpost.json` lists block kinds and nothing else; a palette command, a key, a sidebar section, an event handler and a file viewer are each something a kind says about itself (`palette`, `key`, `place: sidebar`, `autostart` with `subscribe`, `opens`). The old `extension.json` is not read.
+
+**Why:** two models (blocks with methods, and extensions with nine kinds of contribution and one-shot programs) overlapped and confused. A block that is a long-lived program can keep state, push its view, react to events and call any other block, so everything an extension did is a block, and a new idea needs no new built-in code.

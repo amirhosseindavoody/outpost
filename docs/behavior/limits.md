@@ -42,12 +42,12 @@ Every fixed size, count and timeout in outpost, in one place. The page each row 
 | Side questions per session | 8; a ninth closes the oldest idle one | |
 | How long the explorer remembers agent reads and edits | 15 minutes | |
 
-## Extensions
+## Packages
 
 | Limit | Value | Notes |
 | --- | --- | --- |
-| Command and sidebar programs | 30 s and 1 MiB of output | [Extension behavior](extensions.md) |
-| Event handlers | 30 s each, 8 at once | |
+| A call on a package block | 30 s for its answer, 1 MiB per line | [Packages](../concepts/packages.md) |
+| Package blocks per workspace | 32 | |
 | Git install | 2 minutes, shallow clone | |
 | Opener priority | -1000 to 1000 | [Openers](../concepts/openers.md) |
 

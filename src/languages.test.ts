@@ -6,10 +6,10 @@ import {
   languageIdForHint,
   languageLabelFor,
   resolveLanguage,
-  type ExtensionLanguage,
+  type AddedLanguage,
 } from "./languages";
 
-const wgsl: ExtensionLanguage = {
+const wgsl: AddedLanguage = {
   id: "wgsl",
   extensions: [".wgsl"],
   filenames: [],
@@ -33,22 +33,22 @@ test("resolveLanguage prefers associations, then extensions, then the file name"
 });
 
 test("extension filenames and mapsTo feed the editor hint", () => {
-  const docker: ExtensionLanguage = {
+  const docker: AddedLanguage = {
     id: "docker",
     extensions: [],
     filenames: ["Dockerfile"],
     mapsTo: "shellscript",
   };
-  const plain: ExtensionLanguage = { id: "starlark", extensions: [".bzl"], filenames: [] };
+  const plain: AddedLanguage = { id: "starlark", extensions: [".bzl"], filenames: [] };
   expect(resolveLanguage("Dockerfile", {}, [docker, wgsl])).toBe("x.sh");
   expect(resolveLanguage("defs.bzl", { "*.bzl": "starlark" }, [plain])).toBe("x.starlark");
   expect(languageLabelFor(resolveLanguage("defs.bzl", {}, [plain]))).toBe("STARLARK");
   expect(editorLanguageHint("/repo/Dockerfile", {
     associations: {},
-    extensionLanguages: [docker],
+    addedLanguages: [docker],
     overrides: { "/repo/Dockerfile": "python" },
   })).toBe("x.py");
-  expect(languageChoices([plain, wgsl]).some((choice) => choice.id === "starlark" && choice.detail === "Extension")).toBe(true);
+  expect(languageChoices([plain, wgsl]).some((choice) => choice.id === "starlark" && choice.detail === "Package")).toBe(true);
   expect(languageChoices([wgsl]).filter((choice) => choice.id === "rust").length).toBe(1);
 });
 

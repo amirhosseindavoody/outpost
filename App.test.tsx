@@ -145,11 +145,8 @@ function modules() {
         _filesJson: string | null,
       ) => JSON.stringify({ proposal_id: "replace-1", applied_files: [], buffers: [] }),
       "WorkspaceHost.workspaceReplaceCancel": (_proposalId: string) => {},
-      "WorkspaceHost.listExtensions": () => JSON.stringify({ type: "extensions", entries: [] }),
-      "WorkspaceHost.reloadExtensions": () => JSON.stringify({ type: "extensions", entries: [] }),
-      "WorkspaceHost.setExtensionEnabled": () => JSON.stringify({ type: "extensions", entries: [] }),
-      "WorkspaceHost.runExtensionCommand": () => JSON.stringify({ type: "extension_run", exit_code: 0, stdout: "", stderr: "" }),
-      "WorkspaceHost.runExtensionSidebar": () => JSON.stringify({ type: "extension_run", exit_code: 0, stdout: "", stderr: "" }),
+      "WorkspaceHost.listPackages": () => JSON.stringify({ type: "packages", packages: [] }),
+      "WorkspaceHost.setPackageEnabled": () => JSON.stringify({ type: "packages", packages: [] }),
       "WorkspaceHost.clientCommandPoll": () => JSON.stringify({ type: "client_commands", commands: [] }),
       "WorkspaceHost.clientCommandDone": () => {},
       // Without a daemon the app falls back to polling, as it does when the
@@ -7184,23 +7181,27 @@ test("moves a terminal into the dock and back, and lists its OSC 7501 activity",
   expect(closed).toEqual([]);
 });
 
-test("an extension's opener shows a .note file in its form block, and a button calls a method", async () => {
-  const notesExtension = {
+test("a package's opener shows a .note file in its block, and a button calls a method", async () => {
+  const notesPackage = {
     id: "user.notes",
     name: "Notes",
     version: "1.0.0",
-    description: "",
     source: "user",
+    path: "/home/dev/.config/outpost/packages/user.notes",
     enabled: true,
-    trusted_required: false,
-    contributes: {
-      commands: [],
-      blocks: [{ id: "board", title: "Board", run: ["./board"], view: "form", methods: [{ name: "add", description: "Adds a note" }] }],
-      openers: [{ id: "note", title: "Notes board", block: "board", extensions: ["note"], globs: [], priority: 80 }],
-    },
+    kinds: [{
+      kind: "board",
+      title: "Board",
+      show: "view",
+      run: ["./board"],
+      opens: { extensions: ["note"], globs: [], priority: 80 },
+      methods: [{ name: "add", description: "Adds a note" }],
+    }],
   };
   const notes = ["first"];
+  const started: Array<{ kind: string; args: Record<string, unknown> }> = [];
   const calls: Array<{ id: string; method: string; args: Record<string, unknown> }> = [];
+  const paths = new Map<string, string | undefined>();
   const render = (path?: string) => ({
     title: path ? `Board for ${path}` : "Board",
     items: [
@@ -7219,16 +7220,23 @@ test("an extension's opener shows a .note file in its form block, and a button c
         ...modules()["outpost-native"],
         "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? [{ name: "main.rs", kind: "file" }, { name: "todo.note", kind: "file" }] : root),
         "WorkspaceHost.fsStat": (path: string) => JSON.stringify({ path, kind: "file", size: 20, content: "text", encoding: "utf-8" }),
-        "WorkspaceHost.listExtensions": () => JSON.stringify({ type: "extensions", entries: [notesExtension] }),
+        "WorkspaceHost.listPackages": () => JSON.stringify({ type: "packages", packages: [notesPackage] }),
         "WorkspaceHost.blockRequest": (json: string) => {
-          const request = JSON.parse(json) as { type: string; id: string; method: string; args: Record<string, unknown> };
+          const request = JSON.parse(json) as { type: string; id: string; kind: string; method: string; args: Record<string, unknown> };
+          if (request.type === "block_list") return JSON.stringify({ type: "blocks", blocks: [] });
+          if (request.type === "block_new") {
+            started.push({ kind: request.kind, args: request.args });
+            const id = `${request.kind}:${started.length}`;
+            paths.set(id, (request.args.params as { path?: string } | undefined)?.path);
+            return JSON.stringify({ type: "block_result", value: { id } });
+          }
           if (request.type !== "block_call") return JSON.stringify({ type: "error", message: "unexpected" });
           calls.push({ id: request.id, method: request.method, args: request.args });
           if (request.method === "add") {
             notes.push(String((request.args.inputs as Record<string, string>).note));
             return JSON.stringify({ type: "block_result", value: null });
           }
-          return JSON.stringify({ type: "block_result", value: render(request.args.path as string | undefined) });
+          return JSON.stringify({ type: "block_result", value: { tree: render(paths.get(request.id)) } });
         },
       },
     },
@@ -7237,23 +7245,25 @@ test("an extension's opener shows a .note file in its form block, and a button c
   await app.press("id:entry-src");
   await app.waitFor("id:entry-src/todo.note");
   await app.press("id:entry-src/todo.note");
-  const block = "id:ext-block-user-notes-board-src-todo-note";
+  const block = "id:pkg-block-user-notes-board-1";
   await app.waitFor(block);
   await app.waitUntil(() => app.texts().includes("Board for src/todo.note"));
-  expect(calls[0]).toEqual({ id: "ext:user.notes/board", method: "render", args: { path: "src/todo.note" } });
+  expect(started[0]).toEqual({ kind: "user.notes/board", args: { params: { path: "src/todo.note" } } });
+  expect(calls[0]).toEqual({ id: "user.notes/board:1", method: "view", args: {} });
   expect(app.texts()).toContain("1 notes");
 
-  await app.type("id:ext-block-user-notes-board-src-todo-note-input-note", "buy milk");
-  await app.press("id:ext-block-user-notes-board-src-todo-note-button-add");
-  await app.waitUntil(() => app.texts().includes("2 notes"));
-  expect(app.texts()).toContain("buy milk");
-  expect(calls.find((call) => call.method === "add")?.args).toEqual({ inputs: { note: "buy milk" }, path: "src/todo.note" });
+  await app.type("id:pkg-block-user-notes-board-1-input-note", "buy milk");
+  await app.press("id:pkg-block-user-notes-board-1-button-add");
+  // The block redraws when it pushes a view; here the call is what counts.
+  await app.waitUntil(() => calls.some((call) => call.method === "add"));
+  expect(calls.find((call) => call.method === "add")).toEqual({ id: "user.notes/board:1", method: "add", args: { inputs: { note: "buy milk" } } });
+  expect(notes).toEqual(["first", "buy milk"]);
 
   await app.press("id:open-command-palette");
   await app.type("id:palette-query", "Open Board");
-  await app.press("id:palette-extension-block-user.notes-board");
-  await app.waitFor("id:ext-block-user-notes-board");
-  expect(app.shows("id:editor-tab-block:ext:user.notes/board")).toBe(true);
+  await app.press("id:palette-package-block-user.notes/board");
+  await app.waitFor("id:pkg-block-user-notes-board-2");
+  expect(started[1]).toEqual({ kind: "user.notes/board", args: {} });
 });
 
 test("opens another workspace beside this one, previews its file and copies files both ways", async () => {

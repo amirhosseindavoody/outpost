@@ -34,8 +34,8 @@ import {
   type LspUiEntry,
 } from "./settings";
 
-import { compileHighlighters, describeRequirements, flattenColorTokens, unmetRequirements, type ExtensionEntry } from "./extensions";
-import { ExtensionInstallCard, ExtensionRowTools } from "./settings/ExtensionManager";
+import { compileHighlighters, describeRequirements, flattenColorTokens, unmetRequirements, type PackageEntry } from "./packages";
+import { PackageInstallCard, PackageRowTools } from "./settings/PackageManager";
 import { rtlLabel, t } from "./i18n";
 import { agentSetupLine, parseAgentSetup, setupOn, type AgentSetup } from "./state/agentSetup";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
@@ -51,19 +51,19 @@ const SCOPE_CATEGORIES: Record<SettingsScope, CategoryItem[]> = {
     { id: "explorer", label: t("settings.category.explorer"), icon: "folder-open" },
     { id: "interface", label: t("settings.category.interface"), icon: "sparkles" },
     { id: "keybindings", label: t("settings.category.keybindings"), icon: "command" },
-    { id: "extensions", label: t("settings.category.extensions"), icon: "command" },
+    { id: "packages", label: t("settings.category.packages"), icon: "package" },
   ],
   daemon: [
     { id: "terminal", label: t("settings.category.terminalShell"), icon: "terminal" },
     { id: "agents", label: t("settings.category.agents"), icon: "bot" },
     { id: "lsp", label: t("settings.category.lsp"), icon: "server" },
-    { id: "extensions", label: t("settings.category.extensions"), icon: "command" },
+    { id: "packages", label: t("settings.category.packages"), icon: "package" },
   ],
   workspace: [
     { id: "editor", label: t("settings.category.editor"), icon: "code" },
     { id: "terminal", label: t("settings.category.terminal"), icon: "terminal" },
     { id: "explorer", label: t("settings.category.explorer"), icon: "folder-open" },
-    { id: "extensions", label: t("settings.category.extensions"), icon: "command" },
+    { id: "packages", label: t("settings.category.packages"), icon: "package" },
   ],
 };
 
@@ -151,12 +151,12 @@ export function SettingsView(props: {
   daemonConfig: ConfigPayload;
   workspaceConfig: ConfigPayload;
   hasWorkspace: boolean;
-  extensions: () => ExtensionEntry[];
-  extensionsBusy: () => boolean;
-  onSetExtensionEnabled: (id: string, enabled: boolean) => void;
-  onReloadExtensions: () => void;
-  /** Installing, removing or updating an extension gave a new list. */
-  onExtensionsChanged?: (entries: ExtensionEntry[]) => void;
+  packages: () => PackageEntry[];
+  packagesBusy: () => boolean;
+  onSetPackageEnabled: (id: string, enabled: boolean) => void;
+  onReloadPackages: () => void;
+  /** Installing, removing or updating a package gave a new list. */
+  onPackagesChanged?: (entries: PackageEntry[]) => void;
   /** Where the daemon runs, for the install question: "this computer" or a host name. */
   daemonHost?: string;
   onClientSaved: (payload: ConfigPayload) => void;
@@ -1176,35 +1176,35 @@ export function SettingsView(props: {
                 </View>
               </If>
 
-              <If when={category() === "extensions"}>
+              <If when={category() === "packages"}>
                 <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>{t("settings.section.extensions")}</Text>
-                  <Text testID="extensions-trust-note" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                    Workspace extensions need a trusted workspace.
+                  <Text style={sectionHeaderStyle}>{t("settings.section.packages")}</Text>
+                  <Text testID="packages-trust-note" style={{ color: colors.muted, fontSize: fontSize.sm }}>
+                    A package adds block kinds. Its blocks run only in trusted workspaces, and workspace packages show once the workspace is trusted.
                   </Text>
                   <View style={{ flexDirection: "row" }}>
                     <Button
-                      testID="reload-extensions"
-                      disabled={props.extensionsBusy() || !props.hasWorkspace}
-                      onPress={() => props.onReloadExtensions()}
+                      testID="reload-packages"
+                      disabled={props.packagesBusy() || !props.hasWorkspace}
+                      onPress={() => props.onReloadPackages()}
                       style={{ ...button, backgroundColor: colors.selected }}
                     >
-                      <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Reload extensions</Text>
+                      <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Reload packages</Text>
                     </Button>
                   </View>
                   <If when={!props.hasWorkspace}>
-                    <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Open a workspace to manage extensions.</Text>
+                    <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Open a workspace to manage packages.</Text>
                   </If>
-                  <If when={props.hasWorkspace && props.onExtensionsChanged}>
-                    <ExtensionInstallCard host={props.daemonHost ?? "this computer"} disabled={props.extensionsBusy()}
-                      onInstalled={(entries) => props.onExtensionsChanged?.(entries)} />
+                  <If when={props.hasWorkspace && props.onPackagesChanged}>
+                    <PackageInstallCard host={props.daemonHost ?? "this computer"} disabled={props.packagesBusy()}
+                      onInstalled={(entries) => props.onPackagesChanged?.(entries)} />
                   </If>
-                  <If when={props.hasWorkspace && props.extensions().length === 0}>
-                    <Text testID="extensions-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No extensions</Text>
+                  <If when={props.hasWorkspace && props.packages().length === 0}>
+                    <Text testID="packages-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No packages</Text>
                   </If>
-                  <If when={props.extensions().length > 0}>
+                  <If when={props.packages().length > 0}>
                     <View style={cardStyle}>
-                      <Each of={props.extensions()} key={(item) => `${item.source}:${item.id}`}>
+                      <Each of={props.packages()} key={(item) => `${item.source}:${item.id}`}>
                         {(item, index) => {
                           const problems = () => compileHighlighters(
                             [{ ...item(), enabled: true, error: undefined }],
@@ -1213,7 +1213,7 @@ export function SettingsView(props: {
                           const unmet = () => unmetRequirements(item());
                           return (
                             <View
-                              testID={"extension-row-" + item().source + "-" + item().id}
+                              testID={"package-row-" + item().source + "-" + item().id}
                               style={{
                                 opacity: unmet().length ? 0.6 : 1,
                                 flexDirection: "row",
@@ -1235,12 +1235,12 @@ export function SettingsView(props: {
                                   <Text style={{ color: colors.subtle, fontSize: fontSize.sm }}>{item().description}</Text>
                                 </If>
                                 <If when={unmet().length > 0}>
-                                  <Text testID={"extension-needs-" + item().id} style={{ color: colors.warning, fontSize: fontSize.sm }}>
+                                  <Text testID={"package-needs-" + item().id} style={{ color: colors.warning, fontSize: fontSize.sm }}>
                                     {`Needs ${describeRequirements(unmet())}, so it can't run here.`}
                                   </Text>
                                 </If>
                                 <If when={item().error}>
-                                  <Text testID={"extension-error-" + item().id} style={{ color: colors.destructive, fontSize: fontSize.sm }}>{item().error}</Text>
+                                  <Text testID={"package-error-" + item().id} style={{ color: colors.destructive, fontSize: fontSize.sm }}>{item().error}</Text>
                                 </If>
                                 <Each of={problems()} key={(problem) => problem.id}>
                                   {(problem) => (
@@ -1249,17 +1249,17 @@ export function SettingsView(props: {
                                     </Text>
                                   )}
                                 </Each>
-                                <If when={props.onExtensionsChanged}>
-                                  <ExtensionRowTools entry={item()} disabled={props.extensionsBusy()}
-                                    onChanged={(entries) => props.onExtensionsChanged?.(entries)} />
+                                <If when={props.onPackagesChanged}>
+                                  <PackageRowTools entry={item()} disabled={props.packagesBusy()}
+                                    onChanged={(entries) => props.onPackagesChanged?.(entries)} />
                                 </If>
                               </View>
                               <SettingSwitch
-                                testID={"extension-enabled-" + item().source + "-" + item().id}
+                                testID={"package-enabled-" + item().source + "-" + item().id}
                                 label={"Enable " + item().name}
                                 checked={item().enabled}
                                 onChange={(checked) => {
-                                  if (!props.extensionsBusy()) props.onSetExtensionEnabled(item().id, checked);
+                                  if (!props.packagesBusy()) props.onSetPackageEnabled(item().id, checked);
                                 }}
                               />
                             </View>

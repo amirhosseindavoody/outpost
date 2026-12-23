@@ -1,6 +1,6 @@
 # Blocks and the dock
 
-A **block** is any unit of the workspace that can be shown and driven. A file in the editor is a block; so are an explorer, a terminal, an agent session, a diff, the settings form, a table viewer and an extension's view. Treating them all the same way is what lets every one of them open as a tab, split, move between groups, and be driven by a script.
+A **block** is any unit of the workspace that can be shown and driven. A file in the editor is a block; so are an explorer, a terminal, an agent session, a diff, the settings form, a table viewer and a package's view. Treating them all the same way is what lets every one of them open as a tab, split, move between groups, and be driven by a script.
 
 There is one registry of blocks. The daemon serves terminals, agent sessions, the workspace's files and the workspace itself; an open window adds the blocks only it can answer for, such as a file in the editor or a table viewer, and reports them to the daemon. Scripts and agents see both kinds in one list and call them the same way.
 
@@ -21,7 +21,7 @@ Everything in the [dock](#the-dock) has a dock id inside the window, and a block
 | `block:terminal:<pty>` | `terminal:<pty>` | A terminal moved from the terminal panel into the dock. |
 | `block:activity` | `activity` | The activity list. |
 | `block:ports` | `ports` | The listening ports list. |
-| `block:ext:<extension>/<block>` | `ext:<extension>/<block>` | An extension's block, or `…@<path>` when it was opened on a file. |
+| `block:pkg:<package>/<kind>:<n>` | `<package>/<kind>:<n>` | A [package](packages.md)'s view block. |
 
 A kind with one instance (settings, history) has no key; a kind with many has one.
 
@@ -35,7 +35,6 @@ The registry describes the workspace as typed blocks with methods, so that a scr
 | `agent:<session>` | `agent` | `prompt`, `transcript`, `status`, `answer`, `cancel`, `close` |
 | `files` | `files` | `list`, `stat`, `read`, `selection`, `touched` |
 | `workspace` | `workspace` | `open`, `run`, `show`, `prompts` |
-| `ext:<extension>/<block>` | an extension's kind | the methods its manifest declares |
 | `<package>/<kind>:<n>` | a [package](packages.md)'s kind | `view`, `close` and the methods its manifest declares |
 | `editor:<path>` (window) | `editor` | `describe`, `focus`, `close`, `text`, `selection`, `goto`, `save` |
 | `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:` (window) | the viewer's kind | `describe`, `focus`, `close` |
@@ -68,4 +67,4 @@ The sidebar, the terminal panel and the status bar are not part of the dock. The
 
 ## Why blocks
 
-Before blocks, each pane was wired by hand and each feature had its own requests. With one registry, a new viewer or an extension's view gets tabs, splits, Open With, the palette and scripting for free, and an agent can ask the workspace what it can do with `outpost api list`.
+Before blocks, each pane was wired by hand and each feature had its own requests. With one registry, a new viewer or a package's view gets tabs, splits, Open With, the palette and scripting for free, and an agent can ask the workspace what it can do with `outpost api list`.

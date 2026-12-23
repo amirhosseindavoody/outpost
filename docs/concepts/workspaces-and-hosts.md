@@ -35,6 +35,6 @@ A window can also show other saved workspaces beside its own, read-only for brow
 
 | Belongs to the workspace | Belongs to the host (all workspaces) | Belongs to your machine |
 | --- | --- | --- |
-| Buffers and drafts, terminals, agent sessions, language server processes, trust choice, `.outpost/settings.json`, workspace extensions, the shared dock layout | Daemon config (shell, language servers, agents), user extensions and their settings, installed language servers, agent setup files | Client settings, themes, keybindings, the workspace rail, window state |
+| Buffers and drafts, terminals, agent sessions, language server processes, trust choice, `.outpost/settings.json`, workspace packages, the shared dock layout | Daemon config (shell, language servers, agents), user packages and their settings, installed language servers, agent setup files | Client settings, themes, keybindings, the workspace rail, window state |
 
 Agent sessions belong to the workspace they started in, but the Agents sidebar can list every session on the host with **All workspaces**. See [agent sessions](agents.md).

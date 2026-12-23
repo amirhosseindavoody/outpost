@@ -13,7 +13,7 @@
 //   block:diff:<key>     -> diff:<key>
 //   block:files:2        -> explorer:2
 //   block:settings       -> settings
-// Terminals, agent sessions and extension blocks in the dock keep the
+// Terminals, agent sessions and package blocks in the dock keep the
 // daemon's own ids (terminal:3, agent:7), so the window doesn't report them.
 
 import { WorkspaceHost } from "outpost-native";
@@ -155,7 +155,7 @@ const SAME_NAME = new Set(["diff", "settings", "history", "replace", "activity",
 
 /**
  * The public block id of a dock id, or null when the dock id is the daemon's
- * (a terminal, agent session or extension block) or not a block at all.
+ * (a terminal, agent session or package block) or not a block at all.
  * `viewerOpener` is the opener of a `view:` tab.
  */
 export function blockIdOfDock(dockId: string, viewerOpener?: string | null): string | null {
@@ -180,7 +180,7 @@ export function blockIdOfDock(dockId: string, viewerOpener?: string | null): str
 export function publicIdOfDock(dockId: string, viewerOpener?: string | null): string | null {
   const own = blockIdOfDock(dockId, viewerOpener);
   if (own) return own;
-  const match = /^block:(terminal|agent|ext|pkg):(.+)$/.exec(dockId);
+  const match = /^block:(terminal|agent|pkg):(.+)$/.exec(dockId);
   if (!match) return null;
   return match[1] === "pkg" ? match[2] : `${match[1]}:${match[2]}`;
 }
@@ -189,7 +189,7 @@ export function publicIdOfDock(dockId: string, viewerOpener?: string | null): st
 export function dockIdOfAny(id: string): string | null {
   const own = dockIdOfBlock(id);
   if (own) return own;
-  const match = /^(terminal|agent|ext):(.+)$/.exec(id);
+  const match = /^(terminal|agent):(.+)$/.exec(id);
   if (match) return `block:${match[1]}:${match[2]}`;
   if (/^[a-z][a-z0-9._-]*\/[a-z][a-z0-9-]*:[0-9]+$/.test(id)) return `block:pkg:${id}`;
   return null;

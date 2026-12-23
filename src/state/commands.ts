@@ -1,7 +1,7 @@
 // Every built-in action, in one table: the palette lists it, a shortcut finds
 // its key here, and an agent or extension can name it by id. App.tsx supplies
 // what each one does (`handlers`); the lists that come from elsewhere (editor
-// commands, extensions, workspace commands) go in at their `slot`.
+// commands, packages, workspace commands) go in at their `slot`.
 import type { Command } from "../CommandPalette";
 import type { IconName } from "../Icon";
 import { localizeCommand, t } from "../i18n";
@@ -26,7 +26,7 @@ export interface CommandSlot {
   slot: CommandSlotName;
 }
 
-export type CommandSlotName = "devcontainer" | "editorActions" | "emacs" | "vim" | "extensions" | "workspaceCommands";
+export type CommandSlotName = "devcontainer" | "editorActions" | "emacs" | "vim" | "packages" | "workspaceCommands";
 
 export type CommandHandler = () => void | Promise<void>;
 
@@ -107,8 +107,8 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "close-tabs-right", label: "Close tabs to the right", group: "Tabs", icon: "x", key: "closeTabsToRight" },
   { id: "close-saved-tabs", label: "Close saved tabs", group: "Tabs", icon: "x", key: "closeSavedTabs" },
   { id: "close-all-tabs", label: "Close all tabs", group: "Tabs", icon: "x", key: "closeAllTabs" },
-  { slot: "extensions" },
-  { id: "extensions", label: "Show Extensions", group: "Extensions", icon: "command" },
+  { slot: "packages" },
+  { id: "packages", label: "Show Packages", group: "Packages", icon: "package" },
   { slot: "workspaceCommands" },
   { id: "terminal", label: "New terminal", group: "Terminal", icon: "terminal", key: "newTerminal" },
   { id: "terminal-split-right", label: "Split terminal right", group: "Terminal", icon: "columns-2", key: "splitTerminal" },

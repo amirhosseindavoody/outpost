@@ -10,7 +10,7 @@ pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
-    ClientCommand, Entry, ExtensionEntry, Request, Response, StreamEvent, VERSION, read_frame,
+    ClientCommand, Entry, PackageInfo, Request, Response, StreamEvent, VERSION, read_frame,
     write_frame,
 };
 use std::env;
@@ -72,13 +72,6 @@ pub struct ClientCommandState {
     pub done: bool,
     pub claimed: bool,
     pub result: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtensionRun {
-    pub exit_code: i32,
-    pub stdout: String,
-    pub stderr: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -603,66 +596,21 @@ impl Client {
         }
     }
 
-    pub fn list_extensions(&mut self) -> Result<Vec<ExtensionEntry>> {
-        self.extension_entries(Request::ListExtensions)
+    pub fn list_packages(&mut self) -> Result<Vec<PackageInfo>> {
+        self.packages(Request::PackageList)
     }
 
-    pub fn reload_extensions(&mut self) -> Result<Vec<ExtensionEntry>> {
-        self.extension_entries(Request::ReloadExtensions)
-    }
-
-    pub fn set_extension_enabled(
-        &mut self,
-        id: &str,
-        enabled: bool,
-    ) -> Result<Vec<ExtensionEntry>> {
-        self.extension_entries(Request::SetExtensionEnabled {
+    pub fn set_package_enabled(&mut self, id: &str, enabled: bool) -> Result<Vec<PackageInfo>> {
+        self.packages(Request::SetPackageEnabled {
             id: id.into(),
             enabled,
         })
     }
 
-    pub fn run_extension_command(
-        &mut self,
-        extension: &str,
-        command: &str,
-    ) -> Result<ExtensionRun> {
-        self.extension_run(Request::RunExtensionCommand {
-            extension: extension.into(),
-            command: command.into(),
-        })
-    }
-
-    pub fn run_extension_sidebar(
-        &mut self,
-        extension: &str,
-        sidebar: &str,
-    ) -> Result<ExtensionRun> {
-        self.extension_run(Request::RunExtensionSidebar {
-            extension: extension.into(),
-            sidebar: sidebar.into(),
-        })
-    }
-
-    fn extension_entries(&mut self, request: Request) -> Result<Vec<ExtensionEntry>> {
+    fn packages(&mut self, request: Request) -> Result<Vec<PackageInfo>> {
         match self.request(request)? {
-            Response::Extensions { entries } => Ok(entries),
-            _ => bail!("unexpected extensions response"),
-        }
-    }
-
-    fn extension_run(&mut self, request: Request) -> Result<ExtensionRun> {
-        match self.request(request)? {
-            Response::ExtensionRun {
-                exit_code,
-                stdout,
-                stderr,
-            } => Ok(ExtensionRun {
-                exit_code,
-                stdout,
-                stderr,
-            }),
-            _ => bail!("unexpected extension response"),
+            Response::Packages { packages } => Ok(packages),
+            _ => bail!("unexpected packages response"),
         }
     }
 

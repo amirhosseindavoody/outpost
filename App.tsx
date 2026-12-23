@@ -26,25 +26,19 @@ import { isWorkspaceTourPath, parseCodeTour, type ActiveTour, type CodeTour } fr
 import { parseWorkspaceCommands, workspaceCommandActionId, workspaceCommandInput, type WorkspaceCommand } from "./src/workspaceScripts";
 import {
   compileHighlighters,
-  extensionCommandShellLine,
-  extensionCommandUsesTerminal,
-  extensionKeyBindings,
-  extensionPaletteCommands,
-  extensionSidebarSections,
   flattenColorTokens,
   highlighterDecorations,
-  enabledExtensionLanguages,
-  parseExtensionList,
-  parseExtensionRun,
-  parseSidebarLines,
-  presentExtensionResult,
-  runnableExtensionBlocks,
-  runnableExtensionOpeners,
-  type ExtensionBlockSpec,
-  type ExtensionEntry,
-  type ExtensionPaletteCommand,
-  type ExtensionSidebarLine,
-} from "./src/extensions";
+  methodResultText,
+  packageCommands,
+  packageKeyBindings,
+  packageLanguages,
+  packageOpenerKinds,
+  packageSidebarKinds,
+  usablePackage,
+  type PackageCommand,
+  type PackageEntry,
+} from "./src/packages";
+import { listPackages, setPackageEnabled as savePackageEnabled } from "./src/state/packageInstall";
 import { DiffPane, type DiffTabItem } from "./src/DiffPane";
 import { GitHistory } from "./src/GitHistory";
 import { diffTabLabel, encodeDiffTabId, type DiffComparisonMode, type DiffTabSpec } from "./src/gitDiff";
@@ -119,12 +113,11 @@ import { rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, Button as UiButton, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
-import { extensionOpeners, isViewerPath, viewerTarget } from "./src/blocks/openers";
-import { blockId, blockTestId, extensionBlockKey, isBlockPath, parseBlockId, parseExtensionBlockKey, type BlockInfo } from "./src/blocks/registry";
+import { isViewerPath, packageOpenerKind, packageOpeners, viewerTarget } from "./src/blocks/openers";
+import { blockId, blockTestId, isBlockPath, parseBlockId, type BlockInfo } from "./src/blocks/registry";
 import { dockIdOfAny, publicIdOfDock, reportWindowBlocks, windowBlockInstances, windowCallResult, type WindowBlockHost } from "./src/blocks/windowBlocks";
-import { ExtensionBlockView } from "./src/blocks/extensionBlock";
-import { PackageBlockView } from "./src/blocks/blockView";
-import { callBlock, daemonBlockKinds, daemonBlocks, daemonLayout, isPackageKind, newBlock, saveDaemonLayout, type DaemonKind } from "./src/blocks/daemon";
+import { PackageBlockView, PackageSidebarSection } from "./src/blocks/blockView";
+import { callBlock, daemonBlocks, daemonLayout, isPackageKind, newBlock, saveDaemonLayout } from "./src/blocks/daemon";
 import { formatBytes } from "./src/blocks/fs";
 import { forwardPort, listeningPorts, newPorts, portTunnels, portsAvailable, stopForward, type ListeningPort } from "./src/state/ports";
 import { answerAgentPermission } from "./src/agentClient";
@@ -220,16 +213,10 @@ function App() {
   const workspaceTrust = signal<WorkspaceTrustState | null>(null);
   const sidebar = signal<Sidebar>("explorer");
   const workspaceCommands = signal<WorkspaceCommand[]>([]);
-  const extensions = signal<ExtensionEntry[]>([]);
+  /** The packages of the daemon's host and the workspace, with their kinds. */
+  const packages = signal<PackageEntry[]>([]);
   const languageModes = signal<Record<string, string>>({});
-  const extensionsBusy = signal(false);
-  const extensionSidebarOpen = signal<Record<string, boolean>>({});
-  const extensionSidebarState = signal<Record<string, {
-    loading: boolean;
-    error: string;
-    skipped: number;
-    items: ExtensionSidebarLine[];
-  }>>({});
+  const packagesBusy = signal(false);
   const codeTours = signal<CodeTour[]>([]);
   const activeTour = signal<ActiveTour | null>(null);
   const scriptsReload = signal(0);
@@ -444,12 +431,12 @@ function App() {
     editor.setOpenerOverrides(effective().openers);
   });
   effect(() => {
-    editor.setExtraOpeners(extensionOpeners(runnableExtensionOpeners(extensions(), workspaceTrust()?.choice === "trusted")));
+    editor.setExtraOpeners(packageOpeners(packageOpenerKinds(packages(), workspaceTrust()?.choice === "trusted")));
   });
   effect(() => {
     editor.setLanguageContext({
       associations: effective().fileAssociations,
-      extensionLanguages: enabledExtensionLanguages(extensions(), workspaceTrust()?.choice === "trusted"),
+      addedLanguages: packageLanguages(packages()),
       overrides: languageModes(),
     });
   });
@@ -2193,28 +2180,24 @@ function App() {
     return () => { cancelled = true; };
   });
 
-  let extensionsRoot = "";
-  const extensionSidebarTokens = new Map<string, number>();
+  let packagesRoot = "";
   effect(() => {
     const root = workspace()?.root ?? "";
     const connected = connectionState() === "connected";
-    // Workspace extensions load only once the workspace is trusted, so a
-    // new trust choice lists them again.
+    // Workspace packages show only once the workspace is trusted, so a new
+    // trust choice lists them again.
     void workspaceTrust()?.choice;
     if (!root || !connected) return;
-    if (extensionsRoot !== root) {
-      extensionsRoot = root;
-      extensions.set([]);
-      extensionSidebarOpen.set({});
-      extensionSidebarState.set({});
+    if (packagesRoot !== root) {
+      packagesRoot = root;
+      packages.set([]);
     }
     let cancelled = false;
     void (async () => {
-      if (typeof WorkspaceHost.listExtensions !== "function") return;
       try {
-        const next = parseExtensionList(await WorkspaceHost.listExtensions());
+        const next = await listPackages();
         if (cancelled || disposed || workspace()?.root !== root) return;
-        extensions.set(next);
+        packages.set(next);
       } catch (failure) {
         if (!cancelled && !disposed) reportError(failure);
       }
@@ -2255,27 +2238,25 @@ function App() {
     if (step !== active.step) activeTour.set({ id: active.id, step });
   }
 
-  async function reloadExtensions() {
-    if (typeof WorkspaceHost.reloadExtensions !== "function") return;
-    extensionsBusy.set(true);
+  async function reloadPackages() {
+    packagesBusy.set(true);
     try {
-      extensions.set(parseExtensionList(await WorkspaceHost.reloadExtensions()));
+      packages.set(await listPackages());
     } catch (failure) {
       reportError(failure);
     } finally {
-      if (!disposed) extensionsBusy.set(false);
+      if (!disposed) packagesBusy.set(false);
     }
   }
 
-  async function setExtensionEnabled(id: string, enabled: boolean) {
-    if (typeof WorkspaceHost.setExtensionEnabled !== "function") return;
-    extensionsBusy.set(true);
+  async function setPackageEnabled(id: string, enabled: boolean) {
+    packagesBusy.set(true);
     try {
-      extensions.set(parseExtensionList(await WorkspaceHost.setExtensionEnabled(id, enabled)));
+      packages.set(await savePackageEnabled(id, enabled));
     } catch (failure) {
       reportError(failure);
     } finally {
-      if (!disposed) extensionsBusy.set(false);
+      if (!disposed) packagesBusy.set(false);
     }
   }
 
@@ -2287,77 +2268,27 @@ function App() {
     dashboardPinned.set(false);
   }
 
-  async function runExtensionPaletteCommand(command: ExtensionPaletteCommand) {
-    if (command.disabled) return;
-    if (extensionCommandUsesTerminal(command.output, Boolean(terminalActions?.runLine)) && command.run.length > 0) {
-      const runLine = terminalActions?.runLine;
-      if (!runLine) return;
-      revealEditorSurface();
-      await runLine(extensionCommandShellLine(command.run));
-      return;
-    }
-    const result = parseExtensionRun(await WorkspaceHost.runExtensionCommand(command.extensionId, command.commandId));
-    const presentation = presentExtensionResult({
-      label: command.label,
-      output: command.output === "terminal" ? "buffer" : command.output,
-      exitCode: result.exitCode,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    });
-    if (presentation.kind === "status") {
-      serverNotice.set(presentation.message);
-      return;
-    }
-    if (presentation.status) serverNotice.set(presentation.status);
-    revealEditorSurface();
-    editor.showVirtual(presentation.title, presentation.text);
-  }
-
-  async function loadExtensionSidebar(extensionId: string, sidebarId: string) {
-    const key = `${extensionId}:${sidebarId}`;
-    const token = (extensionSidebarTokens.get(key) ?? 0) + 1;
-    extensionSidebarTokens.set(key, token);
-    const previous = extensionSidebarState()[key];
-    extensionSidebarState.set({
-      ...extensionSidebarState(),
-      [key]: { loading: true, error: "", skipped: previous?.skipped ?? 0, items: previous?.items ?? [] },
-    });
-    try {
-      const result = parseExtensionRun(await WorkspaceHost.runExtensionSidebar(extensionId, sidebarId));
-      if (disposed || extensionSidebarTokens.get(key) !== token) return;
-      if (result.exitCode !== 0) {
-        const message = result.stderr.trim() || `Sidebar failed (${result.exitCode})`;
-        extensionSidebarState.set({
-          ...extensionSidebarState(),
-          [key]: { loading: false, error: message, skipped: 0, items: [] },
-        });
-        return;
+  /**
+   * Calls a package method from the palette or its key: on the kind's
+   * running block, or a new one (shown in the dock when it is a view).
+   * Text it returns opens in a buffer.
+   */
+  async function runPackageCommand(command: PackageCommand) {
+    let id = (await daemonBlocks()).find((item) => item.kind === command.kind)?.id;
+    if (!id) {
+      id = await newBlock(command.kind);
+      if (command.show === "view" && !command.sidebar) {
+        editor.openBlock(blockId("pkg", id), { title: command.kindTitle, icon: "package" });
       }
-      const parsed = parseSidebarLines(result.stdout);
-      extensionSidebarState.set({
-        ...extensionSidebarState(),
-        [key]: { loading: false, error: "", skipped: parsed.skipped, items: parsed.items },
-      });
-    } catch (failure) {
-      if (disposed || extensionSidebarTokens.get(key) !== token) return;
-      extensionSidebarState.set({
-        ...extensionSidebarState(),
-        [key]: {
-          loading: false,
-          error: failure instanceof Error ? failure.message : String(failure),
-          skipped: previous?.skipped ?? 0,
-          items: previous?.items ?? [],
-        },
-      });
-      reportError(failure);
     }
-  }
-
-  function toggleExtensionSidebar(extensionId: string, sidebarId: string) {
-    const key = `${extensionId}:${sidebarId}`;
-    const next = extensionSidebarOpen()[key] !== true;
-    extensionSidebarOpen.set({ ...extensionSidebarOpen(), [key]: next });
-    if (next) void loadExtensionSidebar(extensionId, sidebarId);
+    const value = await callBlock(id, command.method);
+    const text = methodResultText(value);
+    if (text !== null) {
+      revealEditorSurface();
+      editor.showVirtual(command.label, text);
+      return;
+    }
+    serverNotice.set(t("message.packageMethodDone", { label: command.label }));
   }
 
   async function runWorkspaceCommand(item: WorkspaceCommand) {
@@ -2898,7 +2829,8 @@ function App() {
   function languageModeCommands(): Command[] {
     const path = editor.selected();
     const trusted = workspaceTrust()?.choice === "trusted";
-    return languageChoices(enabledExtensionLanguages(extensions(), trusted)).map((choice) => ({
+    void trusted;
+    return languageChoices(packageLanguages(packages())).map((choice) => ({
       id: `language-mode-${choice.id}`,
       label: choice.label,
       detail: choice.detail,
@@ -2992,7 +2924,7 @@ function App() {
     "close-tabs-right": () => editor.closeBulk("right"),
     "close-saved-tabs": () => editor.closeBulk("saved"),
     "close-all-tabs": () => editor.closeBulk("all"),
-    "extensions": () => openSettings("local", "extensions"),
+    "packages": () => openSettings("local", "packages"),
     "terminal": () => terminalActions?.spawn(),
     "terminal-split-right": () => terminalActions?.splitRight(),
     "terminal-split-down": () => terminalActions?.splitDown(),
@@ -3063,27 +2995,19 @@ function App() {
           icon: "code" as const,
           run: () => editor.runCommand(item.command),
         })),
-      extensions: [...runnableExtensionBlocks(extensions(), workspaceTrust()?.choice === "trusted").map(({ extension, block }) => ({
-          id: `extension-block:${extension.id}:${block.id}`,
-          label: `${extension.name}: ${t("blocks.open", { title: block.title })}`,
-          detail: "Extension block",
-          icon: "package" as const,
-          run: () => openExtensionBlock(extension, block),
-        })),
-      ...packageKinds().map((item) => ({
+      packages: [...packageKinds().map((item) => ({
           id: `package-block:${item.kind}`,
           label: t("blocks.open", { title: item.title }),
-          detail: item.kind.split("/")[0],
+          detail: item.packageName,
           icon: "package" as const,
-          run: () => { void openPackageBlock(item).catch(reportError); },
+          run: () => { void openPackageKind(item.kind, item.title).catch(reportError); },
         })),
-      ...extensionPaletteCommands(extensions(), workspaceTrust()?.choice === "trusted").map((item) => ({
+      ...packageCommands(packages(), workspaceTrust()?.choice === "trusted").map((item) => ({
           id: item.id,
           label: item.label,
           detail: item.detail,
           icon: "command" as const,
-          disabled: item.disabled,
-          run: () => runExtensionPaletteCommand(item),
+          run: () => runPackageCommand(item),
         }))],
       workspaceCommands: workspaceCommands().map((item) => {
           const trusted = workspaceTrust()?.choice === "trusted";
@@ -3380,13 +3304,13 @@ function App() {
         reportError(failure);
       }
     }
-    // Extension keys come last, so they never take a key outpost or the user binds.
+    // Package keys come last, so they never take a key outpost or the user binds.
     const taken = new Set(activeBindings.map((binding) => binding.key));
-    for (const { key, command } of extensionKeyBindings(extensions(), workspaceTrust()?.choice === "trusted", taken, normalizeKeystroke)) {
+    for (const { key, command } of packageKeyBindings(packages(), workspaceTrust()?.choice === "trusted", taken, normalizeKeystroke)) {
       try {
         disposers.push(keymap.bind(
           key,
-          () => { void runExtensionPaletteCommand(command).catch(reportError); },
+          () => { void runPackageCommand(command).catch(reportError); },
           usesModifierOrFunctionKey(key) ? { when: "always", overFocused: true } : { when: "notEditing" },
         ));
       } catch (failure) {
@@ -3533,59 +3457,63 @@ function App() {
     });
   });
   // Shells moved from the terminal panel into the dock, by PTY id.
-  /** Shells in the dock. `startupLine` runs once when the shell starts; an
-   * extension's tui block (`ownsShell`) ends its shell when its tab closes. */
+  /** Shells in the dock. `startupLine` runs once when the shell starts; a
+   * shell the window started for a tab, or a package's terminal block
+   * (`ownsShell`), ends when its tab closes. */
   const terminalBlocks = signal<Record<string, { session: PtySession; title: string; scrollback: string; startupLine?: string; ownsShell?: boolean }>>({});
   const panelTerminals = signal<Array<{ id: string; title: string }>>([]);
   const terminalActivity = signal<Record<string, { activity: Activity; message?: string; updatedMs: number }>>({});
 
-  function moveTerminalToDock(session: PtySession, title: string, scrollback: string, startupLine?: string) {
+  function moveTerminalToDock(session: PtySession, title: string, scrollback: string, startupLine?: string, owns = startupLine !== undefined) {
     const entry: { session: PtySession; title: string; scrollback: string; startupLine?: string; ownsShell?: boolean } = { session, title, scrollback };
-    if (startupLine !== undefined) {
-      entry.startupLine = startupLine;
-      entry.ownsShell = true;
-    }
+    if (startupLine !== undefined) entry.startupLine = startupLine;
+    if (owns) entry.ownsShell = true;
     terminalBlocks.set({ ...terminalBlocks(), [session.id]: entry });
     editor.openBlock(blockId("terminal", session.id), { title, icon: "terminal" });
   }
 
-  /** Package block kinds that can run in this workspace, for the palette. */
-  const packageKinds = signal<DaemonKind[]>([]);
-  effect(() => {
-    const connected = connectionState() === "connected";
-    void workspace()?.root;
-    void workspaceTrust()?.choice;
-    if (!connected) return;
-    void daemonBlockKinds().then(
-      (kinds) => packageKinds.set(kinds.filter((item) => isPackageKind(item.kind) && item.creatable)),
-      () => packageKinds.set([]),
-    );
-  });
+  /** Package kinds that open as tabs (views and terminals), for the palette. */
+  const packageKinds = () => {
+    if (workspaceTrust()?.choice !== "trusted") return [];
+    return packages().filter(usablePackage).flatMap((entry) =>
+      entry.kinds
+        .filter((kind) => kind.place === "dock" && kind.show !== "none")
+        .map((kind) => ({ kind: `${entry.id}/${kind.kind}`, title: kind.title, packageName: entry.name })));
+  };
 
-  /** Starts a package block and shows it in the dock. */
-  async function openPackageBlock(kind: DaemonKind) {
-    const id = await newBlock(kind.kind);
-    editor.openBlock(blockId("pkg", id), { title: kind.title, icon: "package" });
-  }
-
-  /** Opens an extension's block in the dock, on `path` when an opener opened it.
-   * A tui block runs its program in a shell in the dock instead. */
-  function openExtensionBlock(extension: ExtensionEntry, block: ExtensionBlockSpec, path?: string) {
-    const title = path === undefined ? block.title : `${block.title}: ${path.split("/").pop() ?? path}`;
-    if (block.view === "tui") {
-      const env = [`OUTPOST_BLOCK=ext:${extension.id}/${block.id}`, ...(path === undefined ? [] : [`OUTPOST_BLOCK_PATH=${path}`])];
-      const runInDock = terminalActions?.runInDock;
-      if (!runInDock) throw new Error("This host has no terminals");
-      void runInDock(extensionCommandShellLine(["env", ...env, ...block.run]), title).catch(reportError);
+  /**
+   * Starts a block of a package kind and shows it in the dock, on `path`
+   * when an opener opened it. A terminal kind's block is a terminal that
+   * runs the kind's program, and closing its tab ends it.
+   */
+  async function openPackageKind(kind: string, title: string, path?: string) {
+    // A file a block already shows comes back to that tab.
+    const shown = path === undefined ? undefined : packageFileTabs.get(`${kind}\n${path}`);
+    if (shown && editor.openBlocks().includes(shown)) {
+      editor.select(shown);
       return;
     }
-    editor.openBlock(blockId("ext", extensionBlockKey(extension.id, block.id, path)), { title, icon: "package", detail: extension.name });
+    const id = await newBlock(kind, path === undefined ? {} : { params: { path } });
+    const label = path === undefined ? title : `${title}: ${path.split("/").pop() ?? path}`;
+    if (id.startsWith("terminal:")) {
+      const key = id.slice("terminal:".length);
+      const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
+      const session = sessions.find((item) => item.id === key);
+      if (!session) throw new Error(`${title} didn't start`);
+      moveTerminalToDock(session, label, "", undefined, true);
+      if (path !== undefined) packageFileTabs.set(`${kind}\n${path}`, blockId("terminal", key));
+      return;
+    }
+    editor.openBlock(blockId("pkg", id), { title: label, icon: "package" });
+    if (path !== undefined) packageFileTabs.set(`${kind}\n${path}`, blockId("pkg", id));
   }
+  /** The tab of each file a package block opened, by kind and path. */
+  const packageFileTabs = new Map<string, string>();
 
-  editor.onExtensionOpen((openerId, path) => {
-    const found = runnableExtensionOpeners(extensions(), workspaceTrust()?.choice === "trusted")
-      .find((item) => `ext:${item.extension.id}/${item.opener.id}` === openerId);
-    if (found) openExtensionBlock(found.extension, found.block, path);
+  editor.onPackageOpen((openerId, path) => {
+    const kind = packageOpenerKind(openerId);
+    const found = packageOpenerKinds(packages(), workspaceTrust()?.choice === "trusted").find((item) => item.kind === kind);
+    if (found) void openPackageKind(found.kind, found.title, path).catch(reportError);
   });
 
   /** Puts a docked shell back in the terminal panel. */
@@ -3996,7 +3924,7 @@ function App() {
               connected={() => connectionState() === "connected"}
               onTitle={(title) => {
                 const entry = terminalBlocks()[key];
-                // An extension's tui block keeps its own title.
+                // A package's terminal block keeps its own title.
                 if (!entry || entry.ownsShell || !title || entry.title === title) return;
                 terminalBlocks.set({ ...terminalBlocks(), [key]: { ...entry, title } });
                 editor.openBlock(id, { title, icon: "terminal" }, false);
@@ -4016,18 +3944,6 @@ function App() {
           blockId={parsed.key}
           title={editor.blockInfo(id)?.title ?? parsed.key}
           testID={"pkg-block-" + blockTestId(parsed.key)}
-        />
-      );
-    }
-    if (parsed.kind === "ext" && parsed.key) {
-      const parts = parseExtensionBlockKey(parsed.key);
-      if (!parts) return null;
-      return (
-        <ExtensionBlockView
-          blockId={`ext:${parts.extension}/${parts.block}`}
-          title={editor.blockInfo(id)?.title ?? parts.block}
-          path={parts.path}
-          testID={"ext-block-" + blockTestId(parsed.key)}
         />
       );
     }
@@ -4077,11 +3993,11 @@ function App() {
                 <SettingsView initialScope={scope()} initialCategory={settingsCategory()}
                   clientConfig={clientConfig()} daemonConfig={daemonConfig()} workspaceConfig={workspaceConfig()}
                   hasWorkspace={workspace() !== null}
-                  extensions={extensions}
-                  extensionsBusy={extensionsBusy}
-                  onSetExtensionEnabled={(id, enabled) => { void setExtensionEnabled(id, enabled); }}
-                  onReloadExtensions={() => { void reloadExtensions(); }}
-                  onExtensionsChanged={(entries) => extensions.set(entries)}
+                  packages={packages}
+                  packagesBusy={packagesBusy}
+                  onSetPackageEnabled={(id, enabled) => { void setPackageEnabled(id, enabled); }}
+                  onReloadPackages={() => { void reloadPackages(); }}
+                  onPackagesChanged={(entries) => packages.set(entries)}
                   daemonHost={workspace()?.host ?? "this computer"}
                   onClientSaved={(payload) => {
                     clientConfig.set(payload);
@@ -5001,91 +4917,10 @@ function App() {
                   </If>
                 </View>
               </Scroll>
-              <Each of={extensionSidebarSections(extensions(), workspaceTrust()?.choice === "trusted")} key={(section) => section.key}>
-                {(section) => {
-                  const sectionKey = () => section().key;
-                  const open = () => extensionSidebarOpen()[sectionKey()] === true;
-                  const state = () => extensionSidebarState()[sectionKey()];
-                  return (
-                    <View style={{ borderTopWidth: 1, borderColor: colors.border }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", paddingRight: space.tight }}>
-                        <Button
-                          testID={"extension-sidebar-toggle-" + section().extensionId + "-" + section().sidebarId}
-                          accessibilityLabel={section().title}
-                          onPress={() => toggleExtensionSidebar(section().extensionId, section().sidebarId)}
-                          hoverStyle={{ backgroundColor: colors.accent }}
-                          style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, borderRadius: radius.base }}
-                        >
-                          <Icon name={open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
-                          <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{section().title}</Text>
-                        </Button>
-                        <IconButton
-                          testID={"extension-sidebar-refresh-" + section().extensionId + "-" + section().sidebarId}
-                          icon="refresh-cw"
-                          label={"Refresh " + section().title}
-                          size={layout.controlXs}
-                          iconSize={layout.iconXs}
-                          onPress={() => { void loadExtensionSidebar(section().extensionId, section().sidebarId); }}
-                        />
-                      </View>
-                      <If when={open()}>
-                        <View style={{ paddingHorizontal: space.base, paddingBottom: space.cozy, gap: 1 }}>
-                          <If when={state()?.loading}>
-                            <Text style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>Loading…</Text>
-                          </If>
-                          <If when={state()?.error}>
-                            <Text testID={"extension-sidebar-error-" + section().extensionId + "-" + section().sidebarId} style={{ color: colors.destructive, fontSize: fontSize.sm, paddingHorizontal: space.snug }}>{state()?.error}</Text>
-                          </If>
-                          <If when={(state()?.skipped ?? 0) > 0}>
-                            <Text testID={"extension-sidebar-skipped-" + section().extensionId + "-" + section().sidebarId} style={{ color: colors.muted, fontSize: fontSize.label, paddingHorizontal: space.snug }}>
-                              {`Skipped ${state()?.skipped} ${state()?.skipped === 1 ? "line" : "lines"}`}
-                            </Text>
-                          </If>
-                          <If when={!state()?.loading && !state()?.error && (state()?.items.length ?? 0) === 0}>
-                            <Text style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>No items</Text>
-                          </If>
-                          <Each of={state()?.items ?? []} key={(item, index) => `${item.label}:${item.path ?? ""}:${item.line ?? ""}:${index}`}>
-                            {(item, index) => {
-                              const meta = () => {
-                                const current = item();
-                                const parts: string[] = [];
-                                if (current.detail) parts.push(current.detail);
-                                if (current.path) parts.push(current.line ? `${current.path}:${current.line}` : current.path);
-                                return parts.join(" · ");
-                              };
-                              return (
-                                <Button
-                                  testID={"extension-sidebar-item-" + section().extensionId + "-" + section().sidebarId + "-" + index()}
-                                  accessibilityLabel={item().label}
-                                  disabled={!item().path}
-                                  onPress={() => {
-                                    const path = item().path;
-                                    if (!path) return;
-                                    void openFile(path, item().line ? { path, line: item().line } : undefined);
-                                  }}
-                                  hoverStyle={{ backgroundColor: colors.accent }}
-                                  style={{
-                                    minHeight: layout.treeRowHeight,
-                                    justifyContent: "center",
-                                    paddingHorizontal: space.snug,
-                                    paddingVertical: space.tight,
-                                    borderRadius: radius.base,
-                                    opacity: item().path ? 1 : 0.7,
-                                  }}
-                                >
-                                  <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item().label}</Text>
-                                  <If when={meta()}>
-                                    <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>{meta()}</Text>
-                                  </If>
-                                </Button>
-                              );
-                            }}
-                          </Each>
-                        </View>
-                      </If>
-                    </View>
-                  );
-                }}
+              <Each of={packageSidebarKinds(packages(), workspaceTrust()?.choice === "trusted")} key={(section) => section.kind}>
+                {(section) => (
+                  <PackageSidebarSection kind={section().kind} title={section().title} testID={"pkg-sidebar-" + blockTestId(section().kind)} />
+                )}
               </Each>
             </View>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "git" ? "flex" : "none" }}>
@@ -5223,7 +5058,7 @@ function App() {
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientCommands.waitPaths}
-                    extensionDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(extensions(), flattenColorTokens(colors)))}
+                    packageDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
                     paneStyle={() => effective().panes}

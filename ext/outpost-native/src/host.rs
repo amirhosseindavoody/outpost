@@ -76,21 +76,21 @@ pub(crate) fn daemon_config_request(request: Request) -> Result<String, String> 
     })
 }
 
-pub(crate) fn extension_entries(request: Request) -> Result<String, String> {
+pub(crate) fn package_entries(request: Request) -> Result<String, String> {
     with_client_request(request, |response| match response {
-        Response::Extensions { .. } => {
+        Response::Packages { .. } => {
             serde_json::to_string(&response).map_err(|error| error.to_string())
         }
-        _ => Err("Unexpected extensions response".into()),
+        _ => Err("Unexpected packages response".into()),
     })
 }
 
-pub(crate) fn extension_run(request: Request) -> Result<String, String> {
+pub(crate) fn package_settings_reply(request: Request) -> Result<String, String> {
     with_client_request(request, |response| match response {
-        Response::ExtensionRun { .. } => {
+        Response::PackageSettings { .. } => {
             serde_json::to_string(&response).map_err(|error| error.to_string())
         }
-        _ => Err("Unexpected extension response".into()),
+        _ => Err("Unexpected package settings response".into()),
     })
 }
 
@@ -934,28 +934,28 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
-    /// List user and workspace extensions for the open workspace.
-    pub async fn list_extensions() -> Result<String, String> {
-        blocking(move || extension_entries(Request::ListExtensions))
+    /// The packages of this host and the open workspace, with their kinds.
+    pub async fn list_packages() -> Result<String, String> {
+        blocking(move || package_entries(Request::PackageList))
             .await
             .map_err(|error| error.to_string())?
     }
 
-    /// Enable or disable one extension in the open workspace.
-    pub async fn set_extension_enabled(id: String, enabled: bool) -> Result<String, String> {
-        blocking(move || extension_entries(Request::SetExtensionEnabled { id, enabled }))
+    /// Turn one package on or off in the open workspace.
+    pub async fn set_package_enabled(id: String, enabled: bool) -> Result<String, String> {
+        blocking(move || package_entries(Request::SetPackageEnabled { id, enabled }))
             .await
             .map_err(|error| error.to_string())?
     }
 
-    /// Clone an extension from a Git URL into the daemon's user extensions.
-    pub async fn install_extension(
+    /// Clone a package from a Git URL into the daemon's user packages.
+    pub async fn install_package(
         url: String,
         git_ref: String,
         update: bool,
     ) -> Result<String, String> {
         blocking(move || {
-            extension_entries(Request::InstallExtension {
+            package_entries(Request::InstallPackage {
                 url,
                 git_ref: (!git_ref.is_empty()).then_some(git_ref),
                 update,
@@ -965,74 +965,30 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
-    /// Remove an extension that was installed from a URL.
-    pub async fn uninstall_extension(id: String) -> Result<String, String> {
-        blocking(move || extension_entries(Request::UninstallExtension { id }))
+    /// Remove a package that was installed from a URL.
+    pub async fn uninstall_package(id: String) -> Result<String, String> {
+        blocking(move || package_entries(Request::UninstallPackage { id }))
             .await
             .map_err(|error| error.to_string())?
     }
 
-    /// An extension's settings: `{id, values, secrets_set}`.
-    pub async fn extension_settings(id: String) -> Result<String, String> {
-        blocking(move || {
-            with_client_request(
-                Request::ExtensionSettings { id },
-                |response| match response {
-                    Response::ExtensionSettings { .. } => {
-                        serde_json::to_string(&response).map_err(|error| error.to_string())
-                    }
-                    _ => Err("Unexpected extension settings response".into()),
-                },
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())?
+    /// A package's settings: `{id, values, secrets_set}`.
+    pub async fn package_settings(id: String) -> Result<String, String> {
+        blocking(move || package_settings_reply(Request::PackageSettings { id }))
+            .await
+            .map_err(|error| error.to_string())?
     }
 
-    /// Change an extension's settings from a JSON object of key to value
-    /// (null clears one).
-    pub async fn set_extension_settings(id: String, values: String) -> Result<String, String> {
+    /// Change a package's settings from a JSON object of key to value (null
+    /// clears one).
+    pub async fn set_package_settings(id: String, values: String) -> Result<String, String> {
         blocking(move || {
             let values: std::collections::BTreeMap<String, serde_json::Value> =
                 serde_json::from_str(&values).map_err(|error| error.to_string())?;
-            with_client_request(Request::SetExtensionSettings { id, values }, |response| {
-                match response {
-                    Response::ExtensionSettings { .. } => {
-                        serde_json::to_string(&response).map_err(|error| error.to_string())
-                    }
-                    _ => Err("Unexpected extension settings response".into()),
-                }
-            })
+            package_settings_reply(Request::SetPackageSettings { id, values })
         })
         .await
         .map_err(|error| error.to_string())?
-    }
-
-    /// Read extension manifests again.
-    pub async fn reload_extensions() -> Result<String, String> {
-        blocking(move || extension_entries(Request::ReloadExtensions))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-
-    /// Run one contributed command in the workspace root.
-    pub async fn run_extension_command(
-        extension: String,
-        command: String,
-    ) -> Result<String, String> {
-        blocking(move || extension_run(Request::RunExtensionCommand { extension, command }))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-
-    /// Run one sidebar contribution and return its stdout unchanged.
-    pub async fn run_extension_sidebar(
-        extension: String,
-        sidebar: String,
-    ) -> Result<String, String> {
-        blocking(move || extension_run(Request::RunExtensionSidebar { extension, sidebar }))
-            .await
-            .map_err(|error| error.to_string())?
     }
 
     /// One step on a large file: `op` is a `LargeOp` as JSON. Returns the `large` response.

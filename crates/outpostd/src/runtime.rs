@@ -104,7 +104,58 @@ pub fn start(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result
         crate::trust::is_trusted(root),
         "package blocks run only in trusted workspaces"
     );
+    ensure!(
+        kind.manifest.show != outpost_protocol::PackageShow::Terminal,
+        "{} runs in a terminal",
+        kind.kind
+    );
     spawn(root, kind, params)
+}
+
+/// Brings `root`'s package blocks in line with its packages: stops blocks
+/// whose kind can't run any more (turned off, removed, workspace not
+/// trusted) and starts one block of each kind that starts with the
+/// workspace (`autostart`, or a sidebar view) and has none.
+pub fn sync_packages(root: &Path) {
+    let kinds = if crate::trust::is_trusted(root) {
+        crate::packages::kinds(root)
+    } else {
+        Vec::new()
+    };
+    let stale: Vec<_> = instances()
+        .values()
+        .filter(|item| item.root == root && !kinds.iter().any(|kind| kind.kind == item.kind))
+        .cloned()
+        .collect();
+    for instance in stale {
+        close(&instance);
+    }
+    for kind in kinds {
+        let starts = kind.manifest.autostart
+            || kind.manifest.place == outpost_protocol::PackagePlace::Sidebar;
+        let running = instances()
+            .values()
+            .any(|item| item.root == root && item.kind == kind.kind);
+        if starts
+            && !running
+            && let Err(error) = spawn(root, &kind, Value::Null)
+        {
+            eprintln!("outpostd: start {}: {error:#}", kind.kind);
+        }
+    }
+}
+
+/// Stops every block of package `id`, in every workspace.
+pub fn stop_package(id: &str) {
+    let prefix = format!("{id}/");
+    let found: Vec<_> = instances()
+        .values()
+        .filter(|item| item.kind.starts_with(&prefix))
+        .cloned()
+        .collect();
+    for instance in found {
+        close(&instance);
+    }
 }
 
 fn spawn(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result<String> {
@@ -117,7 +168,7 @@ fn spawn(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result<Str
         "at most {MAX_INSTANCES} package blocks run in one workspace"
     );
     let argv = crate::packages::argv(kind);
-    let program = crate::extensions::command_program(root, &argv[0])?;
+    let program = crate::packages::command_program(root, &argv[0])?;
     let id = format!(
         "{}:{}",
         kind.kind,
@@ -128,7 +179,7 @@ fn spawn(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result<Str
         .current_dir(root)
         .env("OUTPOST_BLOCK", &id)
         .env("OUTPOST_ROOT", root)
-        .env("OUTPOST_PACKAGE_DIR", &kind.dir)
+        .envs(crate::packages::environment(kind))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -157,7 +208,14 @@ fn spawn(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result<Str
     instances().insert(id.clone(), instance.clone());
     send(
         &instance,
-        &json!({ "type": "start", "id": id, "kind": kind.kind, "params": params, "root": root }),
+        &json!({
+            "type": "start",
+            "id": id,
+            "kind": kind.kind,
+            "params": params,
+            "root": root,
+            "settings": crate::packages::setting_values(kind, false),
+        }),
     )?;
     {
         let instance = instance.clone();

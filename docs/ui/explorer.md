@@ -10,7 +10,7 @@ The explorer shows the workspace's files on the daemon's host. There is always o
 - **Filter files** narrows the tree as you type.
 - **Contents**: for a Markdown file, the list of its headings; a click moves the caret there.
 - **Rows** show a file-type icon, the name in its Git color (blue for untracked, orange for modified), a status letter (`U`, `M`…), and a dot on folders with changes inside.
-- **Extension sections** appear below the tree, each with refresh and fold buttons.
+- **Package sections** appear below the tree: view blocks a package places in the sidebar, each with a fold button. They redraw whenever their block pushes a view.
 
 ## Opening files
 

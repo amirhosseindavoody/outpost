@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 55;
+pub const VERSION: u32 = 56;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -584,40 +584,31 @@ pub enum Request {
     ClientCommandStatus {
         id: u64,
     },
-    ListExtensions,
-    SetExtensionEnabled {
+    /// Turn a package on or off for the open workspace.
+    SetPackageEnabled {
         id: String,
         enabled: bool,
     },
-    ReloadExtensions,
-    RunExtensionCommand {
-        extension: String,
-        command: String,
-    },
-    RunExtensionSidebar {
-        extension: String,
-        sidebar: String,
-    },
-    /// Clone an extension from a Git URL into the user extensions folder.
-    InstallExtension {
+    /// Clone a package from a Git URL into the user packages folder.
+    InstallPackage {
         url: String,
         /// A branch or tag; the default branch when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         git_ref: Option<String>,
-        /// Replace an extension with the same id that was installed from a URL.
+        /// Replace a package with the same id that was installed from a URL.
         #[serde(default)]
         update: bool,
     },
-    /// Remove a user extension that was installed from a URL.
-    UninstallExtension {
+    /// Remove a user package that was installed from a URL.
+    UninstallPackage {
         id: String,
     },
-    /// An extension's settings: values, and which secrets are set.
-    ExtensionSettings {
+    /// A package's settings: values, and which secrets are set.
+    PackageSettings {
         id: String,
     },
     /// Change settings: a value per key; a secret takes a string, or null to clear it.
-    SetExtensionSettings {
+    SetPackageSettings {
         id: String,
         values: std::collections::BTreeMap<String, serde_json::Value>,
     },
@@ -1236,11 +1227,160 @@ pub struct PackageInfo {
     /// `workspace` or `user`.
     pub source: String,
     pub path: String,
-    pub kinds: Vec<String>,
+    /// Whether it is on for this workspace.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Its block kinds as the manifest lists them; each is
+    /// `<package id>/<kind>` in the block registry.
+    #[serde(default)]
+    pub kinds: Vec<PackageKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<PackageSetting>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
+}
+
+/// A package's `outpost.json`: what it is and the block kinds it ships.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageManifest {
+    pub outpost: u32,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub requires: Vec<String>,
+    #[serde(default)]
+    pub settings: Vec<PackageSetting>,
+    pub blocks: Vec<PackageKind>,
+}
+
+/// How a block shows itself: a view it pushes, a program in a terminal, or
+/// nothing (a service that runs in the background).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageShow {
+    View,
+    Terminal,
+    None,
+}
+
+/// Where a view block shows: a tab in the dock, or a section of the sidebar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackagePlace {
+    #[default]
+    Dock,
+    Sidebar,
+}
+
+/// One block kind of a package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageKind {
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub show: PackageShow,
+    #[serde(default)]
+    pub place: PackagePlace,
+    pub run: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<PackageMethod>,
+    /// Event topics the block gets as `event` lines from its start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscribe: Vec<String>,
+    /// One block of this kind starts with the workspace (a service).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub autostart: bool,
+    /// Files this kind opens, beside the built-in viewers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<PackageOpens>,
+    /// Languages it adds to the editor, by file extension or name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<PackageLanguage>,
+    /// Patterns the editor colours.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlighters: Vec<PackageHighlighter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageMethod {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
+    /// Lists the method in the command palette under this title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<String>,
+    /// A key that calls it, such as `mod+shift+n`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageOpens {
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub globs: Vec<String>,
+    /// Against the built-in viewers: the text editor is 0, tables 60, images 70.
+    #[serde(default)]
+    pub priority: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageLanguage {
+    pub id: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub filenames: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "mapsTo")]
+    pub maps_to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageHighlighter {
+    pub id: String,
+    pub pattern: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    pub color: String,
+}
+
+/// A setting the user fills in; a package's programs get it as
+/// `OUTPOST_SETTING_<KEY>` and in `start`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageSetting {
+    pub key: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// `text`, `switch` or `secret`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<serde_json::Value>,
 }
 
 /// One block instance: `<kind>:<key>`, a title, and what it is doing
@@ -1596,189 +1736,6 @@ pub struct GitCommitFile {
     pub original_path: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExtensionSource {
-    Workspace,
-    User,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExtensionOutputMode {
-    Buffer,
-    Terminal,
-    None,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionCommand {
-    pub id: String,
-    pub title: String,
-    pub run: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-    pub output: ExtensionOutputMode,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionHighlighter {
-    pub id: String,
-    pub pattern: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
-    pub color: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionSidebar {
-    pub id: String,
-    pub title: String,
-    pub run: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refresh: Option<bool>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionLanguage {
-    pub id: String,
-    #[serde(default)]
-    pub extensions: Vec<String>,
-    #[serde(default)]
-    pub filenames: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", rename = "mapsTo")]
-    pub maps_to: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionContributes {
-    #[serde(default)]
-    pub commands: Vec<ExtensionCommand>,
-    #[serde(default)]
-    pub highlighters: Vec<ExtensionHighlighter>,
-    #[serde(default)]
-    pub sidebar: Vec<ExtensionSidebar>,
-    #[serde(default)]
-    pub languages: Vec<ExtensionLanguage>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub blocks: Vec<ExtensionBlock>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub openers: Vec<ExtensionOpener>,
-    /// Settings the user fills in; the extension's programs get them as
-    /// `OUTPOST_SETTING_<KEY>` environment variables.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub settings: Vec<ExtensionSetting>,
-    /// Keys that run one of the extension's commands in the window.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keybindings: Vec<ExtensionKeybinding>,
-    /// Programs the daemon runs when something happens in the workspace.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub events: Vec<ExtensionEventHandler>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionKeybinding {
-    /// Such as `mod+shift+n` or `f6`.
-    pub key: String,
-    /// The id of one of the extension's commands.
-    pub command: String,
-}
-
-/// Runs `run` in the workspace root with the event as JSON on stdin
-/// (`{"event", ...}`), for each event named in `on`: `agent_status`,
-/// `terminal_activity`, `terminal_exit` or `file_saved`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionEventHandler {
-    pub id: String,
-    pub on: Vec<String>,
-    pub run: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionSetting {
-    pub key: String,
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
-    /// `text`, `switch` or `secret`.
-    #[serde(rename = "type")]
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default: Option<serde_json::Value>,
-}
-
-/// A block kind an extension adds: a program the daemon runs for each call,
-/// with the call as JSON on stdin (`{"method", "args"}`) and the result as
-/// JSON on stdout. `render` draws it: a `form` tree of widgets, or `tui`
-/// text with escape sequences for a terminal surface. Only in trusted
-/// workspaces.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionBlock {
-    pub id: String,
-    pub title: String,
-    pub run: Vec<String>,
-    /// `form` or `tui`.
-    pub view: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub methods: Vec<ExtensionBlockMethod>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionBlockMethod {
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_schema: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_schema: Option<serde_json::Value>,
-}
-
-/// Opens files in one of the extension's blocks: by extension or glob, with
-/// a priority against the built-in openers (the text editor is 0).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionOpener {
-    pub id: String,
-    pub title: String,
-    /// The id of a block in the same extension.
-    pub block: String,
-    #[serde(default)]
-    pub extensions: Vec<String>,
-    #[serde(default)]
-    pub globs: Vec<String>,
-    #[serde(default)]
-    pub priority: i32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExtensionEntry {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub description: String,
-    pub source: ExtensionSource,
-    pub enabled: bool,
-    pub trusted_required: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(default)]
-    pub contributes: ExtensionContributes,
-    /// The Git URL a user extension was installed from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub installed_from: Option<String>,
-    /// What the extension needs: `protocol:<n>`, `program:<name>` and
-    /// `os:<name>`, which the daemon checks, and `client:<feature>`, which
-    /// the window checks.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub requires: Vec<String>,
-    /// The requirements the daemon can't meet. The extension doesn't run
-    /// while any is missing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub missing: Vec<String>,
-}
-
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
@@ -2104,21 +2061,13 @@ pub enum Response {
         #[serde(default)]
         result: Option<String>,
     },
-    Extensions {
-        entries: Vec<ExtensionEntry>,
-    },
-    ExtensionSettings {
+    PackageSettings {
         id: String,
         /// Values of the settings that aren't secrets, defaults included.
         values: std::collections::BTreeMap<String, serde_json::Value>,
         /// The keys of secrets that have a value.
         #[serde(default)]
         secrets_set: Vec<String>,
-    },
-    ExtensionRun {
-        exit_code: i32,
-        stdout: String,
-        stderr: String,
     },
     Ok,
     Error {
@@ -2501,30 +2450,20 @@ mod tests {
                 result: Some("closed".into()),
             },
             Request::ClientCommandStatus { id: 7 },
-            Request::ListExtensions,
-            Request::SetExtensionEnabled {
+            Request::SetPackageEnabled {
                 id: "user.tools".into(),
                 enabled: false,
             },
-            Request::ReloadExtensions,
-            Request::RunExtensionCommand {
-                extension: "user.tools".into(),
-                command: "echo".into(),
-            },
-            Request::InstallExtension {
+            Request::InstallPackage {
                 url: "https://example.com/notes.git".into(),
                 git_ref: Some("v1".into()),
                 update: false,
             },
-            Request::UninstallExtension { id: "notes".into() },
-            Request::ExtensionSettings { id: "notes".into() },
-            Request::SetExtensionSettings {
+            Request::UninstallPackage { id: "notes".into() },
+            Request::PackageSettings { id: "notes".into() },
+            Request::SetPackageSettings {
                 id: "notes".into(),
                 values: [("token".to_owned(), serde_json::Value::Null)].into(),
-            },
-            Request::RunExtensionSidebar {
-                extension: "user.tools".into(),
-                sidebar: "items".into(),
             },
             Request::AgentList,
             Request::AgentListAll,
@@ -2879,89 +2818,10 @@ mod tests {
                 claimed: true,
                 result: Some("closed".into()),
             },
-            Response::ExtensionSettings {
+            Response::PackageSettings {
                 id: "notes".into(),
                 values: [("verbose".to_owned(), serde_json::json!(true))].into(),
                 secrets_set: vec!["token".into()],
-            },
-            Response::Extensions {
-                entries: vec![ExtensionEntry {
-                    id: "user.tools".into(),
-                    name: "User Tools".into(),
-                    version: "1.0.0".into(),
-                    description: "tools".into(),
-                    source: ExtensionSource::User,
-                    enabled: true,
-                    trusted_required: false,
-                    error: None,
-                    contributes: ExtensionContributes {
-                        commands: vec![ExtensionCommand {
-                            id: "echo".into(),
-                            title: "Echo".into(),
-                            run: vec!["/bin/echo".into(), "hi".into()],
-                            cwd: Some("workspace".into()),
-                            output: ExtensionOutputMode::Buffer,
-                        }],
-                        highlighters: vec![ExtensionHighlighter {
-                            id: "todo".into(),
-                            pattern: "TODO".into(),
-                            scope: Some("*.rs".into()),
-                            color: "keyword".into(),
-                        }],
-                        sidebar: vec![ExtensionSidebar {
-                            id: "items".into(),
-                            title: "Items".into(),
-                            run: vec!["/bin/echo".into()],
-                            refresh: Some(true),
-                        }],
-                        languages: vec![],
-                        blocks: vec![ExtensionBlock {
-                            id: "notes".into(),
-                            title: "Notes".into(),
-                            run: vec!["./notes".into()],
-                            view: "form".into(),
-                            icon: None,
-                            methods: vec![ExtensionBlockMethod {
-                                name: "add".into(),
-                                description: "Adds a note".into(),
-                                input_schema: None,
-                                output_schema: None,
-                            }],
-                        }],
-                        openers: vec![ExtensionOpener {
-                            id: "notes".into(),
-                            title: "Notes".into(),
-                            block: "notes".into(),
-                            extensions: vec!["note".into()],
-                            globs: vec![],
-                            priority: 50,
-                        }],
-                        settings: vec![ExtensionSetting {
-                            key: "token".into(),
-                            title: "API token".into(),
-                            description: String::new(),
-                            kind: "secret".into(),
-                            default: None,
-                        }],
-                        keybindings: vec![ExtensionKeybinding {
-                            key: "mod+shift+e".into(),
-                            command: "echo".into(),
-                        }],
-                        events: vec![ExtensionEventHandler {
-                            id: "log".into(),
-                            on: vec!["agent_status".into()],
-                            run: vec!["./log".into()],
-                        }],
-                    },
-                    installed_from: Some("https://example.com/notes.git".into()),
-                    requires: vec!["program:git".into(), "client:form".into()],
-                    missing: vec!["program:git".into()],
-                }],
-            },
-            Response::ExtensionRun {
-                exit_code: 0,
-                stdout: "hi\n".into(),
-                stderr: String::new(),
             },
             Response::WorkspaceTrust {
                 choice: TrustChoice::Restricted,
@@ -3069,22 +2929,24 @@ mod tests {
     }
 
     #[test]
-    fn extension_commands_default_omitted_fields() {
-        let command: ExtensionCommand = serde_json::from_str(
-            r#"{"id":"echo","title":"Echo","run":["echo","hi"],"output":"none"}"#,
+    fn a_package_manifest_defaults_omitted_fields_and_refuses_unknown_ones() {
+        let manifest: PackageManifest = serde_json::from_str(
+            r#"{"outpost":2,"id":"a.b","name":"A","version":"1","blocks":[{"kind":"k","title":"K","show":"view","run":["x"]}]}"#,
         )
         .unwrap();
-        assert_eq!(command.cwd, None);
-        assert_eq!(command.output, ExtensionOutputMode::None);
-        let sidebar: ExtensionSidebar =
-            serde_json::from_str(r#"{"id":"items","title":"Items","run":["echo"]}"#).unwrap();
-        assert_eq!(sidebar.refresh, None);
-        let entry: ExtensionEntry = serde_json::from_str(
-            r#"{"id":"user.tools","name":"User","version":"1","description":"","source":"workspace","enabled":false,"trusted_required":true}"#,
+        let kind = &manifest.blocks[0];
+        assert_eq!(kind.place, PackagePlace::Dock);
+        assert!(!kind.autostart && kind.opens.is_none() && kind.methods.is_empty());
+        assert!(manifest.settings.is_empty());
+        assert!(serde_json::from_str::<PackageManifest>(
+            r#"{"outpost":2,"id":"a.b","name":"A","version":"1","contributes":{},"blocks":[]}"#
+        )
+        .is_err());
+        let info: PackageInfo = serde_json::from_str(
+            r#"{"id":"a.b","name":"A","version":"1","description":"","source":"user","path":"/p"}"#,
         )
         .unwrap();
-        assert!(entry.error.is_none());
-        assert!(entry.contributes.commands.is_empty());
+        assert!(info.enabled && info.kinds.is_empty());
     }
 
     #[test]
@@ -3206,7 +3068,32 @@ mod tests {
             description: String::new(),
             source: "user".into(),
             path: "/p".into(),
-            kinds: vec!["dev.outpost.counter/counter".into()],
+            enabled: true,
+            kinds: vec![PackageKind {
+                kind: "counter".into(),
+                title: "Counter".into(),
+                description: String::new(),
+                icon: None,
+                show: PackageShow::View,
+                place: PackagePlace::Dock,
+                run: vec!["python3".into()],
+                methods: vec![PackageMethod {
+                    name: "increment".into(),
+                    description: String::new(),
+                    input_schema: None,
+                    output_schema: None,
+                    palette: Some("Add one".into()),
+                    key: None,
+                }],
+                subscribe: Vec::new(),
+                autostart: false,
+                opens: None,
+                languages: Vec::new(),
+                highlighters: Vec::new(),
+            }],
+            settings: Vec::new(),
+            requires: Vec::new(),
+            installed_from: None,
             error: None,
             missing: Vec::new(),
         };

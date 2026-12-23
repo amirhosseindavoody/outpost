@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { settingsChanges } from "./extensionInstall";
+import { settingsChanges } from "./packageInstall";
 
 test("a settings form sends only what changed, and never a blank secret", () => {
   const kinds = { greeting: "text", loud: "switch", token: "secret", other: "secret" } as const;

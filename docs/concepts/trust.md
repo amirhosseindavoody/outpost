@@ -4,7 +4,7 @@ Opening a folder shouldn't run its code. A new workspace therefore starts **rest
 
 | Choice | What runs |
 | --- | --- |
-| **Restricted** (default) | Files, editing, Git, search and terminals work. Language servers, workspace extensions, extension blocks, agents that need trust (such as Copilot), and environment activation stay off. |
+| **Restricted** (default) | Files, editing, Git, search and terminals work. Language servers, workspace packages, package blocks, agents that need trust (such as Copilot), and environment activation stay off. |
 | **Trusted** | Everything. New terminals get the project's environment (see below). |
 | **Blocked** | As restricted, and terminals don't start either. A banner says so. |
 
@@ -25,5 +25,5 @@ The daemon gives each tool 5 seconds and ignores a failure. The status bar shows
 
 ## Where else trust matters
 
-- Workspace extensions in `.outpost/extensions/` load only in a trusted workspace. User extensions (installed on the host) load in every workspace, and their commands and event handlers run there, but extension blocks of either kind run only in a trusted workspace. See [extensions](extensions.md).
+- Workspace packages in `.outpost/packages/` show only in a trusted workspace, and the blocks of any package, a user package installed on the host included, run only in a trusted workspace. See [packages](packages.md).
 - A workspace's `.outpost/settings.json` can never set a shell, shell arguments or language servers, trusted or not. Those come only from the daemon config on the host. See [settings](settings.md).

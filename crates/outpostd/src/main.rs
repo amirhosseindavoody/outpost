@@ -18,7 +18,6 @@ mod commands;
 #[cfg(unix)]
 mod events;
 #[cfg(unix)]
-mod extensions;
 #[cfg(unix)]
 mod git;
 #[cfg(unix)]

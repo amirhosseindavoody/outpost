@@ -33,7 +33,7 @@ async function openPath(app: App, path: string) {
   }
   await app.waitFor(`id:entry-${path}`);
   await app.press(`id:entry-${path}`);
-  // A file tab's id is its path; a viewer's is `view:<path>`; an extension
+  // A file tab's id is its path; a viewer's is `view:<path>`; a package
   // block opened on a file has a block id, so only wait for something to open.
   await app.waitUntil(() => app.shows(`id:editor-tab-${path}`) || app.shows(`id:editor-tab-view:${path}`) || says(app, `: ${path.split("/").pop()}`), { timeout: 15_000 });
   await app.wait(800);
@@ -128,9 +128,9 @@ test("settings", async () => {
   await shot(app, "settings-local-editor");
   await app.press("id:settings-category-interface");
   await shot(app, "settings-interface");
-  await app.press("id:settings-category-extensions");
+  await app.press("id:settings-category-packages");
   await app.wait(1000);
-  await shot(app, "settings-extensions");
+  await shot(app, "settings-packages");
   await app.press("id:settings-scope-daemon");
   await app.press("id:settings-category-agents");
   await app.wait(1500);
@@ -139,11 +139,11 @@ test("settings", async () => {
   await shot(app, "settings-workspace");
 }, 120_000);
 
-test("an extension block opened on a file", async () => {
+test("a package block opened on a file", async () => {
   const app = await open("../../App.tsx");
   await openPath(app, "data/todo.note");
   await app.waitUntil(() => says(app, "Notes in data/todo.note"), { timeout: 20_000 });
-  await shot(app, "extension-form-block");
+  await shot(app, "package-notes-board");
 }, 60_000);
 
 test("an agent session: conversation, changes, artifacts, side question, fork", async () => {
@@ -210,7 +210,7 @@ test("terminal activity, ports and a link from a terminal", async () => {
   await app.press("id:url-offer-dismiss");
 }, 240_000);
 
-test("the workspace rail, a terminal in the dock, an extension that can't run", async () => {
+test("the workspace rail, a terminal in the dock, a package that can't run", async () => {
   const app = await open("../../App.tsx");
   await palette(app, "Close all tabs");
   await app.wait(500);
@@ -228,8 +228,8 @@ test("the workspace rail, a terminal in the dock, an extension that can't run", 
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-view");
   await app.press("id:settings-scope-local");
-  await app.press("id:settings-category-extensions");
-  await app.press("id:reload-extensions");
+  await app.press("id:settings-category-packages");
+  await app.press("id:reload-packages");
   await app.waitUntil(() => says(app, "Graph view"), { timeout: 10_000 });
-  await shot(app, "settings-extension-requires");
+  await shot(app, "settings-package-requires");
 }, 90_000);

@@ -4,11 +4,11 @@
 .
 ├── App.tsx                  the window: composes every pane
 ├── src/                     the TSX app
-│   ├── blocks/              block and opener registries, viewers, extension blocks
+│   ├── blocks/              block and opener registries, viewers, package views
 │   ├── state/               logic without UI: commands, hosts, ports, prompts, activity
 │   ├── workspace/           dock blocks: explorer block, activity list, ports list
 │   ├── ui/                  design system: tokens, buttons, controls, panels
-│   ├── settings/            the extension manager in Settings
+│   ├── settings/            the package manager in Settings
 │   └── locales/             English, German and Persian strings
 ├── crates/
 │   ├── outpost-protocol/    frames, requests, responses, events, block CLI
@@ -41,7 +41,9 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `agent/` | Agent sessions: ACP, Codex and Claude JSON lines, processes, the mock agent. |
 | `agent_setup.rs` | Teach agents to use outpost: stub skills and session hooks. |
 | `blocks.rs` | The block registry: kinds, methods, schemas, `block_call`. |
-| `extensions.rs` | Manifests, installs from Git, settings, event handlers and requirements. |
+| `packages.rs` | Package manifests, switches per workspace, installs from Git, settings and requirements. |
+| `runtime.rs` | Package blocks as long-lived programs: start, calls, views, services that start with the workspace. |
+| `bus.rs` | The workspace's event bus behind `events_poll`, `outpost events --topic` and package subscriptions. |
 | `commands.rs` | The client-command queue behind `outpost open`, `run` and `show`. |
 | `archive.rs` | Zip and tar archives read as folders. |
 | `ports.rs` | Ports that programs in workspace terminals listen on. |

@@ -388,14 +388,6 @@ impl Session {
                 });
             }
         }
-        for (extension, block) in crate::extensions::blocks(self.workspace()?.path())? {
-            blocks.push(BlockInstance {
-                id: format!("ext:{extension}/{}", block.id),
-                kind: "ext".into(),
-                title: block.title,
-                activity: None,
-            });
-        }
         for session in state.agents.list(self.workspace()?)? {
             blocks.push(BlockInstance {
                 id: format!("agent:{}", session.id),
@@ -565,7 +557,41 @@ impl Session {
                     .get("params")
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                serde_json::json!({ "id": crate::runtime::start(&root, &found, params)? })
+                if found.manifest.show == outpost_protocol::PackageShow::Terminal {
+                    // A terminal block is a terminal that runs the kind's program.
+                    ensure!(
+                        crate::trust::is_trusted(&root),
+                        "package blocks run only in trusted workspaces"
+                    );
+                    let config = config
+                        .lock()
+                        .map_err(|_| anyhow!("daemon configuration unavailable"))?
+                        .config()
+                        .clone();
+                    let workspace = self.workspace()?;
+                    let mut extra = terminal_environment(workspace)?;
+                    extra.extend(crate::packages::environment(&found));
+                    extra.push(("OUTPOST_BLOCK_KIND".into(), found.kind.clone()));
+                    if let Some(path) = params.get("path").and_then(serde_json::Value::as_str) {
+                        extra.push(("OUTPOST_BLOCK_PATH".into(), path.to_owned()));
+                    }
+                    let size = outpost_protocol::TerminalSize {
+                        rows: number("rows", 24),
+                        cols: number("cols", 80),
+                    };
+                    let session = state.ptys()?.spawn_program(
+                        workspace,
+                        &config,
+                        &found.manifest.title,
+                        &crate::packages::argv(&found),
+                        size,
+                        &extra,
+                    )?;
+                    crate::events::pulse();
+                    serde_json::json!({ "id": format!("terminal:{}", session.id) })
+                } else {
+                    serde_json::json!({ "id": crate::runtime::start(&root, &found, params)? })
+                }
             }
             other => bail!("{other} blocks are not created with block_new"),
         })
@@ -616,18 +642,6 @@ impl Session {
         let call =
             |session: &mut Self, request: Request| session.request(request, config, buffers, state);
         Ok(match (kind, method) {
-            ("ext", _) => {
-                let (extension, block) = key
-                    .split_once('/')
-                    .context("extension block ids look like ext:<extension>/<block>")?;
-                crate::extensions::call_block(
-                    self.workspace()?.path(),
-                    extension,
-                    block,
-                    method,
-                    &args,
-                )?
-            }
             ("terminal", "snapshot" | "read") => {
                 let offset = if method == "read" {
                     number("offset").unwrap_or(0)
@@ -860,6 +874,7 @@ impl Session {
                     .context("workspace path must be UTF-8")?
                     .to_owned();
                 self.lsp = Some(state.lsp.open(workspace.path(), config)?);
+                crate::runtime::sync_packages(workspace.path());
                 self.workspace = Some(workspace);
                 Response::Opened { root }
             }
@@ -1023,19 +1038,11 @@ impl Session {
                     "file.saved",
                     serde_json::json!({ "path": path }),
                 );
-                crate::extensions::emit(
-                    workspace.path(),
-                    "file_saved",
-                    serde_json::json!({ "path": path }),
-                );
                 Response::Ok
             }
             Request::BlockKinds => {
                 let mut kinds = crate::blocks::kinds();
                 if let Ok(workspace) = self.workspace() {
-                    for (extension, block) in crate::extensions::blocks(workspace.path())? {
-                        kinds.push(crate::blocks::extension_kind(&extension, &block));
-                    }
                     kinds.extend(
                         crate::packages::kinds(workspace.path())
                             .iter()
@@ -1057,14 +1064,7 @@ impl Session {
                     .into_iter()
                     .find(|block| block.id == id)
                     .with_context(|| format!("no block {id} in this workspace"))?;
-                let methods = if block.kind == "ext" {
-                    crate::extensions::blocks(self.workspace()?.path())?
-                        .into_iter()
-                        .map(|(extension, item)| crate::blocks::extension_kind(&extension, &item))
-                        .find(|kind| kind.kind == id)
-                        .map(|kind| kind.methods)
-                        .unwrap_or_default()
-                } else if let Some(methods) =
+                let methods = if let Some(methods) =
                     crate::blocks::window_methods(&self.root()?, &block.kind)
                 {
                     methods
@@ -1275,6 +1275,7 @@ impl Session {
                 if choice != outpost_protocol::TrustChoice::Trusted {
                     self.lsp()?.clear();
                 }
+                crate::runtime::sync_packages(&root);
                 workspace_trust_response(self.workspace()?)?
             }
             Request::WorkspaceConfigUpdate { json } => {
@@ -1772,11 +1773,6 @@ impl Session {
                     "file.saved",
                     serde_json::json!({ "path": path }),
                 );
-                crate::extensions::emit(
-                    self.workspace()?.path(),
-                    "file_saved",
-                    serde_json::json!({ "path": path }),
-                );
                 saved
             }
             Request::BufferReloadAs {
@@ -2051,72 +2047,51 @@ impl Session {
                     result: status.result,
                 }
             }
-            Request::ListExtensions | Request::ReloadExtensions => {
+            Request::SetPackageEnabled { id, enabled } => {
                 let workspace = self.workspace()?;
-                Response::Extensions {
-                    entries: crate::extensions::list(workspace.path())?,
+                crate::packages::set_enabled(workspace.path(), &id, enabled)?;
+                crate::runtime::sync_packages(workspace.path());
+                Response::Packages {
+                    packages: crate::packages::infos(workspace.path()),
                 }
             }
-            Request::SetExtensionEnabled { id, enabled } => {
-                let workspace = self.workspace()?;
-                Response::Extensions {
-                    entries: crate::extensions::set_enabled(workspace.path(), &id, enabled)?,
-                }
-            }
-            Request::InstallExtension {
+            Request::InstallPackage {
                 url,
                 git_ref,
                 update,
             } => {
                 let workspace = self.workspace()?;
-                let entries =
-                    crate::extensions::install(workspace.path(), &url, git_ref.as_deref(), update)?;
-                crate::events::pulse();
-                Response::Extensions { entries }
+                let id = crate::packages::install(workspace.path(), &url, git_ref.as_deref(), update)?;
+                // An update replaces the program: its running blocks stop.
+                crate::runtime::stop_package(&id);
+                crate::runtime::sync_packages(workspace.path());
+                Response::Packages {
+                    packages: crate::packages::infos(workspace.path()),
+                }
             }
-            Request::UninstallExtension { id } => {
+            Request::UninstallPackage { id } => {
                 let workspace = self.workspace()?;
-                let entries = crate::extensions::uninstall(workspace.path(), &id)?;
-                crate::events::pulse();
-                Response::Extensions { entries }
+                crate::runtime::stop_package(&id);
+                crate::packages::uninstall(&id)?;
+                Response::Packages {
+                    packages: crate::packages::infos(workspace.path()),
+                }
             }
-            Request::ExtensionSettings { id } => {
-                let workspace = self.workspace()?;
-                let (values, secrets_set) = crate::extensions::settings(workspace.path(), &id)?;
-                Response::ExtensionSettings {
+            Request::PackageSettings { id } => {
+                let (values, secrets_set) = crate::packages::settings(self.workspace()?.path(), &id)?;
+                Response::PackageSettings {
                     id,
                     values,
                     secrets_set,
                 }
             }
-            Request::SetExtensionSettings { id, values } => {
-                let workspace = self.workspace()?;
+            Request::SetPackageSettings { id, values } => {
                 let (values, secrets_set) =
-                    crate::extensions::set_settings(workspace.path(), &id, values)?;
-                Response::ExtensionSettings {
+                    crate::packages::set_settings(self.workspace()?.path(), &id, values)?;
+                Response::PackageSettings {
                     id,
                     values,
                     secrets_set,
-                }
-            }
-            Request::RunExtensionCommand { extension, command } => {
-                let workspace = self.workspace()?;
-                let output =
-                    crate::extensions::run_command(workspace.path(), &extension, &command)?;
-                Response::ExtensionRun {
-                    exit_code: output.exit_code,
-                    stdout: output.stdout,
-                    stderr: output.stderr,
-                }
-            }
-            Request::RunExtensionSidebar { extension, sidebar } => {
-                let workspace = self.workspace()?;
-                let output =
-                    crate::extensions::run_sidebar(workspace.path(), &extension, &sidebar)?;
-                Response::ExtensionRun {
-                    exit_code: output.exit_code,
-                    stdout: output.stdout,
-                    stderr: output.stderr,
                 }
             }
             Request::StreamSubscribe

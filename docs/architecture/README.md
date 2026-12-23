@@ -5,7 +5,7 @@ outpost is three programs that talk one protocol:
 | Program | Runs on | Job |
 | --- | --- | --- |
 | `outpost` desktop app | Your machine (Linux, or Windows as the portable `outpost.exe`) | Draws the window with [Native Shell](https://nsh.dev). Holds no project state of its own beyond layout and drafts it can rebuild. |
-| `outpostd` daemon | The machine with the code (Linux only) | Owns the workspace: files, buffers, terminals, Git, language servers, agent sessions, extensions and the block registry. |
+| `outpostd` daemon | The machine with the code (Linux only) | Owns the workspace: files, buffers, terminals, Git, language servers, agent sessions, package blocks and the block registry. |
 | `outpost` CLI | Either machine, and inside every terminal the daemon starts | Opens the app, controls the daemon, and drives a running window or its blocks from a script. |
 
 ```mermaid
@@ -18,7 +18,7 @@ flowchart LR
   subgraph Host["Workspace host (Linux)"]
     Gateway["outpostd --stdio<br/>(SSH gateway)"]
     Daemon["outpostd<br/>(one per user)"]
-    Kids["shells, agents,<br/>language servers,<br/>extension programs"]
+    Kids["shells, agents,<br/>language servers,<br/>package blocks"]
     CLI["outpost CLI<br/>in a terminal"]
     Gateway --> Daemon
     Daemon --> Kids
@@ -36,7 +36,7 @@ The daemon is the source of truth. That one rule explains most of outpost's beha
 - **Two windows on one workspace see the same buffers.** Edits go to the daemon with a revision number; the daemon decides what is saved. See [files and saving](../behavior/files-and-saving.md).
 - **Agent sessions outlive the window.** The daemon runs the agent process and keeps its transcript. See [agent sessions](../behavior/agents.md).
 - **Settings that start programs live on the daemon's host.** A workspace file can't set a shell or a language server. See [settings](../concepts/settings.md).
-- **Extensions run where the code is.** The daemon runs their programs and event handlers, with or without a window. See [extensions](../concepts/extensions.md).
+- **Packages run where the code is.** The daemon runs their block programs and services, with or without a window. See [packages](../concepts/packages.md).
 
 The app keeps what only a window needs: tab order, splits, the sidebar width, scrollback it last saw, and unsaved drafts while the connection is down. It rebuilds the rest from the daemon after a reconnect.
 
