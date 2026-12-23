@@ -106,3 +106,16 @@ outpost block call workspace run '{"action":"open-settings"}'
 ```
 
 `workspace run` takes the id of a command in the window's palette.
+
+## What the window shows
+
+The window serves blocks of its own: every file open in the editor (`editor:<path>`), viewers (`table:`, `image:`, `hex:`, `ansi:`, `archive:` and the path), diffs, explorers in the dock, and `settings`, `history`, `ports`. They show in `outpost block list` while the window has them open, and calls on them go to the window, so they need one open on the workspace.
+
+```sh
+outpost block call editor:src/main.rs text        # the buffer, unsaved edits included
+outpost block call editor:src/main.rs selection   # carets and selected text, 1-based
+outpost block call editor:src/main.rs goto '{"line":40}'
+outpost block call editor:src/main.rs save
+outpost block call table:data/cities.csv describe
+outpost block call settings close
+```

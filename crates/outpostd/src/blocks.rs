@@ -44,6 +44,169 @@ pub(crate) fn selection(root: &str) -> Option<(Vec<String>, u64)> {
         .cloned()
 }
 
+/// Kinds the daemon serves itself; a window can't report a kind by one of
+/// these names.
+const DAEMON_KINDS: [&str; 5] = ["terminal", "agent", "files", "workspace", "ext"];
+const MAX_WINDOW_KINDS: usize = 64;
+const MAX_WINDOW_METHODS: usize = 64;
+const MAX_WINDOW_BLOCKS: usize = 2000;
+
+/// What one window connection last reported: the kinds it serves and the
+/// instances it shows, by workspace root and connection id.
+type WindowReport = (Vec<BlockKindInfo>, Vec<outpost_protocol::BlockInstance>);
+static WINDOWS: std::sync::Mutex<std::collections::BTreeMap<(String, u64), WindowReport>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn windows()
+-> std::sync::MutexGuard<'static, std::collections::BTreeMap<(String, u64), WindowReport>> {
+    WINDOWS.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn valid_name(name: &str, max: usize, extra: char) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|first| first.is_ascii_lowercase())
+        && name.len() <= max
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == extra)
+}
+
+/// Keeps a window's kinds and instances (`window_blocks`), replacing what the
+/// same connection reported before.
+pub(crate) fn set_window(
+    root: &str,
+    connection: u64,
+    mut kinds: Vec<BlockKindInfo>,
+    blocks: Vec<outpost_protocol::BlockInstance>,
+) -> Result<()> {
+    ensure!(
+        kinds.len() <= MAX_WINDOW_KINDS,
+        "a window serves at most {MAX_WINDOW_KINDS} kinds"
+    );
+    ensure!(
+        blocks.len() <= MAX_WINDOW_BLOCKS,
+        "a window reports at most {MAX_WINDOW_BLOCKS} blocks"
+    );
+    for kind in &mut kinds {
+        ensure!(
+            valid_name(&kind.kind, 32, '-') && !DAEMON_KINDS.contains(&kind.kind.as_str()),
+            "a window can't serve a kind named {:?}",
+            kind.kind
+        );
+        ensure!(
+            kind.methods.len() <= MAX_WINDOW_METHODS,
+            "{} has too many methods",
+            kind.kind
+        );
+        ensure!(
+            kind.title.len() <= 200 && kind.description.len() <= 2000,
+            "{}'s title or description is too long",
+            kind.kind
+        );
+        for method in &kind.methods {
+            ensure!(
+                valid_name(&method.name, 32, '_') && method.name != "new",
+                "{} has a method named {:?}",
+                kind.kind,
+                method.name
+            );
+            ensure!(
+                method.description.len() <= 2000,
+                "{}.{}'s description is too long",
+                kind.kind,
+                method.name
+            );
+        }
+        kind.window = true;
+        kind.creatable = false;
+    }
+    for block in &blocks {
+        ensure!(
+            kinds.iter().any(|kind| kind.kind == block.kind),
+            "block {} has a kind the window doesn't serve",
+            block.id
+        );
+        ensure!(
+            block.id == block.kind || block.id.starts_with(&format!("{}:", block.kind)),
+            "block {} doesn't start with its kind",
+            block.id
+        );
+        ensure!(
+            block.id.len() <= 4200 && block.title.len() <= 1000,
+            "block {} is too long",
+            block.id
+        );
+    }
+    windows().insert((root.to_owned(), connection), (kinds, blocks));
+    Ok(())
+}
+
+/// Forgets what a connection reported, when it closes.
+pub(crate) fn drop_window(connection: u64) {
+    windows().retain(|(_, owner), _| *owner != connection);
+}
+
+/// The kinds the workspace's windows serve, one of each name.
+pub(crate) fn window_kinds(root: &str) -> Vec<BlockKindInfo> {
+    let mut kinds: Vec<BlockKindInfo> = Vec::new();
+    for ((owner, _), (reported, _)) in windows().iter() {
+        if owner != root {
+            continue;
+        }
+        for kind in reported {
+            if !kinds.iter().any(|known| known.kind == kind.kind) {
+                kinds.push(kind.clone());
+            }
+        }
+    }
+    kinds
+}
+
+/// The instances the workspace's windows show, one of each id.
+pub(crate) fn window_blocks(root: &str) -> Vec<outpost_protocol::BlockInstance> {
+    let mut blocks: Vec<outpost_protocol::BlockInstance> = Vec::new();
+    for ((owner, _), (_, reported)) in windows().iter() {
+        if owner != root {
+            continue;
+        }
+        for block in reported {
+            if !blocks.iter().any(|known| known.id == block.id) {
+                blocks.push(block.clone());
+            }
+        }
+    }
+    blocks
+}
+
+/// A window kind's methods, or None when no window serves `kind`.
+pub(crate) fn window_methods(root: &str, kind: &str) -> Option<Vec<BlockMethod>> {
+    if DAEMON_KINDS.contains(&kind) {
+        return None;
+    }
+    window_kinds(root)
+        .into_iter()
+        .find(|info| info.kind == kind)
+        .map(|info| info.methods)
+}
+
+/// A window's answer to a `block_call` client command: the value of
+/// `{"ok":true,"value":…}`, or the message of `{"ok":false,"error":"…"}`.
+pub(crate) fn window_result(raw: &str) -> Result<Value> {
+    let parsed: Value = serde_json::from_str(raw).map_err(|_| {
+        anyhow::anyhow!(
+            "the window answered: {}",
+            raw.chars().take(200).collect::<String>()
+        )
+    })?;
+    if parsed["ok"].as_bool() == Some(true) {
+        return Ok(parsed.get("value").cloned().unwrap_or(Value::Null));
+    }
+    bail!(
+        "{}",
+        parsed["error"]
+            .as_str()
+            .unwrap_or("the window couldn't run the call")
+    )
+}
+
 fn method(name: &str, description: &str, input: Value, output: Value) -> BlockMethod {
     BlockMethod {
         name: name.to_owned(),
@@ -72,6 +235,7 @@ pub fn kinds() -> Vec<BlockKindInfo> {
             title: "Terminal".into(),
             description: "A shell the daemon runs in the workspace.".into(),
             creatable: true,
+            window: false,
             methods: vec![
                 method(
                     "new",
@@ -134,6 +298,7 @@ pub fn kinds() -> Vec<BlockKindInfo> {
             title: "Agent session".into(),
             description: "A structured agent session (ACP or Cursor) in the workspace.".into(),
             creatable: true,
+            window: false,
             methods: vec![
                 method(
                     "new",
@@ -190,6 +355,7 @@ pub fn kinds() -> Vec<BlockKindInfo> {
             title: "Files".into(),
             description: "The workspace's files: list, inspect and read them.".into(),
             creatable: false,
+            window: false,
             methods: vec![
                 method(
                     "list",
@@ -237,6 +403,7 @@ pub fn kinds() -> Vec<BlockKindInfo> {
             title: "Workspace window".into(),
             description: "The outpost windows showing this workspace.".into(),
             creatable: false,
+            window: false,
             methods: vec![
                 method(
                     "open",
@@ -299,6 +466,7 @@ pub fn extension_kind(extension: &str, block: &outpost_protocol::ExtensionBlock)
         title: block.title.clone(),
         description: format!("From the {extension} extension ({} view).", block.view),
         creatable: false,
+        window: false,
         methods,
     }
 }
@@ -314,9 +482,13 @@ pub fn methods_of(kind: &str) -> Result<Vec<BlockMethod>> {
 /// Splits `<kind>:<key>`; `files` and `workspace` have no key.
 pub fn split_id(id: &str) -> Result<(&str, &str)> {
     match id.split_once(':') {
-        Some((kind, key)) if !key.is_empty() => Ok((kind, key)),
-        None if id == "files" || id == "workspace" => Ok((id, "")),
-        _ => bail!("block ids look like terminal:<id>, agent:<id>, files or workspace"),
+        Some((kind, key)) if !kind.is_empty() && !key.is_empty() => Ok((kind, key)),
+        // A kind with one instance per workspace: files, workspace, or a
+        // window's settings and history.
+        None if !id.is_empty() => Ok((id, "")),
+        _ => bail!(
+            "block ids look like terminal:<id>, agent:<id>, editor:<path>, files or workspace"
+        ),
     }
 }
 
@@ -331,7 +503,16 @@ pub fn check_args(kind: &str, method: &str, args: &Value) -> Result<()> {
         );
         return Ok(());
     }
-    let methods = methods_of(kind)?;
+    check_args_in(&methods_of(kind)?, kind, method, args)
+}
+
+/// [`check_args`] against a list of methods, such as a window kind's.
+pub fn check_args_in(
+    methods: &[BlockMethod],
+    kind: &str,
+    method: &str,
+    args: &Value,
+) -> Result<()> {
     let found = methods
         .iter()
         .find(|item| item.name == method)
@@ -510,5 +691,126 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn editor_kind() -> BlockKindInfo {
+        BlockKindInfo {
+            kind: "editor".into(),
+            title: "Editor".into(),
+            description: "A text buffer.".into(),
+            creatable: true,
+            methods: vec![method(
+                "goto",
+                "Moves the caret.",
+                object(json!({ "line": { "type": "integer" } }), &["line"]),
+                empty(),
+            )],
+            window: false,
+        }
+    }
+
+    fn instance(id: &str, kind: &str) -> outpost_protocol::BlockInstance {
+        outpost_protocol::BlockInstance {
+            id: id.into(),
+            kind: kind.into(),
+            title: id.into(),
+            activity: None,
+        }
+    }
+
+    #[test]
+    fn windows_report_their_kinds_and_blocks_until_they_close() {
+        let root = "/ws/window-report-test";
+        set_window(
+            root,
+            9001,
+            vec![editor_kind()],
+            vec![instance("editor:src/a.rs", "editor")],
+        )
+        .unwrap();
+        set_window(
+            root,
+            9002,
+            vec![editor_kind()],
+            vec![
+                instance("editor:src/a.rs", "editor"),
+                instance("editor:b.md", "editor"),
+            ],
+        )
+        .unwrap();
+        let kinds = window_kinds(root);
+        assert_eq!(kinds.len(), 1);
+        assert!(kinds[0].window && !kinds[0].creatable);
+        assert_eq!(window_blocks(root).len(), 2);
+        assert!(
+            window_methods(root, "editor")
+                .unwrap()
+                .iter()
+                .any(|m| m.name == "goto")
+        );
+        assert!(window_methods(root, "terminal").is_none());
+        assert!(window_methods("/elsewhere", "editor").is_none());
+        let methods = window_methods(root, "editor").unwrap();
+        assert!(check_args_in(&methods, "editor", "goto", &json!({ "line": 3 })).is_ok());
+        assert!(check_args_in(&methods, "editor", "goto", &json!({})).is_err());
+        drop_window(9002);
+        assert_eq!(window_blocks(root).len(), 1);
+        drop_window(9001);
+        assert!(window_kinds(root).is_empty());
+        assert_eq!(split_id("settings").unwrap(), ("settings", ""));
+        assert_eq!(
+            split_id("editor:src/a:b.rs").unwrap(),
+            ("editor", "src/a:b.rs")
+        );
+    }
+
+    #[test]
+    fn a_window_cant_take_a_daemon_kind_or_report_strangers() {
+        let root = "/ws/window-reject-test";
+        let mut terminal = editor_kind();
+        terminal.kind = "terminal".into();
+        assert!(set_window(root, 1, vec![terminal], Vec::new()).is_err());
+        let mut bad = editor_kind();
+        bad.methods[0].name = "new".into();
+        assert!(set_window(root, 1, vec![bad], Vec::new()).is_err());
+        assert!(
+            set_window(
+                root,
+                1,
+                vec![editor_kind()],
+                vec![instance("diff:x", "diff")]
+            )
+            .is_err()
+        );
+        assert!(
+            set_window(
+                root,
+                1,
+                vec![editor_kind()],
+                vec![instance("table:x", "editor")]
+            )
+            .is_err()
+        );
+        assert!(window_kinds(root).is_empty());
+    }
+
+    #[test]
+    fn window_results_carry_a_value_or_an_error() {
+        assert_eq!(
+            window_result(r#"{"ok":true,"value":{"text":"hi"}}"#).unwrap(),
+            json!({ "text": "hi" })
+        );
+        assert_eq!(
+            window_result(r#"{"ok":false,"error":"no such tab"}"#)
+                .unwrap_err()
+                .to_string(),
+            "no such tab"
+        );
+        assert!(
+            window_result("closed")
+                .unwrap_err()
+                .to_string()
+                .contains("closed")
+        );
     }
 }

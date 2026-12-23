@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 52;
+pub const VERSION: u32 = 53;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -76,6 +76,15 @@ pub enum Request {
     /// block's `selection` method returns the latest one.
     SelectionSet {
         paths: Vec<String>,
+    },
+    /// The block kinds a window serves itself (the editor, viewers, diffs,
+    /// settings) and the instances it shows now. The daemon lists them beside
+    /// its own blocks and sends calls on them to the window as `block_call`
+    /// client commands. Each report replaces this connection's last one; they
+    /// go away when the connection closes.
+    WindowBlocks {
+        kinds: Vec<BlockKindInfo>,
+        blocks: Vec<BlockInstance>,
     },
     /// The members of a zip or tar archive in the workspace, folders included.
     ArchiveList {
@@ -709,6 +718,15 @@ pub enum ClientCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         beside: Option<String>,
     },
+    /// A call on a block the window serves (see `window_blocks`). The window
+    /// finishes it with `client_command_done` and a JSON result:
+    /// `{"ok":true,"value":…}` or `{"ok":false,"error":"…"}`.
+    BlockCall {
+        id: String,
+        method: String,
+        #[serde(default)]
+        args: serde_json::Value,
+    },
 }
 
 /// One queued command returned by `client_command_poll`.
@@ -1143,6 +1161,10 @@ pub struct BlockKindInfo {
     /// Whether `block_new` makes instances of it.
     pub creatable: bool,
     pub methods: Vec<BlockMethod>,
+    /// Served by an open window rather than the daemon: its calls go to the
+    /// window that shows the workspace.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub window: bool,
 }
 
 /// A method of a block kind: what it does and the JSON schemas of its
@@ -2301,6 +2323,22 @@ mod tests {
             Request::AgentTouches,
             Request::SelectionSet {
                 paths: vec!["src/main.rs".into()],
+            },
+            Request::WindowBlocks {
+                kinds: vec![BlockKindInfo {
+                    kind: "editor".into(),
+                    title: "Editor".into(),
+                    description: "A text buffer.".into(),
+                    creatable: false,
+                    methods: Vec::new(),
+                    window: true,
+                }],
+                blocks: vec![BlockInstance {
+                    id: "editor:src/main.rs".into(),
+                    kind: "editor".into(),
+                    title: "main.rs".into(),
+                    activity: None,
+                }],
             },
             Request::DaemonStatus,
             Request::DaemonStop,

@@ -323,7 +323,10 @@ mod tests {
         assert_eq!((view.width, view.height), (Some(40.0), Some(20.0)));
         let whole = b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xae\x42\x60\x82";
         let png = image(whole, "image/png").unwrap();
-        assert_eq!(png.uri, "data:image/png;base64,iVBORw0KGgoAAAAASUVORK5CYII=");
+        assert_eq!(
+            png.uri,
+            "data:image/png;base64,iVBORw0KGgoAAAAASUVORK5CYII="
+        );
         assert!(image(b"\x89PNG\r\n\x1a\n", "image/png").is_err());
         assert!(image(b"<svg", "image/svg+xml").is_err());
     }
