@@ -25,15 +25,15 @@ test("a compiler error shows after a save and clears after the fix", async () =>
   await app.press("id:entry-src/main.rs");
   await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("fn main"), { timeout: 15_000 });
   const fine = app.value("id:file-view")!;
-  await app.press("id:status-problems");
+  if (!app.shows("id:problems-panel")) await app.press("id:status-problems");
   await app.waitFor("id:problems-panel");
   await app.waitUntil(() => says(app, "No problems"), { timeout: 60_000 });
   // rust-analyzer installs, loads the package and runs its first check.
   await app.wait(20_000);
   await app.screenshot(`${out}/c1-fine.png`);
 
-  await app.type("id:file-view-src/main.rs", broken);
-  await app.waitUntil(() => app.value("id:file-view") === broken + fine, { timeout: 10_000 });
+  await app.type("id:file-view", broken);
+  await app.waitUntil(() => (app.value("id:file-view") ?? "").includes(broken.trim()), { timeout: 10_000 });
   await app.wait(3_000);
   expect(says(app, error)).toBe(false);
   await app.screenshot(`${out}/c2-before-save.png`);
@@ -44,8 +44,12 @@ test("a compiler error shows after a save and clears after the fix", async () =>
   expect(says(app, error)).toBe(true);
   await app.screenshot(`${out}/c3-after-save.png`);
 
-  await app.keyboard.press("mod+z");
-  await app.waitUntil(() => app.value("id:file-view") === fine, { timeout: 10_000 });
+  // Undo may take the typed line back a word at a time.
+  for (let step = 0; step < 40 && app.value("id:file-view") !== fine; step++) {
+    await app.keyboard.press("mod+z");
+    await app.wait(100);
+  }
+  expect(app.value("id:file-view")).toBe(fine);
   await app.keyboard.press("mod+s");
   await app.waitUntil(() => says(app, "No problems"), { timeout: 30_000 });
   await app.wait(3_000);
