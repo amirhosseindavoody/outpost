@@ -1813,6 +1813,16 @@ impl Session {
                     "file.saved",
                     serde_json::json!({ "path": path }),
                 );
+                if let Response::Buffer {
+                    path,
+                    text,
+                    revision,
+                    ..
+                } = &saved
+                {
+                    self.workspace_servers()?
+                        .saved(path, text.clone(), *revision);
+                }
                 saved
             }
             Request::BufferReloadAs {

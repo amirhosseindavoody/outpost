@@ -1031,6 +1031,7 @@ while True:
         assert td_caps['completion']['completionItem']['snippetSupport'] is True
         assert td_caps['completion']['completionItem']['insertReplaceSupport'] is True
         assert 'signatureHelp' in td_caps
+        assert td_caps['synchronization']['didSave'] is True
         send({'jsonrpc':'2.0','id':msg['id'],'result':{'capabilities':{'positionEncoding':'utf-16','textDocumentSync':1}}})
     elif method == 'textDocument/didOpen':
         doc = params['textDocument']

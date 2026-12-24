@@ -33,6 +33,9 @@ const TIMEOUT_RANGE_MS: std::ops::RangeInclusive<u64> = 100..=120_000;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(400);
 const EXIT_TIMEOUT: Duration = Duration::from_millis(200);
 const IO_POLL: Duration = Duration::from_millis(25);
+/// The LSP error code of a request the server gave up on, to be asked again.
+const SERVER_CANCELLED: i64 = -32802;
+const PULL_ATTEMPTS: usize = 4;
 const DOCUMENT_LIMIT: usize = 128;
 const RESULT_LIMIT: usize = 512 * 1024;
 const LOG_LIMIT: usize = 200;
@@ -326,6 +329,38 @@ struct Document {
     text: String,
     lsp_version: i64,
 }
+
+/// A saved buffer, on its way to the servers that have it open.
+struct SavedDocument {
+    uri: String,
+    text: String,
+    revision: u64,
+}
+
+/// What a server asked to hear when a document is saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SaveNotice {
+    #[default]
+    None,
+    Plain,
+    WithText,
+}
+
+impl SaveNotice {
+    /// Reads the server's `textDocumentSync` capability. The older form is only a
+    /// number, and a server that sends it hears about saves unless it is 0.
+    fn from_sync(sync: &Value) -> Self {
+        let save = &sync["save"];
+        if save["includeText"] == true {
+            Self::WithText
+        } else if save.is_object() || save == true || sync.as_u64().is_some_and(|kind| kind != 0) {
+            Self::Plain
+        } else {
+            Self::None
+        }
+    }
+}
+
 struct Server {
     config: ServerConfig,
     child: Child,
@@ -334,10 +369,16 @@ struct Server {
     output: Receiver<Result<Value, String>>,
     next_id: u64,
     documents: HashMap<String, Document>,
+    /// Findings the server sent with `publishDiagnostics`, by document URI.
     diagnostics: HashMap<String, Value>,
     diagnostic_versions: HashMap<String, i64>,
+    /// Findings the server answered `textDocument/diagnostic` with. They are kept
+    /// apart because a server can do both: rust-analyzer answers with its own
+    /// findings and publishes the ones from `cargo check`.
+    pulled: HashMap<String, Value>,
     incremental: bool,
     pull_diagnostics: bool,
+    save: SaveNotice,
     rename_prepare_disabled: bool,
     logs: LogBuffer,
     progress: HashMap<String, String>,
@@ -734,6 +775,28 @@ impl Servers {
             .context("language server not found")
     }
 
+    /// Tells every server that has the document open that it was saved.
+    fn document_saved(&mut self, saved: &SavedDocument) {
+        let failed: Vec<_> = self
+            .servers
+            .iter_mut()
+            .filter_map(|(name, server)| {
+                let error = server
+                    .document_saved(&saved.uri, &saved.text, saved.revision)
+                    .err()?;
+                Some((name.clone(), error))
+            })
+            .collect();
+        for (name, error) in failed {
+            let message = format!("{error:#}");
+            if error.downcast_ref::<TransportError>().is_some() {
+                self.fail_running(&name, message);
+            } else {
+                append_log(&self.log_sink(&name), "lifecycle", "error", message);
+            }
+        }
+    }
+
     pub fn workspace_diagnostics(&mut self, workspace: &Workspace) -> Result<Response> {
         self.check_running_health();
         let mut reports = Vec::new();
@@ -742,11 +805,16 @@ impl Servers {
             if self.stopped.contains(name) {
                 continue;
             }
-            for (uri, items) in &server.diagnostics {
+            let pulled_only = server
+                .pulled
+                .keys()
+                .filter(|uri| !server.diagnostics.contains_key(*uri));
+            for uri in server.diagnostics.keys().chain(pulled_only) {
+                let items = server.findings(uri);
                 let Ok(path) = resolve_uri(workspace, uri) else {
                     continue;
                 };
-                let bytes = serde_json::to_vec(items)?.len();
+                let bytes = serde_json::to_vec(&items)?.len();
                 if reports.len() >= DOCUMENT_LIMIT || size + bytes > RESULT_LIMIT {
                     break;
                 }
@@ -755,7 +823,7 @@ impl Servers {
                     path,
                     server: name.clone(),
                     revision: server.documents.get(uri).map(|document| document.revision),
-                    items: items.clone(),
+                    items,
                 });
             }
         }
@@ -1537,8 +1605,10 @@ impl Server {
             documents: HashMap::new(),
             diagnostics: HashMap::new(),
             diagnostic_versions: HashMap::new(),
+            pulled: HashMap::new(),
             incremental: false,
             pull_diagnostics: false,
+            save: SaveNotice::None,
             rename_prepare_disabled: false,
             logs,
             progress: HashMap::new(),
@@ -1557,7 +1627,7 @@ impl Server {
                 "textDocument": {
                     "publishDiagnostics": {"versionSupport": true},
                     "diagnostic": {"dynamicRegistration": false},
-                    "synchronization": {"didSave": false},
+                    "synchronization": {"didSave": true},
                     "hover": {"contentFormat": ["markdown", "plaintext"]},
                     "completion": {
                         "completionItem": {
@@ -1620,6 +1690,7 @@ impl Server {
             .pointer("/capabilities/textDocumentSync")
             .unwrap_or(&Value::Null);
         self.incremental = sync.as_u64().or_else(|| sync["change"].as_u64()) == Some(2);
+        self.save = SaveNotice::from_sync(sync);
         self.pull_diagnostics = result
             .pointer("/capabilities/diagnosticProvider")
             .is_some_and(Value::is_object);
@@ -1952,11 +2023,87 @@ impl Server {
                     lsp_version: 1,
                 },
             );
+            // Findings without a version describe the file on disk. The server may
+            // not repeat them for a document that opens with that same text.
+            if self.diagnostics.contains_key(uri)
+                && !self.diagnostic_versions.contains_key(uri)
+                && matches_disk(uri, text)
+            {
+                return Ok(());
+            }
         }
         self.diagnostics.remove(uri);
         self.diagnostic_versions.remove(uri);
+        self.pulled.remove(uri);
         Ok(())
     }
+
+    /// Tells the server that an open document was saved, after bringing it up to
+    /// the saved text.
+    fn document_saved(&mut self, uri: &str, text: &str, revision: u64) -> Result<()> {
+        let Some(document) = self.documents.get(uri) else {
+            return Ok(());
+        };
+        // A newer edit may have reached the server before this save did.
+        if document.revision < revision {
+            let language = document.language.clone();
+            self.sync_document(uri, &language, text, revision)?;
+        }
+        let mut params = json!({"textDocument": {"uri": uri}});
+        match self.save {
+            SaveNotice::None => return Ok(()),
+            SaveNotice::Plain => {}
+            SaveNotice::WithText => params["text"] = text.into(),
+        }
+        self.notify("textDocument/didSave", params)
+    }
+
+    /// Asks for a document's findings. A server cancels the request when its state
+    /// changes meanwhile, as rust-analyzer does around a save, and wants to be asked
+    /// again. If it keeps cancelling, the last answer stands.
+    fn pull(&mut self, uri: &str) -> Result<()> {
+        for _ in 0..PULL_ATTEMPTS {
+            let reply = self.call(
+                "textDocument/diagnostic",
+                json!({"textDocument": {"uri": uri}}),
+            );
+            match reply {
+                Ok(report) => {
+                    let items = report.get("items").cloned().unwrap_or_else(|| json!([]));
+                    self.pulled.insert(uri.into(), items);
+                    return Ok(());
+                }
+                Err(error)
+                    if error
+                        .downcast_ref::<RpcError>()
+                        .is_some_and(|rpc| rpc.code == Some(SERVER_CANCELLED)) =>
+                {
+                    thread::sleep(IO_POLL);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// All current findings for a document, whichever way the server reports them.
+    fn findings(&self, uri: &str) -> Value {
+        let list = |found: &HashMap<String, Value>| {
+            found
+                .get(uri)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut items = list(&self.pulled);
+        for item in list(&self.diagnostics) {
+            if !items.contains(&item) {
+                items.push(item);
+            }
+        }
+        Value::Array(items)
+    }
+
     fn feature(
         &mut self,
         uri: &str,
@@ -1966,19 +2113,9 @@ impl Server {
         if feature == LspFeature::Diagnostics {
             self.drain()?;
             if self.pull_diagnostics {
-                let report = self.call(
-                    "textDocument/diagnostic",
-                    json!({"textDocument": {"uri": uri}}),
-                )?;
-                let items = report.get("items").cloned().unwrap_or_else(|| json!([]));
-                self.diagnostics.insert(uri.into(), items.clone());
-                return Ok(items);
+                self.pull(uri)?;
             }
-            return Ok(self
-                .diagnostics
-                .get(uri)
-                .cloned()
-                .unwrap_or_else(|| json!([])));
+            return Ok(self.findings(uri));
         }
         let method = match feature {
             LspFeature::Hover => "textDocument/hover",
@@ -2066,6 +2203,13 @@ pub fn resolve_uris(workspace: &Workspace, uris: &[String]) -> Result<Vec<Option
         .collect())
 }
 
+/// Whether a document's text is what its file holds, leaving line endings aside.
+fn matches_disk(uri: &str, text: &str) -> bool {
+    decode_file_uri(uri)
+        .and_then(|path| Ok(std::fs::read_to_string(path)?))
+        .is_ok_and(|disk| disk.replace("\r\n", "\n") == text.replace("\r\n", "\n"))
+}
+
 fn command_exists(path: &Path) -> bool {
     if path.components().count() > 1 {
         path.is_file()
@@ -2130,6 +2274,23 @@ mod tests {
 
     fn config(server: Value) -> Config {
         serde_json::from_value(json!({ "servers": [server] })).unwrap()
+    }
+
+    #[test]
+    fn servers_hear_about_saves_the_way_they_asked() {
+        for (sync, expected) in [
+            (json!({"change": 2, "save": {}}), SaveNotice::Plain),
+            (json!({"change": 1, "save": true}), SaveNotice::Plain),
+            (json!({"save": {"includeText": true}}), SaveNotice::WithText),
+            (json!({"save": {"includeText": false}}), SaveNotice::Plain),
+            (json!({"change": 2, "save": false}), SaveNotice::None),
+            (json!({"change": 2}), SaveNotice::None),
+            (json!(1), SaveNotice::Plain),
+            (json!(0), SaveNotice::None),
+            (Value::Null, SaveNotice::None),
+        ] {
+            assert_eq!(SaveNotice::from_sync(&sync), expected, "{sync}");
+        }
     }
 
     #[test]
