@@ -8,7 +8,7 @@
 #   "$DBG_TOOLS/app.sh" drive ci/live/docs-screenshots.live.tsx
 #
 # The workspace has a small Git history with uncommitted changes, the demo
-# extension, the edge-case fixtures and a mock agent named "Mock". The helper
+# package, the edge-case fixtures and a mock agent named "Mock". The helper
 # runs outside the window: it types into the first terminal the window opens,
 # and once the agent screenshots are done it has that terminal report a
 # blocked state (OSC 7501), listen on a port and open a link.
@@ -86,15 +86,15 @@ git tag v0.1.0
 printf '\nSee docs/notes.md for the tide table.\n' >>README.md
 printf 'pub fn greeting() -> &'"'"'static str {\n    "hello"\n}\n' >src/lib.rs
 cp "$repo/docs/fixtures/edge-cases/sample.zip" "$repo/docs/fixtures/edge-cases/colors.log" data/
-mkdir -p .outpost/extensions
-cp -r "$repo/docs/examples/demo.notes" .outpost/extensions/
+mkdir -p .outpost/packages
+cp -r "$repo/docs/examples/packages/demo.notes" .outpost/packages/
 printf 'buy milk\ncall the plumber\n' >data/todo.note
-# An extension whose requirement the host lacks, to show it greyed out.
-mkdir -p .outpost/extensions/demo.graph
-cat >.outpost/extensions/demo.graph/extension.json <<'JSON'
-{ "outpost": 1, "id": "demo.graph", "name": "Graph view", "version": "0.1.0",
+# A package whose requirement the host lacks, to show it greyed out.
+mkdir -p .outpost/packages/demo.graph
+cat >.outpost/packages/demo.graph/outpost.json <<'JSON'
+{ "outpost": 2, "id": "demo.graph", "name": "Graph view", "version": "0.1.0",
   "description": "Draws the module graph with Graphviz", "requires": ["program:dot-not-installed"],
-  "contributes": { "commands": [{ "id": "draw", "title": "Draw module graph", "run": ["dot-not-installed", "-V"], "output": "buffer" }] } }
+  "blocks": [{ "kind": "graph", "title": "Module graph", "show": "terminal", "run": ["dot-not-installed", "-V"] }] }
 JSON
 
 cat >"$XDG_CONFIG_HOME/outpost/config.json" <<JSON
