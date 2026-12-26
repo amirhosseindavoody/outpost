@@ -2078,6 +2078,7 @@ export function FileEditor(props: {
       <If when={form()}>
         <View style={{ flexDirection: "row", padding: space.base, gap: space.base, alignItems: "center", backgroundColor: colors.elevated, borderBottomWidth: 1, borderColor: colors.border }}>
           <Input testID="new-file-path" autoFocus value={pathText()} onChange={({ value }) => pathText.set(value)} placeholder="Workspace-relative file path"
+            autoCorrect={false} autoCapitalize="none"
             onSubmit={() => perform(submitPath())} style={{ flex: 1, color: colors.foreground, padding: space.cozy, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
           <Button testID="submit-file-path" onPress={() => perform(submitPath())} style={button}><Text style={accent}>{form() === "new" ? "Open" : "Save copy"}</Text></Button>
           <Button onPress={() => form.set(null)} style={button}><Text style={muted}>Cancel</Text></Button>

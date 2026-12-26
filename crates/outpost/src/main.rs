@@ -481,7 +481,7 @@ fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<
     }
     let status = command
         .status()
-        .context("run Native Shell (add nsh 0.9 to PATH)")?;
+        .context("run Native Shell (add nsh 0.11 to PATH)")?;
     ensure!(status.success(), "Native Shell exited with {status}");
     Ok(())
 }

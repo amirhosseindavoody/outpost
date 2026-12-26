@@ -3,7 +3,7 @@
   "id": "com.amirhosseindavoody.outpost",
   "version": "0.9.0",
   "build": 1,
-  "nsh": "0.9",
+  "nsh": "0.11",
   "appearance": "light",
   "theme": {
     "cssVars": {

@@ -46,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/nsh.exe
-          key: nsh-cli-0.9.0-${{ runner.os }}
+          key: nsh-cli-0.11.1-${{ runner.os }}
       - name: Run the commands that arrive on the branch
         shell: pwsh
         run: ./scripts/windows-debug/serve.ps1

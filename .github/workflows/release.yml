@@ -103,7 +103,7 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - name: Install Native Shell
-        run: cargo install nsh-cli --version 0.9.0 --locked
+        run: cargo install nsh-cli --version 0.11.1 --locked
       - name: Build the app bundle
         run: nsh build --release -o .nsh/out/windows-portable-bundle
       - name: Build the Windows client

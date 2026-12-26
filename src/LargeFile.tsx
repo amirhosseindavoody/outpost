@@ -500,6 +500,7 @@ export function LargeFileView(props: {
         <Input
           testID="large-file-line"
           placeholder="Go to line"
+          autoCorrect={false}
           value={lineQuery()}
           disabled={file.info().lines === undefined}
           onChange={({ value }) => lineQuery.set(value.replace(/[^0-9]/g, ""))}
@@ -512,6 +513,7 @@ export function LargeFileView(props: {
         <Input
           testID="large-file-find"
           placeholder="Find"
+          autoCorrect={false} autoCapitalize="none"
           value={findQuery()}
           onChange={({ value }) => {
             findQuery.set(value);

@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, effect, keymap, mount, openUrl, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, keymap, mount, openUrl, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
 import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
@@ -3120,7 +3120,9 @@ function App() {
   );
   const agentMarks = (): Map<string, FileMark> => fileMarks(touches(), touchSessions(), touchClock() - touchesReadAt());
   const agentBadges = (): Map<string, FolderBadge> => folderBadges(touches(), touchSessions(), touchClock() - touchesReadAt());
-  const agentsBusy = () => touchSessions().some((session) => ["running", "starting", "resuming", "waiting_approval"].includes(session.status));
+  // Computed, so that the effect below runs again when this changes and not on
+  // every read of the touch list, which would read it again without end.
+  const agentsBusy = computed(() => touchSessions().some((session) => ["running", "starting", "resuming", "waiting_approval"].includes(session.status)));
 
   async function refreshTouches() {
     if (!agentTouchesAvailable() || connectionState() !== "connected" || !workspace()) return;
@@ -3523,6 +3525,10 @@ function App() {
   function openAgentToSide(id: string) {
     clearCenterOverlays();
     structuredAgents.openSession(id);
+    // The effect above opens the session's tab only once this handler returns
+    // (nsh 0.10 and later), and split moves a tab that is already there.
+    const view = structuredAgents.views()[id];
+    editor.openBlock(blockId("agent", id), { title: view ? sessionTitle(view) : t("agent.untitled"), icon: "bot" });
     editor.split("right", blockId("agent", id));
   }
 
@@ -4471,6 +4477,7 @@ function App() {
                 <If when={workspaceForm()}>
                   <View style={{ paddingTop: space.cozy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
                     <Input testID="workspace-name" value={workspaceName()} placeholder="Name"
+                      autoCorrect={false}
                       onChange={({ value }) => workspaceName.set(value)}
                       onSubmit={saveWorkspaceForm}
                       style={styles.compactInput} />
@@ -4865,7 +4872,7 @@ function App() {
               </If>
               <If when={renaming()}>
                 <View style={{ width: 232, maxWidth: "100%", padding: space.cozy, gap: space.snug }}>
-                  <Input testID="explorer-rename-input" value={renameName()} onChange={({ value }) => renameName.set(value)} onSubmit={() => { void renameExplorerEntry(); }} onKeyDown={(event) => { if (event.key === "Escape") cancelRenaming(); }} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
+                  <Input testID="explorer-rename-input" value={renameName()} autoCorrect={false} autoCapitalize="none" onChange={({ value }) => renameName.set(value)} onSubmit={() => { void renameExplorerEntry(); }} onKeyDown={(event) => { if (event.key === "Escape") cancelRenaming(); }} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
                   <View style={{ flexDirection: "row", gap: space.cozy }}>
                     <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{t("menu.save")}</Text></Button>
                     <Button testID="explorer-rename-cancel" onPress={cancelRenaming} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("dialog.cancel")}</Text></Button>

@@ -96,19 +96,19 @@ case ${1:-} in
     drive)
         shift
         mkdir -p /tmp/live
-        # nsh test --attach runs test files (*.test.tsx); a live run is kept as
-        # *.live.tsx so that plain nsh test skips it, and copied for the run.
+        # Since nsh 0.11, nsh test --attach runs no test files: it takes steps
+        # on standard input and puts them inside a test of its own, in a file
+        # under .nsh/test that imports expect, open and test. The steps sent
+        # here close that test, bring the file's own tests (its paths to
+        # App.tsx fit there too) and open one more for the wrapper to close.
         file=${1:?drive needs a test file}
         shift
-        case $file in
-            *.live.tsx)
-                run=${file%.live.tsx}.attach.test.tsx
-                cp "$file" "$run"
-                trap 'rm -f "$run"' EXIT
-                file=$run
-                ;;
-        esac
-        nsh test --attach "$file" "$@"
+        [ -f "$file" ] || { echo "no file $file" >&2; exit 2; }
+        {
+            echo '});'
+            grep -v '^import .* from "nsh/test";$' "$file"
+            echo 'test("the end of the file", async () => {'
+        } | nsh test --attach App.tsx "$@"
         if [ -n "${DBG_OUT:-}" ]; then cp /tmp/live/*.png "$DBG_OUT/" 2>/dev/null || true; rm -f /tmp/live/*.png; fi
         ;;
     check)

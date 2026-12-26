@@ -4833,7 +4833,14 @@ test("folds a block, toggles whitespace, and locks the view", async () => {
   await app.press("id:palette-editor-toggle-readonly");
   await app.waitFor("id:status-view-readonly");
   const before = app.value("id:file-view");
-  await app.type("id:file-view", "Z");
+  // Since nsh 0.11 a test can't type into a field that takes no edits.
+  let refused = "";
+  try {
+    await app.type("id:file-view", "Z");
+  } catch (failure) {
+    refused = String(failure);
+  }
+  expect(refused).toContain("not editable");
   expect(app.value("id:file-view")).toBe(before);
 });
 
@@ -5583,6 +5590,8 @@ test("shows the commit graph, collapses it, loads more, and opens a commit", asy
   const app = await open("./App.tsx", {
     width: 1200,
     height: 760,
+    // On a touch platform the resize handle's hit area covers the header.
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
@@ -7086,6 +7095,30 @@ test("opens a second explorer in the dock, navigates up and reveals the active f
   await app.waitFor("id:files-2-entry-src/main.rs");
   await app.press("id:close-file-block:files:2");
   await app.waitUntil(() => !app.shows("id:files-2"));
+});
+
+test("reads what agents touched on a timer, not in a loop", async () => {
+  const stubs = modules();
+  let reads = 0;
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.agentTouches": () => {
+          reads++;
+          return JSON.stringify({ now_ms: 1_000 + reads, touches: [], sessions: [{ id: "s1", title: "Tidy the README", status: reads > 1 ? "running" : "idle" }] });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.wait(1500);
+  // Once on connecting, and once more when a session turned busy.
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThan(5);
 });
 
 test("opens each agent session in its own dock block, two side by side", async () => {

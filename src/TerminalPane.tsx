@@ -1713,6 +1713,7 @@ export function TerminalSession(props: {
             testID={"terminal-find-query-" + props.id}
             value={findQuery()}
             placeholder="Find in scrollback"
+            autoCorrect={false} autoCapitalize="none"
             onChange={({ value }) => { findQuery.set(value); matchIndex.set(0); }}
             style={{ flex: 1, height: 22, color: colors.foreground, fontSize: fontSize.sm, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.snug }}
           />

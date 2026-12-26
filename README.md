@@ -49,13 +49,13 @@ To build from source, see [docs/building.md](docs/building.md).
 ## Features
 
 - **Remote first.** Open a local folder, a Linux host over SSH, WSL or a dev container; the app installs the matching daemon on the host. Open other hosts' files beside your workspace and copy between them. [Connections](docs/architecture/connections.md)
-- **Blocks in one dock.** Files, viewers, settings, diffs, agent sessions, explorers, terminals and extension views are all tabs that split and move together. [Blocks](docs/concepts/blocks.md), [the dock](docs/ui/dock.md)
+- **Blocks in one dock.** Files, viewers, settings, diffs, agent sessions, explorers, terminals and package views are all tabs that split and move together. [Blocks](docs/concepts/blocks.md), [the dock](docs/ui/dock.md)
 - **Editor and viewers.** Tabs, splits, multiple cursors, folding, large files, encodings, Markdown preview with math and Mermaid; tables, images, hex, archives and colored logs open in their own viewers. [Editor and viewers](docs/ui/editor-and-viewers.md)
 - **Managed language servers.** Ruff, ty, Tombi, clangd, rust-analyzer and a JSON server, installed and checked by the daemon. [Language servers](docs/behavior/language-servers.md)
 - **Terminals that keep running.** The daemon owns each shell; programs can report their state and how to resume them. [Terminals](docs/concepts/terminals.md)
 - **Agent sessions.** Claude Code, Codex, Cursor, Gemini and GitHub Copilot in a native chat view, with tool cards, approvals from any window, changes and artifacts, forks and side questions. Agents can drive the workspace with `outpost block`. [Agent sessions](docs/concepts/agents.md)
 - **Source control.** Diffs, hunk staging, conflicts, a commit graph and worktrees. [Sidebar views](docs/ui/sidebar.md#source-control)
-- **Extensions.** Commands, keys, highlighters, sidebar sections, languages, form and terminal blocks, openers, settings and event handlers, installed from a folder or a Git URL. [Extensions](docs/concepts/extensions.md)
+- **Packages.** Views, sidebar sections, commands, keys, viewers, formatters, language servers, highlighters and event handlers, all as block kinds in one `outpost.json`, installed from a folder or a Git URL. [Packages](docs/concepts/packages.md)
 - **Ports and links.** Dev servers started in terminals show up with an SSH tunnel to open them; links printed on a remote host open in your browser. [Ports](docs/behavior/ports.md)
 - **Workspace trust.** A new workspace runs none of its own tools until you trust it. [Trust](docs/concepts/trust.md)
 - **CLI automation.** `outpost open --wait`, `outpost run`, `outpost show`, `outpost events`, and `outpost block` for scripts and agents. [Agent guide](docs/agents/SKILL.md)
