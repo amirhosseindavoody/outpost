@@ -1680,6 +1680,7 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   ];
 
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 750,
     modules: {
@@ -3027,7 +3028,7 @@ test("pastes an image into a Markdown file as a file beside it and a link", asyn
   await app.waitFor("id:entry-docs/notes.md");
   await app.press("id:entry-docs/notes.md");
   await app.waitUntil(() => app.value("id:file-view") === "# Notes\n");
-  await app.press("id:file-view");
+  await app.type("id:file-view", "");
   await app.keyboard.press("ctrl+end");
   await app.paste("id:file-view", { files: [shot] });
   await app.waitUntil(() => app.value("id:file-view") === "# Notes\n![image](image.png)");

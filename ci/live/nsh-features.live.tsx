@@ -45,7 +45,7 @@ test("an auto-import undoes with its completion", async () => {
   const before = app.value("id:file-view")!;
   // ty installs and reads the workspace.
   await app.wait(30_000);
-  await app.press("id:file-view");
+  await app.type("id:file-view", "");
   await app.keyboard.press("ctrl+end");
   for (const key of "OrderedDi") await app.keyboard.press(key === key.toUpperCase() ? `shift+${key.toLowerCase()}` : key);
   await app.waitUntil(() => says(app, "OrderedDict"), { timeout: 20_000 });
@@ -65,7 +65,7 @@ test("a pasted image lands beside the Markdown file", async () => {
   await app.waitFor("id:entry-notes/ideas.md");
   await app.press("id:entry-notes/ideas.md");
   await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("# Ideas"), { timeout: 15_000 });
-  await app.press("id:file-view");
+  await app.type("id:file-view", "");
   await app.keyboard.press("ctrl+end");
   await app.keyboard.press("ctrl+v");
   await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("![image](image.png)"), { timeout: 15_000 });
