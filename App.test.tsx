@@ -4833,7 +4833,14 @@ test("folds a block, toggles whitespace, and locks the view", async () => {
   await app.press("id:palette-editor-toggle-readonly");
   await app.waitFor("id:status-view-readonly");
   const before = app.value("id:file-view");
-  await app.type("id:file-view", "Z");
+  // Since nsh 0.11 a test can't type into a field that takes no edits.
+  let refused = "";
+  try {
+    await app.type("id:file-view", "Z");
+  } catch (failure) {
+    refused = String(failure);
+  }
+  expect(refused).toContain("not editable");
   expect(app.value("id:file-view")).toBe(before);
 });
 
@@ -5583,6 +5590,8 @@ test("shows the commit graph, collapses it, loads more, and opens a commit", asy
   const app = await open("./App.tsx", {
     width: 1200,
     height: 760,
+    // On a touch platform the resize handle's hit area covers the header.
+    platform: "linux",
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],

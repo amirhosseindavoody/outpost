@@ -3523,6 +3523,10 @@ function App() {
   function openAgentToSide(id: string) {
     clearCenterOverlays();
     structuredAgents.openSession(id);
+    // The effect above opens the session's tab only once this handler returns
+    // (nsh 0.10 and later), and split moves a tab that is already there.
+    const view = structuredAgents.views()[id];
+    editor.openBlock(blockId("agent", id), { title: view ? sessionTitle(view) : t("agent.untitled"), icon: "bot" });
     editor.split("right", blockId("agent", id));
   }
 
