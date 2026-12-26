@@ -43,4 +43,6 @@ Each workspace setting can **Inherit** the Local value or override it with **On*
 
 ## Keybindings
 
-Add a rule from a keystroke, an action id and a focus context (global, editor or terminal), unbind a key, or apply a preset. See [keybindings](../concepts/settings.md#keybindings).
+![Recording a keystroke in the Keybindings category](../images/settings-keybindings.png)
+
+Click the **Keystroke** box and press the keys: they are recorded instead of running their command. Backspace clears the box and Escape stops recording. Then pick an action and a focus context (global, editor or terminal) and press **Add rule**, or **Unbind** to turn the key off. See [keybindings](../concepts/settings.md#keybindings).

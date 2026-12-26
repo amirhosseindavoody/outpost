@@ -58,7 +58,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 
 ## Native module: `ext/outpost-native/src`
 
-`host.rs` holds the `WorkspaceHost` methods the TSX app calls. `connection.rs` owns the request connection and reconnect state, `stream.rs` the event connection and its inbox, and `peers.rs` the extra hosts in a window. `forward.rs` runs SSH port tunnels. `config.rs` reads and writes `client.json` and `state.json`, `terminal.rs` decodes terminal text, `viewer.rs` turns image bytes (SVG drawn with resvg) into what the image viewer shows, `mermaid.rs` draws Mermaid diagrams for the Markdown preview, and `devcontainer.rs` runs container jobs.
+`host.rs` holds the `WorkspaceHost` methods the TSX app calls. `connection.rs` owns the request connection and reconnect state, `stream.rs` the event connection and its inbox, and `peers.rs` the extra hosts in a window. `forward.rs` runs SSH port tunnels. `config.rs` reads and writes `client.json` and `state.json`, `terminal.rs` decodes terminal text, `viewer.rs` turns image bytes (SVG drawn with resvg) into what the image viewer shows, `paste.rs` saves an image pasted into a file beside it, `mermaid.rs` draws Mermaid diagrams for the Markdown preview, and `devcontainer.rs` runs container jobs.
 
 ## Tests
 

@@ -20,6 +20,8 @@ When the file changes on disk under unsaved edits, a bar above the text offers *
 
 The Markdown preview is a block of its own, `preview:<path>`, in a tab beside the file's: the columns button on a `.md`, `.markdown` or `.mdx` tab (or **Open Markdown preview to the side**) opens it to the right, and `Ctrl+Shift+M` goes from a file to its preview and back. It follows the editor's text as you type, and reads the file from the daemon when the file isn't open. **Open With ▸ Markdown preview** opens only the preview. The [`preview` role](../concepts/blocks.md#roles) can hand the job to a package's block instead. The preview is native, with no browser: GitHub-flavored Markdown with tables, task checkboxes you can tick (they edit the source), alerts, footnotes, highlighted code, KaTeX math, and Mermaid diagrams drawn as images. Links to workspace files open them; web links open in your browser. **Contents** in the explorer lists the file's headings and follows the caret.
 
+**Paste an image** (`Ctrl+V` with a screenshot or a copied image on the clipboard) into a Markdown file and outpost saves it in the file's folder, as `image.png`, `image-1.png` and so on, and puts a link to it at the caret. In a workspace on another host the image is saved there. If the clipboard also holds text, the text is pasted as usual. The large file view doesn't take images.
+
 ## Viewers
 
 Every viewer has a bar with the opener's name, what the file is (rows and columns, pixel size, bytes), **Previous** and **Next** for paged viewers, and **Open With** to pick another opener.

@@ -46,11 +46,11 @@ Some defaults (`mod` is Ctrl on Linux and Windows):
 | `ctrl+shift+t` (in a terminal) | New terminal |
 | `ctrl+alt+pagedown` / `pageup` | Next / previous workspace |
 
-The Keybindings category in Settings adds a rule from a keystroke, an action id and a context, unbinds a key, and offers presets.
+The Keybindings category in Settings records a keystroke and adds a rule for it with an action id and a context, unbinds a key, and offers presets. A recorded key is saved with `mod` in place of Ctrl (Command on macOS). Two rules for the same keys are one rule however they are written: on Linux and Windows your `ctrl+p` replaces the default `mod+p`. Keys that the system keeps for itself can't be recorded.
 
 ## Zoom
 
-**Content zoom** (palette: Increase or Decrease content zoom) changes the editor and terminal font sizes. **UI zoom** is saved in the client settings and scales the status bar text; Native Shell 0.9 doesn't scale the rest of the window chrome. **Reset zoom** returns both to 100%. Terminal colors are not remapped by themes or zoom.
+**Content zoom** (palette: Increase or Decrease content zoom) changes the editor and terminal font sizes. **UI zoom** is saved in the client settings and scales the status bar text; Native Shell 0.9 doesn't scale the rest of the window chrome. **Reset zoom** returns both to 100%.
 
 ## Themes and display language
 
@@ -61,9 +61,15 @@ A theme is a JSON file in `themes/` next to `client.json`. It can extend `light`
   "outpost": 1,
   "name": "Ocean",
   "extends": "dark",
-  "colors": { "background": "#102030", "foreground": "#d6e8f5" }
+  "colors": {
+    "background": "#102030",
+    "foreground": "#d6e8f5",
+    "terminal": { "blue": "#5fa8ff", "brightBlack": "#5b7083" }
+  }
 }
 ```
+
+`colors.terminal` sets the colors programs in a terminal use: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, and the same eight with `bright` in front (`brightBlack`, `brightRed` and so on). `background` and `foreground` in it apply to terminals only; without them a terminal takes the window's. Write them as `#rgb`, `#rrggbb` or `#rrggbbaa`. Colors a theme leaves out come from the theme it extends. The other 240 indexed colors and 24-bit colors stay as the program asks for them.
 
 **Select Theme** picks one. The display language is English, German or Persian: **Select Display Language**, or `locale` in `client.json` (`auto` or a tag such as `de` or `de-AT`). `auto` reads `LC_ALL`, then `LC_MESSAGES`, then `LANG`; Windows, `C`, `POSIX` and languages without a catalog use English. Both take effect after a restart, because the app reads them when it starts.
 

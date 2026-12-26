@@ -32,6 +32,7 @@ When the shell exits, the pane offers **Restart**. After a daemon restart the sa
 
 - Selecting copies; `Ctrl+Shift+V` pastes; `Ctrl+C` interrupts.
 - `Ctrl+click` a path to open it at its line and column.
+- The colors come from the [theme](../concepts/settings.md#themes-and-display-language).
 - Full-screen programs (on the alternate screen) receive mouse clicks, drags and the wheel. **Select text** turns that off so you can select instead.
 
 Scrollback limits and what survives restarts are in [terminal behavior](../behavior/terminals.md).

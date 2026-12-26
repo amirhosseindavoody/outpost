@@ -81,6 +81,11 @@ const inputStyle = {
   borderWidth: 1,
   borderColor: colors.border,
 };
+/** ShortcutInput draws its own text, which takes its color and size from classes. */
+function recorderText(color: string): string {
+  return `text-[${color.replace(/\s+/g, "_")}] text-[${fontSize.sm}px]`;
+}
+
 function keybindingLabel(action: string | null | undefined): string {
   if (!action) return t("settings.label.unbound");
   const key = `keybinding.${action}`;
@@ -830,10 +835,14 @@ export function SettingsView(props: {
                           onFocus={() => kbRecording.set(true)}
                           onBlur={() => kbRecording.set(false)}
                           onChange={({ value }) => { kbKey.set(recordedKeystroke(value)); localError.set(""); }}
+                          class={recorderText(kbKey() ? colors.foreground : colors.subtle)}
                           style={{
-                            ...inputStyle,
                             width: 200,
-                            color: kbKey() ? colors.foreground : colors.subtle,
+                            paddingHorizontal: inputStyle.paddingHorizontal,
+                            paddingVertical: inputStyle.paddingVertical,
+                            backgroundColor: inputStyle.backgroundColor,
+                            borderRadius: inputStyle.borderRadius,
+                            borderWidth: inputStyle.borderWidth,
                             borderColor: kbRecording() ? colors.primary : colors.border,
                           }} />
                       </SettingRow>
