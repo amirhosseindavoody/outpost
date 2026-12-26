@@ -7097,6 +7097,30 @@ test("opens a second explorer in the dock, navigates up and reveals the active f
   await app.waitUntil(() => !app.shows("id:files-2"));
 });
 
+test("reads what agents touched on a timer, not in a loop", async () => {
+  const stubs = modules();
+  let reads = 0;
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.agentTouches": () => {
+          reads++;
+          return JSON.stringify({ now_ms: 1_000 + reads, touches: [], sessions: [{ id: "s1", title: "Tidy the README", status: reads > 1 ? "running" : "idle" }] });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.wait(1500);
+  // Once on connecting, and once more when a session turned busy.
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThan(5);
+});
+
 test("opens each agent session in its own dock block, two side by side", async () => {
   const stubs = modules();
   const info = (id: string, title: string, extra: Record<string, unknown> = {}) => ({

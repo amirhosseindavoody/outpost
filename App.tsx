@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, effect, keymap, mount, openUrl, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, keymap, mount, openUrl, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
 import { isVirtualBufferPath, VIRTUAL_BUFFER_PREFIX } from "./src/clientCommands";
@@ -3120,7 +3120,9 @@ function App() {
   );
   const agentMarks = (): Map<string, FileMark> => fileMarks(touches(), touchSessions(), touchClock() - touchesReadAt());
   const agentBadges = (): Map<string, FolderBadge> => folderBadges(touches(), touchSessions(), touchClock() - touchesReadAt());
-  const agentsBusy = () => touchSessions().some((session) => ["running", "starting", "resuming", "waiting_approval"].includes(session.status));
+  // Computed, so that the effect below runs again when this changes and not on
+  // every read of the touch list, which would read it again without end.
+  const agentsBusy = computed(() => touchSessions().some((session) => ["running", "starting", "resuming", "waiting_approval"].includes(session.status)));
 
   async function refreshTouches() {
     if (!agentTouchesAvailable() || connectionState() !== "connected" || !workspace()) return;
