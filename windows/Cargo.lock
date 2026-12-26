@@ -1828,7 +1828,7 @@ dependencies = [
 
 [[package]]
 name = "outpost"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "outpost-protocol",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-protocol"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "rustix",
  "serde",
