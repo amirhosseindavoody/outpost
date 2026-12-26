@@ -4471,6 +4471,7 @@ function App() {
                 <If when={workspaceForm()}>
                   <View style={{ paddingTop: space.cozy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
                     <Input testID="workspace-name" value={workspaceName()} placeholder="Name"
+                      autoCorrect={false}
                       onChange={({ value }) => workspaceName.set(value)}
                       onSubmit={saveWorkspaceForm}
                       style={styles.compactInput} />
@@ -4865,7 +4866,7 @@ function App() {
               </If>
               <If when={renaming()}>
                 <View style={{ width: 232, maxWidth: "100%", padding: space.cozy, gap: space.snug }}>
-                  <Input testID="explorer-rename-input" value={renameName()} onChange={({ value }) => renameName.set(value)} onSubmit={() => { void renameExplorerEntry(); }} onKeyDown={(event) => { if (event.key === "Escape") cancelRenaming(); }} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
+                  <Input testID="explorer-rename-input" value={renameName()} autoCorrect={false} autoCapitalize="none" onChange={({ value }) => renameName.set(value)} onSubmit={() => { void renameExplorerEntry(); }} onKeyDown={(event) => { if (event.key === "Escape") cancelRenaming(); }} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
                   <View style={{ flexDirection: "row", gap: space.cozy }}>
                     <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{t("menu.save")}</Text></Button>
                     <Button testID="explorer-rename-cancel" onPress={cancelRenaming} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("dialog.cancel")}</Text></Button>

@@ -47,10 +47,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/nsh
-          key: nsh-cli-0.9.0-${{ runner.os }}
+          key: nsh-cli-0.11.1-${{ runner.os }}
       - name: Install Native Shell
         if: steps.nsh.outputs.cache-hit != 'true'
-        run: cargo install nsh-cli --version 0.9.0 --locked
+        run: cargo install nsh-cli --version 0.11.1 --locked
       - name: Start the virtual display
         run: |
           nohup Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >"$RUNNER_TEMP/xvfb.log" 2>&1 &

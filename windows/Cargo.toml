@@ -12,9 +12,9 @@ name = "outpost"
 path = "src/main.rs"
 
 [dependencies]
-nsh-base = { version = "=0.9.0", default-features = false, features = ["editor", "highlight", "term"] }
-nsh-core = "=0.9.0"
-nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["js", "svg"] }
+nsh-base = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "term"] }
+nsh-core = "=0.11.1"
+nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["js", "svg"] }
 outpost = { path = "../crates/outpost" }
 outpost-native = { path = "../ext/outpost-native" }
 serde = { version = "1", features = ["derive"] }
