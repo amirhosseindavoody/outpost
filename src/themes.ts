@@ -22,7 +22,23 @@ export type ThemeEntry = {
 
 type PaletteBase = {
   git: Record<string, string>;
+  terminal?: Record<string, string>;
 };
+
+/** Color maps inside `colors`, each with its own keys. */
+const GROUPS = ["git", "terminal"] as const;
+
+function groupOf(base: PaletteBase, key: string): Record<string, string> | undefined {
+  return (GROUPS as readonly string[]).includes(key) ? base[key as (typeof GROUPS)[number]] : undefined;
+}
+
+/**
+ * A color the terminal takes: `#rgb`, `#rrggbb` or `#rrggbbaa`. A color it
+ * can't read would stop the whole terminal from drawing, so it is checked here.
+ */
+function terminalColor(value: string): boolean {
+  return /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value.trim());
+}
 
 const NAME_LIMIT = 128;
 
@@ -31,24 +47,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function knownColorKey(base: PaletteBase, key: string): boolean {
-  if (key === "git") return false;
   return Object.prototype.hasOwnProperty.call(base, key)
     && typeof (base as Record<string, unknown>)[key] === "string";
 }
 
 /** Copy `base` and apply string overrides. Unknown keys and non-string values are ignored. */
 export function mergeTheme<T extends PaletteBase>(base: T, overrides: unknown): T {
-  const git: Record<string, string> = { ...base.git };
-  const next: Record<string, unknown> = { ...base, git };
+  const next: Record<string, unknown> = { ...base };
   if (isRecord(overrides)) {
     for (const [key, value] of Object.entries(overrides)) {
-      if (key === "git") {
+      const group = groupOf(base, key);
+      if (group) {
         if (!isRecord(value)) continue;
-        for (const [gitKey, gitValue] of Object.entries(value)) {
-          if (typeof gitValue !== "string") continue;
-          if (!Object.prototype.hasOwnProperty.call(base.git, gitKey)) continue;
-          git[gitKey] = gitValue;
+        const merged = { ...group };
+        for (const [name, color] of Object.entries(value)) {
+          if (typeof color === "string" && Object.prototype.hasOwnProperty.call(group, name)) merged[name] = color.trim();
         }
+        next[key] = merged;
         continue;
       }
       if (!knownColorKey(base, key) || typeof value !== "string") continue;
@@ -76,14 +91,16 @@ export function validateTheme(value: unknown, base: PaletteBase): string[] {
       errors.push("colors must be an object");
     } else {
       for (const [key, color] of Object.entries(value.colors)) {
-        if (key === "git") {
+        const group = groupOf(base, key);
+        if (group) {
           if (!isRecord(color)) {
-            errors.push("colors.git must be an object");
+            errors.push(`colors.${key} must be an object`);
             continue;
           }
-          for (const [gitKey, gitColor] of Object.entries(color)) {
-            if (!Object.prototype.hasOwnProperty.call(base.git, gitKey)) continue;
-            if (typeof gitColor !== "string") errors.push(`colors.git.${gitKey} must be a string`);
+          for (const [name, value] of Object.entries(color)) {
+            if (!Object.prototype.hasOwnProperty.call(group, name)) continue;
+            if (typeof value !== "string") errors.push(`colors.${key}.${name} must be a string`);
+            else if (key === "terminal" && !terminalColor(value)) errors.push(`colors.terminal.${name} must be a color such as #1b7f55`);
           }
           continue;
         }
@@ -98,6 +115,28 @@ export function validateTheme(value: unknown, base: PaletteBase): string[] {
 function looseName(value: unknown, file: string): string {
   if (isRecord(value) && typeof value.name === "string" && value.name.trim() !== "") return value.name;
   return file;
+}
+
+/** The 16 ANSI colors in the order programs number them, normal then bright. */
+const ANSI_COLORS = [
+  "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+  "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+] as const;
+
+export type TerminalColors = Record<"background" | "foreground" | (typeof ANSI_COLORS)[number], string>;
+
+/**
+ * A theme's terminal colors as the Terminal's `palette` takes them. An empty
+ * background or foreground follows the window's.
+ */
+export function terminalPalette(
+  colors: { background: string; foreground: string; terminal: TerminalColors },
+): { background: string; foreground: string; ansi: string[] } {
+  return {
+    background: colors.terminal.background || colors.background,
+    foreground: colors.terminal.foreground || colors.foreground,
+    ansi: ANSI_COLORS.map((name) => colors.terminal[name]),
+  };
 }
 
 /** Parse the native `[{file, text}]` payload. Malformed entries are skipped. */

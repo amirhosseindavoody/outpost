@@ -1738,7 +1738,14 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   await app.press("id:settings-local-animation-natural");
   await app.press("id:settings-category-keybindings");
   await app.waitFor("id:settings-kb-key");
-  await app.type("id:settings-kb-key", "mod+j");
+  await app.press("id:settings-kb-key");
+  await app.waitFor("text:Press the keys...");
+  // Recording takes a key that runs a command elsewhere (Quick Open).
+  await app.keyboard.press("mod+p");
+  await app.waitFor("text:Ctrl+P");
+  expect(app.shows("id:command-palette")).toBe(false);
+  await app.keyboard.press("mod+j");
+  await app.waitFor("text:Ctrl+J");
   await app.press("id:settings-kb-context-editor");
   await app.press("id:settings-kb-pick-toggleWrap");
   await app.press("id:settings-add-keybinding");
@@ -2982,6 +2989,73 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
   await app.waitFor("id:entry-src/main.rs");
 });
 
+test("pastes an image into a Markdown file as a file beside it and a link", async () => {
+  const stubs = modules();
+  const shot = new URL("./docs/images/ui-status-bar.png", import.meta.url).href;
+  const saved: Array<{ folder: string; extension: string; bytes: number }> = [];
+  const texts: Record<string, string> = { "docs/notes.md": "# Notes\n", "docs/notes.txt": "Plain\n" };
+  let refuse = false;
+  const buffer = (path: string) => JSON.stringify({ path, text: texts[path] ?? "", revision: 0, dirty: false, conflict: false, exists: true });
+  const app = await open("./App.tsx", {
+    width: 1100,
+    height: 750,
+    platform: "linux",
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: [{ name: "docs", kind: "directory" }] }),
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "docs"
+          ? [{ name: "notes.md", kind: "file" }, { name: "notes.txt", kind: "file" }]
+          : [{ name: "docs", kind: "directory" }]),
+        "WorkspaceHost.bufferOpen": buffer,
+        "WorkspaceHost.bufferRefresh": buffer,
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, text: string) => {
+          texts[path] = text;
+          return JSON.stringify({ path, text, revision: revision + 1, dirty: true, conflict: false, exists: true });
+        },
+        "WorkspaceHost.fsSaveImage": (folder: string, extension: string, data: Uint8Array) => {
+          if (refuse) throw new Error("No space left on device");
+          saved.push({ folder, extension, bytes: data.length });
+          return `${folder}/image${saved.length > 1 ? `-${saved.length - 1}` : ""}.${extension}`;
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:entry-docs");
+  await app.press("id:entry-docs");
+  await app.waitFor("id:entry-docs/notes.md");
+  await app.press("id:entry-docs/notes.md");
+  await app.waitUntil(() => app.value("id:file-view") === "# Notes\n");
+  await app.press("id:file-view");
+  await app.keyboard.press("ctrl+end");
+  await app.paste("id:file-view", { files: [shot] });
+  await app.waitUntil(() => app.value("id:file-view") === "# Notes\n![image](image.png)");
+  expect(saved.length).toBe(1);
+  expect([saved[0]!.folder, saved[0]!.extension]).toEqual(["docs", "png"]);
+  expect(saved[0]!.bytes).toBeGreaterThan(1000);
+
+  // Text wins over a picture of it, and text alone is an ordinary paste.
+  await app.paste("id:file-view", { text: " cell", files: [shot] });
+  await app.waitUntil(() => app.value("id:file-view") === "# Notes\n![image](image.png) cell");
+  expect(saved.length).toBe(1);
+
+  // A failed save leaves the text alone and says why.
+  refuse = true;
+  await app.paste("id:file-view", { files: [shot] });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("No space left on device")));
+  expect(app.value("id:file-view")).toBe("# Notes\n![image](image.png) cell");
+  refuse = false;
+
+  // Other files take no images.
+  await app.press("id:entry-docs/notes.txt");
+  await app.waitUntil(() => app.value("id:file-view") === "Plain\n");
+  await app.paste("id:file-view", { files: [shot] });
+  await app.wait(100);
+  expect(saved.length).toBe(1);
+  expect(app.value("id:file-view")).toBe("Plain\n");
+});
+
 test("supports hover, snippet completions with additional edits, and signature help", async () => {
   const stubs = modules();
   const lspCalls: Array<{ feature: string; position: { line: number; column: number } | null; text: string }> = [];
@@ -3163,6 +3237,15 @@ test("supports hover, snippet completions with additional edits, and signature h
     app.value("id:file-view") === "from helpers import greet_imported\ndef ok(): pass\nbuild_call(one, two)\ngreet_imported"
     && pythonText === "from helpers import greet_imported\ndef ok(): pass\nbuild_call(one, two)\ngreet_imported",
   );
+
+  // One undo takes the item and its import back together, one redo brings both.
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => app.value("id:file-view") === "def ok(): pass\nbuild_call(one, two)\ngr");
+  await app.keyboard.press("mod+shift+z");
+  await app.waitUntil(() =>
+    app.value("id:file-view") === "from helpers import greet_imported\ndef ok(): pass\nbuild_call(one, two)\ngreet_imported",
+  );
+  await app.keyboard.press("ctrl+end");
 
   // 3. Typing '(' triggers signature help; overload switch and ',' parameter progression work; ')' dismisses.
   await typeKeys("(");

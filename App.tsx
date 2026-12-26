@@ -70,6 +70,7 @@ import {
   type KeybindingContext,
 } from "./src/settings";
 import {
+  keystrokeId,
   normalizeKeystroke,
   resolveBindingsForContext,
   shortcutForAction,
@@ -3400,8 +3401,8 @@ function App() {
       }
     }
     // Package keys come last, so they never take a key outpost or the user binds.
-    const taken = new Set(activeBindings.map((binding) => binding.key));
-    for (const { key, command } of packageKeyBindings(packages(), workspaceTrust()?.choice === "trusted", taken, normalizeKeystroke)) {
+    const taken = new Set(activeBindings.map((binding) => keystrokeId(binding.key)));
+    for (const { key, command } of packageKeyBindings(packages(), workspaceTrust()?.choice === "trusted", taken, normalizeKeystroke, keystrokeId)) {
       try {
         disposers.push(keymap.bind(
           key,
@@ -5156,7 +5157,7 @@ function App() {
               <Each of={[workspaceGeneration()]} key={(generation) => generation}>
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
-                    onExtracted={() => { void refreshExplorer().catch(reportError); }}
+                    onFileAdded={() => { void refreshExplorer().catch(reportError); }}
                     languageToolsEnabled={() => !workspaceTrust() || workspaceTrust()!.choice === "trusted"}
                     liveBaseText={(path) => {
                       const bases = liveBases();

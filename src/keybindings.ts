@@ -144,6 +144,36 @@ export function normalizeKeystroke(key: string): string {
   return [...mods, main].join("+");
 }
 
+/** The keystroke as menus write it here (`Ctrl+K`, `⌘K`), or its text when it isn't one. */
+export function keystrokeLabel(key: string): string {
+  try {
+    return keymap.label(normalizeKeystroke(key));
+  } catch {
+    return key;
+  }
+}
+
+/**
+ * What two rules for the same keys have in common: `mod+k` and `ctrl+k` are
+ * one keystroke on Linux and Windows, `mod+k` and `cmd+k` on macOS.
+ */
+export function keystrokeId(key: string): string {
+  const normalized = normalizeKeystroke(key);
+  return normalized && keystrokeLabel(normalized).toLowerCase();
+}
+
+/** A recorded keystroke (`ctrl+k`) as outpost writes it: with `mod` where that is the same key. */
+export function recordedKeystroke(recorded: string): string {
+  const normalized = normalizeKeystroke(recorded);
+  for (const modifier of ["ctrl", "cmd"]) {
+    const parts = normalized.split("+");
+    if (!parts.includes(modifier) || parts.length < 2) continue;
+    const portable = normalizeKeystroke(parts.map((part) => (part === modifier ? "mod" : part)).join("+"));
+    if (keystrokeId(portable) === keystrokeId(normalized)) return portable;
+  }
+  return normalized;
+}
+
 export function usesModifierOrFunctionKey(key: string): boolean {
   const parts = normalizeKeystroke(key).split("+").filter(Boolean);
   const main = parts[parts.length - 1] ?? "";
@@ -163,34 +193,28 @@ export function resolveBindingsForContext(
   userRules: KeybindingRule[],
   focusContext: KeybindingContext,
 ): EffectiveBinding[] {
-  const defaults = new Map<string, { global?: string | null; local?: string | null }>();
-  const users = new Map<string, { global?: string | null; local?: string | null }>();
+  type Slot = { key: string; global?: string | null; local?: string | null };
+  const slots = (rules: ReadonlyArray<KeybindingRule>) => {
+    const byKey = new Map<string, Slot>();
+    for (const rule of rules) {
+      const key = normalizeKeystroke(rule.key);
+      if (!key) continue;
+      const context = rule.context ?? "global";
+      const slot: Slot = { ...byKey.get(keystrokeId(key)), key };
+      if (context === "global") slot.global = rule.action;
+      else if (context === focusContext) slot.local = rule.action;
+      byKey.set(keystrokeId(key), slot);
+    }
+    return byKey;
+  };
+  const defaults = slots(DEFAULT_KEYBINDINGS);
+  const users = slots(userRules);
 
-  for (const rule of DEFAULT_KEYBINDINGS) {
-    const normalized = normalizeKeystroke(rule.key);
-    if (!normalized) continue;
-    const context = rule.context ?? "global";
-    const slot = defaults.get(normalized) ?? {};
-    if (context === "global") slot.global = rule.action;
-    else if (context === focusContext) slot.local = rule.action;
-    defaults.set(normalized, slot);
-  }
-
-  for (const rule of userRules) {
-    const normalized = normalizeKeystroke(rule.key);
-    if (!normalized) continue;
-    const context = rule.context ?? "global";
-    const slot = users.get(normalized) ?? {};
-    if (context === "global") slot.global = rule.action;
-    else if (context === focusContext) slot.local = rule.action;
-    users.set(normalized, slot);
-  }
-
-  const keys = new Set([...defaults.keys(), ...users.keys()]);
   const bindings: EffectiveBinding[] = [];
-  for (const key of keys) {
-    const userSlot = users.get(key);
-    const defaultSlot = defaults.get(key);
+  for (const id of new Set([...defaults.keys(), ...users.keys()])) {
+    const userSlot = users.get(id);
+    const defaultSlot = defaults.get(id);
+    const key = (userSlot ?? defaultSlot)!.key;
     let action: string | null | undefined;
     if (focusContext !== "global" && userSlot && "local" in userSlot) {
       action = userSlot.local;

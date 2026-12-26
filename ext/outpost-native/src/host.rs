@@ -701,6 +701,19 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Save an image pasted into a file of `folder` as a new workspace file,
+    /// `image.<extension>` or `image-<n>.<extension>`, on the daemon's host.
+    /// Returns its workspace path.
+    pub async fn fs_save_image(
+        folder: String,
+        extension: String,
+        data: Vec<u8>,
+    ) -> Result<String, String> {
+        blocking(move || crate::paste::save_image(&folder, &extension, &data))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
     /// A hex dump of `len` bytes (at most 64 KiB) from `offset`:
     /// `{offset, size, eof, lines: [{offset, hex, ascii}]}`.
     pub async fn fs_hex(path: String, offset: u64, len: u64) -> Result<String, String> {

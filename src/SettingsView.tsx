@@ -1,12 +1,14 @@
 import { Scroll, Text, View, effect, signal, type JSX } from "nsh";
-import { Button, Editor, Input, Tab, Tabs } from "nsh/base";
+import { Button, Editor, Input, ShortcutInput, Tab, Tabs } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { formatRulerText, parseRulerText } from "./editorView";
 import { Icon, IconButton, type IconName } from "./Icon";
 import {
   ACTION_META,
   DEFAULT_KEYBINDINGS,
+  keystrokeLabel,
   normalizeKeystroke,
+  recordedKeystroke,
 } from "./keybindings";
 import {
   applyLspUi,
@@ -221,6 +223,7 @@ export function SettingsView(props: {
   const localPanes = signal<PaneStyle>("comfortable");
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
+  const kbRecording = signal(false);
   const kbAction = signal<string>("commands");
   const kbContext = signal<KeybindingContext>("global");
 
@@ -526,7 +529,7 @@ export function SettingsView(props: {
   function addBindingRule(unbind = false) {
     const normalized = normalizeKeystroke(kbKey());
     if (!normalized) {
-      localError.set("Enter a keystroke such as mod+k or alt+z");
+      localError.set("Click the keystroke box and press the keys first");
       return;
     }
     const action = unbind ? null : kbAction().trim() || null;
@@ -820,10 +823,19 @@ export function SettingsView(props: {
                   <View style={{ gap: space.cozy }}>
                     <Text style={sectionHeaderStyle}>{t("settings.section.keybinding")}</Text>
                     <View style={cardStyle}>
-                      <SettingRow first label={t("settings.label.keystroke")} description="Shortcut chord such as mod+k, ctrl+shift+p, or alt+z.">
-                        <Input testID="settings-kb-key" value={kbKey()} placeholder="e.g. mod+k"
-                          autoCorrect={false} autoCapitalize="none"
-                          onChange={({ value }) => kbKey.set(value)} style={{ ...inputStyle, width: 200 }} />
+                      <SettingRow first label={t("settings.label.keystroke")} description="Click the box and press the keys. Backspace clears it and Escape stops recording.">
+                        <ShortcutInput testID="settings-kb-key" value={kbKey()}
+                          placeholder={kbRecording() ? "Press the keys..." : "Click to record"}
+                          accessibilityLabel={t("settings.label.keystroke")}
+                          onFocus={() => kbRecording.set(true)}
+                          onBlur={() => kbRecording.set(false)}
+                          onChange={({ value }) => { kbKey.set(recordedKeystroke(value)); localError.set(""); }}
+                          style={{
+                            ...inputStyle,
+                            width: 200,
+                            color: kbKey() ? colors.foreground : colors.subtle,
+                            borderColor: kbRecording() ? colors.primary : colors.border,
+                          }} />
                       </SettingRow>
                       <SettingRow label={t("settings.label.actionId")} description="Command identifier or choose a preset action below.">
                         <Input testID="settings-kb-action" value={kbAction()} placeholder="Action ID"
@@ -889,7 +901,7 @@ export function SettingsView(props: {
                                 borderColor: colors.border,
                               }}
                             >
-                              <Text style={{ color: colors.primary, fontSize: fontSize.sm, fontFamily: font.mono, width: 120 }}>{rule().key}</Text>
+                              <Text style={{ color: colors.primary, fontSize: fontSize.sm, fontFamily: font.mono, width: 120 }}>{keystrokeLabel(rule().key)}</Text>
                               <Text style={{ color: colors.muted, fontSize: fontSize.sm, width: 70 }}>{rule().context ?? "global"}</Text>
                               <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1, ...rtlLabel }}>
                                 {keybindingLabel(rule().action)}
@@ -920,7 +932,7 @@ export function SettingsView(props: {
                               borderColor: colors.border,
                             }}
                           >
-                            <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontFamily: font.mono, width: 120 }}>{rule().key}</Text>
+                            <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontFamily: font.mono, width: 120 }}>{keystrokeLabel(rule().key)}</Text>
                             <Text style={{ color: colors.muted, fontSize: fontSize.sm, width: 70 }}>{rule().context ?? "global"}</Text>
                             <Text style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1, ...rtlLabel }}>
                               {keybindingLabel(rule().action)}

@@ -1,5 +1,5 @@
 import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal, untracked, type JSX } from "nsh";
-import type { Point } from "nsh";
+import type { PasteEvent, Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
@@ -12,6 +12,7 @@ import { createNavigationHistory, type NavLocation } from "./navigation";
 import { createLanguageTools, LanguagePanels, WorkspaceEditPreviewPane, language, languageLabel } from "./LanguageTools";
 import { editorLanguageHint, type LanguageContext } from "./languages";
 import { isMarkdownFile } from "./MarkdownPreview";
+import { imageExtension, imageLink, parentFolder } from "./pastedImage";
 import { logDecorations } from "./logHighlight";
 import { computeLiveGutterDecorations } from "./gitDiff";
 import { conflictDecorations, parseMergeConflicts } from "./mergeConflicts";
@@ -743,7 +744,7 @@ export function createFileEditor(
   function scheduleAutoSave(path: string) {
     clearTimeout(autoSaveTimers.get(path));
     autoSaveTimers.delete(path);
-    if (!autoSave || isUntitledPath(path)) return;
+    if (!autoSave) return;
     autoSaveTimers.set(path, setTimeout(() => {
       autoSaveTimers.delete(path);
       if (disposed) return;
@@ -872,7 +873,7 @@ export function createFileEditor(
 
   async function formatNow(path: string, optional: boolean) {
     const file = find(path);
-    if (!file || isUntitledPath(path)) return;
+    if (!file) return;
     if (file.readOnly || viewReadOnly(path)) {
       if (optional) return;
       throw new Error(t("lsp.formatReadOnly"));
@@ -1782,8 +1783,8 @@ export function FileEditor(props: {
   liveBaseText?: (path: string) => string | null | undefined;
   mergeStages?: (path: string) => { base: string | null; current: string | null; incoming: string | null } | null;
   onError: (failure: unknown) => void;
-  /** An archive member was copied into the workspace. */
-  onExtracted?: (path: string) => void;
+  /** A file was added to the workspace: an archive member, a pasted image. */
+  onFileAdded?: (path: string) => void;
   languageToolsEnabled?: () => boolean;
   dashboardOpen?: () => boolean;
   /** Draws a block tab's content (settings, a diff, history...). */
@@ -2035,6 +2036,27 @@ export function FileEditor(props: {
       { type: "separator" },
       ...tabMenuItems(path),
     ]).catch(props.onError);
+  }
+
+  /**
+   * An image pasted into a Markdown file is saved beside it and linked at the
+   * caret. A paste that carries text stays a text paste, which the editor
+   * does itself (Office apps put a picture of the text beside it).
+   */
+  async function pasteImages(path: string, event: PasteEvent) {
+    if (event.text || !isMarkdownFile(path)) return;
+    const links: string[] = [];
+    try {
+      for (const file of event.files) {
+        const extension = imageExtension(file.type);
+        if (!extension) continue;
+        const saved = await WorkspaceHost.fsSaveImage(parentFolder(path), extension, new Uint8Array(await file.arrayBuffer()));
+        links.push(imageLink(saved));
+        props.onFileAdded?.(saved);
+      }
+    } finally {
+      if (links.length) editor.refs.get(path)?.insert(links.join("\n"));
+    }
   }
 
   function openEditorMenu(path: string, position: { line: number; column: number }, at: Point) {
@@ -2432,7 +2454,7 @@ export function FileEditor(props: {
                       archive={{
                         showText: (title, text) => editor.showVirtual(title, text),
                         extracted: (path) => {
-                          props.onExtracted?.(path);
+                          props.onFileAdded?.(path);
                           perform(editor.open(path));
                         },
                         onError: props.onError,
@@ -2553,7 +2575,7 @@ export function FileEditor(props: {
                         onHover={(event) => { void tools.hover(panel.id, event); }}
                         onHoverEnd={tools.clearHover}
                         onCompletionRequest={(event) => tools.completion(panel.id, event)}
-                        onCompletionAccept={(event) => { void tools.acceptCompletion(panel.id, event); }}
+                        onPaste={(event) => perform(pasteImages(panel.id, event))}
                         onDefinitionRequest={(event) => { void tools.definition(panel.id, event); }}
                         onCodeActionRequest={(event) => { void tools.codeActions(panel.id, event); }}
                         onSelectionChange={({ selections }) => {

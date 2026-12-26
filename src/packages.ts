@@ -274,15 +274,16 @@ export type PackageKeyBinding = { key: string; command: PackageCommand };
  * Keys on methods of usable packages. A key that outpost or the user
  * already binds stays theirs, and the first package to bind a key wins.
  */
-export function packageKeyBindings(entries: readonly PackageEntry[], trusted: boolean, taken: ReadonlySet<string>, normalize: (key: string) => string): PackageKeyBinding[] {
+export function packageKeyBindings(entries: readonly PackageEntry[], trusted: boolean, taken: ReadonlySet<string>, normalize: (key: string) => string, identify = normalize): PackageKeyBinding[] {
   const bindings: PackageKeyBinding[] = [];
   const used = new Set(taken);
   for (const { entry, kind, id } of usableKinds(entries, trusted)) {
     for (const method of kind.methods) {
       if (!method.key) continue;
       const key = normalize(method.key);
-      if (!key || used.has(key)) continue;
-      used.add(key);
+      const keyId = identify(key);
+      if (!key || used.has(keyId)) continue;
+      used.add(keyId);
       bindings.push({
         key,
         command: {

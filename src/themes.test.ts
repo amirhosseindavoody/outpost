@@ -6,7 +6,9 @@ import {
   mergeTheme,
   readThemeSources,
   resolveThemeColors,
+  terminalPalette,
   validateTheme,
+  type TerminalColors,
 } from "./themes";
 
 const light = {
@@ -102,4 +104,31 @@ test("readThemeSources keeps file and text pairs", () => {
     { file: 1, text: "nope" },
   ]))).toEqual([{ file: "ocean.json", text: "{\"outpost\":1}" }]);
   expect(readThemeSources("[]")).toEqual([]);
+});
+
+test("a theme sets terminal colors by name and the rest keep the base's", () => {
+  const names = [
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+    "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+  ] as const;
+  const terminal = { background: "", foreground: "", ...Object.fromEntries(names.map((name, index) => [name, `#0000${index.toString(16)}0`])) } as TerminalColors;
+  const base = { ...dark, foreground: "#f7f8f8", terminal };
+  const merged = mergeTheme(base, { background: "#001122", terminal: { red: "#ff5555", brightWhite: "#eeeeee", purple: "#123456" } });
+  const palette = terminalPalette(merged);
+  expect(palette.background).toBe("#001122");
+  expect(palette.foreground).toBe("#f7f8f8");
+  expect(palette.ansi.length).toBe(16);
+  expect(palette.ansi[0]).toBe("#000000");
+  expect(palette.ansi[1]).toBe("#ff5555");
+  expect(palette.ansi[15]).toBe("#eeeeee");
+  expect("purple" in merged.terminal).toBe(false);
+  expect(terminalPalette(mergeTheme(base, { terminal: { background: "#111111" } })).background).toBe("#111111");
+
+  const theme = (colors: unknown) => ({ outpost: 1, name: "Ocean", extends: "dark", colors });
+  expect(validateTheme(theme({ terminal: { red: "#f55" } }), base)).toEqual([]);
+  expect(validateTheme(theme({ terminal: ["#f55"] }), base)).toEqual(["colors.terminal must be an object"]);
+  expect(validateTheme(theme({ terminal: { red: "reddish", blue: 4 } }), base)).toEqual([
+    "colors.terminal.red must be a color such as #1b7f55",
+    "colors.terminal.blue must be a string",
+  ]);
 });

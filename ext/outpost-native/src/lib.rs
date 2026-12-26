@@ -7,6 +7,7 @@
 //! - `config`: client-side state, configuration, theme and locale files,
 //! - `terminal`: terminal output decoding,
 //! - `devcontainer`: background dev container jobs,
+//! - `paste`: images pasted into a file, saved beside it,
 //! - `peers`: other hosts open in the same window, and copies between hosts.
 
 mod config;
@@ -15,6 +16,7 @@ mod devcontainer;
 mod forward;
 mod host;
 mod mermaid;
+mod paste;
 mod peers;
 mod stream;
 mod terminal;
