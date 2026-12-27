@@ -3,7 +3,7 @@
 // notes/ideas.md and app.py, a host where ty can install, and the theme and
 // clipboard that the steps below name:
 //   - client.json selects a theme whose colors.terminal.blue is #ff8800
-//   - the X clipboard holds a PNG (xclip -selection clipboard -t image/png)
+//   - the X clipboard holds a picture, as a screenshot tool leaves it
 import { expect, open, test } from "nsh/test";
 
 type App = Awaited<ReturnType<typeof open>>;
@@ -35,6 +35,7 @@ test("settings record the keys that are pressed", async () => {
   await app.keyboard.press("ctrl+p");
   await app.waitUntil(() => says(app, "Ctrl+P"));
   expect(app.shows("id:command-palette")).toBe(false);
+  await app.press("id:settings-kb-key");
   await app.keyboard.press("ctrl+alt+k");
   await app.waitUntil(() => says(app, "Ctrl+Alt+K"));
   await app.press("id:settings-kb-pick-toggleWrap");

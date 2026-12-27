@@ -229,6 +229,7 @@ export function SettingsView(props: {
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
   const kbRecording = signal(false);
+  let kbRecorder: { blur(): void } | undefined;
   const kbAction = signal<string>("commands");
   const kbContext = signal<KeybindingContext>("global");
 
@@ -828,13 +829,21 @@ export function SettingsView(props: {
                   <View style={{ gap: space.cozy }}>
                     <Text style={sectionHeaderStyle}>{t("settings.section.keybinding")}</Text>
                     <View style={cardStyle}>
-                      <SettingRow first label={t("settings.label.keystroke")} description="Click the box and press the keys. Backspace clears it and Escape stops recording.">
+                      <SettingRow first label={t("settings.label.keystroke")} description="Click the box and press the keys. While it waits, Backspace clears it and Escape keeps it.">
                         <ShortcutInput testID="settings-kb-key" value={kbKey()}
                           placeholder={kbRecording() ? "Press the keys..." : "Click to record"}
                           accessibilityLabel={t("settings.label.keystroke")}
                           onFocus={() => kbRecording.set(true)}
                           onBlur={() => kbRecording.set(false)}
-                          onChange={({ value }) => { kbKey.set(recordedKeystroke(value)); localError.set(""); }}
+                          ref={(node) => { kbRecorder = node; }}
+                          onChange={({ value }) => {
+                            kbKey.set(recordedKeystroke(value));
+                            localError.set("");
+                            // One press is the shortcut. Recording on would keep
+                            // every other shortcut off until something else took
+                            // the focus, which a press on a button may not.
+                            if (value) kbRecorder?.blur();
+                          }}
                           class={recorderText(kbKey() ? colors.foreground : colors.subtle)}
                           style={{
                             width: 200,

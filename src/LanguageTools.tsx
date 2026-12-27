@@ -30,6 +30,9 @@ import type { SymbolPaletteItem } from "./CommandPalette";
 import { parseHoverMarkdown, type HoverSpan } from "./hoverMarkdown";
 import { editorLanguageHint, languageIdForHint, languageLabelFor, type LanguageContext } from "./languages";
 
+/** How many of a language server's completions the editor gets at once. */
+const MAX_COMPLETIONS = 100;
+
 type Feature =
   | "diagnostics"
   | "hover"
@@ -947,7 +950,13 @@ export function createLanguageTools(
     completionTimer = setTimeout(async () => {
       try {
         const reply = await call(path, "completion", event.position);
-        if (sequence !== completionSequence || !reply) return;
+        if (sequence !== completionSequence) return;
+        if (!reply) {
+          // The text moved on before the answer. The editor waits for one before
+          // it asks about the word again, so this has it ask at the caret.
+          editor.refs.get(path)?.presentCompletions(event.id, [], true);
+          return;
+        }
         const answered = textOf();
         if (requested === undefined || answered === undefined) return;
         const toRequest = rangeMapper(requested, answered);
@@ -958,8 +967,10 @@ export function createLanguageTools(
           const result = server.result as Completion[] | CompletionList | null;
           if (!result) continue;
           const defaults = !Array.isArray(result) ? result.itemDefaults : undefined;
-          if (!Array.isArray(result)) incomplete ||= !!result.isIncomplete;
-          for (const item of (Array.isArray(result) ? result : result.items ?? []).slice(0, 100)) {
+          const offered = Array.isArray(result) ? result : result.items ?? [];
+          // A list cut short has to be asked for again as the word grows.
+          incomplete ||= offered.length > MAX_COMPLETIONS || (!Array.isArray(result) && !!result.isIncomplete);
+          for (const item of offered.slice(0, MAX_COMPLETIONS)) {
             if (typeof item.label !== "string") continue;
             const format = item.insertTextFormat ?? defaults?.insertTextFormat;
             const defaultRange = defaults?.editRange && ("start" in defaults.editRange
@@ -994,7 +1005,10 @@ export function createLanguageTools(
           }
         }
         editor.refs.get(path)?.presentCompletions(event.id, choices, incomplete);
-      } catch { /* A stale or unavailable completion is left empty. */ }
+      } catch {
+        // An unavailable completion is left empty, and the next letter asks again.
+        if (sequence === completionSequence) editor.refs.get(path)?.presentCompletions(event.id, [], false);
+      }
     }, event.trigger === "invoked" ? 0 : 100);
   }
 

@@ -1745,6 +1745,12 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   await app.keyboard.press("mod+p");
   await app.waitFor("text:Ctrl+P");
   expect(app.shows("id:command-palette")).toBe(false);
+  // One press ends the recording, so the next shortcut runs.
+  await app.keyboard.press("mod+p");
+  await app.waitFor("id:command-palette");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:command-palette"));
+  await app.press("id:settings-kb-key");
   await app.keyboard.press("mod+j");
   await app.waitFor("text:Ctrl+J");
   await app.press("id:settings-kb-context-editor");
@@ -3061,6 +3067,7 @@ test("supports hover, snippet completions with additional edits, and signature h
   const initialPython = "def ok(): pass\n";
   let pythonText = initialPython;
   let pythonRev = 0;
+  let heldCompletion: Promise<void> | undefined;
 
   const app = await open("./App.tsx", {
     width: 1100,
@@ -3132,6 +3139,8 @@ test("supports hover, snippet completions with additional edits, and signature h
             });
           }
           if (feature === "completion") {
+            const late = heldCompletion;
+            heldCompletion = undefined;
             const items = [
               {
                 label: "build_call",
@@ -3153,10 +3162,11 @@ test("supports hover, snippet completions with additional edits, and signature h
                 }],
               },
             ];
-            return JSON.stringify({
+            const answer = JSON.stringify({
               revision,
               servers: [{ name: "ty", error: null, result: { isIncomplete: false, items } }],
             });
+            return late ? late.then(() => answer) : answer;
           }
           if (feature === "signature_help") {
             const targetLine = line !== null ? (pythonText.split("\n")[line] ?? "") : "";
@@ -3245,6 +3255,23 @@ test("supports hover, snippet completions with additional edits, and signature h
     app.value("id:file-view") === "from helpers import greet_imported\ndef ok(): pass\nbuild_call(one, two)\ngreet_imported",
   );
   await app.keyboard.press("ctrl+end");
+
+  // An answer that comes after more of the word was typed still ends in a list.
+  await app.keyboard.press("enter");
+  let release = () => {};
+  heldCompletion = new Promise<void>((resolve) => { release = resolve; });
+  const asked = () => lspCalls.filter((call) => call.feature === "completion").length;
+  const before = asked();
+  await typeKeys("g");
+  await app.waitUntil(() => asked() === before + 1);
+  await typeKeys("re");
+  await app.waitUntil(() => pythonText.endsWith("\ngre"));
+  release();
+  await app.waitFor("text:greet_imported");
+  expect(asked()).toBe(before + 2);
+  await app.keyboard.press("escape");
+  for (let i = 0; i < 4; i++) await app.keyboard.press("backspace");
+  await app.waitUntil(() => pythonText.endsWith("\ngreet_imported"));
 
   // 3. Typing '(' triggers signature help; overload switch and ',' parameter progression work; ')' dismisses.
   await typeKeys("(");
