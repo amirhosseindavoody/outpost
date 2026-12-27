@@ -7,7 +7,7 @@ const out = "/tmp/live";
 
 test("a terminal's OSC 7501 status shows in Activity, and the terminal moves into the dock", async () => {
   const app = await open("../../App.tsx");
-  await app.waitUntil(() => app.texts().includes("1 waiting"), { timeout: 15_000 });
+  await app.waitUntil(() => app.shows("id:status-activity-count >> text:1"), { timeout: 15_000 });
   await app.press("id:status-activity");
   await app.waitFor("id:activity-group-blocked");
   await app.wait(300);
@@ -15,9 +15,8 @@ test("a terminal's OSC 7501 status shows in Activity, and the terminal moves int
   expect(app.texts()).toContain("Approve the migration?");
   await app.press("id:activity-close");
   await app.waitUntil(() => !app.shows("id:activity-list"));
-  // The shell names its tab (OSC 0); its menu moves it into the dock.
-  const title = app.texts().find((text) => text.includes("@") && text.includes(": "))!;
-  await app.rightClick(`text:${title}`);
+  // The terminal panel's menu moves it into the dock.
+  await app.press("id:terminal-more");
   await app.chooseMenuItem("Move to Editor Area");
   await app.waitFor("label:Move to Panel");
   await app.wait(500);

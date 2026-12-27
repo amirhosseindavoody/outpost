@@ -657,4 +657,10 @@ export const fa: Catalog = {
   "nav.back": "عقب",
   "nav.forward": "جلو",
   "editor.unsaved": "تغییرهای ذخیره‌نشده",
+  "bar.replaceAndConnect": "جایگزینی و اتصال",
+  "bar.retry": "تلاش دوباره",
+  "bar.showLog": "نمایش گزارش",
+  "bar.dismiss": "بستن",
+  "terminal.resume": "ادامه",
+  "explorer.contents": "فهرست",
 };

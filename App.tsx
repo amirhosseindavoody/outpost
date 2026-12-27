@@ -4690,24 +4690,16 @@ function App() {
           <Text testID="remote-upgrade" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
             Replace running daemon on {upgrade()?.host} ({upgrade()?.version || "Unknown version"}, PID {upgrade()?.pid})?
           </Text>
-          <Button testID="confirm-remote-upgrade" onPress={() => connect(true)} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, backgroundColor: colors.selected, borderRadius: radius.base }}>
-            <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Replace and connect</Text>
-          </Button>
-          <Button testID="cancel-remote-upgrade" onPress={() => { pendingWorkspace = null; upgrade.set(null); }} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, backgroundColor: colors.accent, borderRadius: radius.base }}>
-            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Cancel</Text>
-          </Button>
+          <UiButton testID="confirm-remote-upgrade" size="sm" variant="primary" label={t("bar.replaceAndConnect")} onPress={() => connect(true)} />
+          <UiButton testID="cancel-remote-upgrade" size="sm" variant="ghost" label={t("dialog.cancel")} onPress={() => { pendingWorkspace = null; upgrade.set(null); }} />
         </View>
       </If>
       <If when={error()}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.comfy, paddingHorizontal: space.group, paddingVertical: space.base, backgroundColor: colors.destructiveBg, borderBottomWidth: 1, borderColor: colors.border }}>
           <Text testID="workspace-error" style={{ color: colors.destructive, fontSize: fontSize.base, flex: 1 }}>{error()}</Text>
           <If when={devcontainerFailure()}>
-            <Button testID="devcontainer-retry" accessibilityLabel="Retry" onPress={() => retryDevcontainer()} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, backgroundColor: colors.selected, borderRadius: radius.base }}>
-              <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>Retry</Text>
-            </Button>
-            <Button testID="devcontainer-show-log" accessibilityLabel="Show Log" onPress={() => showDevcontainerLog()} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, backgroundColor: colors.accent, borderRadius: radius.base }}>
-              <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Show Log</Text>
-            </Button>
+            <UiButton testID="devcontainer-retry" size="sm" variant="primary" label={t("bar.retry")} onPress={() => retryDevcontainer()} />
+            <UiButton testID="devcontainer-show-log" size="sm" variant="ghost" label={t("bar.showLog")} onPress={() => showDevcontainerLog()} />
           </If>
         </View>
       </If>
@@ -4948,7 +4940,7 @@ function App() {
               </If>
               <If when={markdownContents() && isMarkdownFile(editor.selected())}>
                 <View testID="markdown-contents" style={{ maxHeight: 180, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
-                  <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: space.cozy }}>CONTENTS</Text>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: space.cozy }}>{t("explorer.contents")}</Text>
                   <Scroll style={{ maxHeight: 152 }}>
                     <View style={{ paddingHorizontal: space.cozy, paddingBottom: space.cozy, gap: 1 }}>
                       <If when={outlineHeadings().length === 0}>

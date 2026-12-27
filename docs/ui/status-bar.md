@@ -40,7 +40,7 @@ Bars appear between the title bar and the rest of the window when something need
 | Link | A program in a terminal opened a link (`$BROWSER` or `outpost open <url>`) | **Open in browser**, **Copy link**, dismiss |
 | Notice | Something you may want to know, such as a new listening port | dismiss |
 | Daemon upgrade | The SSH host runs another daemon version with clients attached | **Replace and connect**, **Cancel** |
-| Error | A request failed | **Retry** and **Show Log** for a dev container |
+| Error | A request failed | **Retry** and **Show log** for a dev container |
 | Trust banner (above the dock) | The workspace is blocked | **Trust**, **Restrict**, **Block** |
 
 ![A link from a terminal offered at the top of the window](../images/url-offer.png)

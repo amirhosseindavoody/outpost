@@ -34,7 +34,7 @@ Between the title bar and the rest, the window shows a bar when something needs 
 - **A link** a program in a terminal wants to open: **Open in browser**, **Copy link**, **Dismiss**.
 - **A notice**, such as a port a program just started listening on.
 - **Replace the running daemon** on an SSH host, before an upgrade.
-- **An error**, with **Retry** and **Show Log** for a failed dev container.
+- **An error**, with **Retry** and **Show log** for a failed dev container.
 
 A blocked workspace also shows a banner above the dock with **Trust**, **Restrict** and **Block**. See [status bar and notice bars](status-bar.md).
 

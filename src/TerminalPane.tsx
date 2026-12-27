@@ -1582,8 +1582,8 @@ export function TerminalSession(props: {
             if (!offer) return;
             send(resumeLine(offer));
             props.onResumeAnswer?.(true);
-          }}><Text style={buttonText}>Resume</Text></Button>
-          <Button testID={"terminal-resume-dismiss-" + props.id} onPress={() => props.onResumeAnswer?.(false)}><Text style={buttonText}>Dismiss</Text></Button>
+          }}><Text style={buttonText}>{t("terminal.resume")}</Text></Button>
+          <IconButton testID={"terminal-resume-dismiss-" + props.id} icon="x" label={t("bar.dismiss")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onResumeAnswer?.(false)} />
         </View>
       </If>
       <View style={{ flex: 1, minHeight: 0, position: "relative" }}>

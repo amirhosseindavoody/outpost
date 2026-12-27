@@ -657,4 +657,10 @@ export const en: Catalog = {
   "nav.back": "Back",
   "nav.forward": "Forward",
   "editor.unsaved": "Unsaved changes",
+  "bar.replaceAndConnect": "Replace and connect",
+  "bar.retry": "Retry",
+  "bar.showLog": "Show log",
+  "bar.dismiss": "Dismiss",
+  "terminal.resume": "Resume",
+  "explorer.contents": "Contents",
 };

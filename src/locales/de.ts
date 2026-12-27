@@ -657,4 +657,10 @@ export const de: Catalog = {
   "nav.back": "Zurück",
   "nav.forward": "Vorwärts",
   "editor.unsaved": "Nicht gespeicherte Änderungen",
+  "bar.replaceAndConnect": "Ersetzen und verbinden",
+  "bar.retry": "Erneut versuchen",
+  "bar.showLog": "Protokoll zeigen",
+  "bar.dismiss": "Schließen",
+  "terminal.resume": "Fortsetzen",
+  "explorer.contents": "Inhalt",
 };
