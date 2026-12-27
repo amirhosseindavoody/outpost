@@ -8,6 +8,9 @@ import { rtlLabel } from "../i18n";
 import { styles } from "../theme";
 import { colorTransition, colors, fontSize, layout, space } from "./tokens";
 
+/** A branch name or `2↓ 1↑` keeps its order in a right-to-left language. */
+const RTL_TEXT = /[\u0590-\u08ff]/;
+
 export function StatusItem(props: {
   testID: string;
   /** What it is, for the tooltip and screen readers. */
@@ -49,7 +52,7 @@ export function StatusItem(props: {
     >
       {props.icon ? <Icon name={props.icon} size={layout.iconXs} color={props.iconColor ?? color()} /> : null}
       <If when={props.text}>
-        <Text testID={props.textID} style={{ color: color(), fontSize: fontSize.sm, ...rtlLabel }}>{props.text}</Text>
+        <Text testID={props.textID} style={{ color: color(), fontSize: fontSize.sm, ...(RTL_TEXT.test(props.text ?? "") ? rtlLabel : {}) }}>{props.text}</Text>
       </If>
       <Each of={props.more ?? []} key={(entry) => entry.icon}>
         {(entry) => (
