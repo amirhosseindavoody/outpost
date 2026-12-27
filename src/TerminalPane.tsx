@@ -19,7 +19,7 @@ import {
   type ScrollPolicy,
 } from "./terminalScroll";
 import { Icon, IconButton } from "./Icon";
-import { colors, font as themeFont, fontSize, layout, radius, space } from "./theme";
+import { colors, font as themeFont, fontSize, layout, radius, space, terminalColors } from "./theme";
 
 export type FileLocation = { path: string; line?: number; column?: number };
 
@@ -1586,7 +1586,7 @@ export function TerminalSession(props: {
               void openAt(event.position.x, event.position.y).catch(props.onError);
             }
           }}
-          style={{ flex: 1, minHeight: 0, paddingLeft: terminalInset.x, paddingTop: terminalInset.y }}>
+          style={{ flex: 1, minHeight: 0, paddingLeft: terminalInset.x, paddingTop: terminalInset.y, backgroundColor: terminalColors.background }}>
           <Terminal
             testID={"terminal-surface-" + props.id}
             ref={(ref) => {
@@ -1609,6 +1609,7 @@ export function TerminalSession(props: {
             fontSize={termFontSize()}
             lineHeight={termLineHeight()}
             cursorStyle={{ backgroundColor: colors.primary }}
+            palette={terminalColors}
             onData={({ data }) => send(data)}
             onResize={(next) => {
               size = next;

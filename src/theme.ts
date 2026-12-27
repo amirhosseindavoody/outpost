@@ -1,5 +1,5 @@
 import { WorkspaceHost } from "outpost-native";
-import { readThemeSources, resolveThemeColors } from "./themes";
+import { readThemeSources, resolveThemeColors, terminalPalette } from "./themes";
 import geistFamily from "../assets/fonts/Geist-Regular.ttf";
 import "../assets/fonts/Geist-Medium.ttf";
 import "../assets/fonts/Geist-SemiBold.ttf";
@@ -36,6 +36,27 @@ export const lightColors = {
     untracked: "#1667c9",
     renamed: "#6b4ec7",
   },
+  /** The terminal: empty follows the window. The 16 colors are VS Code's for a light terminal. */
+  terminal: {
+    background: "",
+    foreground: "",
+    black: "#000000",
+    red: "#cd3131",
+    green: "#107c10",
+    yellow: "#949800",
+    blue: "#0451a5",
+    magenta: "#bc05bc",
+    cyan: "#0598bc",
+    white: "#555555",
+    brightBlack: "#666666",
+    brightRed: "#cd3131",
+    brightGreen: "#14ce14",
+    brightYellow: "#b5ba00",
+    brightBlue: "#0451a5",
+    brightMagenta: "#bc05bc",
+    brightCyan: "#0598bc",
+    brightWhite: "#a5a5a5",
+  },
 };
 
 export const darkColors = {
@@ -66,6 +87,27 @@ export const darkColors = {
     untracked: "#4ea7fc",
     renamed: "#b59aff",
   },
+  /** VS Code's colors for a dark terminal. */
+  terminal: {
+    background: "",
+    foreground: "",
+    black: "#000000",
+    red: "#cd3131",
+    green: "#0dbc79",
+    yellow: "#e5e510",
+    blue: "#2472c8",
+    magenta: "#bc3fbc",
+    cyan: "#11a8cd",
+    white: "#e5e5e5",
+    brightBlack: "#666666",
+    brightRed: "#f14c4c",
+    brightGreen: "#23d18b",
+    brightYellow: "#f5f543",
+    brightBlue: "#3b8eea",
+    brightMagenta: "#d670d6",
+    brightCyan: "#29b8db",
+    brightWhite: "#ffffff",
+  },
 };
 function loadColors(): typeof lightColors {
   try {
@@ -79,6 +121,9 @@ function loadColors(): typeof lightColors {
 
 /** The active palette, resolved once at startup. Light is the default. */
 export const colors: typeof lightColors = loadColors();
+
+/** The active theme's terminal colors. */
+export const terminalColors = terminalPalette(colors);
 
 /** Maps a Git short status code to its Athas Dark semantic color. */
 export function gitStatusColor(status: string, staged = false): string {

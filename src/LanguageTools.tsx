@@ -4,7 +4,6 @@ import {
   DiffView,
   Input,
   type EditorCodeActionRequest,
-  type EditorCompletionAcceptEvent,
   type EditorCompletionItem,
   type EditorCompletionKind,
   type EditorCompletionRequest,
@@ -22,6 +21,7 @@ import { isVirtualBufferPath } from "./clientCommands";
 import { isDisconnectError } from "./session";
 import { watchWorkspaceEvents, workspaceEventsAvailable, type LspInstallStatus } from "./workspaceEvents";
 import { Icon, IconButton } from "./Icon";
+import { completionEdits } from "./completionEdits";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
@@ -29,6 +29,9 @@ import type { Bounds } from "nsh/types";
 import type { SymbolPaletteItem } from "./CommandPalette";
 import { parseHoverMarkdown, type HoverSpan } from "./hoverMarkdown";
 import { editorLanguageHint, languageIdForHint, languageLabelFor, type LanguageContext } from "./languages";
+
+/** How many of a language server's completions the editor gets at once. */
+const MAX_COMPLETIONS = 100;
 
 type Feature =
   | "diagnostics"
@@ -82,7 +85,6 @@ type SignatureHelpPayload = {
   activeSignature?: number;
   activeParameter?: number;
 };
-type StoredCompletion = { primaryStart: Position; primaryEnd: Position; additionalTextEdits: TextEdit[] };
 type SignatureView = {
   label: string;
   prefix: string;
@@ -218,8 +220,7 @@ function lineOffsets(text: string): number[] {
   return starts;
 }
 
-function posToOffset(text: string, pos: Position): number | null {
-  const starts = lineOffsets(text);
+function posToOffset(text: string, pos: Position, starts = lineOffsets(text)): number | null {
   if (pos.line < 0 || pos.line >= starts.length) return null;
   const start = starts[pos.line]!;
   const end = pos.line + 1 < starts.length ? starts[pos.line + 1]! - 1 : text.length;
@@ -227,9 +228,8 @@ function posToOffset(text: string, pos: Position): number | null {
   return start + pos.character;
 }
 
-function offsetToPos(text: string, offset: number): EditorPosition {
+function offsetToPos(text: string, offset: number, starts = lineOffsets(text)): EditorPosition {
   const clamped = Math.max(0, Math.min(offset, text.length));
-  const starts = lineOffsets(text);
   let low = 0;
   let high = starts.length - 1;
   while (low < high) {
@@ -330,18 +330,35 @@ function hasEnclosingOpenParen(text: string, offset: number): boolean {
   return false;
 }
 
-function completionItemKey(item: EditorCompletionItem): string {
-  const r = item.range;
-  const rangeKey = r ? `${r.start.line}:${r.start.column}-${r.end.line}:${r.end.column}` : "";
-  return [
-    item.label,
-    item.kind ?? "",
-    item.detail ?? "",
-    item.insertText ?? "",
-    item.filterText ?? "",
-    item.sortText ?? "",
-    rangeKey,
-  ].join("\0");
+/**
+ * Moves ranges a language server gave for `answered` to where they are in
+ * `requested`, the text the editor asked about. Typing goes on while a request
+ * waits, so the server can see a few more characters than the editor's
+ * request, and the editor takes ranges in its request's text only.
+ */
+export function rangeMapper(requested: string, answered: string): (value: Range | undefined) => EditorRange | undefined {
+  if (requested === answered) return range;
+  const limit = Math.min(requested.length, answered.length);
+  let prefix = 0;
+  while (prefix < limit && requested[prefix] === answered[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < limit - prefix
+    && requested[requested.length - 1 - suffix] === answered[answered.length - 1 - suffix]) suffix++;
+  const answeredLines = lineOffsets(answered);
+  const requestedLines = lineOffsets(requested);
+  const move = (offset: number) => {
+    let moved = requested.length - suffix;
+    if (offset <= prefix) moved = offset;
+    else if (offset >= answered.length - suffix) moved = offset + requested.length - answered.length;
+    return offsetToPos(requested, moved, requestedLines);
+  };
+  return (value) => {
+    if (!value?.start || !value.end) return undefined;
+    const start = posToOffset(answered, value.start, answeredLines);
+    const end = posToOffset(answered, value.end, answeredLines);
+    if (start === null || end === null || start > end) return undefined;
+    return { start: move(start), end: move(end) };
+  };
 }
 
 function buildSignatureView(help: SignatureHelpPayload, activeIndex: number): SignatureView | null {
@@ -507,7 +524,6 @@ export function createLanguageTools(
     consumed: boolean;
     followUp?: FollowUpCommand;
   } | null>(null);
-  const completionSessions = new Map<string, { originalText: string; items: Map<string, StoredCompletion> }>();
   let tooltipSequence = 0;
   let completionSequence = 0;
   let signatureSequence = 0;
@@ -928,118 +944,72 @@ export function createLanguageTools(
 
   function completion(path: string, event: EditorCompletionRequest) {
     const sequence = ++completionSequence;
+    const textOf = () => editor.files().find((file) => file.path === path)?.value;
+    const requested = textOf();
     clearTimeout(completionTimer);
     completionTimer = setTimeout(async () => {
       try {
         const reply = await call(path, "completion", event.position);
-        if (sequence !== completionSequence || !reply) return;
-        const originalText = editor.active()?.path === path ? editor.active()!.value : "";
-        const queryStartPos = offsetToPos(originalText, event.queryStart);
+        if (sequence !== completionSequence) return;
+        if (!reply) {
+          // The text moved on before the answer. The editor waits for one before
+          // it asks about the word again, so this has it ask at the caret.
+          editor.refs.get(path)?.presentCompletions(event.id, [], true);
+          return;
+        }
+        const answered = textOf();
+        if (requested === undefined || answered === undefined) return;
+        const toRequest = rangeMapper(requested, answered);
+        const word = { start: offsetToPos(requested, event.queryStart), end: event.position };
         const choices: EditorCompletionItem[] = [];
-        const stored = new Map<string, StoredCompletion>();
         let incomplete = false;
         for (const server of reply.servers) {
           const result = server.result as Completion[] | CompletionList | null;
           if (!result) continue;
           const defaults = !Array.isArray(result) ? result.itemDefaults : undefined;
-          if (!Array.isArray(result)) incomplete ||= !!result.isIncomplete;
-          for (const item of (Array.isArray(result) ? result : result.items ?? []).slice(0, 100)) {
+          const offered = Array.isArray(result) ? result : result.items ?? [];
+          // A list cut short has to be asked for again as the word grows.
+          incomplete ||= offered.length > MAX_COMPLETIONS || (!Array.isArray(result) && !!result.isIncomplete);
+          for (const item of offered.slice(0, MAX_COMPLETIONS)) {
             if (typeof item.label !== "string") continue;
             const format = item.insertTextFormat ?? defaults?.insertTextFormat;
             const defaultRange = defaults?.editRange && ("start" in defaults.editRange
               ? defaults.editRange
               : defaults.editRange.replace ?? defaults.editRange.insert);
             const primaryRangeRaw = item.textEdit?.replace ?? item.textEdit?.range ?? item.textEdit?.insert ?? defaultRange;
-            const mappedRange = range(primaryRangeRaw);
             const baseKind = typeof item.kind === "number" ? completionKinds[item.kind] : undefined;
             const kind: EditorCompletionKind | undefined = format === 2 ? "snippet" : baseKind;
-            const insertText = item.textEdit?.newText ?? item.insertText ?? undefined;
-            const choice: EditorCompletionItem = {
+            // Imports and includes the item brings: the editor inserts them with
+            // the item, in one undo step.
+            const extras = (Array.isArray(item.additionalTextEdits) ? item.additionalTextEdits : []).flatMap((edit) => {
+              const at = typeof edit?.newText === "string" ? toRequest(edit.range) : undefined;
+              return at ? [{ range: at, text: edit.newText.replace(/\r\n?/g, "\n") }] : [];
+            });
+            const inserted = completionEdits(
+              toRequest(primaryRangeRaw) ?? word,
+              item.textEdit?.newText ?? item.insertText ?? item.label,
+              kind === "snippet",
+              extras,
+            );
+            choices.push({
               label: item.label,
               kind,
               detail: item.detail,
               documentation: docText(item.documentation),
-              insertText,
               filterText: item.filterText,
               sortText: item.sortText,
-              range: mappedRange,
-            };
-            choices.push(choice);
-            const additionalTextEdits = Array.isArray(item.additionalTextEdits)
-              ? item.additionalTextEdits.filter((edit) => edit?.range && typeof edit.newText === "string")
-              : [];
-            if (additionalTextEdits.length) {
-              stored.set(completionItemKey(choice), {
-                primaryStart: mappedRange
-                  ? { line: mappedRange.start.line, character: mappedRange.start.column }
-                  : { line: queryStartPos.line, character: queryStartPos.column },
-                primaryEnd: mappedRange
-                  ? { line: mappedRange.end.line, character: mappedRange.end.column }
-                  : { line: event.position.line, character: event.position.column },
-                additionalTextEdits,
-              });
-            }
+              ...inserted,
+              // Without a range the editor replaces the word up to the caret.
+              range: inserted.range === word ? undefined : inserted.range,
+            });
           }
         }
-        if (stored.size) completionSessions.set(path, { originalText, items: stored });
-        else completionSessions.delete(path);
         editor.refs.get(path)?.presentCompletions(event.id, choices, incomplete);
-      } catch { /* A stale or unavailable completion is left empty. */ }
+      } catch {
+        // An unavailable completion is left empty, and the next letter asks again.
+        if (sequence === completionSequence) editor.refs.get(path)?.presentCompletions(event.id, [], false);
+      }
     }, event.trigger === "invoked" ? 0 : 100);
-  }
-
-  async function acceptCompletion(path: string, event: EditorCompletionAcceptEvent) {
-    const session = completionSessions.get(path);
-    const key = completionItemKey(event.item);
-    const entry = session?.items.get(key);
-    if (!session || !entry?.additionalTextEdits.length) return;
-    session.items.delete(key);
-    try {
-      const ref = editor.refs.get(path);
-      const currentText = (ref ? await ref.value() : undefined) ?? editor.files().find((file) => file.path === path)?.value;
-      if (currentText === undefined) return;
-      const origStart = posToOffset(session.originalText, entry.primaryStart);
-      const origEnd = posToOffset(session.originalText, entry.primaryEnd);
-      if (origStart === null || origEnd === null || origStart > origEnd) {
-        throw new Error("Completion primary range was out of bounds");
-      }
-      const prefix = session.originalText.slice(0, origStart);
-      const tail = session.originalText.slice(origEnd);
-      if (!currentText.startsWith(prefix) || currentText.length < origStart + tail.length || !currentText.endsWith(tail)) {
-        throw new Error("Document changed before additional completion edits could apply");
-      }
-      const tailShift = (currentText.length - tail.length) - origEnd;
-      const mapped = entry.additionalTextEdits.map((edit, order) => {
-        const s = posToOffset(session.originalText, edit.range!.start);
-        const e = posToOffset(session.originalText, edit.range!.end);
-        if (s === null || e === null || s > e) throw new Error("Completion additional edit had an invalid range");
-        if (e <= origStart) return { start: s, end: e, text: edit.newText, order };
-        if (s >= origEnd) return { start: s + tailShift, end: e + tailShift, text: edit.newText, order };
-        throw new Error("Completion additional edit overlapped primary completion");
-      });
-      mapped.sort((a, b) => (b.start - a.start) || (b.end - a.end) || (a.order - b.order));
-      let nextValue = currentText;
-      let prevStart = nextValue.length;
-      const editorEdits: EditorEdit[] = [];
-      for (const edit of mapped) {
-        if (edit.end > prevStart) throw new Error("Completion additional edits overlapped each other");
-        const cleanText = edit.text.replace(/\r\n|\r/g, "\n");
-        editorEdits.push({
-          range: { start: offsetToPos(currentText, edit.start), end: offsetToPos(currentText, edit.end) },
-          text: cleanText,
-        });
-        nextValue = nextValue.slice(0, edit.start) + cleanText + nextValue.slice(edit.end);
-        prevStart = edit.start;
-      }
-      if (editorEdits.length && ref) {
-        ref.edit(editorEdits);
-        editor.edit(path, nextValue);
-        await editor.synchronize(path);
-        if (signatureHelp()?.path === path) void requestSignatureHelp(path);
-      }
-    } catch (failure) {
-      onError(failure);
-    }
   }
 
   async function resolveBatch(uris: string[]): Promise<Map<string, string | null>> {
@@ -1684,7 +1654,6 @@ export function createLanguageTools(
     onTextChange,
     onSelectionChange,
     completion,
-    acceptCompletion,
     definition,
     goToDefinitionAt,
     findLocations,
