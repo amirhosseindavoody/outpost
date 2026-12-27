@@ -72,23 +72,23 @@ export function ConflictBar(props: {
           : `Conflict ${Math.min(props.index(), conflicts().length - 1) + 1} of ${conflicts().length}`}
       </Text>
       <If when={active()}>
-        <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label, maxWidth: 280 }}>
+        <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label, flexShrink: 1, minWidth: 0 }}>
           {(active()?.currentLabel ?? "Current")} / {(active()?.incomingLabel ?? "Incoming")}
           {active()?.baseLabel ? ` / ${active()?.baseLabel}` : ""}
         </Text>
       </If>
       <IconButton testID="merge-conflict-prev" icon="arrow-up" label="Previous conflict" disabled={conflicts().length === 0} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => step(-1)} />
       <IconButton testID="merge-conflict-next" icon="arrow-down" label="Next conflict" disabled={conflicts().length === 0} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => step(1)} />
-      <Button testID="merge-accept-current" disabled={!active()} onPress={() => choose("current")} style={choiceStyle}>
+      <Button testID="merge-accept-current" disabled={!active()} onPress={() => choose("current")} hoverStyle={choiceHover} style={choiceStyle}>
         <Text style={choiceText}>Current</Text>
       </Button>
-      <Button testID="merge-accept-incoming" disabled={!active()} onPress={() => choose("incoming")} style={choiceStyle}>
+      <Button testID="merge-accept-incoming" disabled={!active()} onPress={() => choose("incoming")} hoverStyle={choiceHover} style={choiceStyle}>
         <Text style={choiceText}>Incoming</Text>
       </Button>
-      <Button testID="merge-accept-both" disabled={!active()} onPress={() => choose("both")} style={choiceStyle}>
+      <Button testID="merge-accept-both" disabled={!active()} onPress={() => choose("both")} hoverStyle={choiceHover} style={choiceStyle}>
         <Text style={choiceText}>Both</Text>
       </Button>
-      <Button testID="merge-accept-base" disabled={!baseEnabled()} onPress={() => choose("base")} style={choiceStyle}>
+      <Button testID="merge-accept-base" disabled={!baseEnabled()} onPress={() => choose("base")} hoverStyle={choiceHover} style={choiceStyle}>
         <Text style={choiceText}>Base</Text>
       </Button>
       <If when={conflicts().length === 0}>
@@ -99,12 +99,11 @@ export function ConflictBar(props: {
 }
 
 const choiceStyle = {
+  height: layout.controlXs,
+  justifyContent: "center" as const,
   paddingHorizontal: space.cozy,
-  paddingVertical: 2,
-  borderRadius: radius.sm,
-  backgroundColor: colors.surface,
-  borderWidth: 1,
-  borderColor: colors.border,
+  borderRadius: radius.base,
 };
+const choiceHover = { backgroundColor: colors.accent };
 
-const choiceText = { color: colors.foreground, fontSize: fontSize.label };
+const choiceText = { color: colors.primary, fontSize: fontSize.sm };

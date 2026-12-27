@@ -18,7 +18,7 @@ test("a file explorer built on the public API takes over Reveal in Explorer", as
   await app.waitFor("id:entry-src/main.rs", { timeout: 15_000 });
   await app.press("id:entry-src/main.rs");
   await app.waitUntil(() => app.shows("id:file-view"), { timeout: 15_000 });
-  if (!app.shows("id:palette-query")) await app.press("id:open-command-palette");
+  if (!app.shows("id:palette-query")) await app.press("id:top-command-trigger");
   await app.waitFor("id:palette-query");
   await app.type("id:palette-query", "Reveal active file");
   await app.waitFor("id:palette-reveal-active-file", { timeout: 10_000 });

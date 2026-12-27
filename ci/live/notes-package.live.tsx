@@ -40,7 +40,7 @@ test("a package's blocks add a sidebar section, an opener, palette commands and 
   await app.screenshot(`${out}/n2-board.png`);
 
   // The palette command calls the board's summary method; text opens in a buffer.
-  if (!app.shows("id:palette-query")) await app.press("id:open-command-palette");
+  if (!app.shows("id:palette-query")) await app.press("id:top-command-trigger");
   await app.waitFor("id:palette-query");
   await app.type("id:palette-query", "Show the notes");
   await app.waitFor("id:palette-package-method-demo.notes/board-summary", { timeout: 10_000 });

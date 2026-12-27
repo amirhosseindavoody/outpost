@@ -1,10 +1,12 @@
+import { Menu, type MenuItem } from "nsh/desktop";
+import { PanelHeader } from "./ui";
 import { Clipboard, List, Scroll, Text, View, computed, effect, keymap, openUrl, signal } from "nsh";
 import { Button, DiffView, Input, Popover, TextView } from "nsh/base";
 import type { JSX } from "nsh";
 import { parseHoverMarkdown } from "./hoverMarkdown";
 import { resolveMarkdownTarget } from "./MarkdownPreview";
 import { Icon, IconButton, type IconName } from "./Icon";
-import { rtlLabel, t } from "./i18n";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import { Appear, popoverStyle } from "./ui";
 import {
@@ -103,7 +105,8 @@ export function AgentSidebar(props: {
   onOpenInWorkspace?: (root: string, id: string) => void;
   /** Opens session `id`'s context menu (Open to the Side) at `at`. */
   onSessionMenu?: (id: string, at?: { x: number; y: number }) => void;
-  terminal: JSX.Element;
+  /** The terminal agents panel, given the entries that lead back to the sessions. */
+  terminal: (menu: MenuItem[]) => JSX.Element;
 }) {
   const mode = signal<"sessions" | "terminal">("sessions");
   function openNew() {
@@ -129,6 +132,23 @@ export function AgentSidebar(props: {
     if (next.has(id)) next.delete(id);
     else next.add(id);
     folded.set(next);
+  }
+  function modeMenu(): MenuItem[] {
+    return [
+      ...(allWorkspaceAgentsAvailable() ? [
+        { label: t("agent.scope.workspace"), checked: mode() === "sessions" && !showAll(), onSelect: () => { mode.set("sessions"); setScope("workspace"); } },
+        { label: t("agent.scope.all"), checked: mode() === "sessions" && showAll(), onSelect: () => { mode.set("sessions"); setScope("all"); } },
+      ] : [{ label: t("agent.sessions"), checked: mode() === "sessions", onSelect: () => mode.set("sessions") }]),
+      { label: t("agent.terminalAgents"), checked: mode() === "terminal", onSelect: () => mode.set("terminal") },
+      { type: "separator" },
+    ];
+  }
+  function openMore() {
+    void Menu.popup([
+      ...modeMenu(),
+      { label: t("ui.refresh"), disabled: !props.connected, onSelect: () => { void props.store.refresh(); } },
+      { label: t("agent.configure"), onSelect: props.onSettings },
+    ]);
   }
   function setScope(scope: AgentScope) {
     if (props.onScope) props.onScope(scope);
@@ -161,96 +181,11 @@ export function AgentSidebar(props: {
 
   return (
     <View testID="agent-manager" style={{ flex: 1, minHeight: 0 }}>
-      <View style={{
-        height: layout.sidebarHeaderHeight,
-        paddingHorizontal: space.section,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        borderBottomWidth: 1,
-        borderColor: colors.border,
-      }}>
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.agents")}</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-          <IconButton
-            testID="agent-new-session"
-            icon="plus"
-            label={t("agent.new")}
-            disabled={!props.connected || props.store.busy()}
-            size={layout.controlXs}
-            iconSize={layout.iconSm}
-            onPress={openNew}
-          />
-          <IconButton
-            testID="agent-refresh"
-            icon="refresh-cw"
-            label={t("agent.refresh")}
-            disabled={!props.connected}
-            size={layout.controlXs}
-            iconSize={layout.iconSm}
-            onPress={() => { void props.store.refresh(); }}
-          />
-          <IconButton
-            testID="agent-settings"
-            icon="sliders-horizontal"
-            label={t("agent.settings")}
-            size={layout.controlXs}
-            iconSize={layout.iconSm}
-            onPress={props.onSettings}
-          />
-        </View>
-      </View>
-      <View style={{ flexDirection: "row", gap: space.tight, paddingHorizontal: space.cozy, paddingVertical: space.tight, borderBottomWidth: 1, borderColor: colors.border }}>
-        <Button
-          testID="agent-mode-sessions"
-          selected={mode() === "sessions"}
-          onPress={() => mode.set("sessions")}
-          hoverStyle={{ backgroundColor: colors.accent }}
-          style={{ ...headerButton, backgroundColor: mode() === "sessions" ? colors.selected : "transparent" }}
-        >
-          <Text style={{ color: colors.foreground, fontSize: fontSize.label, fontWeight: 600 }}>{t("agent.sessions")}</Text>
-        </Button>
-        <Button
-          testID="agent-mode-terminal"
-          selected={mode() === "terminal"}
-          onPress={() => mode.set("terminal")}
-          hoverStyle={{ backgroundColor: colors.accent }}
-          style={{ ...headerButton, backgroundColor: mode() === "terminal" ? colors.selected : "transparent" }}
-        >
-          <Text style={{ color: colors.foreground, fontSize: fontSize.label, fontWeight: 600 }}>{t("agent.terminal")}</Text>
-        </Button>
-      </View>
-      <If when={mode() === "sessions" && allWorkspaceAgentsAvailable()}>
-        <View testID="agent-scope" accessibilityLabel={t("agent.scope.label")} style={{
-          flexDirection: "row",
-          gap: 2,
-          marginHorizontal: space.cozy,
-          marginTop: space.cozy,
-          padding: 2,
-          borderRadius: radius.base,
-          backgroundColor: colors.elevated,
-          borderWidth: 1,
-          borderColor: colors.border,
-        }}>
-          <Button
-            testID="agent-scope-workspace"
-            selected={!showAll()}
-            onPress={() => setScope("workspace")}
-            hoverStyle={{ backgroundColor: showAll() ? colors.accent : colors.selected }}
-            style={{ ...headerButton, flex: 1, backgroundColor: showAll() ? "transparent" : colors.selected }}
-          >
-            <Text class="truncate" style={{ color: showAll() ? colors.muted : colors.foreground, fontSize: fontSize.label, fontWeight: 600 }}>{t("agent.scope.workspace")}</Text>
-          </Button>
-          <Button
-            testID="agent-scope-all"
-            selected={showAll()}
-            onPress={() => setScope("all")}
-            hoverStyle={{ backgroundColor: showAll() ? colors.selected : colors.accent }}
-            style={{ ...headerButton, flex: 1, backgroundColor: showAll() ? colors.selected : "transparent" }}
-          >
-            <Text class="truncate" style={{ color: showAll() ? colors.foreground : colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{t("agent.scope.all")}</Text>
-          </Button>
-        </View>
+      <If when={mode() !== "terminal"}>
+      <PanelHeader title={t("agent.sessions")}>
+        <IconButton testID="agent-new-session" icon="plus" label={t("agent.new")} disabled={!props.connected || props.store.busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={openNew} />
+        <IconButton testID="agent-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
+      </PanelHeader>
       </If>
       <If when={mode() === "terminal"} else={
         <If when={hasRows()} else={
@@ -279,10 +214,7 @@ export function AgentSidebar(props: {
           </View>
         }>
           <Scroll testID="agent-live-list" style={{ flex: 1, minHeight: 0 }}>
-            <View style={{ padding: space.cozy }}>
-              <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.cozy, paddingVertical: space.tight }}>
-                {t("agent.sessionCount", { count: sessionCount() })}
-              </Text>
+            <View style={{ paddingHorizontal: space.cozy, paddingBottom: space.cozy }}>
               <If when={showAll()} else={
                 <Each of={tree()} key={(row) => row.view.info.id}>
                   {(treeRow) => ownRow(treeRow)}
@@ -331,7 +263,7 @@ export function AgentSidebar(props: {
           </Scroll>
         </If>
       }>
-        <View style={{ flex: 1, minHeight: 0 }}>{props.terminal}</View>
+        <View style={{ flex: 1, minHeight: 0 }}>{props.terminal(modeMenu())}</View>
       </If>
     </View>
   );
@@ -356,7 +288,7 @@ function SessionRow(props: {
   const info = () => props.row.view.info;
   const waiting = () => info().status === "waiting_approval";
   return (
-    <View testID={"agent-tree-row-" + info().id} style={{
+    <View class="group" testID={"agent-tree-row-" + info().id} style={{
       flexDirection: "row",
       alignItems: "center",
       paddingRight: space.tight,
@@ -387,12 +319,13 @@ function SessionRow(props: {
         testID={"agent-row-" + info().id}
         selected={props.selected}
         accessibilityLabel={props.elsewhere}
+        tooltip={`${agentStatusLabel(info().status)} · ${info().agent} · ${workspaceFolderLabel(info().cwd, props.root)}`}
         onPress={props.onOpen}
         onContextMenu={(event) => props.onMenu?.(event.pagePosition)}
         hoverStyle={{ backgroundColor: props.selected ? colors.selected : colors.accent }}
         style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
       >
-        <View testID={"agent-live-status-" + info().id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: STATUS_COLOR[info().status] }} />
+        <View testID={"agent-live-status-" + info().id} accessibilityLabel={agentStatusLabel(info().status)} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: STATUS_COLOR[info().status] }} />
         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, minWidth: 0 }}>
             <If when={info().forked_from}>
@@ -402,14 +335,16 @@ function SessionRow(props: {
             <If when={props.row.folded}>
               <Text testID={"agent-folded-count-" + info().id} style={{ color: colors.muted, fontSize: fontSize.label }}>+{props.row.forks}</Text>
             </If>
+            <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{ageLabel(info().updated_ms, props.now)}</Text>
           </View>
-          <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
-            {agentStatusLabel(info().status)} · {info().agent} · {workspaceFolderLabel(info().cwd, props.root)} · {ageLabel(info().updated_ms, props.now)}
-          </Text>
+          <If when={waiting() || info().status === "error"}>
+            <Text class="truncate" style={{ color: waiting() ? colors.warning : colors.destructive, fontSize: fontSize.label }}>{agentStatusLabel(info().status)}</Text>
+          </If>
         </View>
       </Button>
       <If when={props.onDelete} else={
         <IconButton
+          onRowHover
           testID={"agent-open-elsewhere-" + info().id}
           icon="arrow-left-right"
           label={props.elsewhere ?? ""}
@@ -420,6 +355,7 @@ function SessionRow(props: {
         />
       }>
         <IconButton
+          onRowHover
           testID={"agent-delete-" + info().id}
           icon="x"
           label={t("agent.delete")}
@@ -627,54 +563,59 @@ function AgentComposer(props: {
             </Button>
           </View>
         }>
-          <Field label={t("agent.form.agent")}>
-            <Popover
-              open={agentMenu()}
-              onOpenChange={({ open }) => agentMenu.set(open)}
-              placement="bottom"
-              align="start"
-              offset={4}
-              popupStyle={popoverStyle({ padding: space.tight, gap: 0, width: 280 })}
-              trigger={
-                <Button testID="agent-pick-agent" style={fieldButton}>
-                  <Icon name="bot" size={layout.iconXs} color={colors.primary} />
-                  <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{chosen()?.name || t("agent.form.agent")}</Text>
-                  <Icon name="chevron-down" size={layout.iconXs} color={colors.muted} />
-                </Button>
-              }
-            >
-              <Appear>
-              <Each of={props.store.picker()} key={(agent) => agent.name}>
-                {(agent) => (
-                  <Button
-                    testID={"agent-choice-" + agent().name}
-                    onPress={() => { agentName.set(agent().name); model.set(""); agentMenu.set(false); }}
-                    hoverStyle={{ backgroundColor: colors.accent }}
-                    style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}
-                  >
-                    <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{agent().name}</Text>
+          <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface, padding: space.cozy, gap: space.tight }}>
+            <Input
+              testID="agent-prompt"
+              multiline
+              value={prompt()}
+              placeholder={t("agent.form.promptPlaceholder")}
+              autoCorrect={false}
+              submitBehavior="newline"
+              onChange={({ value }) => prompt.set(value)}
+              style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: "transparent", paddingHorizontal: space.cozy, paddingVertical: space.snug, minHeight: 72, maxHeight: 320 }}
+            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+              <Popover
+                open={agentMenu()}
+                onOpenChange={({ open }) => agentMenu.set(open)}
+                placement="bottom"
+                align="start"
+                offset={4}
+                popupStyle={popoverStyle({ padding: space.tight, gap: 0, width: 280 })}
+                trigger={
+                  <Button testID="agent-pick-agent" accessibilityLabel={t("agent.form.agent") + ": " + (chosen()?.name ?? "")} hoverStyle={{ backgroundColor: colors.accent }} style={chipButton}>
+                    <Icon name="bot" size={layout.iconXs} color={colors.muted} />
+                    <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{chosen()?.name || t("agent.form.agent")}</Text>
+                    <Icon name="chevron-down" size={layout.iconXs} color={colors.subtle} />
                   </Button>
-                )}
-              </Each>
-              </Appear>
-            </Popover>
-          </Field>
-          <If when={chosen()?.syntheticMock}>
-            <Text testID="agent-mock-hint" style={{ color: colors.warning, fontSize: fontSize.sm }}>{t("agent.form.mockHint")}</Text>
-          </If>
-          <If when={chosen() ? agentAcceptsModel(chosen()!) : false}>
-            <Field label={t("agent.form.model")}>
-              <If when={models().length > 0} else={
-                <Input
-                  testID="agent-model"
-                  value={model()}
-                  placeholder={t("agent.form.modelPlaceholder")}
-                  autoCorrect={false}
-                  onChange={({ value }) => model.set(value)}
-                  style={fieldInput}
-                />
-              }>
-                <View style={{ gap: space.tight }}>
+                }
+              >
+                <Appear>
+                <Each of={props.store.picker()} key={(agent) => agent.name}>
+                  {(agent) => (
+                    <Button
+                      testID={"agent-choice-" + agent().name}
+                      onPress={() => { agentName.set(agent().name); model.set(""); agentMenu.set(false); }}
+                      hoverStyle={{ backgroundColor: colors.accent }}
+                      style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}
+                    >
+                      <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{agent().name}</Text>
+                    </Button>
+                  )}
+                </Each>
+                </Appear>
+              </Popover>
+              <If when={chosen() ? agentAcceptsModel(chosen()!) : false}>
+                <If when={models().length > 0} else={
+                  <Input
+                    testID="agent-model"
+                    value={model()}
+                    placeholder={t("agent.form.modelPlaceholder")}
+                    autoCorrect={false}
+                    onChange={({ value }) => model.set(value)}
+                    style={chipInput}
+                  />
+                }>
                   <View
                     testID="agent-pick-model"
                     focusable
@@ -688,70 +629,53 @@ function AgentComposer(props: {
                       modelOpen.set(!modelOpen());
                     }}
                     onFocus={() => modelArmed.set(true)}
-                    style={{ ...fieldButton, pointerEvents: "box-only" }}
+                    hoverStyle={{ backgroundColor: colors.accent }}
+                    style={{ ...chipButton, pointerEvents: "box-only" }}
                   >
-                    <Text style={{ color: model() ? colors.foreground : colors.muted, fontSize: fontSize.sm, flex: 1 }}>{model() || t("agent.form.modelPlaceholder")}</Text>
-                    <Icon name="chevron-down" size={layout.iconXs} color={colors.muted} />
+                    <Text class="truncate" style={{ color: model() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{model() || t("agent.form.modelPlaceholder")}</Text>
+                    <Icon name="chevron-down" size={layout.iconXs} color={colors.subtle} />
                   </View>
-                  <If when={modelOpen()}>
-                    <View testID="agent-model-menu" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.elevated, padding: space.tight, gap: space.tight }}>
-                      <Each of={models()} key={(item) => item}>
-                        {(item) => (
-                          <Button
-                            testID={"agent-model-" + item()}
-                            onPress={() => chooseModel(item())}
-                            style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base, backgroundColor: models()[modelHighlight()] === item() ? colors.selected : "transparent" }}
-                          >
-                            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item()}</Text>
-                          </Button>
-                        )}
-                      </Each>
-                      <Button testID="agent-model-default" onPress={() => chooseModel("")} style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}>
-                        <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("agent.form.modelPlaceholder")}</Text>
-                      </Button>
-                    </View>
-                  </If>
-                </View>
+                </If>
               </If>
-            </Field>
+              <Icon name="folder-open" size={layout.iconXs} color={colors.muted} style={{ marginLeft: space.cozy }} />
+              <Input
+                testID="agent-folder"
+                accessibilityLabel={t("agent.form.folder")}
+                value={folder()}
+                placeholder={props.root.split("/").filter(Boolean).pop() || t("agent.form.folderPlaceholder")}
+                autoCorrect={false}
+                onChange={({ value }) => folder.set(value)}
+                style={{ ...chipInput, flex: 1, width: undefined }}
+              />
+              <IconButton testID="agent-start" icon="arrow-up" label={t("agent.form.start")} disabled={!canStart()} color="#ffffff"
+                size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void start(); }}
+                hoverStyle={{ backgroundColor: colors.primary, opacity: 0.9 }}
+                style={{ borderRadius: 12, backgroundColor: colors.primary }} />
+            </View>
+          </View>
+          <If when={modelOpen() && models().length > 0}>
+            <View testID="agent-model-menu" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.elevated, padding: space.tight, gap: space.tight }}>
+              <Each of={models()} key={(item) => item}>
+                {(item) => (
+                  <Button
+                    testID={"agent-model-" + item()}
+                    onPress={() => chooseModel(item())}
+                    style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base, backgroundColor: models()[modelHighlight()] === item() ? colors.selected : "transparent" }}
+                  >
+                    <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item()}</Text>
+                  </Button>
+                )}
+              </Each>
+              <Button testID="agent-model-default" onPress={() => chooseModel("")} style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}>
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("agent.form.modelPlaceholder")}</Text>
+              </Button>
+            </View>
           </If>
-          <Field label={t("agent.form.folder")}>
-            <Input
-              testID="agent-folder"
-              value={folder()}
-              placeholder={props.root || t("agent.form.folderPlaceholder")}
-              autoCorrect={false}
-              onChange={({ value }) => folder.set(value)}
-              style={fieldInput}
-            />
-          </Field>
-          <Field label={t("agent.form.prompt")}>
-            <Input
-              testID="agent-prompt"
-              multiline
-              value={prompt()}
-              placeholder={t("agent.form.promptPlaceholder")}
-              autoCorrect={false}
-              submitBehavior="newline"
-              onChange={({ value }) => prompt.set(value)}
-              style={{ ...fieldInput, minHeight: 96 }}
-            />
-          </Field>
-          <Button testID="agent-start" disabled={!canStart()} onPress={() => { void start(); }} style={{ ...emptyAction, alignSelf: "flex-start", backgroundColor: colors.primary, opacity: canStart() ? 1 : 0.55 }}>
-            <Icon name="sparkles" size={layout.iconXs} color={colors.background} />
-            <Text style={{ color: colors.background, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.form.start")}</Text>
-          </Button>
+          <If when={chosen()?.syntheticMock}>
+            <Text testID="agent-mock-hint" style={{ color: colors.warning, fontSize: fontSize.sm }}>{t("agent.form.mockHint")}</Text>
+          </If>
         </If>
       </Scroll>
-    </View>
-  );
-}
-
-function Field(props: { label: string; children: JSX.Element }) {
-  return (
-    <View style={{ gap: space.tight }}>
-      <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{props.label}</Text>
-      {props.children}
     </View>
   );
 }
@@ -858,65 +782,32 @@ function AgentTranscript(props: {
     if (canFork()) void props.store.fork(info().id, seq, text);
   }
 
+  function openMore() {
+    const from = info().forked_from;
+    void Menu.popup([
+      ...(agentForkAvailable() ? [{ label: t("agent.fork"), disabled: !canFork(), onSelect: forkConversation }] : []),
+      ...(source() && from ? [{ label: t("agent.openParent"), onSelect: () => props.store.openSession(from) }] : []),
+      { label: t("agent.openTerminal"), disabled: !props.connected || !info().agent, onSelect: () => props.onOpenTerminal(info().agent) },
+      { type: "separator" as const },
+      { label: t("ui.close"), onSelect: () => (props.onBack ? props.onBack() : props.store.closeView()) },
+    ]);
+  }
+
   function hideSide() {
     sideId.set(null);
   }
 
   return (
     <View testID="agent-session-view" style={{ flex: 1, minHeight: 0 }}>
-      <View style={chatHeader}>
-        <IconButton testID="agent-back" icon="chevron-left" label={t("agent.back")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onBack ? props.onBack() : props.store.closeView()} />
-        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-          <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>{sessionTitle(props.view())}</Text>
-          <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>
-            {info().agent}{info().model ? ` · ${info().model}` : ""} · {agentStatusLabel(info().status)} · {workspaceFolderLabel(info().cwd, props.root)}
-          </Text>
-        </View>
-        <If when={agentTurnBusy(info().status)}>
-          <Button
-            testID="agent-stop"
-            onPress={() => { void props.store.cancel(info().id); }}
-            style={quietButton}
-          >
-            <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>{t("agent.stop")}</Text>
-          </Button>
-        </If>
-        <If when={source()}>
-          <IconButton
-            testID="agent-open-parent"
-            icon="arrow-up"
-            label={t("agent.openParent")}
-            tooltip={t("agent.openParent")}
-            size={layout.controlSm}
-            iconSize={layout.iconSm}
-            onPress={() => { const from = info().forked_from; if (from) props.store.openSession(from); }}
-          />
-        </If>
-        <If when={agentForkAvailable()}>
-          <IconButton
-            testID="agent-fork"
-            icon="git-fork"
-            label={t("agent.fork")}
-            disabled={!canFork()}
-            size={layout.controlSm}
-            iconSize={layout.iconSm}
-            onPress={forkConversation}
-          />
-        </If>
-        <Button
-          testID="agent-open-terminal"
-          disabled={!props.connected || !info().agent}
-          onPress={() => props.onOpenTerminal(info().agent)}
-          style={quietButton}
-        >
-          <Icon name="terminal" size={layout.iconXs} color={colors.foreground} />
-          <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{t("agent.openTerminal")}</Text>
-        </Button>
-      </View>
-      <View testID="agent-tabs" style={{ flexDirection: "row", gap: space.tight, paddingHorizontal: space.cozy, paddingVertical: space.tight, borderBottomWidth: 1, borderColor: colors.border }}>
+      <View testID="agent-tabs" style={{ flexDirection: "row", alignItems: "center", gap: space.tight, height: 34, paddingHorizontal: space.base }}>
         <TabButton testID="agent-tab-chat" icon="bot" label={t("agent.tab.chat")} selected={tab() === "chat"} onPress={() => tab.set("chat")} />
         <TabButton testID="agent-tab-changes" icon="file-diff" label={t("agent.tab.changes")} count={files().length} selected={tab() === "changes"} onPress={() => tab.set("changes")} />
         <TabButton testID="agent-tab-artifacts" icon="package" label={t("agent.tab.artifacts")} count={artifacts().length + sides().length + forks().length} selected={tab() === "artifacts"} onPress={() => tab.set("artifacts")} />
+        <View style={{ flex: 1 }} />
+        <If when={info().status !== "idle"}>
+          <Text testID="agent-status-text" style={{ color: STATUS_COLOR[info().status], fontSize: fontSize.label }}>{agentStatusLabel(info().status)}</Text>
+        </If>
+        <IconButton testID="agent-session-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={openMore} />
       </View>
       <If when={info().forked_from}>
         <View testID="agent-breadcrumb" style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.snug, marginHorizontal: space.section, marginTop: space.cozy }}>
@@ -1017,35 +908,40 @@ function AgentTranscript(props: {
           />
         )}
       </If>
-      <View style={{ borderTopWidth: 1, borderColor: colors.border, padding: space.section, gap: space.cozy }}>
-        <Input
-          testID="agent-follow-up"
-          multiline
-          submitBehavior="submit"
-          readonly={composerLocked()}
-          value={draft()}
-          placeholder={aside() ? t("agent.side.placeholder") : t("agent.followUpPlaceholder")}
-          autoCorrect={false}
-          onChange={({ value }) => setDraft(value)}
-          onSubmit={() => { void send(); }}
-          style={{ ...fieldInput, minHeight: 44, maxHeight: 140, borderColor: aside() ? colors.info : colors.border }}
-        />
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.cozy }}>
-          <If when={agentForkAvailable()} else={<View />}>
-            <Button
-              testID="agent-side-toggle"
-              selected={aside()}
-              onPress={() => aside.set(!aside())}
-              hoverStyle={{ backgroundColor: colors.accent }}
-              style={{ ...quietButton, backgroundColor: aside() ? colors.selected : "transparent", borderColor: aside() ? colors.info : colors.border }}
-            >
-              <Icon name="message-circle-question-mark" size={layout.iconXs} color={aside() ? colors.info : colors.muted} />
-              <Text style={{ color: aside() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{t("agent.side.toggle")}</Text>
-            </Button>
-          </If>
-          <Button testID="agent-send" disabled={!canSend()} onPress={() => { void send(); }} style={{ ...emptyAction, backgroundColor: aside() ? colors.info : colors.primary, opacity: canSend() ? 1 : 0.55 }}>
-            <Text style={{ color: colors.background, fontSize: fontSize.sm, fontWeight: 600 }}>{aside() ? t("agent.side.ask") : t("agent.send")}</Text>
-          </Button>
+      <View style={{ paddingHorizontal: space.section, paddingBottom: space.section }}>
+        <View style={{ borderWidth: 1, borderColor: aside() ? colors.info : colors.border, borderRadius: 12, backgroundColor: colors.surface, padding: space.cozy, gap: space.tight }}>
+          <Input
+            testID="agent-follow-up"
+            multiline
+            submitBehavior="submit"
+            readonly={composerLocked()}
+            value={draft()}
+            placeholder={aside() ? t("agent.side.placeholder") : t("agent.followUpPlaceholder")}
+            autoCorrect={false}
+            onChange={({ value }) => setDraft(value)}
+            onSubmit={() => { void send(); }}
+            style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: "transparent", paddingHorizontal: space.cozy, paddingVertical: space.snug, minHeight: 28, maxHeight: 140 }}
+          />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy }}>
+            <If when={agentForkAvailable()}>
+              <IconButton testID="agent-side-toggle" icon="message-circle-question-mark" label={t("agent.side.toggle")} selected={aside()} color={aside() ? colors.info : undefined}
+                size={layout.controlSm} iconSize={layout.iconSm} onPress={() => aside.set(!aside())} />
+            </If>
+            <Text class="truncate" style={{ flex: 1, color: colors.subtle, fontSize: fontSize.label }}>
+              {info().agent}{info().model ? ` · ${info().model}` : ""} · {workspaceFolderLabel(info().cwd, props.root)}
+            </Text>
+            <If when={agentTurnBusy(info().status) && !aside()} else={
+              <IconButton testID="agent-send" icon="arrow-up" label={aside() ? t("agent.side.ask") : t("agent.send")} disabled={!canSend()} color="#ffffff"
+                size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void send(); }}
+                hoverStyle={{ backgroundColor: aside() ? colors.info : colors.primary, opacity: 0.9 }}
+                style={{ borderRadius: 12, backgroundColor: aside() ? colors.info : colors.primary }} />
+            }>
+              <IconButton testID="agent-stop" icon="square" label={t("agent.stop")} color={colors.background}
+                size={layout.controlSm} iconSize={10} onPress={() => { void props.store.cancel(info().id); }}
+                hoverStyle={{ backgroundColor: colors.foreground, opacity: 0.85 }}
+                style={{ borderRadius: 12, backgroundColor: colors.foreground }} />
+            </If>
+          </View>
         </View>
       </View>
     </View>
@@ -1056,17 +952,19 @@ function TabButton(props: { testID: string; icon: IconName; label: string; count
   return (
     <Button
       testID={props.testID}
+      accessibilityLabel={props.label}
+      tooltip={props.label}
       selected={props.selected}
       onPress={props.onPress}
       hoverStyle={{ backgroundColor: colors.accent }}
-      style={{ ...headerButton, flexDirection: "row", gap: space.snug, backgroundColor: props.selected ? colors.selected : "transparent" }}
+      style={{ ...headerButton, height: layout.controlSm, flexDirection: "row", gap: space.snug, backgroundColor: props.selected ? colors.selected : "transparent" }}
     >
       <Icon name={props.icon} size={layout.iconXs} color={props.selected ? colors.foreground : colors.muted} />
-      <Text style={{ color: props.selected ? colors.foreground : colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{props.label}</Text>
+      <If when={props.selected}>
+        <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 500 }}>{props.label}</Text>
+      </If>
       <If when={(props.count ?? 0) > 0}>
-        <View style={{ minWidth: 16, paddingHorizontal: 4, height: 16, borderRadius: 8, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
-          <Text testID={props.testID + "-count"} style={{ color: colors.foreground, fontSize: fontSize.label }}>{String(props.count ?? 0)}</Text>
-        </View>
+        <Text testID={props.testID + "-count"} style={{ color: colors.muted, fontSize: fontSize.label }}>{String(props.count ?? 0)}</Text>
       </If>
     </Button>
   );
@@ -1381,11 +1279,12 @@ function SidePanel(props: {
           autoCorrect={false}
           onChange={({ value }) => draft.set(value)}
           onSubmit={() => { void send(); }}
-          style={{ ...fieldInput, flex: 1, minHeight: 36, maxHeight: 96 }}
+          style={{ ...sideInput, flex: 1, minHeight: 36, maxHeight: 96 }}
         />
-        <Button testID="agent-side-send" disabled={!canSend()} onPress={() => { void send(); }} style={{ ...emptyAction, backgroundColor: colors.info, opacity: canSend() ? 1 : 0.55 }}>
-          <Text style={{ color: colors.background, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.side.ask")}</Text>
-        </Button>
+        <IconButton testID="agent-side-send" icon="arrow-up" label={t("agent.side.ask")} disabled={!canSend()} color="#ffffff"
+          size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void send(); }}
+          hoverStyle={{ backgroundColor: colors.info, opacity: 0.9 }}
+          style={{ borderRadius: 12, backgroundColor: colors.info, marginBottom: 6 }} />
       </View>
     </View>
   );
@@ -1486,12 +1385,13 @@ function TranscriptRow(props: {
     <View>
       <If when={item().kind === "user"}>
         {() => (
-          <View style={{ alignItems: "flex-end", gap: 2 }}>
+          <View class="group" style={{ alignItems: "flex-end", gap: 2 }}>
             <View testID="agent-user" style={{ maxWidth: "85%", backgroundColor: colors.primaryBg, borderRadius: radius.lg, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}>
               <Text style={{ color: colors.foreground, fontSize: fontSize.base }}>{liveText(item())}</Text>
             </View>
             <If when={props.onForkFrom && itemSeq(item()) !== null}>
               <IconButton
+                onRowHover
                 testID={"agent-fork-from-" + String(itemSeq(item()))}
                 icon="git-fork"
                 label={t("agent.forkFrom")}
@@ -1585,8 +1485,8 @@ function TranscriptRow(props: {
 
 function ThoughtRow(props: { text: () => string; rowKey: () => string; open: () => boolean; onToggle: () => void }) {
   return (
-    <View testID={"agent-thought-" + props.rowKey()} style={card}>
-      <Button onPress={props.onToggle} style={cardHeader}>
+    <View testID={"agent-thought-" + props.rowKey()} style={step}>
+      <Button onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
         <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
         <Icon name="sparkles" size={layout.iconXs} color={colors.muted} />
         <Text style={{ color: colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.thought")}</Text>
@@ -1608,12 +1508,18 @@ function ToolCard(props: {
   return (
     <If when={props.item()}>
       {(tool) => (
-        <View testID={"agent-tool-" + tool().id} style={card}>
-          <Button testID={"agent-tool-toggle-" + tool().id} onPress={props.onToggle} style={cardHeader}>
+        <View testID={"agent-tool-" + tool().id} style={step}>
+          <Button testID={"agent-tool-toggle-" + tool().id} onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
             <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
             <Icon name={TOOL_ICON[tool().toolKind] ?? "command"} size={layout.iconXs} color={colors.primary} />
             <InlineTitle text={tool().title} />
-            <Text style={{ color: toolStatusColor(tool().status), fontSize: fontSize.label }}>{namedStatus("agent.toolStatus", tool().status)}</Text>
+            <If when={tool().status === "completed" || tool().status === "failed"} else={
+              <Text style={{ color: toolStatusColor(tool().status), fontSize: fontSize.label }}>{namedStatus("agent.toolStatus", tool().status)}</Text>
+            }>
+              <View testID={"agent-tool-status-" + tool().id} accessibilityLabel={namedStatus("agent.toolStatus", tool().status)}>
+                <Icon name={tool().status === "failed" ? "circle-x" : "check"} size={layout.iconXs} color={toolStatusColor(tool().status)} />
+              </View>
+            </If>
           </Button>
           <If when={props.open()}>
             <View style={{ paddingHorizontal: space.comfy, paddingBottom: space.cozy, gap: space.cozy }}>
@@ -1734,8 +1640,8 @@ function PlanCard(props: {
   onToggle: () => void;
 }) {
   return (
-    <View testID="agent-plan" style={card}>
-      <Button onPress={props.onToggle} style={cardHeader}>
+    <View testID="agent-plan" style={step}>
+      <Button onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
         <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
         <Icon name="list-checks" size={layout.iconXs} color={colors.primary} />
         <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.plan")}</Text>
@@ -1869,38 +1775,36 @@ const chatHeader = {
   borderColor: colors.border,
 };
 
-const fieldButton = {
+const chipButton = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: space.cozy,
-  height: layout.controlLg,
-  paddingHorizontal: space.comfy,
+  flexShrink: 1,
+  minWidth: 0,
+  gap: space.snug,
+  height: layout.controlSm,
+  paddingHorizontal: space.cozy,
   borderRadius: radius.base,
-  borderWidth: 1,
-  borderColor: colors.border,
-  backgroundColor: colors.surface,
 };
 
-const fieldInput = {
+const chipInput = {
+  width: 130,
+  minWidth: 60,
+  color: colors.foreground,
+  fontSize: fontSize.sm,
+  backgroundColor: "transparent",
+  paddingHorizontal: space.snug,
+  height: layout.controlSm,
+};
+
+const sideInput = {
   color: colors.foreground,
   fontSize: fontSize.base,
   backgroundColor: colors.surface,
   borderWidth: 1,
   borderColor: colors.border,
-  borderRadius: radius.base,
+  borderRadius: 12,
   paddingHorizontal: space.comfy,
   paddingVertical: space.cozy,
-};
-
-const quietButton = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: space.snug,
-  paddingHorizontal: space.cozy,
-  height: layout.controlSm,
-  borderRadius: radius.base,
-  borderWidth: 1,
-  borderColor: colors.border,
 };
 
 const card = {
@@ -1909,6 +1813,19 @@ const card = {
   borderRadius: radius.md,
   backgroundColor: colors.elevated,
   overflow: "hidden" as const,
+};
+
+/** What the agent did on the way, as a plain line rather than a card. */
+const step = { borderRadius: radius.md, overflow: "hidden" as const };
+
+const stepHeader = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: space.cozy,
+  height: 26,
+  marginLeft: -space.cozy,
+  paddingHorizontal: space.cozy,
+  borderRadius: radius.base,
 };
 
 const cardHeader = {

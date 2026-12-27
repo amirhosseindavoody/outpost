@@ -8,7 +8,7 @@ const out = "/tmp/live";
 test("a second workspace beside this one: preview, copy by menu and by drag", async () => {
   const app = await open("../../App.tsx");
   await app.waitFor("id:entry-README.md");
-  await app.press("id:open-command-palette");
+  await app.press("id:top-command-trigger");
   await app.type("id:palette-query", "Open another workspace beside");
   await app.press("id:palette-open-host");
   await app.chooseMenuItem("Other");

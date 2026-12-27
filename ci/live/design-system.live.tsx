@@ -11,7 +11,7 @@ test("design system: palette, Settings > Interface, animation off", async () => 
   const app = await open("../../App.tsx");
   await app.waitFor("id:entry-README.md");
 
-  await app.press("id:open-command-palette");
+  await app.press("id:top-command-trigger");
   await app.screenshot(`${out}/10-palette-entering.png`);
   await app.waitFor("id:command-palette");
   await app.wait(400);
@@ -38,9 +38,9 @@ test("design system: palette, Settings > Interface, animation off", async () => 
   await app.press("id:settings-local-word-wrap");
   await app.screenshot(`${out}/15-switch-pressed.png`);
   await app.press("id:settings-local-word-wrap");
-  await app.press("id:settings-close");
+  await app.press("id:close-file-block:settings");
 
-  await app.press("id:open-command-palette");
+  await app.press("id:top-command-trigger");
   await app.screenshot(`${out}/16-palette-no-motion.png`);
   await app.waitFor("id:command-palette");
   await app.keyboard.press("Escape");

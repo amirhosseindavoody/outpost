@@ -14,7 +14,8 @@ test("Format Document asks the package's formatter block", async () => {
   await app.waitFor("id:entry-data/messy.txt", { timeout: 15_000 });
   await app.press("id:entry-data/messy.txt");
   await app.waitUntil(() => (app.value("id:file-view") ?? "").includes("first   "), { timeout: 15_000 });
-  await app.press("id:lsp-format");
+  await app.press("id:tab-actions");
+  await app.chooseMenuItem("Format Document");
   await app.waitUntil(() => app.value("id:file-view") === "first\nsecond\n", { timeout: 20_000 });
   await app.screenshot(`${out}/f1-formatted.png`);
 

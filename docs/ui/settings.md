@@ -5,7 +5,7 @@ Settings opens as a tab in the dock (`Ctrl+,` or the gear at the bottom of the a
 ![Settings, Local scope, Editor category](../images/settings-local-editor.png)
 
 - **Scope tabs**: **Local** (your machine), **Daemon** (the workspace host) and **Workspace** (this root).
-- **Edit JSON** opens the scope's file as text; **Save** writes the form. The line under the tabs shows which file the scope writes.
+- The braces button opens the scope's file as text, and shows which file that is when you point at it. **Save** writes the form.
 - **Categories** on the left change with the scope.
 
 | Scope | Categories |

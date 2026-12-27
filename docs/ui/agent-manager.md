@@ -8,21 +8,21 @@ Open **Agents** and press **New session** (`+`).
 
 ![The new session form with the Mock agent chosen](../images/agent-new-session.png)
 
+The form is one message box. Write what the agent should do, choose under it, and press the round arrow to start:
+
 - **Agent**: the agents the daemon can run on this host. **Configure agents** opens Settings ▸ Daemon ▸ Agents.
 - **Model**: for agents that list models, the default or one you pick.
-- **Working folder**: where the agent starts.
-- **Prompt**, then **Start**.
+- **Working folder**: where the agent starts; the workspace's own folder unless you type another.
 
-**Open in terminal** runs the agent's own CLI in a terminal instead.
+**Open in terminal** in a session's "…" menu runs the agent's own CLI in a terminal instead.
 
 ## The session tab
 
 ![A session's conversation with three tool calls and the agent's reply](../images/agent-conversation.png)
 
-- **Header**: back, the session's title, the agent, its state and workspace; **Fork conversation**; **Stop** while it works; **Open in terminal**. A fork also shows the path from the first session and **Open the session this was forked from**.
-- **Tabs**: **Conversation**, **Changes** and **Artifacts**, with counts.
-- **Conversation**: your messages, the agent's thoughts (folded), its plan, tool calls as cards (expand one for its input, output or diff) and replies with code blocks and links. **Fork from here** sits under each of your messages.
-- **Message box**: **Follow up…**, **Side question** to ask beside the conversation, and **Send**.
+- **Top row**: symbols for the conversation, **Changes** and **Artifacts**, with counts, then the session's state, and "…" with **Fork conversation**, **Open in terminal** and **Close**. A fork also shows the path from the first session, and **Open the session this was forked from** in "…".
+- **Conversation**: your messages, the agent's thoughts (folded), its plan, tool calls as single lines (press one for its input, output or diff) and replies with code blocks and links. Point at one of your messages for **Fork from here**.
+- **Message box**: write a follow-up and press the round arrow to send it. While the agent works, the arrow is a square that stops it. The question mark asks a side question beside the conversation.
 
 ### Changes
 
@@ -52,9 +52,8 @@ When the agent asks before a step, its card shows the options. The same request 
 
 ## The Agents view
 
-- **Sessions** / **Terminal**: structured sessions, or agent CLIs running in terminals.
-- **This workspace** / **All workspaces**: one workspace's sessions, or every session on the host grouped by workspace. Opening a session from another workspace switches the window to it.
-- Rows show the title, state, agent, workspace and age; forks nest under their parent and fold with the arrow beside it. A row's menu ends the session.
+- **"…"** in the header chooses what to list: this workspace's sessions, every session on the host grouped by workspace, or agent CLIs running in terminals. Opening a session from another workspace switches the window to it.
+- Rows show the title, a dot for the state and the age; point at one for the rest and for the button that ends it. Forks nest under their parent and fold with the arrow beside it.
 
 ## Ask agent
 

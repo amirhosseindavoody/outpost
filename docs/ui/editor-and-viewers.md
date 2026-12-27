@@ -6,10 +6,11 @@ A file in the dock is shown by the opener the [opener registry](../concepts/open
 
 ![A Python file in the editor, with breadcrumbs above it](../images/ui-window.png)
 
-- **Above the text**: back and forward, breadcrumbs (folders, then the file), and on the right whether the file is saved and the formatting button.
+- **Above the text**: breadcrumbs (folders, then the file). A dot on the tab means the file has changes you haven't saved.
+- **"…"** at the right end of the tabs: save, find, format, word wrap, and what you can do with the tab.
 - **Gutter**: line numbers and fold arrows. The editor folds by indentation.
 - **Editing**: multiple cursors (`Alt+Shift` drag for a column selection, `Ctrl+Alt` drag on Linux), add a cursor above or below, select the next occurrence, toggle comments, move and duplicate lines. Other copies of the selected word are highlighted.
-- **Find and replace** in the file (`Ctrl+F`, `Ctrl+Alt+F`), and **Query replace** (`Ctrl+Shift+H`) to confirm each match.
+- **Find and replace** in the file (`Ctrl+F`, `Ctrl+Alt+F`), and **Query replace** (`Ctrl+Shift+H`, or **Review each match** in the replace row) to confirm each match.
 - **Language features** from the workspace's language servers: errors and warnings, hover, completion, signature help, go to definition (`F12` or `Ctrl+click`), references, implementations, rename (`F2`), code actions (`Ctrl+.`), formatting (`Alt+Shift+F`). See [language servers](../behavior/language-servers.md).
 - **Extras**: bookmarks, macros of up to 32 commands, whitespace, indent guides and column rulers, kept per file. The palette has small Emacs and Vim command sets.
 - **The right-click menu** has fold and unfold, comment, cursors, find, references, rename, symbols, and back and forward.
@@ -24,7 +25,7 @@ The Markdown preview is a block of its own, `preview:<path>`, in a tab beside th
 
 ## Viewers
 
-Every viewer has a bar with the opener's name, what the file is (rows and columns, pixel size, bytes), **Previous** and **Next** for paged viewers, and **Open With** to pick another opener.
+Every viewer has a bar with what the file is (rows and columns, pixel size, bytes), arrows for the previous and next page, and a button to open the file another way.
 
 | Viewer | |
 | --- | --- |
@@ -40,7 +41,7 @@ A file over 1 MiB opens in the **large file view**: one page of the file at a ti
 
 ## Diffs
 
-A diff tab (from Source Control, a commit, a conflict or an agent's change) shows the old and new text side by side or inline. From Source Control, single hunks can be staged, unstaged or reverted from the diff.
+A diff tab (from Source Control, a commit, a conflict or an agent's change) shows the old and new text side by side or inline. The words beside the path choose what to compare. The buttons on the right step through the changes, edit the file in place, switch between one column and side by side, and open the file; "…" shows the file's history. From Source Control, single hunks can be staged, unstaged or reverted from the diff.
 
 ## Package blocks on files
 

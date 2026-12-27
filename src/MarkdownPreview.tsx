@@ -1,9 +1,11 @@
 import { Clipboard, Image, Scroll, Text, View, cleanup, effect, openUrl, signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
-import { Button, TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
+import { TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
 import type { FileLocation } from "./TerminalPane";
 import { fsImage, fsStat, type FileStat } from "./blocks/fs";
-import { colors, font, fontSize, radius, space } from "./theme";
+import { IconButton } from "./Icon";
+import { t } from "./i18n";
+import { colors, font, fontSize, layout, radius, space } from "./theme";
 import { isDarkColor } from "./themes";
 
 export type MarkdownViewMode = "source" | "preview" | "split";
@@ -183,7 +185,6 @@ function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code:
     (error) => failure.set(error instanceof Error ? error.message : String(error)),
   );
   const asSource = () => !drawn() || showSource();
-  const headerButton = { paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected };
   return (
     <View testID={drawn() ? "mermaid-card" : "mermaid-fallback"} onLayout={({ bounds }) => cardWidth.set(bounds.size.width)} style={{
       borderWidth: 1,
@@ -215,13 +216,10 @@ function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code:
         </View>
         <View style={{ flexDirection: "row", gap: space.snug }}>
           {drawn() ? (
-            <Button testID="mermaid-toggle-source" onPress={() => showSource.set(!showSource())} style={headerButton}>
-              <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>{showSource() ? "Diagram" : "Source"}</Text>
-            </Button>
+            <IconButton testID="mermaid-toggle-source" icon="code" label={showSource() ? t("preview.showDiagram") : t("preview.showSource")} selected={showSource()}
+              size={layout.controlXs} iconSize={layout.iconSm} onPress={() => showSource.set(!showSource())} />
           ) : null}
-          <Button testID="mermaid-copy" onPress={() => props.onCopy(props.diagram)} style={headerButton}>
-            <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Copy</Text>
-          </Button>
+          <IconButton testID="mermaid-copy" icon="copy" label={t("preview.copySource")} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => props.onCopy(props.diagram)} />
         </View>
       </View>
       {asSource() ? (

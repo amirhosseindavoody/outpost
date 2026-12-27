@@ -17,7 +17,7 @@ test("a package block runs on its own, pushes its view and calls other blocks", 
     await app.waitUntil(() => !app.texts().includes("Restricted"), { timeout: 10_000 });
   }
   await app.wait(1500);
-  if (!app.shows("id:palette-query")) await app.press("id:open-command-palette");
+  if (!app.shows("id:palette-query")) await app.press("id:top-command-trigger");
   await app.waitFor("id:palette-query");
   await app.type("id:palette-query", "Open Counter");
   await app.press("id:palette-package-block-dev.outpost.counter/counter");

@@ -5,6 +5,7 @@ import { Text, View, signal } from "nsh";
 import { Button, Editor, Input, type EditorPosition, type EditorRef, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { IconButton } from "./Icon";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 /** How much one slide reads. */
@@ -526,7 +527,7 @@ export function LargeFileView(props: {
         <If when={file.searchStatus()}>
           <Text testID="large-file-search-status" style={{ color: colors.muted, fontSize: fontSize.sm }}>{file.searchStatus()}</Text>
         </If>
-        <Button testID="large-file-save" accessibilityLabel="Save" disabled={!file.info().dirty || blocked()} onPress={() => perform(file.save())} style={button}><Text style={accent}>Save</Text></Button>
+        <IconButton testID="large-file-save" icon="save" label={t("menu.save")} color={file.info().dirty && !blocked() ? colors.primary : undefined} disabled={!file.info().dirty || blocked()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(file.save())} />
         <IconButton testID="large-file-close" icon="x" label="Close file" size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
       </View>
       <If when={file.info().recoverable}>

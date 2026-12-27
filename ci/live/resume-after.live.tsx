@@ -8,11 +8,11 @@ const out = "/tmp/live";
 test("offers and runs the resume command after the daemon restarts", async () => {
   const app = await open("../../App.tsx");
   await app.waitUntil(
-    () => app.texts().includes("Restart shell") || app.texts().includes("The previous shell ran"),
+    () => app.shows("label:Restart shell") || app.texts().includes("The previous shell ran"),
     { timeout: 30_000 },
   );
   await app.screenshot(`${out}/90-after-restart.png`);
-  if (!app.texts().includes("The previous shell ran")) await app.press("text:Restart shell");
+  if (!app.texts().includes("The previous shell ran")) await app.press("label:Restart shell");
   await app.waitFor("text:The previous shell ran", { timeout: 15_000 });
   expect(app.texts().some((text) => text.includes("RESUMED"))).toBe(true);
   await app.wait(300);

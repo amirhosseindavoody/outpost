@@ -16,7 +16,7 @@ async function shot(app: App, name: string) {
 }
 
 async function palette(app: App, query: string) {
-  await app.press("id:open-command-palette");
+  await app.press("id:top-command-trigger");
   await app.waitFor("id:palette-query");
   await app.type("id:palette-query", query);
   await app.wait(300);
@@ -68,19 +68,17 @@ test("the sidebar views", async () => {
   await app.keyboard.press("Enter");
   await app.wait(2000);
   await shot(app, "sidebar-search");
-  await app.press("id:tab-tours");
-  await shot(app, "sidebar-tours");
   await app.press("id:tab-explorer");
 }, 120_000);
 
 test("the palette and quick open", async () => {
   const app = await open("../../App.tsx");
-  await app.press("id:open-command-palette");
+  await app.press("id:top-command-trigger");
   await app.waitFor("id:palette-query");
   await app.type("id:palette-query", "terminal");
   await shot(app, "palette");
   await app.keyboard.press("Escape");
-  await app.press("id:open-quick-open");
+  await app.keyboard.press("mod+p");
   await app.waitFor("id:palette-query");
   await app.type("id:palette-query", "main");
   await shot(app, "quick-open");
@@ -173,7 +171,8 @@ test("an agent session: conversation, changes, artifacts, side question, fork", 
   await app.waitUntil(() => says(app, "Side answer"), { timeout: 30_000 });
   await shot(app, "agent-side-question");
   await app.press("id:agent-side-close");
-  await app.press("id:agent-fork");
+  await app.press("id:agent-session-more");
+  await app.chooseMenuItem("Fork conversation");
   await app.waitUntil(() => says(app, "This fork"), { timeout: 20_000 });
   await app.type("id:agent-follow-up", "Run the tests");
   await app.press("id:agent-send");
@@ -201,7 +200,7 @@ test("terminal activity, ports and a link from a terminal", async () => {
   await app.press("id:status-ports");
   await app.wait(1500);
   await shot(app, "ports-block");
-  await app.waitUntil(() => says(app, "waiting"), { timeout: 60_000 });
+  await app.waitUntil(() => app.shows("id:status-activity-count"), { timeout: 60_000 });
   await app.press("id:status-activity");
   await app.waitFor("id:activity-list", { timeout: 10_000 });
   await shot(app, "activity-block");
@@ -219,8 +218,7 @@ test("the workspace rail, a terminal in the dock, a package that can't run", asy
   await shot(app, "ui-workspace-rail");
   await app.keyboard.press("Escape");
   await app.wait(300);
-  const title = app.texts().find((text) => text.includes("@") && text.includes(": "))!;
-  await app.rightClick(`text:${title}`);
+  await app.press("id:terminal-more");
   await app.chooseMenuItem("Move to Editor Area");
   await app.waitFor("label:Move to Panel", { timeout: 10_000 });
   await shot(app, "terminal-in-dock");

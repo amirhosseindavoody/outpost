@@ -577,9 +577,6 @@ export function SettingsView(props: {
         paddingVertical: space.tight,
         minHeight: 40,
         gap: space.base,
-        backgroundColor: colors.surface,
-        borderBottomWidth: 1,
-        borderColor: colors.border,
       }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, ...rtlLabel }}>{t("settings.title")}</Text>
         <Tabs orientation="horizontal" accessibilityLabel="Settings scope" style={{ flexDirection: "row", gap: space.snug, flexGrow: 1 }}>
@@ -601,32 +598,16 @@ export function SettingsView(props: {
         <If when={scope() === "daemon"}>
           <IconButton testID="settings-daemon-reload" icon="refresh-cw" label="Reload from disk" disabled={busy()} size={layout.controlSm} iconSize={layout.iconSm} onPress={reloadDaemon} />
         </If>
-        <Button testID="settings-toggle-raw" disabled={busy()} onPress={toggleRaw} style={button}>
-          <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{rawMode() ? "Form" : "Edit JSON"}</Text>
-        </Button>
-        <Button testID="settings-save" disabled={busy()} onPress={save} style={{ ...button, backgroundColor: colors.selected }}>
-          <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>Save</Text>
-        </Button>
-        <IconButton testID="settings-close" icon="x" label="Close settings" size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
-      </View>
-
-      <View style={{
-        flexDirection: "row",
-        alignItems: "center",
-        paddingHorizontal: space.section,
-        paddingVertical: space.cozy,
-        gap: space.base,
-        backgroundColor: colors.accent,
-        borderBottomWidth: 1,
-        borderColor: colors.border,
-      }}>
-        <Text testID="settings-path" class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1 }}>
-          File: {pathLabel()}
-        </Text>
         <If when={status()}>
           <Text testID="settings-status" style={{ color: colors.success, fontSize: fontSize.sm }}>{status()}</Text>
         </If>
+        <IconButton testID="settings-toggle-raw" icon="braces" label={rawMode() ? t("settings.showForm") : t("settings.editJson")} tooltip={rawMode() ? t("settings.showForm") : t("settings.editPath", { path: pathLabel() })}
+          selected={rawMode()} disabled={busy()} size={layout.controlSm} iconSize={layout.iconSm} onPress={toggleRaw} />
+        <Button testID="settings-save" disabled={busy()} onPress={save} style={{ ...button, backgroundColor: colors.selected }}>
+          <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>Save</Text>
+        </Button>
       </View>
+
 
       <If when={localError()}>
         <View style={{ paddingHorizontal: space.section, paddingVertical: space.base, backgroundColor: colors.destructiveBg }}>
@@ -1030,7 +1011,7 @@ export function SettingsView(props: {
                   <Each of={lspEntries()} key={(entry) => entry.name}>
                     {(entry) => (
                       <View style={{ gap: space.cozy }}>
-                        <Text style={sectionHeaderStyle}>{entry().label.toUpperCase()}</Text>
+                        <Text style={sectionHeaderStyle}>{entry().label}</Text>
                         <View style={cardStyle}>
                           <SettingRow first label={t("settings.label.enableServer")} description={`Run ${entry().label} diagnostics, hover, and formatting.`}>
                             <SettingSwitch

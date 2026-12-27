@@ -5,8 +5,9 @@
 
 import { Image, Scroll, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
-import { Icon } from "../Icon";
-import { Button, Kbd, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
+import { Icon, IconButton } from "../Icon";
+import { t } from "../i18n";
+import { Button, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
 import { WorkspaceHost } from "outpost-native";
 import { archiveChildren, fsArchiveExtract, fsArchiveList, fsArchiveRead, fsHex, fsImage, fsTable, formatBytes, type ArchiveEntry, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
 import { ANSI_OPENER, ARCHIVE_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, TABLE_OPENER } from "./openers";
@@ -39,27 +40,23 @@ function ViewerBar(props: {
     <View
       testID={props.testID}
       style={{
-        height: 30,
+        height: 28,
         flexDirection: "row",
         alignItems: "center",
-        gap: space.base,
+        gap: space.snug,
         paddingHorizontal: space.comfy,
-        backgroundColor: colors.surface,
-        borderBottomWidth: 1,
-        borderColor: colors.border,
       }}
     >
-      <Kbd keys={props.mode} />
       <Text testID={props.testID + "-range"} class="truncate" style={{ flex: 1, minWidth: 0, color: colors.muted, fontSize: fontSize.sm }}>
         {props.range}
       </Text>
       {props.children as never}
-      <If when={props.onBack}>
-        <Button testID={props.testID + "-back"} size="sm" variant="ghost" icon="chevron-left" label="Previous" disabled={!props.canBack} onPress={props.onBack} />
-        <Button testID={props.testID + "-forward"} size="sm" variant="ghost" icon="chevron-right" label="Next" disabled={!props.canForward} onPress={props.onForward} />
+      <If when={props.onBack && (props.canBack || props.canForward)}>
+        <IconButton testID={props.testID + "-back"} icon="chevron-left" label={t("ui.previousPage")} disabled={!props.canBack} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onBack} />
+        <IconButton testID={props.testID + "-forward"} icon="chevron-right" label={t("ui.nextPage")} disabled={!props.canForward} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onForward} />
       </If>
       <If when={props.onOpenWith}>
-        <Button testID={props.testID + "-open-with"} size="sm" variant="ghost" icon="files" label="Open With" onPress={props.onOpenWith} />
+        <IconButton testID={props.testID + "-open-with"} icon="files" label={`Shown as ${props.mode}. Open with…`} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onOpenWith} />
       </If>
     </View>
   );

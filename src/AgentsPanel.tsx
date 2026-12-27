@@ -1,11 +1,12 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Popover } from "nsh/base";
+import { Menu, type MenuItem } from "nsh/desktop";
 import { agentStatusText, type PtySession } from "./TerminalPane";
 import { parseConfiguredAgents } from "./agentTranscript";
 import { Icon, IconButton } from "./Icon";
-import { rtlLabel, t } from "./i18n";
+import { t } from "./i18n";
 import { colors, fontSize, layout, radius, space } from "./theme";
-import { Appear, popoverStyle } from "./ui";
+import { Appear, PanelHeader, popoverStyle } from "./ui";
 
 export function configuredAgents(json: string): string[] {
   return parseConfiguredAgents(json).map((agent) => agent.name);
@@ -22,6 +23,8 @@ export function AgentsPanel(props: {
   onClose: (id: string) => void;
   onRefresh: () => void;
   onSettings: () => void;
+  /** Entries the Agents view puts first in the "…" menu, to go back to its sessions. */
+  menu?: MenuItem[];
 }) {
   const pickerOpen = signal(false);
 
@@ -30,19 +33,17 @@ export function AgentsPanel(props: {
     props.onStart(name);
   }
 
+  function openMore() {
+    void Menu.popup([
+      ...(props.menu ?? []),
+      { label: t("agent.refresh"), disabled: props.busy, onSelect: props.onRefresh },
+      { label: t("agent.configure"), onSelect: props.onSettings },
+    ]).catch(() => undefined);
+  }
+
   return (
     <View testID="agents-panel" style={{ flex: 1, minHeight: 0 }}>
-      <View style={{
-        height: layout.sidebarHeaderHeight,
-        paddingHorizontal: space.section,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        borderBottomWidth: 1,
-        borderColor: colors.border,
-      }}>
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.agents")}</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+      <PanelHeader title={t("agent.terminalAgents")}>
           <Popover
             open={pickerOpen()}
             onOpenChange={({ open }) => pickerOpen.set(open)}
@@ -66,7 +67,7 @@ export function AgentsPanel(props: {
           >
             <Appear testID="agent-launcher-menu" style={{ gap: space.tight }}>
               <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.cozy, paddingVertical: space.tight }}>
-                START SESSION
+                {t("agent.new")}
               </Text>
               <If when={props.names.length > 0} else={
                 <Button
@@ -96,10 +97,8 @@ export function AgentsPanel(props: {
               </If>
             </Appear>
           </Popover>
-          <IconButton testID="refresh-agents" icon="refresh-cw" label="Refresh agents" disabled={props.busy} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
-          <IconButton testID="agents-settings" icon="sliders-horizontal" label="Agent settings" size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onSettings} />
-        </View>
-      </View>
+          <IconButton testID="agents-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
+      </PanelHeader>
       <If when={Boolean(props.notice)}>
         <View testID="agent-restart-notice" style={{
           margin: space.cozy,
@@ -194,14 +193,12 @@ export function AgentsPanel(props: {
       }>
         <Scroll testID="agents-session-list" style={{ flex: 1, minHeight: 0 }}>
           <View style={{ padding: space.cozy, gap: space.tight }}>
-            <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.cozy, paddingVertical: space.tight }}>
-              SESSIONS ({props.sessions.length})
-            </Text>
             <Each of={props.sessions} key={(session) => session.id}>
               {(session) => {
                 const isSelected = () => props.selected === session().id;
                 return (
                   <View
+                    class="group"
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
@@ -246,6 +243,7 @@ export function AgentsPanel(props: {
                     </Button>
                     <IconButton
                       testID={"close-agent-" + session().id}
+                      onRowHover
                       icon="x"
                       label="End agent session"
                       disabled={props.busy}

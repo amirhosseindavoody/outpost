@@ -67,6 +67,17 @@ import wifiOff from "../assets/icons/wifi-off.svg";
 import wifi from "../assets/icons/wifi.svg";
 import wrapText from "../assets/icons/wrap-text.svg";
 import x from "../assets/icons/x.svg";
+import externalLink from "../assets/icons/external-link.svg";
+import square from "../assets/icons/square.svg";
+import panelBottom from "../assets/icons/panel-bottom.svg";
+import circleX from "../assets/icons/circle-x.svg";
+import bell from "../assets/icons/bell.svg";
+import braces from "../assets/icons/braces.svg";
+import pause from "../assets/icons/pause.svg";
+import play from "../assets/icons/play.svg";
+import replace from "../assets/icons/replace.svg";
+import replaceAll from "../assets/icons/replace-all.svg";
+import textSelect from "../assets/icons/text-select.svg";
 
 export const ICONS = {
   "arrow-down": arrowDown,
@@ -131,6 +142,17 @@ export const ICONS = {
   "wifi-off": wifiOff,
   "wrap-text": wrapText,
   x,
+  "external-link": externalLink,
+  square,
+  "panel-bottom": panelBottom,
+  "circle-x": circleX,
+  bell,
+  braces,
+  pause,
+  play,
+  replace,
+  "replace-all": replaceAll,
+  "text-select": textSelect,
 } satisfies Record<string, ImageAsset>;
 
 export type IconName = keyof typeof ICONS;
@@ -181,6 +203,8 @@ export function IconButton(props: {
   style?: StyleProp<ViewStyle>;
   hoverStyle?: StyleProp<ViewStyle>;
   selectedStyle?: StyleProp<ViewStyle>;
+  /** Shows only while the pointer or the keyboard is on the row (a `class="group"` view) it sits in. */
+  onRowHover?: boolean;
   children?: JSX.Element;
 }) {
   const boxSize = () => props.size ?? layout.controlSm;
@@ -193,6 +217,7 @@ export function IconButton(props: {
   return (
     <Button
       testID={props.testID}
+      class={props.onRowHover ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : undefined}
       accessibilityLabel={props.label}
       role={props.role}
       selected={props.selected}

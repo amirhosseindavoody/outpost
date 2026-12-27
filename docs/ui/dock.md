@@ -9,8 +9,9 @@ The dock is the centre of the window. Everything that isn't the sidebar, the ter
 - The dock holds one or more **groups**, split left-right or top-bottom, each with its own tab bar. Drag the edge between two groups to resize them.
 - **One click** in the explorer opens a file as a **preview tab** (its title in italics), which the next preview replaces. Editing it, pinning it, pressing Enter, or opening it again keeps it.
 - **Pinned tabs** stay at the start of their group.
+- The tab on show has a close button; point at another tab for its own.
 - A tab shows a dot while its file has unsaved changes, and an agent session's or terminal's tab shows its state.
-- The right end of a tab bar has buttons for the group, such as search and a menu of actions.
+- The right end of a tab bar has a "…" menu with the actions for the group and its tab.
 
 ## Moving tabs
 
