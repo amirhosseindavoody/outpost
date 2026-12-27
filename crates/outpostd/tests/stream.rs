@@ -109,7 +109,21 @@ fn stream_pushes_pty_output_and_takes_input_without_requests() {
             cols: 101,
         }),
     });
-    let first = read_until(&mut stream, &id, 0, |pushed| contains(pushed, "bytes:é"));
+    let mut first = read_until(&mut stream, &id, 0, |pushed| contains(pushed, "bytes:é"));
+    // The shell's next prompt can come as a push of its own. Take it now, so
+    // that it isn't mistaken for output pushed after the detach below.
+    while let Some((data, offset)) = stream.event_where(QUIET, |event| match event {
+        StreamEvent::PtyOutput {
+            id: from,
+            data,
+            offset,
+            ..
+        } if from == id => Some((data, offset)),
+        _ => None,
+    }) {
+        first.output.extend(data);
+        first.offset = offset;
+    }
     assert!(contains(&first, "size:33 101"));
     assert_eq!(first.cwd, workspace.to_str().unwrap());
     // Non-ASCII bytes survive the base64 frames unchanged.
