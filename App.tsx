@@ -2455,7 +2455,7 @@ function App() {
   async function toggleDiffEditable() {
     const item = activeDiffItem();
     if (!item) return;
-    if (item.editable) {
+    if (item.editable && item.layout === "split") {
       updateDiffTab(item.id, { editable: false });
       return;
     }
@@ -2465,7 +2465,8 @@ function App() {
       editor.select(blockId("diff", item.id));
     }
     const file = editor.files().find((entry) => entry.path === item.spec.path);
-    updateDiffTab(item.id, { editable: true, draft: file?.value ?? item.diff.new_text });
+    // Editing happens in the side by side layout.
+    updateDiffTab(item.id, { layout: "split", editable: true, draft: file?.value ?? item.diff.new_text });
   }
 
   function changeDiffText(next: string) {
