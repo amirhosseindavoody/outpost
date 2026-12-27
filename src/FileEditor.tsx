@@ -1,7 +1,7 @@
 import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal, untracked, type JSX } from "nsh";
 import type { PasteEvent, Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { Button, DiffView, DockArea, Editor, Input, Tooltip, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
+import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { t } from "./i18n";
 import { isDisconnectError } from "./session";

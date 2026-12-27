@@ -4,8 +4,8 @@ import { Button } from "nsh/base";
 import { MarkdownPreview } from "./MarkdownPreview";
 import type { FileLocation } from "./TerminalPane";
 import { tourDescriptionIsSimpleMarkdown, type CodeTour } from "./tours";
-import { rtlLabel, t } from "./i18n";
-import { colors, fontSize, layout, radius, space } from "./theme";
+import { t } from "./i18n";
+import { colors, fontSize, radius, space } from "./theme";
 
 export function ToursPanel(props: {
   tours: CodeTour[];

@@ -6,8 +6,6 @@ import type { CodeTour } from "./tours";
 import { colors, fontSize, layout, radius, space } from "./theme";
 import type { WorkspaceCommand } from "./workspaceScripts";
 
-export type DashboardTrust = "trusted" | "restricted" | "blocked" | null;
-
 export type DashboardGit = {
   branch: string | null;
   dirty: number | null;
@@ -24,29 +22,12 @@ const SHORTCUTS = [
 
 export type DashboardShortcut = (typeof SHORTCUTS)[number]["action"];
 
-export function trustLabel(choice: DashboardTrust): string {
-  if (choice === "trusted") return "Trusted";
-  if (choice === "restricted") return "Restricted";
-  if (choice === "blocked") return "Blocked";
-  return "Unknown";
-}
-
-function trustColor(choice: DashboardTrust): string {
-  if (choice === "trusted") return colors.success;
-  if (choice === "restricted") return colors.warning;
-  if (choice === "blocked") return colors.destructive;
-  return colors.muted;
-}
-
 function fileLabel(path: string): string {
   return path.split("/").filter(Boolean).pop() || path;
 }
 
 export function Dashboard(props: {
   name: string;
-  host: string;
-  git: DashboardGit;
-  trust: DashboardTrust;
   recent: readonly string[];
   commands: readonly WorkspaceCommand[];
   tours: readonly CodeTour[];
@@ -90,7 +71,6 @@ export function Dashboard(props: {
     paddingVertical: space.hair,
     borderRadius: radius.sm,
   };
-  const git = () => props.git;
   return (
     <View testID="dashboard" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
     <Scroll style={{ flex: 1, minHeight: 0 }}>

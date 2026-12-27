@@ -6,7 +6,7 @@ import type { JSX } from "nsh";
 import { parseHoverMarkdown } from "./hoverMarkdown";
 import { resolveMarkdownTarget } from "./MarkdownPreview";
 import { Icon, IconButton, type IconName } from "./Icon";
-import { rtlLabel, t } from "./i18n";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import { Appear, popoverStyle } from "./ui";
 import {
@@ -1795,17 +1795,6 @@ const sideInput = {
   borderRadius: 12,
   paddingHorizontal: space.comfy,
   paddingVertical: space.cozy,
-};
-
-const quietButton = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: space.snug,
-  paddingHorizontal: space.cozy,
-  height: layout.controlSm,
-  borderRadius: radius.base,
-  borderWidth: 1,
-  borderColor: colors.border,
 };
 
 const card = {

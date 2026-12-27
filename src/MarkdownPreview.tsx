@@ -1,6 +1,6 @@
 import { Clipboard, Image, Scroll, Text, View, cleanup, effect, openUrl, signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
-import { Button, TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
+import { TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
 import type { FileLocation } from "./TerminalPane";
 import { fsImage, fsStat, type FileStat } from "./blocks/fs";
 import { IconButton } from "./Icon";

@@ -7,7 +7,7 @@ import { Image, Scroll, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
-import { Button, Kbd, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
+import { Button, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
 import { WorkspaceHost } from "outpost-native";
 import { archiveChildren, fsArchiveExtract, fsArchiveList, fsArchiveRead, fsHex, fsImage, fsTable, formatBytes, type ArchiveEntry, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
 import { ANSI_OPENER, ARCHIVE_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, TABLE_OPENER } from "./openers";

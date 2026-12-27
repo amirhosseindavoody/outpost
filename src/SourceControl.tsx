@@ -7,9 +7,9 @@ import { GitGraph } from "./GitGraph";
 import type { GitGraphRow } from "./gitReview";
 import { buildGitTree, sectionItems, type GitEntry, type GitSection, type GitStatusSnapshot, type GitTreeNode } from "./gitTree";
 import { Icon, IconButton } from "./Icon";
-import { rtlLabel, t } from "./i18n";
+import { t } from "./i18n";
 import { GRAPH_MAX, GRAPH_MIN, clampSize, readResizeSize } from "./panelSize";
-import { colors, font, fontSize, gitStatusColor, layout, radius, space } from "./theme";
+import { colors, fontSize, gitStatusColor, layout, radius, space } from "./theme";
 
 const GRAPH_HANDLE = 5;
 const GRAPH_LIST_MIN = 80;

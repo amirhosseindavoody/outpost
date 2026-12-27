@@ -6,7 +6,7 @@ import type { FileLocation } from "./TerminalPane";
 import type { BufferRevision, WorkspaceEditBufferUpdate } from "./FileEditor";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton } from "./Icon";
-import { rtlLabel, t } from "./i18n";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
 
 export type WorkspaceSearchMatch = {

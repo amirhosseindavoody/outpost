@@ -156,7 +156,6 @@ import {
   devcontainerLogOffset,
   devcontainerOpensContainer,
   devcontainerOperationRoot,
-  devcontainerStatusLabel,
   devcontainerWorkspaceKind,
   emptyDevcontainerLog,
   localWorkspaceTarget,
@@ -3508,13 +3507,6 @@ function App() {
     }
   };
 
-  function containerStatusText(label: string): string {
-    if (label === "Dev Container") return t("status.devContainer");
-    const prefix = "Container: ";
-    if (label.startsWith(prefix)) return t("status.container", { name: label.slice(prefix.length) });
-    return label;
-  }
-
   const connectionColor = () => {
     switch (connectionState()) {
       case "connected":
@@ -5226,9 +5218,6 @@ function App() {
                     dashboard={
                       <Dashboard
                         name={activeWorkspaceName()}
-                        host={workspace()?.host || "Local"}
-                        git={workspaceDashboardGit()}
-                        trust={workspaceTrust()?.choice ?? null}
                         recent={recentFiles()}
                         commands={workspaceCommands()}
                         tours={codeTours()}
