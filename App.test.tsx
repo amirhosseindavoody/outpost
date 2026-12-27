@@ -191,7 +191,7 @@ async function openTerminalAgents(app: Awaited<ReturnType<typeof open>>) {
 }
 
 test("browses folders and opens a daemon file", async () => {
-  const app = await open("./App.tsx", { width: 1050, height: 700, modules: modules() });
+  const app = await open("./App.tsx", { platform: "linux", width: 1050, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");
   expect(app.texts()).toContain("dev@lab");
   expect(app.shows("id:entry-src/main.rs")).toBe(false);
@@ -256,7 +256,7 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
     "WorkspaceHost.ptyClose": (id: string) => { daemonSessions.splice(daemonSessions.findIndex((session) => session.id === id), 1); },
   });
   const stubsOpen = modules()["outpost-native"]["WorkspaceHost.open"];
-  const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": stubs } });
+  const app = await open("./App.tsx", { platform: "linux", width: 1050, height: 700, modules: { "outpost-native": stubs } });
   await app.waitFor("id:tab-agents");
   await openTerminalAgents(app);
   await app.waitFor("id:agent-session-existing");
@@ -399,7 +399,7 @@ test("searches scrollback, captures keys, holds output, restarts, and restores t
       },
     },
   });
-  const app = await open("./App.tsx", { width: 1100, height: 760, modules: liveModules() });
+  const app = await open("./App.tsx", { platform: "linux", width: 1100, height: 760, modules: liveModules() });
   await app.press("id:new-terminal");
   await app.waitFor("text:alpha");
   await chooseIn(app, "id:terminal-more", "Find in scrollback");
@@ -441,6 +441,7 @@ test("searches scrollback, captures keys, holds output, restarts, and restores t
   expect(closed).toContain("1");
 
   const restored = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 760,
     modules: {
@@ -621,7 +622,7 @@ test("supports terminal splits, placement, MRU tab selection, and scrollback res
     },
   });
 
-  const app = await open("./App.tsx", { width: 1050, height: 700, modules: makeModules() });
+  const app = await open("./App.tsx", { platform: "linux", width: 1050, height: 700, modules: makeModules() });
   await app.waitFor("id:entry-src");
   await app.press("id:new-terminal");
   await app.waitFor("id:terminal-surface-1");
@@ -658,7 +659,7 @@ test("supports terminal splits, placement, MRU tab selection, and scrollback res
   });
 
   // Restart the app and confirm splits + PTY scrollback restore cleanly.
-  const reopened = await open("./App.tsx", { width: 1050, height: 700, modules: makeModules() });
+  const reopened = await open("./App.tsx", { platform: "linux", width: 1050, height: 700, modules: makeModules() });
   await reopened.waitFor("id:terminal-pane-1");
   await reopened.waitFor("id:terminal-surface-1");
   await reopened.waitFor("text:shell-1-line-2");
@@ -1513,6 +1514,7 @@ test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, a
   let dialogReply = "Cancel";
 
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 700,
     modules: {
@@ -1719,6 +1721,7 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-view");
+  await app.hover("id:settings-save");
   await app.hover("id:settings-toggle-raw");
   await app.waitFor("text:Edit /home/dev/.config/outpost/client.json");
   expect(app.texts()).toContain("Categories");
@@ -1774,6 +1777,7 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   await app.press("id:settings-scope-daemon");
   await app.waitFor("id:settings-daemon-shell");
+  await app.hover("id:settings-save");
   await app.hover("id:settings-toggle-raw");
   await app.waitFor("text:Edit /home/dev/.config/outpost/config.json");
   await app.type("id:settings-daemon-shell", "/bin/zsh");
@@ -1799,6 +1803,7 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   await app.press("id:settings-scope-workspace");
   await app.waitFor("id:settings-workspace-word-wrap-off");
+  await app.hover("id:settings-save");
   await app.hover("id:settings-toggle-raw");
   await app.waitFor("text:Edit /home/dev/project/.outpost/settings.json");
   await app.press("id:settings-workspace-word-wrap-off");
@@ -2173,6 +2178,7 @@ test("lists the tree one folder at a time when the host has no batched listing",
   const stubs = modules();
   const singles: string[] = [];
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 700,
     modules: {
@@ -4560,6 +4566,7 @@ test("reviews Git history, switches diff sides, and stages one hunk", async () =
   const work = "alpha\nBETA\ngamma\n";
   const index = "alpha\nbeta\ngamma\n";
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1200,
     height: 760,
     modules: {
@@ -4986,7 +4993,7 @@ test("shows an exited agent and reports a lost session after restart", async () 
       return JSON.stringify(sessions);
     },
   });
-  const app = await open("./App.tsx", { width: 1050, height: 700, modules: { "outpost-native": stubs } });
+  const app = await open("./App.tsx", { platform: "linux", width: 1050, height: 700, modules: { "outpost-native": stubs } });
   await app.waitFor("id:tab-agents");
   await openTerminalAgents(app);
   await app.waitFor("id:agent-session-live");
@@ -5607,6 +5614,7 @@ test("sends the open file and question to the terminal fallback", async () => {
   const sent: string[] = [];
   const sessions: Array<{ id: string; agent: string; command: string; status: string }> = [];
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 720,
     modules: {
@@ -6536,6 +6544,7 @@ test("streams terminal output, client commands and agent changes over the event 
   let pushed: Array<{ id: number; command: { type: string; title: string; text: string } }> = [];
   const sessions: Array<{ id: string; agent: string | null; command: string; status: string }> = [];
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 760,
     modules: {
@@ -6749,6 +6758,7 @@ test("starts a structured agent session and answers a permission", async () => {
   const events: Array<Record<string, unknown>> = [];
   const permissions: Array<string | null> = [];
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 760,
     modules: {
@@ -6917,6 +6927,7 @@ test("the agent panel tracks changes and artifacts, forks a conversation and ask
   const forks: Array<[string, number]> = [];
   const asked: Array<[string, string]> = [];
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 760,
     modules: {
@@ -7058,6 +7069,7 @@ test("the model menu opens from a click and from Down+Enter", async () => {
   const stubs = modules();
   let startedModel: string | null = "unset";
   const app = await open("./App.tsx", {
+    platform: "linux",
     width: 1100,
     height: 760,
     modules: {
