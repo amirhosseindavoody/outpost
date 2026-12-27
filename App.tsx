@@ -2438,6 +2438,7 @@ function App() {
     }
     const runLine = terminalActions?.runLine;
     if (!runLine) throw new Error("Terminal is unavailable");
+    panelHidden.set(false);
     await runLine(workspaceCommandInput(item));
   }
 
@@ -3072,10 +3073,10 @@ function App() {
     "close-saved-tabs": () => editor.closeBulk("saved"),
     "close-all-tabs": () => editor.closeBulk("all"),
     "packages": () => openSettings("local", "packages"),
-    "terminal": () => terminalActions?.spawn(),
-    "terminal-split-right": () => terminalActions?.splitRight(),
-    "terminal-split-down": () => terminalActions?.splitDown(),
-    "terminal-find": () => terminalActions?.findScrollback(),
+    "terminal": () => { panelHidden.set(false); return terminalActions?.spawn(); },
+    "terminal-split-right": () => { panelHidden.set(false); return terminalActions?.splitRight(); },
+    "terminal-split-down": () => { panelHidden.set(false); return terminalActions?.splitDown(); },
+    "terminal-find": () => { panelHidden.set(false); return terminalActions?.findScrollback(); },
     "terminal-capture": () => terminalActions?.toggleCapture(),
     "terminal-send": () => terminalActions?.sendSelection(),
     "terminal-follow": () => terminalActions?.toggleFollow(),
@@ -3691,6 +3692,7 @@ function App() {
     delete next[id];
     terminalBlocks.set(next);
     editor.closeBlock(blockId("terminal", id));
+    panelHidden.set(false);
     terminalActions?.adopt(entry.session);
   }
 
@@ -3835,7 +3837,10 @@ function App() {
       return;
     }
     if (terminalBlocks()[item.id]) editor.select(blockId("terminal", item.id));
-    else terminalActions?.activate(item.id);
+    else {
+      panelHidden.set(false);
+      terminalActions?.activate(item.id);
+    }
   }
 
   // Explorer blocks in the dock (src/workspace/ExplorerBlock.tsx), by block id.
@@ -5308,7 +5313,8 @@ function App() {
               icon={workspace()?.host ? "server" : "laptop"}
               color={connectionState() === "connected" ? colors.muted : connectionColor()}
               textID="connection-status"
-              text={connectionState() === "connected" ? workspace()?.host ?? "" : connectionLabel()}
+              background={connectionState() === "connected" ? undefined : connectionState() === "stopped" ? colors.destructiveBg : colors.warningBg}
+              text={connectionState() === "connected" ? workspace()?.host ?? "" : [workspace()?.host, connectionLabel()].filter(Boolean).join(": ")}
               onPress={() => projectMenuOpen.set(true)}
             />
             <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>

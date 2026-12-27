@@ -656,4 +656,5 @@ export const en: Catalog = {
   "command.searchOrRun": "Search or run a command",
   "nav.back": "Back",
   "nav.forward": "Forward",
+  "editor.unsaved": "Unsaved changes",
 };

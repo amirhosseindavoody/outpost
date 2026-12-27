@@ -656,4 +656,5 @@ export const fa: Catalog = {
   "command.searchOrRun": "جست‌وجو یا اجرای فرمان",
   "nav.back": "عقب",
   "nav.forward": "جلو",
+  "editor.unsaved": "تغییرهای ذخیره‌نشده",
 };

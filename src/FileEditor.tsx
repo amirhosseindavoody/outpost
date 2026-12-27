@@ -2389,7 +2389,7 @@ export function FileEditor(props: {
                   {editor.blockInfo(tab.panel)?.title ?? tabLabel(tab.panel)}
                 </Text>
                 <If when={tabFile() && dirty(tabFile()!)}>
-                  <View testID={"editor-tab-dirty-" + tab.panel} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary }} />
+                  <View testID={"editor-tab-dirty-" + tab.panel} accessibilityLabel={t("editor.unsaved")} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary }} />
                 </If>
                 <IconButton testID={"close-file-" + tab.panel} onRowHover={!isActiveTab()} icon="x" label={t("ui.closeFile")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
               </View>

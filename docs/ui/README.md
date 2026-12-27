@@ -7,13 +7,24 @@ Every outpost window has the same parts. The names below are the ones the rest o
 | # | Part | What it holds | More |
 | --- | --- | --- | --- |
 | 1 | **Title bar: sidebar toggle and project switcher** | Shows or hides the sidebar; the switcher opens the workspace rail (saved workspaces and Git worktrees). | [Workspaces](../concepts/workspaces-and-hosts.md#the-workspace-rail) |
-| 2 | **Command search** | Opens the command palette. On its right, **Quick open** and **Commands** buttons. | [Palette](palette.md) |
+| 2 | **Command search** | Opens the command palette. Back and forward sit to its left; the terminal panel's button is at the right end of the title bar. | [Palette](palette.md) |
 | 3 | **Activity bar** | Explorer, Source Control (with a count of changes), Agents (with a dot when a session waits for approval), Search, Tours, and Settings at the bottom. | [Sidebar views](sidebar.md) |
 | 4 | **Sidebar** | The view chosen in the activity bar. One width for all views; drag its edge to change it. | [Sidebar views](sidebar.md) |
 | 5 | **Dock** | Files, viewers and every other block, as tabs in groups that split. Shows the workspace dashboard when nothing is open. | [The dock](dock.md) |
 | 6 | **Terminal panel** | The workspace's terminals as tabs and splits. Drag its top edge to change its height. | [Terminal](terminal.md) |
-| 7 | **Status bar** | Branch, host and connection, trust, ports, activity, problems, language servers, cursor, language, encoding and line ending. | [Status bar](status-bar.md) |
-| 8 | **Tab bar of a dock group** | The group's tabs, with search and a menu on the right. | [The dock](dock.md) |
+| 7 | **Status bar** | Host and connection, branch, commits to pull and push, problems and ports on the left; the file's cursor, indentation, encoding, line ending and language on the right. | [Status bar](status-bar.md) |
+| 8 | **Tab bar of a dock group** | The group's tabs, with a menu on the right. | [The dock](dock.md) |
+
+## Buttons
+
+Most buttons are small symbols, and only the few you use most are on show. The rest are one step away:
+
+- **Point at a symbol** to see its name. Every symbol has one, and screen readers get the same name.
+- **Point at a row or a tab** to see its own buttons, such as stage and discard on a changed file. They also show when the keyboard reaches them.
+- **The "…" button** at the end of a panel's header holds everything else that panel can do.
+- **Right-click** a row or a tab for its menu, and use the [palette](palette.md) for any command by name.
+
+Words stay where a symbol would leave you guessing: a dialog's choices, **Allow once** and **Reject**, **Save** in Settings, and the sides of a merge conflict.
 
 ## Bars that come and go
 
@@ -29,13 +40,13 @@ A blocked workspace also shows a banner above the dock with **Trust**, **Restric
 
 ## Before a workspace opens
 
-While the window connects, it shows **Opening workspace…**; if the connection fails it shows **Retry connection**. With nothing open in the dock, the **dashboard** shows the workspace (host, branch, changes, trust), recent files, workspace commands from `.outpost/commands.json`, code tours and shortcuts.
+While the window connects, it shows **Opening workspace…**; if the connection fails it shows **Retry connection**. With nothing open in the dock, the **dashboard** shows the workspace's name, recent files, workspace commands from `.outpost/commands.json`, code tours and shortcuts.
 
 ![The dashboard of a restricted workspace](../images/ui-trust-restricted.png)
 
 ## On Windows
 
-The Windows client is the same window with the system title bar. It always works on a Linux host over SSH, so the status bar shows the host's name (here `linux`, a WSL distribution) where a local window shows **Local**.
+The Windows client is the same window with the system title bar. It always works on a Linux host over SSH, so the status bar shows the host's name (here `linux`, a WSL distribution) where a local window shows only a laptop symbol.
 
 ![The Windows client showing the dashboard of a workspace on an SSH host](../images/windows-ssh-dashboard.png)
 
