@@ -1,6 +1,6 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Popover } from "nsh/base";
-import { Menu } from "nsh/desktop";
+import { Menu, type MenuItem } from "nsh/desktop";
 import { agentStatusText, type PtySession } from "./TerminalPane";
 import { parseConfiguredAgents } from "./agentTranscript";
 import { Icon, IconButton } from "./Icon";
@@ -23,6 +23,8 @@ export function AgentsPanel(props: {
   onClose: (id: string) => void;
   onRefresh: () => void;
   onSettings: () => void;
+  /** Entries the Agents view puts first in the "…" menu, to go back to its sessions. */
+  menu?: MenuItem[];
 }) {
   const pickerOpen = signal(false);
 
@@ -33,6 +35,7 @@ export function AgentsPanel(props: {
 
   function openMore() {
     void Menu.popup([
+      ...(props.menu ?? []),
       { label: t("agent.refresh"), disabled: props.busy, onSelect: props.onRefresh },
       { label: t("agent.configure"), onSelect: props.onSettings },
     ]).catch(() => undefined);
@@ -40,7 +43,7 @@ export function AgentsPanel(props: {
 
   return (
     <View testID="agents-panel" style={{ flex: 1, minHeight: 0 }}>
-      <PanelHeader title={t("panel.agents")}>
+      <PanelHeader title={t("agent.terminalAgents")}>
           <Popover
             open={pickerOpen()}
             onOpenChange={({ open }) => pickerOpen.set(open)}

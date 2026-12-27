@@ -4445,7 +4445,7 @@ function App() {
                                           justifyContent: "center",
                                         }}
                                       >
-                                        <Text style={{ color: colors.foreground, fontSize: 9, fontWeight: 700 }}>{item().dirty > 99 ? "99+" : String(item().dirty)}</Text>
+                                        <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 700 }}>{item().dirty > 99 ? "99+" : String(item().dirty)}</Text>
                                       </View>
                                     </If>
                                     <If when={item().ahead > 0}>
@@ -4771,7 +4771,7 @@ function App() {
                       justifyContent: "center",
                     }}
                   >
-                    <Text style={{ color: colors.foreground, fontSize: 9, fontWeight: 700 }}>
+                    <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 700 }}>
                       {gitStatus()!.entries.length > 99 ? "99+" : String(gitStatus()!.entries.length)}
                     </Text>
                   </View>
@@ -5106,13 +5106,13 @@ function App() {
                   }}
                   onSettings={() => openSettings("daemon", "agents")}
                   onShowChat={clearCenterOverlays}
-                  terminal={
-                    <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
+                  terminal={(menu) => (
+                    <AgentsPanel menu={menu} names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
                       selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
                       notice={agents.notice()}
                       onStart={agents.start} onSelect={agents.show} onClose={agents.close}
                       onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
-                  }
+                  )}
                 />
               ) : (
                 <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}

@@ -1718,8 +1718,8 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-view");
   expect(app.texts()).toContain("File: /home/dev/.config/outpost/client.json");
-  expect(app.texts()).toContain("CATEGORIES");
-  expect(app.texts()).toContain("EDITOR");
+  expect(app.texts()).toContain("Categories");
+  expect(app.texts()).toContain("Editor");
   const categoriesBox = app.layout("id:settings-categories")!;
   const formBox = app.layout("id:settings-form")!;
   expect(formBox.x).toBeGreaterThanOrEqual(categoriesBox.x + categoriesBox.width);

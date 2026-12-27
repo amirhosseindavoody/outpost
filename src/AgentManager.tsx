@@ -1,4 +1,4 @@
-import { Menu } from "nsh/desktop";
+import { Menu, type MenuItem } from "nsh/desktop";
 import { PanelHeader } from "./ui";
 import { Clipboard, List, Scroll, Text, View, computed, effect, keymap, openUrl, signal } from "nsh";
 import { Button, DiffView, Input, Popover, TextView } from "nsh/base";
@@ -105,7 +105,8 @@ export function AgentSidebar(props: {
   onOpenInWorkspace?: (root: string, id: string) => void;
   /** Opens session `id`'s context menu (Open to the Side) at `at`. */
   onSessionMenu?: (id: string, at?: { x: number; y: number }) => void;
-  terminal: JSX.Element;
+  /** The terminal agents panel, given the entries that lead back to the sessions. */
+  terminal: (menu: MenuItem[]) => JSX.Element;
 }) {
   const mode = signal<"sessions" | "terminal">("sessions");
   function openNew() {
@@ -132,14 +133,19 @@ export function AgentSidebar(props: {
     else next.add(id);
     folded.set(next);
   }
-  function openMore() {
-    void Menu.popup([
+  function modeMenu(): MenuItem[] {
+    return [
       ...(allWorkspaceAgentsAvailable() ? [
         { label: t("agent.scope.workspace"), checked: mode() === "sessions" && !showAll(), onSelect: () => { mode.set("sessions"); setScope("workspace"); } },
         { label: t("agent.scope.all"), checked: mode() === "sessions" && showAll(), onSelect: () => { mode.set("sessions"); setScope("all"); } },
       ] : [{ label: t("agent.sessions"), checked: mode() === "sessions", onSelect: () => mode.set("sessions") }]),
       { label: t("agent.terminalAgents"), checked: mode() === "terminal", onSelect: () => mode.set("terminal") },
-      { type: "separator" as const },
+      { type: "separator" },
+    ];
+  }
+  function openMore() {
+    void Menu.popup([
+      ...modeMenu(),
       { label: t("ui.refresh"), disabled: !props.connected, onSelect: () => { void props.store.refresh(); } },
       { label: t("agent.configure"), onSelect: props.onSettings },
     ]);
@@ -175,10 +181,12 @@ export function AgentSidebar(props: {
 
   return (
     <View testID="agent-manager" style={{ flex: 1, minHeight: 0 }}>
-      <PanelHeader title={mode() === "terminal" ? t("agent.terminalAgents") : t("agent.sessions")}>
+      <If when={mode() !== "terminal"}>
+      <PanelHeader title={t("agent.sessions")}>
         <IconButton testID="agent-new-session" icon="plus" label={t("agent.new")} disabled={!props.connected || props.store.busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={openNew} />
         <IconButton testID="agent-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
       </PanelHeader>
+      </If>
       <If when={mode() === "terminal"} else={
         <If when={hasRows()} else={
           <View testID="agent-live-empty" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space.page, gap: space.comfy }}>
@@ -255,7 +263,7 @@ export function AgentSidebar(props: {
           </Scroll>
         </If>
       }>
-        <View style={{ flex: 1, minHeight: 0 }}>{props.terminal}</View>
+        <View style={{ flex: 1, minHeight: 0 }}>{props.terminal(modeMenu())}</View>
       </If>
     </View>
   );
