@@ -137,7 +137,7 @@ def encode(raw, marks, out, version):
     ends = {caption: marks[index + 1][0] if index + 1 < len(marks) else length - 1
             for index, (_, caption) in enumerate(marks)}
     poster = ends.get(scene.POSTER, length - 1)
-    run("ffmpeg", "-v", "error", "-y", "-ss", f"{poster - 0.3:.2f}", "-i", raw, "-frames:v", 1, "-q:v", 3, out / "poster.jpg")
+    run("ffmpeg", "-v", "error", "-y", "-ss", f"{poster - 0.3:.2f}", "-i", video, "-frames:v", 1, "-q:v", 3, out / "poster.jpg")
     (out / "VERSION").write_text(version + "\n")
     return video
 

@@ -13,7 +13,8 @@ latest() {
   gh api "$builds/latest" --jq '.commit + " " + .status + " " + (.error.message // "")'
 }
 
-gh api -X POST "$builds" --jq '"asked for a build: " + .status'
+gh api -X POST "$builds" --jq '"asked for a build: " + .status' ||
+  echo "Pages took no request for a build; the push may have started one."
 i=0
 while [ "$i" -lt 80 ]; do
   state=$(latest || true)
