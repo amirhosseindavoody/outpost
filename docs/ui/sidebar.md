@@ -8,7 +8,7 @@ The activity bar on the far left picks what the sidebar shows. Each view has the
 | Branch | Source Control | The number of changed files |
 | Robot | Agents | A dot while a session waits for approval |
 | Magnifier | Search (`Ctrl+Shift+F`) | |
-| Map | Tours | |
+| Map | Tours, when the workspace has some | |
 | Gear (bottom) | Opens [Settings](settings.md) as a tab in the dock | |
 
 ## Explorer

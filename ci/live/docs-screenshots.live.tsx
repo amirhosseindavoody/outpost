@@ -68,8 +68,6 @@ test("the sidebar views", async () => {
   await app.keyboard.press("Enter");
   await app.wait(2000);
   await shot(app, "sidebar-search");
-  await app.press("id:tab-tours");
-  await shot(app, "sidebar-tours");
   await app.press("id:tab-explorer");
 }, 120_000);
 
