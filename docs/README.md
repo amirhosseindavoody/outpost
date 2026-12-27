@@ -62,4 +62,5 @@ These pages are grouped by the question they answer. Each page is short and link
 - [Agent guide](agents/SKILL.md): what an agent running in an outpost terminal reads to drive the workspace.
 - [Roadmap](ROADMAP.md): what is done, in progress and missing, by area.
 - [Debugging on live runners](windows-debug.md): the Windows and Linux debug sessions.
+- [The intro video](intro-video.md): how each release records the video and publishes the website.
 - [Design notes](DESIGN.md): the older single-page design notes, now split into the pages above.

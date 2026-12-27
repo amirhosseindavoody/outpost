@@ -155,6 +155,8 @@ Publish these files with the release:
 
 `.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It builds the glibc and musl tar.gz files and the .deb on Linux, and `outpost.exe` on Windows. Then it zips the Windows client, checks every `.sha256` file, and creates the tag and the GitHub release with all the files. It builds x86_64 only; an ARM64 build would be a new job.
 
+After the release is out, the same run records the intro video of the new version and publishes the website with it. See [The intro video](intro-video.md).
+
 ### Release signing (not set up)
 
 A SHA256 file proves that a download is complete, not who built it: anyone who can replace the archive can replace its `.sha256` file too. Signing would close that gap. It needs these steps, and the keys are the maintainer's to create and keep:

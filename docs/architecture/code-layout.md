@@ -17,7 +17,7 @@
 ├── ext/outpost-native/      the Rust module the TSX app calls
 ├── ci/live/                 live runs that drive the real app on a debug runner
 ├── scripts/                 install, package and debug-runner scripts
-├── site/                    the project website (published to the gh-pages branch)
+├── site/                    the project website (each release publishes it to the gh-pages branch)
 └── docs/                    these pages
 ```
 

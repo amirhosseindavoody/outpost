@@ -2,3 +2,4 @@
 target/
 dist/
 *.attach.test.tsx
+__pycache__/
