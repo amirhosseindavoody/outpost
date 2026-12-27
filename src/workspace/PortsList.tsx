@@ -4,6 +4,7 @@
 // its tunnel.
 import { Scroll, Text, View } from "nsh";
 import { IconButton } from "../Icon";
+import { t } from "../i18n";
 import { colors, fontSize, layout, radius, space } from "../ui";
 import { listensEverywhere, type ListeningPort } from "../state/ports";
 
@@ -32,10 +33,10 @@ export function PortsList(props: {
                       {`${listensEverywhere(item().address) ? "every address" : item().address} · ${props.terminalTitle(item().pty)}${tunnel() ? ` · tunnel to localhost:${tunnel()}` : ""}`}
                     </Text>
                   </View>
-                  <IconButton testID={`port-${item().port}-open`} icon="external-link" label={props.remote && !tunnel() ? "Forward and open" : "Open in browser"} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onOpen(item().port)} />
-                  <IconButton onRowHover testID={`port-${item().port}-copy`} icon="copy" label="Copy address" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onCopy(item().port)} />
+                  <IconButton testID={`port-${item().port}-open`} icon="external-link" label={props.remote && !tunnel() ? t("ports.forwardOpen") : t("ports.open")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onOpen(item().port)} />
+                  <IconButton onRowHover testID={`port-${item().port}-copy`} icon="copy" label={t("ports.copy")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onCopy(item().port)} />
                   <If when={tunnel()}>
-                    <IconButton onRowHover testID={`port-${item().port}-stop`} icon="x" label="Stop tunnel" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onStop(item().port)} />
+                    <IconButton onRowHover testID={`port-${item().port}-stop`} icon="x" label={t("ports.stop")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onStop(item().port)} />
                   </If>
                 </View>
               );

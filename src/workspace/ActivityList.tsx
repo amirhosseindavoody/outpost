@@ -27,7 +27,7 @@ export function ActivityList(props: { items: ActivityItem[]; onOpen: (item: Acti
               {(group) => (
                 <View style={{ gap: 1 }}>
                   <Text testID={"activity-group-" + group().activity} style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: space.snug }}>
-                    {t("activity." + group().activity).toUpperCase()}
+                    {t("activity." + group().activity)}
                   </Text>
                   <Each of={group().items} key={(item) => item.kind + ":" + item.id}>
                     {(item) => (

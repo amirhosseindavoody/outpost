@@ -3,6 +3,7 @@ import { Button } from "nsh/base";
 import { GRAPH_DOT_SIZE, GRAPH_ROW_HEIGHT, graphSegments, graphWidth } from "./gitGraphLayout";
 import { formatGitDate, type GitGraphRow } from "./gitReview";
 import { Icon, IconButton } from "./Icon";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 const AUTHOR_MIN_WIDTH = 360;
@@ -41,7 +42,7 @@ export function GitGraph(props: {
         }}
       >
         <Icon name={props.collapsed ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>Graph</Text>
+        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{t("sc.graph")}</Text>
         <Text style={{ flex: 1, color: colors.subtle, fontSize: fontSize.label }}>{props.rows.length}</Text>
         <IconButton
           onRowHover

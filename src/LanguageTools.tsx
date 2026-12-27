@@ -20,7 +20,7 @@ import { isUntitledPath, type BufferRevision, type FileEditorState, type Workspa
 import { isVirtualBufferPath } from "./clientCommands";
 import { isDisconnectError } from "./session";
 import { watchWorkspaceEvents, workspaceEventsAvailable, type LspInstallStatus } from "./workspaceEvents";
-import { Icon, IconButton } from "./Icon";
+import { Icon, IconButton, type IconName } from "./Icon";
 import { completionEdits } from "./completionEdits";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
@@ -181,7 +181,6 @@ export type WorkspaceEditFilePreview = {
 type FollowUpCommand = { server: string; command: string; arguments: unknown[] };
 
 const severities = ["error", "warning", "info", "hint"] as const;
-const linkStyle = { color: colors.primary, fontSize: fontSize.sm };
 const completionKinds: ReadonlyArray<EditorCompletionKind | undefined> = [
   undefined,
   "text", "method", "function", "constructor", "field", "variable", "class",
@@ -1734,24 +1733,12 @@ export function WorkspaceEditPreviewPane(props: { tools: ReturnType<typeof creat
           <Text testID="lsp-edit-title" class="truncate" style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm, flex: 1 }}>
             {preview()!.title} ({files().length} {files().length === 1 ? "file" : "files"})
           </Text>
-          <Button
-            testID="lsp-edit-layout"
+          <IconButton testID="lsp-edit-layout" icon={preview()!.layout === "split" ? "rows-2" : "columns-2"}
+            label={preview()!.layout === "split" ? t("diff.unified") : t("diff.split")} size={layout.controlSm} iconSize={layout.iconSm}
             onPress={() => {
               const current = preview();
-              if (current) {
-                tools.editPreview.set({
-                  ...current,
-                  layout: current.layout === "split" ? "unified" : "split",
-                });
-              }
-            }}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected }}
-          >
-            <Icon name={preview()!.layout === "split" ? "columns-2" : "rows-2"} size={layout.iconXs} color={colors.foreground} />
-            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>
-              {preview()!.layout === "split" ? "Split" : "Unified"}
-            </Text>
-          </Button>
+              if (current) tools.editPreview.set({ ...current, layout: current.layout === "split" ? "unified" : "split" });
+            }} />
           <Button
             testID="lsp-edit-cancel"
             onPress={() => { void tools.cancelEditPreview(); }}
@@ -1831,6 +1818,14 @@ export function WorkspaceEditPreviewPane(props: { tools: ReturnType<typeof creat
       </View>
     </If>
   );
+}
+
+function severityIcon(severity?: string): IconName {
+  return severity === "error" ? "circle-x" : severity === "warning" ? "triangle-alert" : "info";
+}
+
+function severityColor(severity?: string): string {
+  return severity === "error" ? colors.destructive : severity === "warning" ? colors.warning : colors.muted;
 }
 
 function serverStateColor(state: LspServerState): string {
@@ -2018,7 +2013,6 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
       <If when={tools.serversOpen()}>
         <View testID="lsp-servers-panel" style={{ maxHeight: 225, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
           <View style={{ flexDirection: "row", alignItems: "center", padding: space.cozy, gap: space.base, borderBottomWidth: 1, borderColor: colors.border }}>
-            <Icon name="server" size={layout.iconXs} color={colors.primary} />
             <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm, flex: 1 }}>
               {t("lsp.servers", { count: tools.serverStatuses().length })}
             </Text>
@@ -2044,21 +2038,17 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                   return (
                     <View
                       testID={"lsp-server-" + srv().name}
-                      style={{
-                        paddingHorizontal: space.base,
-                        paddingVertical: space.cozy,
-                        gap: space.tight,
-                        borderBottomWidth: 1,
-                        borderColor: colors.border,
-                        backgroundColor: isSelected() ? colors.selected : "transparent",
-                      }}
+                      class="group"
+                      style={{ backgroundColor: isSelected() ? colors.selected : "transparent" }}
                     >
+                      <Button testID={"lsp-server-logs-" + srv().name} accessibilityLabel={srv().name + ", " + t("lsp.logCount", { count: srv().log_count })} onPress={() => tools.selectServer(srv().name)}
+                        style={{ alignItems: "stretch", paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.tight }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
                         <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: serverStateColor(srv().state) }} />
-                        <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm, flex: 1 }}>
+                        <Text style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm }}>
                           {srv().name}
                         </Text>
-                        <Text testID={"lsp-server-state-" + srv().name} style={{ color: serverStateColor(srv().state), fontSize: fontSize.label, fontWeight: 600 }}>
+                        <Text testID={"lsp-server-state-" + srv().name} style={{ color: srv().state === "error" ? colors.destructive : colors.muted, fontSize: fontSize.label }}>
                           {serverStateLabel(srv().state)}{srv().pid !== null ? ` · PID ${srv().pid}` : ""}
                         </Text>
                       </View>
@@ -2080,23 +2070,15 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                           {lastError()}
                         </Text>
                       </If>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, marginTop: 2 }}>
+                      </Button>
+                      <View style={{ position: "absolute", right: space.base, top: space.cozy - 2, flexDirection: "row", alignItems: "center" }}>
                         <If when={!active()}>
-                          <Button testID={"lsp-server-start-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "start"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
-                            <Text style={{ color: colors.primary, fontSize: fontSize.label }}>{t("lsp.startServer")}</Text>
-                          </Button>
+                          <IconButton testID={"lsp-server-start-" + srv().name} onRowHover icon="play" label={t("lsp.startServer")} disabled={busy()} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void tools.controlServer(srv().name, "start"); }} />
                         </If>
                         <If when={active()}>
-                          <Button testID={"lsp-server-restart-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "restart"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
-                            <Text style={{ color: colors.primary, fontSize: fontSize.label }}>{t("lsp.restartServer")}</Text>
-                          </Button>
-                          <Button testID={"lsp-server-stop-" + srv().name} disabled={busy()} onPress={() => { void tools.controlServer(srv().name, "stop"); }} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.elevated }}>
-                            <Text style={{ color: colors.destructive, fontSize: fontSize.label }}>{t("lsp.stopServer")}</Text>
-                          </Button>
+                          <IconButton testID={"lsp-server-restart-" + srv().name} onRowHover icon="rotate-ccw" label={t("lsp.restartServer")} disabled={busy()} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void tools.controlServer(srv().name, "restart"); }} />
+                          <IconButton testID={"lsp-server-stop-" + srv().name} onRowHover icon="square" label={t("lsp.stopServer")} disabled={busy()} size={layout.controlXs} iconSize={10} onPress={() => { void tools.controlServer(srv().name, "stop"); }} />
                         </If>
-                        <Button testID={"lsp-server-logs-" + srv().name} onPress={() => tools.selectServer(srv().name)} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm }}>
-                          <Text style={linkStyle}>{t("lsp.logCount", { count: srv().log_count })}</Text>
-                        </Button>
                       </View>
                     </View>
                   );
@@ -2109,9 +2091,8 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                   {activeServerName() ? t("lsp.logsFor", { server: activeServerName()! }) : t("lsp.logs")}
                 </Text>
                 <If when={activeServerName()}>
-                  <Button testID="lsp-logs-refresh" onPress={() => { const name = activeServerName(); if (name) void tools.loadServerLogs(name).catch(tools.onError); }}>
-                    <Text style={linkStyle}>{t("lsp.refreshLogs")}</Text>
-                  </Button>
+                  <IconButton testID="lsp-logs-refresh" icon="refresh-cw" label={t("lsp.refreshLogs")} size={layout.controlXs} iconSize={layout.iconXs}
+                    onPress={() => { const name = activeServerName(); if (name) void tools.loadServerLogs(name).catch(tools.onError); }} />
                 </If>
               </View>
               <Scroll style={{ flex: 1, minHeight: 0, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border, padding: space.cozy }}>
@@ -2145,12 +2126,10 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
               onChange={({ value }) => tools.filterText.set(value)}
               style={{ flex: 1, minWidth: 100, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.base, paddingVertical: space.tight, backgroundColor: colors.background, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}
             />
-            <Button testID="problems-scope" onPress={() => tools.scope.set(tools.scope() === "workspace" ? "file" : "workspace")}>
-              <Text style={linkStyle}>{t(tools.scope() === "workspace" ? "lsp.allFiles" : "lsp.currentFile")}</Text>
-            </Button>
-            <Button testID="filter-problems" onPress={() => tools.errorsOnly.set(!tools.errorsOnly())}>
-              <Text style={linkStyle}>{t(tools.errorsOnly() ? "lsp.errorsOnly" : "lsp.allSeverities")}</Text>
-            </Button>
+            <IconButton testID="problems-scope" icon="file-text" label={t("lsp.currentFile")} selected={tools.scope() === "file"} size={layout.controlXs} iconSize={layout.iconSm}
+              onPress={() => tools.scope.set(tools.scope() === "workspace" ? "file" : "workspace")} />
+            <IconButton testID="filter-problems" icon="circle-x" label={t("lsp.errorsOnly")} selected={tools.errorsOnly()} size={layout.controlXs} iconSize={layout.iconSm}
+              onPress={() => tools.errorsOnly.set(!tools.errorsOnly())} />
             <IconButton testID="close-problems" icon="x" label={t("lsp.closeProblems")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.problems.set(false)} />
           </View>
           <Scroll style={{ minHeight: 0 }}>
@@ -2160,19 +2139,20 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
             <Each of={errors()}>{(error) => <Text style={{ color: colors.destructive, fontSize: fontSize.sm, padding: space.snug }}>{error()}</Text>}</Each>
             <Each of={rows()}>
               {(entry) => (
-                <View style={{ paddingHorizontal: space.snug, paddingVertical: space.tight }}>
-                  <Button onPress={() => {
+                <View style={{ paddingHorizontal: space.snug }}>
+                  <Button hoverStyle={{ backgroundColor: colors.accent }} onPress={() => {
                     const { path, item } = entry();
                     void editor.open(path, { path, line: item.range.start.line + 1, column: item.range.start.column + 1 }).catch(tools.onError);
-                  }} style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, padding: space.tight }}>
-                    <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{entry().path}</Text>
-                    <Text style={{ color: entry().item.severity === "error" ? colors.destructive : colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
+                  }} style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.cozy, paddingVertical: space.tight, borderRadius: radius.base }}>
+                    <Icon name={severityIcon(entry().item.severity)} size={layout.iconSm} color={severityColor(entry().item.severity)} />
+                    <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
                       {entry().item.range.start.line + 1}:{entry().item.range.start.column + 1} {entry().item.message} · {entry().item.source}
                     </Text>
+                    <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label, maxWidth: 260 }}>{entry().path}</Text>
                   </Button>
                   <Each of={entry().related}>
                     {(rel) => (
-                      <Button onPress={() => { void jumpRelated(rel()); }} style={{ paddingLeft: space.group, paddingVertical: space.tight }}>
+                      <Button hoverStyle={{ backgroundColor: colors.accent }} onPress={() => { void jumpRelated(rel()); }} style={{ paddingLeft: space.cozy * 2 + layout.iconSm, paddingVertical: space.tight, borderRadius: radius.base }}>
                         <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
                           ↳ {rel().pathLabel}:{rel().line + 1}:{rel().column + 1} {rel().message}
                         </Text>
@@ -2293,15 +2273,11 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
               </Text>
               <If when={sigView()!.count > 1}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
-                  <Button testID="lsp-signature-prev" onPress={() => tools.cycleSignature(-1)}>
-                    <Text style={linkStyle}>▲</Text>
-                  </Button>
+                  <IconButton testID="lsp-signature-prev" icon="chevron-up" label={t("lsp.previousSignature")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.cycleSignature(-1)} />
                   <Text testID="lsp-signature-counter" style={{ color: colors.muted, fontSize: fontSize.label }}>
                     {sigView()!.index + 1}/{sigView()!.count}
                   </Text>
-                  <Button testID="lsp-signature-next" onPress={() => tools.cycleSignature(1)}>
-                    <Text style={linkStyle}>▼</Text>
-                  </Button>
+                  <IconButton testID="lsp-signature-next" icon="chevron-down" label={t("lsp.nextSignature")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => tools.cycleSignature(1)} />
                 </View>
               </If>
             </View>

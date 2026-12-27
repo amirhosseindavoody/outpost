@@ -296,11 +296,11 @@ export function SearchPanel(props: {
 
   return (
     <View testID="search-panel" style={{ flex: 1, minHeight: 0 }}>
-      <PanelHeader title="Search">
+      <PanelHeader title={t("ui.search")}>
         <If when={searching()}>
-          <IconButton testID="ws-search-cancel" icon="x" label="Cancel search" size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void cancelSearch(); }} />
+          <IconButton testID="ws-search-cancel" icon="x" label={t("search.cancel")} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void cancelSearch(); }} />
         </If>
-        <IconButton testID="ws-search-filters-toggle" icon="ellipsis" label="Choose which files to search" selected={filtersOpen()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => filtersOpen.set(!filtersOpen())} />
+        <IconButton testID="ws-search-filters-toggle" icon="ellipsis" label={t("search.filters")} selected={filtersOpen()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => filtersOpen.set(!filtersOpen())} />
       </PanelHeader>
 
       <View style={{ paddingHorizontal: space.base, paddingBottom: space.base, gap: space.cozy }}>
@@ -318,7 +318,7 @@ export function SearchPanel(props: {
               testID="ws-search-query"
               ref={(ref) => { queryInputRef = ref; }}
               value={query()}
-              placeholder="Search"
+              placeholder={t("ui.search")}
               autoCorrect={false}
               autoCapitalize="none"
               onChange={({ value }) => query.set(value)}
@@ -358,9 +358,9 @@ export function SearchPanel(props: {
 
         <If when={filtersOpen()}>
           <View style={{ gap: space.snug, paddingLeft: layout.controlXs + space.snug }}>
-            <Button testID="ws-search-ignore" accessibilityLabel="Use ignore files" accessibilityState={{ selected: respectIgnore() }}
+            <Button testID="ws-search-ignore" accessibilityLabel={t("search.useIgnore")} accessibilityState={{ selected: respectIgnore() }}
               onPress={() => respectIgnore.set(!respectIgnore())} style={{ ...toggleChip(respectIgnore()), alignSelf: "flex-start" }}>
-              <Text style={{ color: respectIgnore() ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Skip ignored files</Text>
+              <Text style={{ color: respectIgnore() ? colors.foreground : colors.muted, fontSize: fontSize.label }}>{t("search.skipIgnored")}</Text>
             </Button>
             <Input
               testID="ws-search-include"

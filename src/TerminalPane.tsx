@@ -19,6 +19,7 @@ import {
   type ScrollPolicy,
 } from "./terminalScroll";
 import { Icon, IconButton } from "./Icon";
+import { t } from "./i18n";
 import { colors, font as themeFont, fontSize, layout, radius, space, styles, terminalColors } from "./theme";
 
 export type FileLocation = { path: string; line?: number; column?: number };
@@ -782,9 +783,9 @@ export function TerminalPane(props: {
 
   function openTabMenu(id: string, at?: { x: number; y: number }) {
     void Menu.popup([
-      { label: "Move to Editor Area", onSelect: () => moveToDock(id) },
+      { label: t("terminal.moveToEditor"), onSelect: () => moveToDock(id) },
       { type: "separator" },
-      { label: "Close terminal", onSelect: () => { void close(id); } },
+      { label: t("terminal.close"), onSelect: () => { void close(id); } },
     ], at).catch(props.onError);
   }
 
@@ -848,26 +849,26 @@ export function TerminalPane(props: {
     const none = !focused();
     const holding = records.get(focused() ?? "")?.policy === "hold";
     void Menu.popup([
-      { label: "Split right", onSelect: () => { void split("row"); } },
-      { label: "Split down", onSelect: () => { void split("column"); } },
-      { label: "Move to the other split", disabled: !canMove(), onSelect: moveToSplit },
-      { label: "Move to Editor Area", disabled: none, onSelect: () => { const id = focused(); if (id) moveToDock(id); } },
+      { label: t("terminal.splitRight"), onSelect: () => { void split("row"); } },
+      { label: t("terminal.splitDown"), onSelect: () => { void split("column"); } },
+      { label: t("terminal.moveSplit"), disabled: !canMove(), onSelect: moveToSplit },
+      { label: t("terminal.moveToEditor"), disabled: none, onSelect: () => { const id = focused(); if (id) moveToDock(id); } },
       { type: "separator" },
-      { label: "Find in scrollback", disabled: none, onSelect: () => runSessionAction("find") },
-      { label: "Send selected line", disabled: none, onSelect: () => runSessionAction("send") },
-      { label: "Hold output", checked: holding, disabled: none, onSelect: () => runSessionAction("follow") },
-      { label: "Send every key to the shell", checked: captureIds.has(focused() ?? ""), disabled: none, onSelect: () => runSessionAction("capture") },
-      { label: "Select text in full-screen programs", disabled: none, onSelect: () => runSessionAction("mouse") },
+      { label: t("terminal.find"), disabled: none, onSelect: () => runSessionAction("find") },
+      { label: t("terminal.sendLine"), disabled: none, onSelect: () => runSessionAction("send") },
+      { label: t("terminal.hold"), checked: holding, disabled: none, onSelect: () => runSessionAction("follow") },
+      { label: t("terminal.sendEveryKey"), checked: captureIds.has(focused() ?? ""), disabled: none, onSelect: () => runSessionAction("capture") },
+      { label: t("terminal.selectFullScreen"), disabled: none, onSelect: () => runSessionAction("mouse") },
       { type: "separator" },
-      { label: "Restart shell", disabled: none, onSelect: () => { const id = focused(); if (id) void restart(id); } },
-      { label: "Close terminal", disabled: none, onSelect: () => { const id = focused(); if (id) void close(id); } },
+      { label: t("terminal.restart"), disabled: none, onSelect: () => { const id = focused(); if (id) void restart(id); } },
+      { label: t("terminal.close"), disabled: none, onSelect: () => { const id = focused(); if (id) void close(id); } },
     ]).catch(props.onError);
   }
 
   const panelActions = () => (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight, paddingHorizontal: space.cozy }}>
-      <IconButton testID="new-terminal" icon="plus" label="New terminal" disabled={spawning()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void spawn(); }} />
-      <IconButton testID="terminal-more" icon="ellipsis" label="More" hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={openPanelMenu} />
+      <IconButton testID="new-terminal" icon="plus" label={t("terminal.new")} disabled={spawning()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void spawn(); }} />
+      <IconButton testID="terminal-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={openPanelMenu} />
     </View>
   );
 
@@ -898,7 +899,7 @@ export function TerminalPane(props: {
     <View testID="terminal-dock" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background, borderTopWidth: 1, borderColor: colors.border }}>
       <If when={!open() || props.agent}>
         <View style={{ height: 32, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, paddingLeft: space.section, gap: space.snug }}>
-          <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.sm }}>Terminal</Text>
+          <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.sm }}>{t("terminal.title")}</Text>
         <If when={props.agent}>
           <Button
             testID="insert-agent-answer"
@@ -945,7 +946,7 @@ export function TerminalPane(props: {
                               <Icon name="terminal" size={layout.iconXs} color={colors.muted} />
                               <Text testID={"terminal-tab-label-" + tab().id} style={{ color: pane().active === tab().id ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{shortLabel(tab())}</Text>
                             </Button>
-                            <IconButton testID={"close-terminal-" + tab().id} onRowHover icon="x" label="Close terminal" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void close(tab().id); }} />
+                            <IconButton testID={"close-terminal-" + tab().id} onRowHover icon="x" label={t("terminal.close")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void close(tab().id); }} />
                           </View>
                         )}
                       </Each>
@@ -1764,9 +1765,9 @@ export function TerminalSession(props: {
             style={{ flex: 1, height: 22, color: colors.foreground, fontSize: fontSize.sm, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.snug }}
           />
           <Text testID={"terminal-find-status-" + props.id} style={{ color: colors.muted, fontSize: fontSize.label, maxWidth: 280 }}>{matchLabel(findQuery(), matches(), matchIndex())}</Text>
-          <IconButton testID={"terminal-find-prev-" + props.id} icon="chevron-up" label="Previous match" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => matchIndex.set(stepMatch(matchIndex(), matches().length, -1))} />
-          <IconButton testID={"terminal-find-next-" + props.id} icon="chevron-down" label="Next match" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => matchIndex.set(stepMatch(matchIndex(), matches().length, 1))} />
-          <IconButton testID={"terminal-find-close-" + props.id} icon="x" label="Close find" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => findOpen.set(false)} />
+          <IconButton testID={"terminal-find-prev-" + props.id} icon="chevron-up" label={t("ui.previousMatch")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => matchIndex.set(stepMatch(matchIndex(), matches().length, -1))} />
+          <IconButton testID={"terminal-find-next-" + props.id} icon="chevron-down" label={t("ui.nextMatch")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => matchIndex.set(stepMatch(matchIndex(), matches().length, 1))} />
+          <IconButton testID={"terminal-find-close-" + props.id} icon="x" label={t("ui.closeFind")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => findOpen.set(false)} />
         </View>
       </If>
       {/* Only when there is something to say or do: a note in the corner, over the terminal. */}
@@ -1780,13 +1781,13 @@ export function TerminalSession(props: {
             <Text class="truncate" testID={"terminal-status-" + props.id} style={{ color: colors.muted, fontSize: fontSize.sm, flexShrink: 1 }}>{status()}</Text>
           </If>
           <If when={policy() === "hold"}>
-            <IconButton testID={"terminal-follow-" + props.id} icon="arrow-down" label="Follow output" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => setPolicy("follow")} />
+            <IconButton testID={"terminal-follow-" + props.id} icon="arrow-down" label={t("terminal.followOutput")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => setPolicy("follow")} />
           </If>
           <If when={canRestart()}>
-            <IconButton testID={"terminal-restart-" + props.id} icon="rotate-ccw" label="Restart shell" size={layout.controlXs} iconSize={layout.iconXs} onPress={props.onRestart} />
+            <IconButton testID={"terminal-restart-" + props.id} icon="rotate-ccw" label={t("terminal.restart")} size={layout.controlXs} iconSize={layout.iconXs} onPress={props.onRestart} />
           </If>
           <If when={selectedPlace()}>
-            <IconButton testID={"terminal-open-selection-" + props.id} icon="file-text" label="Open selected path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void open(selectedPlace()); }} />
+            <IconButton testID={"terminal-open-selection-" + props.id} icon="file-text" label={t("terminal.openSelection")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void open(selectedPlace()); }} />
           </If>
         </View>
       </If>

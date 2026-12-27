@@ -74,6 +74,10 @@ import circleX from "../assets/icons/circle-x.svg";
 import bell from "../assets/icons/bell.svg";
 import braces from "../assets/icons/braces.svg";
 import pause from "../assets/icons/pause.svg";
+import play from "../assets/icons/play.svg";
+import replace from "../assets/icons/replace.svg";
+import replaceAll from "../assets/icons/replace-all.svg";
+import textSelect from "../assets/icons/text-select.svg";
 
 export const ICONS = {
   "arrow-down": arrowDown,
@@ -145,6 +149,10 @@ export const ICONS = {
   bell,
   braces,
   pause,
+  play,
+  replace,
+  "replace-all": replaceAll,
+  "text-select": textSelect,
 } satisfies Record<string, ImageAsset>;
 
 export type IconName = keyof typeof ICONS;

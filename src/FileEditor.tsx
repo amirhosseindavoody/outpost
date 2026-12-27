@@ -2027,7 +2027,7 @@ export function FileEditor(props: {
       { label: t("menu.save"), onSelect: () => perform(editor.save()) },
       { label: t("menu.saveAs"), onSelect: () => showForm("save-as") },
       { type: "separator" },
-      { label: "Find in file", onSelect: () => { void editor.openFind("find"); } },
+      { label: t("editor.findInFile"), onSelect: () => { void editor.openFind("find"); } },
       { label: t("command.formatDocument"), onSelect: () => perform(editor.format(path)) },
       { type: "separator" },
       { label: t("menu.wordWrap"), checked: editor.wrap(), onSelect: () => perform(editor.toggleWrap()) },
@@ -2096,7 +2096,7 @@ export function FileEditor(props: {
         <View style={{ flexDirection: "row", paddingHorizontal: space.base, height: layout.tabBarHeight, gap: space.snug, alignItems: "center", backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
           <View style={{ flex: 1 }} />
           <IconButton testID="new-untitled" icon="plus" label={t("command.newUntitledFile")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.newUntitled())} />
-          <IconButton testID="no-tab-more" icon="ellipsis" label="More" hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={() => {
+          <IconButton testID="no-tab-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={() => {
             void Menu.popup([
               { label: t("menu.openByPath"), onSelect: () => showForm("new") },
               { label: t("menu.recoveredDrafts"), onSelect: () => perform(showDrafts()) },
@@ -2148,9 +2148,7 @@ export function FileEditor(props: {
             height: layout.controlXs,
             paddingHorizontal: space.cozy,
             borderRadius: radius.base,
-            borderWidth: 1,
-            borderColor: active ? colors.primary : colors.border,
-            backgroundColor: active ? colors.selected : colors.background,
+            backgroundColor: active ? colors.selected : "transparent",
             alignItems: "center" as const,
             justifyContent: "center" as const,
           });
@@ -2185,16 +2183,14 @@ export function FileEditor(props: {
                 </Button>
                 <Button testID="find-word" accessibilityLabel="Match whole word" accessibilityState={{ selected: opts().wholeWord }}
                   onPress={() => editor.toggleFindOption("wholeWord")} style={chipStyle(opts().wholeWord)}>
-                  <Text style={{ color: opts().wholeWord ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>W</Text>
+                  <Text style={{ color: opts().wholeWord ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono, textDecorationLine: "underline" }}>ab</Text>
                 </Button>
                 <Button testID="find-regex" accessibilityLabel="Use regular expression" accessibilityState={{ selected: opts().regex }}
                   onPress={() => editor.toggleFindOption("regex")} style={chipStyle(opts().regex)}>
                   <Text style={{ color: opts().regex ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>.*</Text>
                 </Button>
-                <Button testID="find-in-selection" accessibilityLabel="Find in selection" accessibilityState={{ selected: opts().inSelection }}
-                  onPress={() => editor.toggleFindOption("inSelection")} style={chipStyle(opts().inSelection)}>
-                  <Text style={{ color: opts().inSelection ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Sel</Text>
-                </Button>
+                <IconButton testID="find-in-selection" icon="text-select" label={t("find.inSelection")} selected={opts().inSelection}
+                  size={layout.controlXs} iconSize={layout.iconSm} onPress={() => editor.toggleFindOption("inSelection")} />
                 <If when={status().text}>
                   <Text testID={status().isError ? "find-error" : "find-status"} style={{ color: status().isError ? colors.destructive : colors.muted, fontSize: fontSize.label, minWidth: 64 }}>
                     {status().text}
@@ -2221,31 +2217,12 @@ export function FileEditor(props: {
                     onSubmit={() => perform(editor.replaceCurrent())}
                     style={[styles.compactInput, { flex: 1, minWidth: 120, height: layout.controlSm }]}
                   />
-                  <Button
-                    testID="find-query-replace-toggle"
-                    accessibilityLabel="Query replace review"
-                    accessibilityState={{ selected: editor.queryReplaceMode() }}
-                    onPress={() => editor.startQueryReplace()}
-                    style={chipStyle(editor.queryReplaceMode())}
-                  >
-                    <Text style={{ color: editor.queryReplaceMode() ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Review</Text>
-                  </Button>
-                  <Button
-                    testID="find-replace-one"
-                    disabled={!editor.findQuery() || Boolean(editor.findResult().error)}
-                    onPress={() => perform(editor.replaceCurrent())}
-                    style={{ ...button, backgroundColor: colors.selected }}
-                  >
-                    <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Replace</Text>
-                  </Button>
-                  <Button
-                    testID="find-replace-all"
-                    disabled={!editor.findQuery() || Boolean(editor.findResult().error)}
-                    onPress={() => perform(editor.replaceAllMatches())}
-                    style={{ ...button, backgroundColor: colors.selected }}
-                  >
-                    <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>All</Text>
-                  </Button>
+                  <IconButton testID="find-replace-one" icon="replace" label={t("find.replace")} disabled={!editor.findQuery() || Boolean(editor.findResult().error)}
+                    size={layout.controlXs} iconSize={layout.iconSm} onPress={() => perform(editor.replaceCurrent())} />
+                  <IconButton testID="find-replace-all" icon="replace-all" label={t("find.replaceAll")} disabled={!editor.findQuery() || Boolean(editor.findResult().error)}
+                    size={layout.controlXs} iconSize={layout.iconSm} onPress={() => perform(editor.replaceAllMatches())} />
+                  <IconButton testID="find-query-replace-toggle" icon="list-checks" label={t("find.reviewEach")} selected={editor.queryReplaceMode()}
+                    size={layout.controlXs} iconSize={layout.iconSm} onPress={() => editor.startQueryReplace()} />
                 </View>
               </If>
               <If when={editor.replaceOpen() && editor.queryReplaceMode()}>
@@ -2414,7 +2391,7 @@ export function FileEditor(props: {
                 <If when={tabFile() && dirty(tabFile()!)}>
                   <View testID={"editor-tab-dirty-" + tab.panel} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary }} />
                 </If>
-                <IconButton testID={"close-file-" + tab.panel} onRowHover={!isActiveTab()} icon="x" label="Close file" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
+                <IconButton testID={"close-file-" + tab.panel} onRowHover={!isActiveTab()} icon="x" label={t("ui.closeFile")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
               </View>
             );
           }}

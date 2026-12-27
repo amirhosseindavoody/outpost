@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { IconButton } from "./Icon";
+import { t } from "./i18n";
 import type { CodeTour } from "./tours";
 import { colors, fontSize, layout, radius, space } from "./theme";
 import type { WorkspaceCommand } from "./workspaceScripts";
@@ -102,7 +103,7 @@ export function Dashboard(props: {
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.section }}>
           <View testID="dashboard-recent" style={card}>
-            <Text style={sectionLabel}>Recent files</Text>
+            <Text style={sectionLabel}>{t("dashboard.recentFiles")}</Text>
             <If when={props.recent.length > 0} else={
               <Text testID="dashboard-recent-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No recent files</Text>
             }>
@@ -124,7 +125,7 @@ export function Dashboard(props: {
           </View>
           <If when={props.commands.length > 0}>
           <View testID="dashboard-commands" style={card}>
-            <Text style={sectionLabel}>Workspace commands</Text>
+            <Text style={sectionLabel}>{t("dashboard.commands")}</Text>
             <If when={props.commands.length > 0} else={
               <Text testID="dashboard-commands-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No commands in .outpost/commands.json</Text>
             }>
@@ -154,7 +155,7 @@ export function Dashboard(props: {
           </If>
           <If when={props.tours.length > 0}>
           <View testID="dashboard-tours" style={card}>
-            <Text style={sectionLabel}>Tours</Text>
+            <Text style={sectionLabel}>{t("dashboard.tours")}</Text>
             <If when={props.tours.length > 0} else={
               <Text testID="dashboard-tours-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No tours in .tours or .outpost/tours</Text>
             }>
@@ -182,7 +183,7 @@ export function Dashboard(props: {
           </View>
           </If>
           <View testID="dashboard-shortcuts" style={card}>
-            <Text style={sectionLabel}>Shortcuts</Text>
+            <Text style={sectionLabel}>{t("dashboard.shortcuts")}</Text>
             <Each of={SHORTCUTS} key={(item) => item.id}>
               {(item) => (
                 <Button

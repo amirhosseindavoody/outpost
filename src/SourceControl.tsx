@@ -98,10 +98,10 @@ export function SourceControl(props: {
   function openMore() {
     const off = !props.status?.repo || props.loading;
     void Menu.popup([
-      { label: "Pull", disabled: off, onSelect: () => { void props.onPull(); } },
-      { label: "Push", disabled: off, onSelect: () => { void props.onPush(); } },
+      { label: t("sc.pull"), disabled: off, onSelect: () => { void props.onPull(); } },
+      { label: t("sc.push"), disabled: off, onSelect: () => { void props.onPush(); } },
       { type: "separator" },
-      { label: "Show history", disabled: off, onSelect: props.onShowHistory },
+      { label: t("sc.showHistory"), disabled: off, onSelect: props.onShowHistory },
     ]);
   }
 
@@ -137,7 +137,7 @@ export function SourceControl(props: {
             </Button>
             <If when={section === "staged"} else={
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-                <IconButton onRowHover testID={"sc-stage-" + fileNode().path} icon="plus" label={"Stage " + fileNode().path} tooltip="Stage changes"
+                <IconButton onRowHover testID={"sc-stage-" + fileNode().path} icon="plus" label={"Stage " + fileNode().path} tooltip={t("sc.stage")}
                   disabled={props.loading} size={layout.controlXs} iconSize={layout.iconXs}
                   onPress={() => props.onStage(fileNode().path)} />
                 <IconButton onRowHover testID={"sc-revert-" + fileNode().path} icon={fileNode().untracked ? "trash-2" : "rotate-ccw"}
@@ -148,10 +148,10 @@ export function SourceControl(props: {
               </View>
             }>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-                <IconButton onRowHover testID={"sc-unstage-" + fileNode().path} icon="minus" label={"Unstage " + fileNode().path} tooltip="Unstage changes"
+                <IconButton onRowHover testID={"sc-unstage-" + fileNode().path} icon="minus" label={"Unstage " + fileNode().path} tooltip={t("sc.unstage")}
                   disabled={props.loading} size={layout.controlXs} iconSize={layout.iconXs}
                   onPress={() => props.onUnstage(fileNode().path)} />
-                <IconButton onRowHover testID={"sc-revert-staged-" + fileNode().path} icon="rotate-ccw" label={"Revert " + fileNode().path} tooltip="Discard changes"
+                <IconButton onRowHover testID={"sc-revert-staged-" + fileNode().path} icon="rotate-ccw" label={"Revert " + fileNode().path} tooltip={t("sc.discard")}
                   disabled={props.loading} size={layout.controlXs} iconSize={layout.iconXs}
                   onPress={() => props.onRevert(fileNode().entry)} />
               </View>
@@ -201,7 +201,7 @@ export function SourceControl(props: {
             style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingHorizontal: space.cozy, borderRadius: radius.base }}
             hoverStyle={{ backgroundColor: colors.accent }}>
             <Icon name={collapsedSections().has("staged") ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
-            <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>Staged</Text>
+            <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{t("sc.staged")}</Text>
             <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{stagedCount()}</Text>
           </Button>
           <If when={!collapsedSections().has("staged")}>
@@ -215,7 +215,7 @@ export function SourceControl(props: {
             style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingHorizontal: space.cozy, borderRadius: radius.base }}
             hoverStyle={{ backgroundColor: colors.accent }}>
             <Icon name={collapsedSections().has("changes") ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
-            <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>Changes</Text>
+            <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{t("sc.changes")}</Text>
             <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{changesCount()}</Text>
           </Button>
           <If when={!collapsedSections().has("changes")}>
@@ -231,14 +231,14 @@ export function SourceControl(props: {
   return (
     <View testID="source-control-panel" style={{ flex: 1, minHeight: 0 }}>
       <PanelHeader title={t("activity.sourceControl")}>
-        <IconButton testID="sc-refresh" icon="refresh-cw" label="Refresh" disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
-        <IconButton testID="sc-more" icon="ellipsis" label="More" hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
+        <IconButton testID="sc-refresh" icon="refresh-cw" label={t("ui.refresh")} disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
+        <IconButton testID="sc-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
       </PanelHeader>
       <If when={props.status?.repo || !props.status}>
         <View style={{ paddingHorizontal: space.base, paddingBottom: space.cozy, gap: space.cozy }}>
           <If when={props.status?.repo}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
-              <Input testID="sc-commit-message" value={commitMessage()} placeholder={props.status?.branch ? `Message to commit on ${props.status.branch}` : "Commit message"} autoCorrect={false}
+              <Input testID="sc-commit-message" value={commitMessage()} placeholder={props.status?.branch ? t("sc.messageOn", { branch: props.status.branch }) : t("sc.message")} autoCorrect={false}
                 onChange={({ value }) => commitMessage.set(value)} onSubmit={() => { void submitCommit(); }}
                 style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.cozy, paddingVertical: space.snug, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
               <IconButton

@@ -138,9 +138,9 @@ export function AgentSidebar(props: {
         { label: t("agent.scope.workspace"), checked: mode() === "sessions" && !showAll(), onSelect: () => { mode.set("sessions"); setScope("workspace"); } },
         { label: t("agent.scope.all"), checked: mode() === "sessions" && showAll(), onSelect: () => { mode.set("sessions"); setScope("all"); } },
       ] : [{ label: t("agent.sessions"), checked: mode() === "sessions", onSelect: () => mode.set("sessions") }]),
-      { label: "Terminal agents", checked: mode() === "terminal", onSelect: () => mode.set("terminal") },
+      { label: t("agent.terminalAgents"), checked: mode() === "terminal", onSelect: () => mode.set("terminal") },
       { type: "separator" as const },
-      { label: "Refresh", disabled: !props.connected, onSelect: () => { void props.store.refresh(); } },
+      { label: t("ui.refresh"), disabled: !props.connected, onSelect: () => { void props.store.refresh(); } },
       { label: t("agent.configure"), onSelect: props.onSettings },
     ]);
   }
@@ -175,9 +175,9 @@ export function AgentSidebar(props: {
 
   return (
     <View testID="agent-manager" style={{ flex: 1, minHeight: 0 }}>
-      <PanelHeader title={mode() === "terminal" ? "Terminal agents" : t("agent.sessions")}>
+      <PanelHeader title={mode() === "terminal" ? t("agent.terminalAgents") : t("agent.sessions")}>
         <IconButton testID="agent-new-session" icon="plus" label={t("agent.new")} disabled={!props.connected || props.store.busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={openNew} />
-        <IconButton testID="agent-more" icon="ellipsis" label="More" hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
+        <IconButton testID="agent-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
       </PanelHeader>
       <If when={mode() === "terminal"} else={
         <If when={hasRows()} else={
@@ -555,54 +555,59 @@ function AgentComposer(props: {
             </Button>
           </View>
         }>
-          <Field label={t("agent.form.agent")}>
-            <Popover
-              open={agentMenu()}
-              onOpenChange={({ open }) => agentMenu.set(open)}
-              placement="bottom"
-              align="start"
-              offset={4}
-              popupStyle={popoverStyle({ padding: space.tight, gap: 0, width: 280 })}
-              trigger={
-                <Button testID="agent-pick-agent" style={fieldButton}>
-                  <Icon name="bot" size={layout.iconXs} color={colors.primary} />
-                  <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{chosen()?.name || t("agent.form.agent")}</Text>
-                  <Icon name="chevron-down" size={layout.iconXs} color={colors.muted} />
-                </Button>
-              }
-            >
-              <Appear>
-              <Each of={props.store.picker()} key={(agent) => agent.name}>
-                {(agent) => (
-                  <Button
-                    testID={"agent-choice-" + agent().name}
-                    onPress={() => { agentName.set(agent().name); model.set(""); agentMenu.set(false); }}
-                    hoverStyle={{ backgroundColor: colors.accent }}
-                    style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}
-                  >
-                    <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{agent().name}</Text>
+          <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface, padding: space.cozy, gap: space.tight }}>
+            <Input
+              testID="agent-prompt"
+              multiline
+              value={prompt()}
+              placeholder={t("agent.form.promptPlaceholder")}
+              autoCorrect={false}
+              submitBehavior="newline"
+              onChange={({ value }) => prompt.set(value)}
+              style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: "transparent", paddingHorizontal: space.cozy, paddingVertical: space.snug, minHeight: 72, maxHeight: 320 }}
+            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+              <Popover
+                open={agentMenu()}
+                onOpenChange={({ open }) => agentMenu.set(open)}
+                placement="bottom"
+                align="start"
+                offset={4}
+                popupStyle={popoverStyle({ padding: space.tight, gap: 0, width: 280 })}
+                trigger={
+                  <Button testID="agent-pick-agent" accessibilityLabel={t("agent.form.agent") + ": " + (chosen()?.name ?? "")} hoverStyle={{ backgroundColor: colors.accent }} style={chipButton}>
+                    <Icon name="bot" size={layout.iconXs} color={colors.muted} />
+                    <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{chosen()?.name || t("agent.form.agent")}</Text>
+                    <Icon name="chevron-down" size={layout.iconXs} color={colors.subtle} />
                   </Button>
-                )}
-              </Each>
-              </Appear>
-            </Popover>
-          </Field>
-          <If when={chosen()?.syntheticMock}>
-            <Text testID="agent-mock-hint" style={{ color: colors.warning, fontSize: fontSize.sm }}>{t("agent.form.mockHint")}</Text>
-          </If>
-          <If when={chosen() ? agentAcceptsModel(chosen()!) : false}>
-            <Field label={t("agent.form.model")}>
-              <If when={models().length > 0} else={
-                <Input
-                  testID="agent-model"
-                  value={model()}
-                  placeholder={t("agent.form.modelPlaceholder")}
-                  autoCorrect={false}
-                  onChange={({ value }) => model.set(value)}
-                  style={fieldInput}
-                />
-              }>
-                <View style={{ gap: space.tight }}>
+                }
+              >
+                <Appear>
+                <Each of={props.store.picker()} key={(agent) => agent.name}>
+                  {(agent) => (
+                    <Button
+                      testID={"agent-choice-" + agent().name}
+                      onPress={() => { agentName.set(agent().name); model.set(""); agentMenu.set(false); }}
+                      hoverStyle={{ backgroundColor: colors.accent }}
+                      style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}
+                    >
+                      <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{agent().name}</Text>
+                    </Button>
+                  )}
+                </Each>
+                </Appear>
+              </Popover>
+              <If when={chosen() ? agentAcceptsModel(chosen()!) : false}>
+                <If when={models().length > 0} else={
+                  <Input
+                    testID="agent-model"
+                    value={model()}
+                    placeholder={t("agent.form.modelPlaceholder")}
+                    autoCorrect={false}
+                    onChange={({ value }) => model.set(value)}
+                    style={chipInput}
+                  />
+                }>
                   <View
                     testID="agent-pick-model"
                     focusable
@@ -616,70 +621,53 @@ function AgentComposer(props: {
                       modelOpen.set(!modelOpen());
                     }}
                     onFocus={() => modelArmed.set(true)}
-                    style={{ ...fieldButton, pointerEvents: "box-only" }}
+                    hoverStyle={{ backgroundColor: colors.accent }}
+                    style={{ ...chipButton, pointerEvents: "box-only" }}
                   >
-                    <Text style={{ color: model() ? colors.foreground : colors.muted, fontSize: fontSize.sm, flex: 1 }}>{model() || t("agent.form.modelPlaceholder")}</Text>
-                    <Icon name="chevron-down" size={layout.iconXs} color={colors.muted} />
+                    <Text class="truncate" style={{ color: model() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{model() || t("agent.form.modelPlaceholder")}</Text>
+                    <Icon name="chevron-down" size={layout.iconXs} color={colors.subtle} />
                   </View>
-                  <If when={modelOpen()}>
-                    <View testID="agent-model-menu" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.elevated, padding: space.tight, gap: space.tight }}>
-                      <Each of={models()} key={(item) => item}>
-                        {(item) => (
-                          <Button
-                            testID={"agent-model-" + item()}
-                            onPress={() => chooseModel(item())}
-                            style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base, backgroundColor: models()[modelHighlight()] === item() ? colors.selected : "transparent" }}
-                          >
-                            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item()}</Text>
-                          </Button>
-                        )}
-                      </Each>
-                      <Button testID="agent-model-default" onPress={() => chooseModel("")} style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}>
-                        <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("agent.form.modelPlaceholder")}</Text>
-                      </Button>
-                    </View>
-                  </If>
-                </View>
+                </If>
               </If>
-            </Field>
+              <Icon name="folder-open" size={layout.iconXs} color={colors.muted} style={{ marginLeft: space.cozy }} />
+              <Input
+                testID="agent-folder"
+                accessibilityLabel={t("agent.form.folder")}
+                value={folder()}
+                placeholder={props.root.split("/").filter(Boolean).pop() || t("agent.form.folderPlaceholder")}
+                autoCorrect={false}
+                onChange={({ value }) => folder.set(value)}
+                style={{ ...chipInput, flex: 1, width: undefined }}
+              />
+              <IconButton testID="agent-start" icon="arrow-up" label={t("agent.form.start")} disabled={!canStart()} color="#ffffff"
+                size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void start(); }}
+                hoverStyle={{ backgroundColor: colors.primary, opacity: 0.9 }}
+                style={{ borderRadius: 12, backgroundColor: colors.primary }} />
+            </View>
+          </View>
+          <If when={modelOpen() && models().length > 0}>
+            <View testID="agent-model-menu" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.elevated, padding: space.tight, gap: space.tight }}>
+              <Each of={models()} key={(item) => item}>
+                {(item) => (
+                  <Button
+                    testID={"agent-model-" + item()}
+                    onPress={() => chooseModel(item())}
+                    style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base, backgroundColor: models()[modelHighlight()] === item() ? colors.selected : "transparent" }}
+                  >
+                    <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item()}</Text>
+                  </Button>
+                )}
+              </Each>
+              <Button testID="agent-model-default" onPress={() => chooseModel("")} style={{ paddingHorizontal: space.cozy, paddingVertical: space.cozy, borderRadius: radius.base }}>
+                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("agent.form.modelPlaceholder")}</Text>
+              </Button>
+            </View>
           </If>
-          <Field label={t("agent.form.folder")}>
-            <Input
-              testID="agent-folder"
-              value={folder()}
-              placeholder={props.root || t("agent.form.folderPlaceholder")}
-              autoCorrect={false}
-              onChange={({ value }) => folder.set(value)}
-              style={fieldInput}
-            />
-          </Field>
-          <Field label={t("agent.form.prompt")}>
-            <Input
-              testID="agent-prompt"
-              multiline
-              value={prompt()}
-              placeholder={t("agent.form.promptPlaceholder")}
-              autoCorrect={false}
-              submitBehavior="newline"
-              onChange={({ value }) => prompt.set(value)}
-              style={{ ...fieldInput, minHeight: 96 }}
-            />
-          </Field>
-          <Button testID="agent-start" disabled={!canStart()} onPress={() => { void start(); }} style={{ ...emptyAction, alignSelf: "flex-start", backgroundColor: colors.primary, opacity: canStart() ? 1 : 0.55 }}>
-            <Icon name="sparkles" size={layout.iconXs} color={colors.background} />
-            <Text style={{ color: colors.background, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.form.start")}</Text>
-          </Button>
+          <If when={chosen()?.syntheticMock}>
+            <Text testID="agent-mock-hint" style={{ color: colors.warning, fontSize: fontSize.sm }}>{t("agent.form.mockHint")}</Text>
+          </If>
         </If>
       </Scroll>
-    </View>
-  );
-}
-
-function Field(props: { label: string; children: JSX.Element }) {
-  return (
-    <View style={{ gap: space.tight }}>
-      <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{props.label}</Text>
-      {props.children}
     </View>
   );
 }
@@ -793,7 +781,7 @@ function AgentTranscript(props: {
       ...(source() && from ? [{ label: t("agent.openParent"), onSelect: () => props.store.openSession(from) }] : []),
       { label: t("agent.openTerminal"), disabled: !props.connected || !info().agent, onSelect: () => props.onOpenTerminal(info().agent) },
       { type: "separator" as const },
-      { label: "Close", onSelect: () => (props.onBack ? props.onBack() : props.store.closeView()) },
+      { label: t("ui.close"), onSelect: () => (props.onBack ? props.onBack() : props.store.closeView()) },
     ]);
   }
 
@@ -811,7 +799,7 @@ function AgentTranscript(props: {
         <If when={info().status !== "idle"}>
           <Text testID="agent-status-text" style={{ color: STATUS_COLOR[info().status], fontSize: fontSize.label }}>{agentStatusLabel(info().status)}</Text>
         </If>
-        <IconButton testID="agent-session-more" icon="ellipsis" label="More" hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={openMore} />
+        <IconButton testID="agent-session-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={openMore} />
       </View>
       <If when={info().forked_from}>
         <View testID="agent-breadcrumb" style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.snug, marginHorizontal: space.section, marginTop: space.cozy }}>
@@ -1283,11 +1271,12 @@ function SidePanel(props: {
           autoCorrect={false}
           onChange={({ value }) => draft.set(value)}
           onSubmit={() => { void send(); }}
-          style={{ ...fieldInput, flex: 1, minHeight: 36, maxHeight: 96 }}
+          style={{ ...sideInput, flex: 1, minHeight: 36, maxHeight: 96 }}
         />
-        <Button testID="agent-side-send" disabled={!canSend()} onPress={() => { void send(); }} style={{ ...emptyAction, backgroundColor: colors.info, opacity: canSend() ? 1 : 0.55 }}>
-          <Text style={{ color: colors.background, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.side.ask")}</Text>
-        </Button>
+        <IconButton testID="agent-side-send" icon="arrow-up" label={t("agent.side.ask")} disabled={!canSend()} color="#ffffff"
+          size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void send(); }}
+          hoverStyle={{ backgroundColor: colors.info, opacity: 0.9 }}
+          style={{ borderRadius: 12, backgroundColor: colors.info, marginBottom: 6 }} />
       </View>
     </View>
   );
@@ -1776,25 +1765,34 @@ const chatHeader = {
   borderColor: colors.border,
 };
 
-const fieldButton = {
+const chipButton = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: space.cozy,
-  height: layout.controlLg,
-  paddingHorizontal: space.comfy,
+  flexShrink: 1,
+  minWidth: 0,
+  gap: space.snug,
+  height: layout.controlSm,
+  paddingHorizontal: space.cozy,
   borderRadius: radius.base,
-  borderWidth: 1,
-  borderColor: colors.border,
-  backgroundColor: colors.surface,
 };
 
-const fieldInput = {
+const chipInput = {
+  width: 130,
+  minWidth: 60,
+  color: colors.foreground,
+  fontSize: fontSize.sm,
+  backgroundColor: "transparent",
+  paddingHorizontal: space.snug,
+  height: layout.controlSm,
+};
+
+const sideInput = {
   color: colors.foreground,
   fontSize: fontSize.base,
   backgroundColor: colors.surface,
   borderWidth: 1,
   borderColor: colors.border,
-  borderRadius: radius.base,
+  borderRadius: 12,
   paddingHorizontal: space.comfy,
   paddingVertical: space.cozy,
 };

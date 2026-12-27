@@ -1,5 +1,6 @@
 import { Text, View, signal } from "nsh";
 import { Button, DiffView, Editor, type DiffHunk, type DiffViewRef, type EditorRef } from "nsh/base";
+import { Menu } from "nsh/desktop";
 import type { GitDiffSnapshot } from "./gitTree";
 import {
   buildEditableSplitSpacers,
@@ -9,6 +10,7 @@ import {
   type DiffTabSpec,
 } from "./gitDiff";
 import { Icon, IconButton } from "./Icon";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 function hunkCounterLabel(total: number, current: number | null): string {
@@ -166,12 +168,20 @@ export function DiffPane(props: {
   const canSwitchMode = () => spec().mode !== "commit";
   const canEdit = () => !diff().binary && (spec().mode === "head" || spec().mode === "unstaged");
 
-  const chipStyle = (active: boolean) => ({
-    paddingHorizontal: space.cozy,
-    paddingVertical: space.hair,
-    borderRadius: radius.sm,
-    backgroundColor: active ? colors.selected : "transparent",
-  });
+  function openModeMenu() {
+    const mode = spec().mode;
+    void Menu.popup([
+      { label: t("diff.mode.head"), checked: mode === "head", onSelect: () => { void props.onSwitchMode("head"); } },
+      { label: t("diff.mode.unstaged"), checked: mode === "unstaged", onSelect: () => { void props.onSwitchMode("unstaged"); } },
+      { label: t("diff.mode.staged"), checked: mode === "staged", onSelect: () => { void props.onSwitchMode("staged"); } },
+    ]).catch((failure) => props.onError?.(failure));
+  }
+
+  function openMoreMenu() {
+    void Menu.popup([
+      { label: t("diff.showHistory"), onSelect: () => props.onShowFileHistory?.() },
+    ]).catch((failure) => props.onError?.(failure));
+  }
 
   return (
     <View testID="diff-pane" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
@@ -179,99 +189,46 @@ export function DiffPane(props: {
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: space.base,
-          paddingHorizontal: space.comfy,
-          paddingVertical: space.cozy,
-          backgroundColor: colors.surface,
+          gap: space.tight,
+          height: layout.tabBarHeight,
+          paddingLeft: space.comfy,
+          paddingRight: space.base,
           borderBottomWidth: 1,
           borderColor: colors.border,
-          flexWrap: "wrap",
         }}
       >
-        <Icon name="arrow-left-right" size={layout.iconXs} color={colors.primary} />
-        <View style={{ flex: 1, minWidth: 140 }}>
-          <Text class="truncate" style={{ color: colors.foreground, fontWeight: 600, fontSize: fontSize.base }}>{diff().path}</Text>
-          <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{statusSummary()}</Text>
-        </View>
-
-        <If when={canSwitchMode()}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 2, padding: 2, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background }}>
-            <Button testID="diff-mode-head" onPress={() => { void props.onSwitchMode("head"); }} style={chipStyle(spec().mode === "head")}>
-              <Text style={{ color: spec().mode === "head" ? colors.foreground : colors.muted, fontSize: fontSize.label }}>HEAD</Text>
-            </Button>
-            <Button testID="diff-mode-unstaged" onPress={() => { void props.onSwitchMode("unstaged"); }} style={chipStyle(spec().mode === "unstaged")}>
-              <Text style={{ color: spec().mode === "unstaged" ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Unstaged</Text>
-            </Button>
-            <Button testID="diff-mode-staged" onPress={() => { void props.onSwitchMode("staged"); }} style={chipStyle(spec().mode === "staged")}>
-              <Text style={{ color: spec().mode === "staged" ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Staged</Text>
-            </Button>
-          </View>
+        <Text class="truncate" style={{ flexShrink: 1, minWidth: 0, color: colors.foreground, fontWeight: 600, fontSize: fontSize.sm }}>{diff().path}</Text>
+        <If when={canSwitchMode()} else={<Text class="truncate" style={{ flexShrink: 1, minWidth: 0, color: colors.muted, fontSize: fontSize.label, marginLeft: space.cozy }}>{statusSummary()}</Text>}>
+          <Button testID="diff-mode" accessibilityLabel={t("diff.mode")} hasPopup onPress={openModeMenu}
+            hoverStyle={{ backgroundColor: colors.accent }}
+            style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 1, minWidth: 0, paddingHorizontal: space.cozy, height: layout.controlXs, borderRadius: radius.base }}>
+            <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>{statusSummary()}</Text>
+            <Icon name="chevron-down" size={layout.iconXs} color={colors.subtle} />
+          </Button>
         </If>
-
+        <View style={{ flex: 1 }} />
         <If when={!diff().binary}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-            <IconButton testID="diff-prev-hunk" icon="arrow-up" label="Previous hunk" disabled={totalHunks() === 0} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void stepHunk(-1); }} />
-            <Text testID="diff-hunk-counter" style={{ color: colors.muted, fontSize: fontSize.label, minWidth: 52, textAlign: "center" }}>
-              {hunkCounterLabel(totalHunks(), currentHunk())}
-            </Text>
-            <IconButton testID="diff-next-hunk" icon="arrow-down" label="Next hunk" disabled={totalHunks() === 0} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void stepHunk(1); }} />
-          </View>
+          <Text testID="diff-hunk-counter" style={{ color: colors.muted, fontSize: fontSize.label, marginRight: space.tight }}>
+            {hunkCounterLabel(totalHunks(), currentHunk())}
+          </Text>
+          <IconButton testID="diff-prev-hunk" icon="arrow-up" label={t("diff.previousHunk")} disabled={totalHunks() === 0} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void stepHunk(-1); }} />
+          <IconButton testID="diff-next-hunk" icon="arrow-down" label={t("diff.nextHunk")} disabled={totalHunks() === 0} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void stepHunk(1); }} />
         </If>
-
-        <Button
-          testID="diff-layout"
-          accessibilityLabel="Toggle diff layout"
-          onPress={() => props.onSetLayout(props.item().layout === "split" ? "unified" : "split")}
-          style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.selected }}
-        >
-          <Icon name={props.item().layout === "split" ? "columns-2" : "rows-2"} size={layout.iconXs} color={colors.foreground} />
-          <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{props.item().layout === "split" ? "Split" : "Unified"}</Text>
-        </Button>
-
-        <If when={canEdit()}>
-          <Button
-            testID="diff-edit-toggle"
-            onPress={() => { void props.onToggleEditable(); }}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, borderWidth: 1, borderColor: isEditable() ? colors.primary : colors.border, backgroundColor: isEditable() ? colors.primaryBg : colors.background }}
-          >
-            <Icon name="pencil" size={layout.iconXs} color={isEditable() ? colors.primary : colors.muted} />
-            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{isEditable() ? "Review" : "Edit"}</Text>
-          </Button>
-        </If>
-
         <If when={isEditable() && liveDirty() && props.onSaveWorkingCopy}>
-          <Button
-            testID="diff-save"
-            onPress={() => { void props.onSaveWorkingCopy?.(); }}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, backgroundColor: colors.primary }}
-          >
-            <Icon name="save" size={layout.iconXs} color={colors.background} />
-            <Text style={{ color: colors.background, fontWeight: 600, fontSize: fontSize.sm }}>Save</Text>
-          </Button>
+          <IconButton testID="diff-save" icon="save" label={t("menu.save")} color={colors.primary} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void props.onSaveWorkingCopy?.(); }} />
         </If>
-
+        <If when={canEdit()}>
+          <IconButton testID="diff-edit-toggle" icon="pencil" label={isEditable() ? t("diff.review") : t("diff.edit")} selected={isEditable()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void props.onToggleEditable(); }} />
+        </If>
+        <IconButton testID="diff-layout" icon={props.item().layout === "split" ? "rows-2" : "columns-2"}
+          label={props.item().layout === "split" ? t("diff.unified") : t("diff.split")} size={layout.controlSm} iconSize={layout.iconSm}
+          onPress={() => props.onSetLayout(props.item().layout === "split" ? "unified" : "split")} />
+        <IconButton testID="diff-open-file" icon="file-text" label={t("diff.openFile")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onOpenFile(diff().path)} />
         <If when={props.onShowFileHistory}>
-          <Button
-            testID="diff-file-history"
-            onPress={() => props.onShowFileHistory?.()}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}
-          >
-            <Icon name="history" size={layout.iconXs} color={colors.muted} />
-            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>History</Text>
-          </Button>
+          <IconButton testID="diff-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={openMoreMenu} />
         </If>
-
-        <Button
-          testID="diff-open-file"
-          onPress={() => props.onOpenFile(diff().path)}
-          style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.tight, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}
-        >
-          <Icon name="file-pen" size={layout.iconXs} color={colors.muted} />
-          <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Open File</Text>
-        </Button>
-
         <If when={props.onClose}>
-          <IconButton testID="diff-close" icon="x" label="Close diff" size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
+          <IconButton testID="diff-close" icon="x" label={t("diff.close")} size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
         </If>
       </View>
 
@@ -291,33 +248,15 @@ export function DiffPane(props: {
             renderHunkActions={spec().mode === "commit" ? undefined : (hunk) => (
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
                 <If when={spec().mode === "staged"}>
-                  <Button
-                    testID={"diff-hunk-unstage-" + hunk.index}
-                    disabled={hunkBusy()}
-                    onPress={() => { void runHunkAction("unstage", hunk); }}
-                    style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}
-                  >
-                    <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Unstage</Text>
-                  </Button>
+                  <IconButton testID={"diff-hunk-unstage-" + hunk.index} icon="minus" label={t("diff.hunk.unstage")} disabled={hunkBusy()}
+                    size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void runHunkAction("unstage", hunk); }} />
                 </If>
                 <If when={spec().mode === "head" || spec().mode === "unstaged"}>
                   <>
-                    <Button
-                      testID={"diff-hunk-stage-" + hunk.index}
-                      disabled={hunkBusy() || liveDirty()}
-                      onPress={() => { void runHunkAction("stage", hunk); }}
-                      style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}
-                    >
-                      <Text style={{ color: colors.git.added, fontSize: fontSize.label }}>Stage</Text>
-                    </Button>
-                    <Button
-                      testID={"diff-hunk-revert-" + hunk.index}
-                      disabled={hunkBusy() || liveDirty()}
-                      onPress={() => { void runHunkAction("revert", hunk); }}
-                      style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}
-                    >
-                      <Text style={{ color: colors.destructive, fontSize: fontSize.label }}>Revert</Text>
-                    </Button>
+                    <IconButton testID={"diff-hunk-revert-" + hunk.index} icon="rotate-ccw" label={t("diff.hunk.revert")} disabled={hunkBusy() || liveDirty()}
+                      size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void runHunkAction("revert", hunk); }} />
+                    <IconButton testID={"diff-hunk-stage-" + hunk.index} icon="plus" label={t("diff.hunk.stage")} disabled={hunkBusy() || liveDirty()}
+                      size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void runHunkAction("stage", hunk); }} />
                   </>
                 </If>
               </View>

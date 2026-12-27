@@ -4,7 +4,9 @@ import { signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input } from "nsh/base";
 import { isGitUrl, type PackageEntry, type PackageSetting } from "../packages";
 import { installPackage, packageInstallAvailable, packageSettings, savePackageSettings, settingsChanges, uninstallPackage } from "../state/packageInstall";
-import { colors, fontSize, radius, space } from "../theme";
+import { IconButton } from "../Icon";
+import { t } from "../i18n";
+import { colors, fontSize, layout, radius, space } from "../theme";
 import { Switch as UiSwitch } from "../ui";
 
 const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
@@ -199,14 +201,12 @@ export function PackageRowTools(props: {
       </If>
       <View style={{ flexDirection: "row", gap: space.snug }}>
         <If when={settings().length > 0 && !props.entry.error}>
-          <Button testID={"pkg-settings-" + id()} disabled={props.disabled} onPress={() => { void toggle(); }} style={{ ...button, backgroundColor: colors.selected }}>
-            <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{open() ? "Hide settings" : "Settings"}</Text>
-          </Button>
+          <IconButton testID={"pkg-settings-" + id()} icon="sliders-horizontal" label={open() ? t("packages.hideSettings") : t("packages.settings")} selected={open()}
+            disabled={props.disabled} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void toggle(); }} />
         </If>
         <If when={props.entry.installedFrom}>
-          <Button testID={"pkg-remove-" + id()} disabled={props.disabled} onPress={() => { void remove(); }} style={{ ...button, backgroundColor: colors.selected }}>
-            <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>Remove</Text>
-          </Button>
+          <IconButton testID={"pkg-remove-" + id()} icon="trash-2" label={t("packages.remove")} disabled={props.disabled}
+            size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void remove(); }} />
         </If>
       </View>
       <If when={open()}>

@@ -6,6 +6,7 @@
 import { Image, Scroll, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon, IconButton } from "../Icon";
+import { t } from "../i18n";
 import { Button, Kbd, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
 import { WorkspaceHost } from "outpost-native";
 import { archiveChildren, fsArchiveExtract, fsArchiveList, fsArchiveRead, fsHex, fsImage, fsTable, formatBytes, type ArchiveEntry, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
@@ -51,8 +52,8 @@ function ViewerBar(props: {
       </Text>
       {props.children as never}
       <If when={props.onBack && (props.canBack || props.canForward)}>
-        <IconButton testID={props.testID + "-back"} icon="chevron-left" label="Previous page" disabled={!props.canBack} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onBack} />
-        <IconButton testID={props.testID + "-forward"} icon="chevron-right" label="Next page" disabled={!props.canForward} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onForward} />
+        <IconButton testID={props.testID + "-back"} icon="chevron-left" label={t("ui.previousPage")} disabled={!props.canBack} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onBack} />
+        <IconButton testID={props.testID + "-forward"} icon="chevron-right" label={t("ui.nextPage")} disabled={!props.canForward} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onForward} />
       </If>
       <If when={props.onOpenWith}>
         <IconButton testID={props.testID + "-open-with"} icon="files" label={`Shown as ${props.mode}. Open with…`} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onOpenWith} />

@@ -601,7 +601,7 @@ export function SettingsView(props: {
         <If when={status()}>
           <Text testID="settings-status" style={{ color: colors.success, fontSize: fontSize.sm }}>{status()}</Text>
         </If>
-        <IconButton testID="settings-toggle-raw" icon="braces" label={rawMode() ? "Show the form" : "Edit JSON"} tooltip={rawMode() ? "Show the form" : `Edit ${pathLabel()}`}
+        <IconButton testID="settings-toggle-raw" icon="braces" label={rawMode() ? t("settings.showForm") : t("settings.editJson")} tooltip={rawMode() ? t("settings.showForm") : t("settings.editPath", { path: pathLabel() })}
           selected={rawMode()} disabled={busy()} size={layout.controlSm} iconSize={layout.iconSm} onPress={toggleRaw} />
         <Button testID="settings-save" disabled={busy()} onPress={save} style={{ ...button, backgroundColor: colors.selected }}>
           <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>Save</Text>
@@ -1011,7 +1011,7 @@ export function SettingsView(props: {
                   <Each of={lspEntries()} key={(entry) => entry.name}>
                     {(entry) => (
                       <View style={{ gap: space.cozy }}>
-                        <Text style={sectionHeaderStyle}>{entry().label.toUpperCase()}</Text>
+                        <Text style={sectionHeaderStyle}>{entry().label}</Text>
                         <View style={cardStyle}>
                           <SettingRow first label={t("settings.label.enableServer")} description={`Run ${entry().label} diagnostics, hover, and formatting.`}>
                             <SettingSwitch
