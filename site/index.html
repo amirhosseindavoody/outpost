@@ -42,6 +42,9 @@
           <a class="button button-primary" href="#install">Install</a>
           <a class="button button-secondary" href="https://github.com/amirhosseindavoody/outpost">View on GitHub <span aria-hidden="true">↗</span></a>
           <a class="releases-link" href="https://github.com/amirhosseindavoody/outpost/releases">Releases</a>
+          <!-- intro-video:start -->
+          <a class="releases-link" href="#video">Watch the video</a>
+          <!-- intro-video:end -->
         </div>
         <div class="carousel" role="region" aria-roledescription="carousel" aria-label="Screenshots">
           <div class="carousel-frame">
@@ -186,6 +189,18 @@
       </div>
     </section>
 
+    <!-- scripts/publish-site.sh fills in VERSION, and takes these parts out while there is no video. -->
+    <!-- intro-video:start -->
+    <section class="section container intro-video" id="video" aria-labelledby="video-title">
+      <h2 id="video-title">See it in use</h2>
+      <video controls muted playsinline preload="none" width="1440" height="960" poster="video/poster.jpg?v=VERSION" aria-describedby="video-note">
+        <source src="video/intro.mp4?v=VERSION" type="video/mp4">
+        <a href="video/intro.mp4?v=VERSION">Download the video</a>
+      </video>
+      <p class="video-note" id="video-note">outpost VERSION on a small Python project, in one take without sound. A script moves the pointer and plays the agent.</p>
+    </section>
+    <!-- intro-video:end -->
+
     <section class="section container" id="features" aria-labelledby="features-title">
       <h2 id="features-title">Features</h2>
       <div class="feature-grid">
@@ -313,7 +328,7 @@
           <pre><code>irm https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.ps1 | iex</code></pre>
         </div>
       </div>
-      <p class="install-note">Each installer verifies the release archive against its SHA256 checksum. Run <code>outpost update</code> to update. There is no macOS release.</p>
+      <p class="install-note">Each installer verifies the release archive against its SHA256 checksum. To update, run <code>outpost update</code> and then <code>outpost restart</code> on Linux, which ends open terminals. On Windows, close outpost and run the install line again. There is no macOS release.</p>
       <div class="run">
         <h3>Run</h3>
         <div class="run-grid">

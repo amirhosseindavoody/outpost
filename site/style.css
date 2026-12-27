@@ -411,6 +411,24 @@ html.js .carousel-controls {
   border: 0;
 }
 
+.intro-video {
+  padding-bottom: 0;
+}
+
+.intro-video video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: #16181d;
+}
+
+.video-note {
+  margin-top: 0.85rem;
+  font-size: 0.9375rem;
+}
+
 .feature-grid, .run-grid, .docs-links {
   display: grid;
   gap: 1rem;

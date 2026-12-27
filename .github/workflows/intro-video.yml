@@ -1,0 +1,171 @@
+name: Intro video and website
+
+# Records the intro video of the version in this commit on a runner, and
+# publishes site/ with it to the gh-pages branch, which is the website.
+#
+# The Release workflow calls this after it has published a release. Run it by
+# hand from the Actions tab to record and publish again, for example after a
+# release whose recording failed. A pull request that changes the recorder or
+# the site records a video and builds the site, and publishes nothing; both are
+# files on the run's page. See docs/intro-video.md.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/intro-video.yml
+      - scripts/intro-video/**
+      - scripts/linux-debug/app.sh
+      - scripts/publish-site.sh
+      - site/**
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run of the one before it. Other runs
+# never cancel each other.
+concurrency:
+  group: intro-video-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  record:
+    name: Record the video
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Without a new video the site keeps its last one, so a failure here
+    # doesn't stop the site and doesn't turn a release red.
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    env:
+      DISPLAY: ":99"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            ext/outpost-native
+      - name: Install the desktop build dependencies and the recording tools
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libgtk-4-dev clang pkgconf dbus-x11
+          xvfb x11-utils x11-xserver-utils xdotool wmctrl openbox dmz-cursor-theme imagemagick ffmpeg
+      - name: Restore Native Shell
+        id: nsh
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cargo/bin/nsh
+          key: nsh-cli-0.11.1-${{ runner.os }}
+      - name: Install Native Shell
+        if: steps.nsh.outputs.cache-hit != 'true'
+        run: cargo install nsh-cli --version 0.11.1 --locked
+      - name: Keep Native Shell for the next run, also if this one fails
+        if: steps.nsh.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo/bin/nsh
+          key: nsh-cli-0.11.1-${{ runner.os }}
+      - name: Build outpost
+        run: cargo build --locked
+      - name: Start the virtual display
+        run: |
+          nohup Xvfb "$DISPLAY" -screen 0 1440x900x24 -nolisten tcp >"$RUNNER_TEMP/xvfb.log" 2>&1 &
+          for i in $(seq 1 20); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.5; done
+          xdpyinfo | grep dimensions
+      - name: Record
+        run: |
+          export DBG_WORK="$RUNNER_TEMP/intro-video"
+          scripts/intro-video/record.py "$RUNNER_TEMP/video"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: intro-video
+          path: ${{ runner.temp }}/video
+          if-no-files-found: error
+      - name: Say that there is no new video
+        if: failure()
+        run: echo "::warning title=No new intro video::The recording failed, so the website keeps its last video. The recording-failure files on this run show where it stopped."
+      - name: Keep the takes and logs of a failed recording
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: recording-failure
+          path: |
+            ${{ runner.temp }}/intro-video/*.mkv
+            ${{ runner.temp }}/intro-video/*.png
+            ${{ runner.temp }}/intro-video/*.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+  preview:
+    name: Build the website without publishing it
+    needs: record
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - &pages
+        uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: pages
+      - &video
+        name: Get the new video, if there is one
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: intro-video
+          path: video
+      - &site
+        name: Put the site together
+        run: |
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          scripts/publish-site.sh pages video
+      - name: Take a picture of the page
+        run: |
+          python3 -m http.server 8080 --directory pages >/dev/null 2>&1 &
+          sleep 1
+          mkdir -p website-picture
+          google-chrome --headless --disable-gpu --no-sandbox --hide-scrollbars --window-size=1280,3200 \
+            --screenshot=website-picture/page.png http://localhost:8080/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: website-picture
+          path: website-picture
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: website
+          path: |
+            pages
+            !pages/.git
+          retention-days: 14
+
+  publish:
+    name: Publish the website
+    needs: record
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pages: write
+    concurrency:
+      group: website
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+      - *pages
+      - *video
+      - *site
+      - name: Push it to gh-pages
+        run: git -C pages push origin HEAD:gh-pages
+      - name: Have GitHub Pages build it, and wait until it is live
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/wait-for-pages.sh "$(git -C pages rev-parse HEAD)"
