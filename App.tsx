@@ -701,7 +701,9 @@ function App() {
   });
 
   effect(() => {
-    if (!projectMenuOpen() || !workspace()) return;
+    // The status bar shows the commits to pull and push, which come with the
+    // worktrees, so they follow the Git status too.
+    if (!(projectMenuOpen() || gitStatus()?.repo) || !workspace()) return;
     workspaceGeneration();
     let cancelled = false;
     worktreeLoading.set(true);
