@@ -21,6 +21,7 @@ import { isVirtualBufferPath } from "./clientCommands";
 import { isDisconnectError } from "./session";
 import { watchWorkspaceEvents, workspaceEventsAvailable, type LspInstallStatus } from "./workspaceEvents";
 import { Icon, IconButton } from "./Icon";
+import { completionEdits } from "./completionEdits";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
@@ -950,6 +951,7 @@ export function createLanguageTools(
         const answered = textOf();
         if (requested === undefined || answered === undefined) return;
         const toRequest = rangeMapper(requested, answered);
+        const word = { start: offsetToPos(requested, event.queryStart), end: event.position };
         const choices: EditorCompletionItem[] = [];
         let incomplete = false;
         for (const server of reply.servers) {
@@ -966,23 +968,28 @@ export function createLanguageTools(
             const primaryRangeRaw = item.textEdit?.replace ?? item.textEdit?.range ?? item.textEdit?.insert ?? defaultRange;
             const baseKind = typeof item.kind === "number" ? completionKinds[item.kind] : undefined;
             const kind: EditorCompletionKind | undefined = format === 2 ? "snippet" : baseKind;
-            const insertText = item.textEdit?.newText ?? item.insertText ?? undefined;
             // Imports and includes the item brings: the editor inserts them with
             // the item, in one undo step.
-            const extra = (Array.isArray(item.additionalTextEdits) ? item.additionalTextEdits : []).flatMap((edit) => {
+            const extras = (Array.isArray(item.additionalTextEdits) ? item.additionalTextEdits : []).flatMap((edit) => {
               const at = typeof edit?.newText === "string" ? toRequest(edit.range) : undefined;
               return at ? [{ range: at, text: edit.newText.replace(/\r\n?/g, "\n") }] : [];
             });
+            const inserted = completionEdits(
+              toRequest(primaryRangeRaw) ?? word,
+              item.textEdit?.newText ?? item.insertText ?? item.label,
+              kind === "snippet",
+              extras,
+            );
             choices.push({
               label: item.label,
               kind,
               detail: item.detail,
               documentation: docText(item.documentation),
-              insertText,
               filterText: item.filterText,
               sortText: item.sortText,
-              range: toRequest(primaryRangeRaw),
-              additionalTextEdits: extra.length ? extra : undefined,
+              ...inserted,
+              // Without a range the editor replaces the word up to the caret.
+              range: inserted.range === word ? undefined : inserted.range,
             });
           }
         }

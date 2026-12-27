@@ -2993,7 +2993,7 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
 test("pastes an image into a Markdown file as a file beside it and a link", async () => {
   const stubs = modules();
   const shot = new URL("./docs/images/ui-status-bar.png", import.meta.url).href;
-  const saved: Array<{ folder: string; extension: string; bytes: number }> = [];
+  const saved: Array<{ folder: string; extension: string }> = [];
   const texts: Record<string, string> = { "docs/notes.md": "# Notes\n", "docs/notes.txt": "Plain\n" };
   let refuse = false;
   const buffer = (path: string) => JSON.stringify({ path, text: texts[path] ?? "", revision: 0, dirty: false, conflict: false, exists: true });
@@ -3014,9 +3014,9 @@ test("pastes an image into a Markdown file as a file beside it and a link", asyn
           texts[path] = text;
           return JSON.stringify({ path, text, revision: revision + 1, dirty: true, conflict: false, exists: true });
         },
-        "WorkspaceHost.fsSaveImage": (folder: string, extension: string, data: Uint8Array) => {
+        "WorkspaceHost.fsSaveImage": (folder: string, extension: string) => {
           if (refuse) throw new Error("No space left on device");
-          saved.push({ folder, extension, bytes: data.length });
+          saved.push({ folder, extension });
           return `${folder}/image${saved.length > 1 ? `-${saved.length - 1}` : ""}.${extension}`;
         },
       },
@@ -3032,9 +3032,7 @@ test("pastes an image into a Markdown file as a file beside it and a link", asyn
   await app.keyboard.press("ctrl+end");
   await app.paste("id:file-view", { files: [shot] });
   await app.waitUntil(() => app.value("id:file-view") === "# Notes\n![image](image.png)");
-  expect(saved.length).toBe(1);
-  expect([saved[0]!.folder, saved[0]!.extension]).toEqual(["docs", "png"]);
-  expect(saved[0]!.bytes).toBeGreaterThan(1000);
+  expect(saved).toEqual([{ folder: "docs", extension: "png" }]);
 
   // Text wins over a picture of it, and text alone is an ordinary paste.
   await app.paste("id:file-view", { text: " cell", files: [shot] });

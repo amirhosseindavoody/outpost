@@ -10,6 +10,17 @@ type App = Awaited<ReturnType<typeof open>>;
 const says = (app: App, words: string) => app.texts().some((line) => line.includes(words));
 const out = "/tmp/live";
 
+test("the workspace is trusted and a terminal takes the theme's colors", async () => {
+  const app = await open("../../App.tsx");
+  await app.waitFor("id:entry-notes", { timeout: 60_000 });
+  if (app.shows("id:status-trust") && says(app, "Restricted")) {
+    await app.press("id:status-trust");
+    await app.chooseMenuItem("Trust workspace");
+    await app.waitUntil(() => !says(app, "Restricted"), { timeout: 10_000 });
+  }
+  await app.screenshot(`${out}/t1-window.png`);
+}, 90_000);
+
 test("settings record the keys that are pressed", async () => {
   const app = await open("../../App.tsx");
   await app.waitFor("id:entry-notes", { timeout: 60_000 });
