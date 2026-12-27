@@ -66,7 +66,7 @@ def warm_up():
     app.ask('await app.press("id:status-trust"); await app.chooseMenuItem("Trust workspace");')
     app.ask('await app.press("id:entry-main.py");')
     deadline = time.monotonic() + 180
-    # The hover needs ty and the clean-up needs ruff; both are downloads.
+    # A Python file starts two servers, ty and ruff, and both are downloads.
     while True:
         servers = app.ask('if (!app.shows("id:lsp-servers-panel")) await app.press("id:status-lsp");'
                           'await app.wait(500); return app.texts().filter((text) => text.startsWith("Running")).length;')
