@@ -325,7 +325,7 @@ function SessionRow(props: {
         hoverStyle={{ backgroundColor: props.selected ? colors.selected : colors.accent }}
         style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
       >
-        <View testID={"agent-live-status-" + info().id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: STATUS_COLOR[info().status] }} />
+        <View testID={"agent-live-status-" + info().id} accessibilityLabel={agentStatusLabel(info().status)} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: STATUS_COLOR[info().status] }} />
         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, minWidth: 0 }}>
             <If when={info().forked_from}>

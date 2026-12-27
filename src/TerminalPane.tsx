@@ -1045,6 +1045,7 @@ export function TerminalSession(props: {
   const termFontSize = () => (props.fontSize ? props.fontSize() : defaultFontSize);
   const termLineHeight = () => Math.round(termFontSize() * 1.385);
   const status = signal("");
+  const replayNote = () => props.replayNote ?? "Showing saved scrollback from the previous shell.";
   const selection = signal("");
   const inputFocused = signal(false);
   const ended = signal(false);
@@ -1160,11 +1161,12 @@ export function TerminalSession(props: {
     if (!nextMouse && !nextAlt && mouseBypass()) mouseBypass.set(false);
   }
 
-  // "Copied" is worth a glance, not a place on the screen.
+  // These are worth a glance, not a place on the screen.
   effect(() => {
-    if (!status().startsWith("Copied")) return;
     const shown = status();
-    const clear = setTimeout(() => { if (status() === shown) status.set(""); }, 2000);
+    const stay = shown.startsWith("Copied") ? 2000 : shown === replayNote() ? 6000 : 0;
+    if (!stay) return;
+    const clear = setTimeout(() => { if (status() === shown) status.set(""); }, stay);
     return () => clearTimeout(clear);
   });
 
@@ -1647,7 +1649,7 @@ export function TerminalSession(props: {
                 transcript.set(retainScrollback(props.replay));
                 props.onTranscript?.(transcript());
                 terminal.write(props.replay.replace(/\n/g, "\r\n"));
-                status.set(props.replayNote ?? "Showing saved scrollback from the previous shell.");
+                status.set(replayNote());
               }
               schedule(0);
             }}

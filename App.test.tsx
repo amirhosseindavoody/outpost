@@ -6837,7 +6837,7 @@ test("starts a structured agent session and answers a permission", async () => {
   await app.waitFor("id:agent-permission-resolved");
   await chooseIn(app, "id:agent-session-more", "Close");
   await app.waitFor("id:agent-row-s1");
-  expect(app.texts().some((text) => text.includes("Waiting for approval") || text.includes("Running"))).toBe(true);
+  expect(["Waiting for approval", "Running"]).toContain(app.accessibility("id:agent-live-status-s1")?.label);
 });
 
 test("updates mounted agent cards from live tool events", async () => {
