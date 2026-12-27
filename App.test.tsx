@@ -178,7 +178,9 @@ async function menuChecked(app: Awaited<ReturnType<typeof open>>, opener: string
 
 /** Chooses `label` in the menu `opener` shows. */
 async function chooseIn(app: Awaited<ReturnType<typeof open>>, opener: string, label: string) {
+  await app.waitFor(opener);
   await app.press(opener);
+  await app.waitUntil(() => (app.menu()?.length ?? 0) > 0);
   await app.chooseMenuItem(label);
 }
 
@@ -205,7 +207,7 @@ test("browses folders and opens a daemon file", async () => {
   await app.waitFor("id:file-breadcrumbs");
   expect(app.texts()).toContain("src");
   expect(app.texts()).toContain("main.rs");
-  expect(app.texts()).toContain("Saved");
+  expect(app.shows("id:editor-tab-dirty-src/main.rs")).toBe(false);
   expect(app.layout("id:file-breadcrumbs")!.y).toBeGreaterThanOrEqual(app.layout("id:editor-tab-src/main.rs")!.y + app.layout("id:editor-tab-src/main.rs")!.height);
   expect(app.spanStyle("id:breadcrumb-src >> text:src").color.startsWith(colors.muted)).toBe(true);
   expect(app.spanStyle("id:breadcrumb-current >> text:main.rs").color.startsWith(colors.foreground)).toBe(true);
@@ -260,7 +262,7 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
   await app.waitFor("id:agent-session-existing");
   expect(app.shows("id:agent-status-existing")).toBe(true);
   expect(app.texts().some((text) => text.includes("Running"))).toBe(true);
-  expect(app.texts()).toContain("AGENTS");
+  expect(app.texts()).toContain("Terminal agents");
   expect(app.texts().some((text) => text.includes("/usr/bin/test-agent"))).toBe(true);
   await app.press("id:agent-session-existing");
   await app.waitFor("id:terminal-surface-existing");
@@ -841,11 +843,11 @@ test("checkpoints editor input, saves it, and reloads a clean external change", 
   await app.press("id:entry-README.md");
   await app.waitFor("id:file-view");
   await app.type("id:file-view", " updated");
-  await app.waitFor("text:Unsaved");
+  await app.waitFor("id:editor-tab-dirty-README.md");
   await app.waitUntil(() => edits.length > 0);
   expect(edits[0]).toBe(0);
   await chooseIn(app, "id:tab-actions", "Save");
-  await app.waitFor("text:Saved");
+  await app.waitUntil(() => !app.shows("id:editor-tab-dirty-README.md"));
   expect(disk).toBe(" updated# Outpost");
   disk = "Replaced by an external editor";
   await app.waitUntil(() => app.value("id:file-view") === disk);
@@ -1067,7 +1069,7 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   await app.waitFor("text:1:1 Warning from fixture · fixture");
   await app.waitFor("text:1:1 Other file issue · rust");
   await app.waitFor("text:↳ project/README.md:1:1 related note");
-  expect(app.texts()).toContain("Errors 2 · Warnings 1");
+  expect(app.accessibility("id:status-problems")?.label).toContain("Errors 2 · Warnings 1");
   await app.hover("text:# Outpost");
   await app.waitFor("id:lsp-hover");
   expect(app.texts().join(" ")).toContain("Warning from fixture · fixture");
@@ -1079,7 +1081,7 @@ test("shows language diagnostics, filters them, and applies formatting", async (
   expect(app.texts()).not.toContain("1:1 Warning from fixture · fixture");
   await app.press("id:problems-scope");
   expect(app.texts()).not.toContain("1:1 Other file issue · rust");
-  expect(app.texts()).toContain("Errors 2 · Warnings 1");
+  expect(app.accessibility("id:status-problems")?.label).toContain("Errors 2 · Warnings 1");
   await app.press("id:problems-scope");
   await app.type("id:problems-filter", "Other");
   expect(app.texts()).toContain("1:1 Other file issue · rust");
@@ -1489,7 +1491,7 @@ test("separates ignored files, previews a tab, and moves a cut entry", async () 
   await app.press("id:explorer-cut");
   await app.press("id:entry-src");
   await app.waitFor("id:entry-src/main.rs");
-  await app.press("id:explorer-paste");
+  await chooseIn(app, "id:explorer-view-options", "Paste");
   await app.waitUntil(() => renamed.includes("README.md->src/README.md:false"));
 
   await app.press("id:top-command-trigger");
@@ -1590,7 +1592,7 @@ test("shows Source Control folder tree, diffs vs HEAD, confirms revert/delete, a
 
   await app.press("id:tab-source-control");
   await app.waitFor("id:sc-commit-message");
-  expect(app.texts()).toContain("main");
+  expect(app.texts()).toContain("main*");
   expect(app.shows("id:sc-dir-changes:dir:src")).toBe(true);
   expect(app.shows("id:sc-dir-changes:dir:src >> text:2")).toBe(true);
   expect(app.shows("id:sc-dir-staged:dir:docs >> text:1")).toBe(true);
@@ -1717,7 +1719,8 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-view");
-  expect(app.texts()).toContain("File: /home/dev/.config/outpost/client.json");
+  await app.hover("id:settings-toggle-raw");
+  await app.waitFor("text:Edit /home/dev/.config/outpost/client.json");
   expect(app.texts()).toContain("Categories");
   expect(app.texts()).toContain("Editor");
   const categoriesBox = app.layout("id:settings-categories")!;
@@ -1728,7 +1731,7 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
   await app.press("id:settings-local-word-wrap");
   await app.press("id:settings-category-terminal");
   await app.waitFor("id:settings-local-terminal-font-size");
-  expect(app.texts()).toContain("TERMINAL");
+  expect(app.texts()).toContain("Terminal");
   await app.type("id:settings-local-terminal-font-size", "15");
   await app.press("id:settings-category-explorer");
   await app.waitFor("id:settings-local-hidden-patterns");
@@ -1771,7 +1774,8 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   await app.press("id:settings-scope-daemon");
   await app.waitFor("id:settings-daemon-shell");
-  expect(app.texts()).toContain("File: /home/dev/.config/outpost/config.json");
+  await app.hover("id:settings-toggle-raw");
+  await app.waitFor("text:Edit /home/dev/.config/outpost/config.json");
   await app.type("id:settings-daemon-shell", "/bin/zsh");
   await app.type("id:settings-daemon-args", "-l -i");
   await app.press("id:settings-category-lsp");
@@ -1795,7 +1799,8 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   await app.press("id:settings-scope-workspace");
   await app.waitFor("id:settings-workspace-word-wrap-off");
-  expect(app.texts()).toContain("File: /home/dev/project/.outpost/settings.json");
+  await app.hover("id:settings-toggle-raw");
+  await app.waitFor("text:Edit /home/dev/project/.outpost/settings.json");
   await app.press("id:settings-workspace-word-wrap-off");
   await app.press("id:settings-category-explorer");
   await app.waitFor("id:settings-workspace-hidden-patterns");
@@ -1884,7 +1889,7 @@ test("applies context-aware keybindings across global, editor, and terminal focu
 
   // Modify the file, then spawn/focus terminal where mod+s is unbound.
   await app.type("id:file-view", "edited");
-  await app.waitFor("text:Unsaved");
+  await app.waitFor("id:editor-tab-dirty-README.md");
   await app.press("id:new-terminal");
   await app.waitFor("id:terminal-surface-1");
   await app.type("id:terminal-surface-1", " ");
@@ -1952,7 +1957,7 @@ test("reconnects automatically with backoff after daemon drop and reconciles uns
   });
 
   await app.waitFor("id:entry-README.md");
-  expect(app.texts()).toContain("Connected");
+  expect(app.accessibility("id:status-host")?.label).toBe("dev@lab · Connected");
   await app.press("id:entry-README.md");
   await app.waitFor("id:file-view");
 
@@ -1974,7 +1979,7 @@ test("reconnects automatically with backoff after daemon drop and reconciles uns
   await app.waitUntil(() => app.texts().some((text) => text.includes("Reconnecting (attempt 3, 2s)")));
 
   await app.clock!.fastForward(2000);
-  await app.waitUntil(() => app.texts().includes("Connected"));
+  await app.waitUntil(() => app.accessibility("id:status-host")?.label === "dev@lab · Connected");
   expect(openCalls).toBe(4);
   expect(app.value("id:file-view")).toBe("local # Outpost");
   expect(savedEdits.some((entry) => entry.revision === 10 && entry.text === "local # Outpost")).toBe(true);
@@ -2020,7 +2025,7 @@ test("retries a second drop during Agent Manager reconnect recovery", async () =
   await app.waitFor("id:agent-live-empty");
   dropStream = true;
   await app.waitFor("id:reconnect-now");
-  await app.waitUntil(() => opens === 3 && app.texts().includes("Connected"), { timeout: 7000 });
+  await app.waitUntil(() => opens === 3 && app.accessibility("id:status-host")?.label === "dev@lab · Connected", { timeout: 7000 });
   expect(agentListDropped).toBe(true);
 });
 
@@ -2051,9 +2056,9 @@ test("reconnects every time the event stream drops, not only the first time", as
   await app.press("id:tab-agents");
   await app.waitFor("id:agent-live-empty");
   dropAt = 1;
-  await app.waitUntil(() => opens === 2 && app.texts().includes("Connected"), { timeout: 7000 });
+  await app.waitUntil(() => opens === 2 && app.accessibility("id:status-host")?.label === "dev@lab · Connected", { timeout: 7000 });
   dropAt = 2;
-  await app.waitUntil(() => opens === 3 && app.texts().includes("Connected"), { timeout: 7000 });
+  await app.waitUntil(() => opens === 3 && app.accessibility("id:status-host")?.label === "dev@lab · Connected", { timeout: 7000 });
 });
 
 test("drags tree entries into folders, lists the tree in one request, and filters after typing pauses", async () => {
@@ -2491,7 +2496,7 @@ test("supports editor tab pin, reorder, bulk close, dock splits, and persisted l
   await app.waitUntil(() => app.value("id:file-view") === "delta");
   await app.press("id:editor-tab-a.txt");
   await app.type("id:file-view", "1");
-  await app.waitFor("text:Unsaved");
+  await app.waitFor("id:editor-tab-dirty-a.txt");
 
   await app.press("id:tab-actions");
   await app.chooseMenuItem("Close Saved");
@@ -2575,13 +2580,13 @@ test("supports Server status, Stop server, Restart server, and Reload in command
   await app.press("id:top-command-trigger");
   await app.waitFor("id:palette-server-stop");
   await app.press("id:palette-server-stop");
-  await app.waitUntil(() => app.texts().includes("Server stopped"));
+  await app.waitUntil(() => app.accessibility("id:status-host")?.label === "dev@lab · Server stopped");
   expect(app.shows("id:reconnect-now")).toBe(true);
 
   await app.press("id:top-command-trigger");
   await app.waitFor("id:palette-server-restart");
   await app.press("id:palette-server-restart");
-  await app.waitUntil(() => app.texts().includes("Connected"));
+  await app.waitUntil(() => app.accessibility("id:status-host")?.label === "dev@lab · Connected");
   await app.waitUntil(() => app.texts().includes("Daemon restarted"));
   expect(calls).toEqual(["status", "stop", "restart"]);
 });
@@ -2969,9 +2974,9 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
 
   await app.waitFor("id:status-bar");
   await app.waitFor("id:status-branch");
-  expect(app.texts()).toContain("ui-athas");
+  expect(app.texts()).toContain("ui-athas*");
   expect(app.texts()).toContain("dev@lab");
-  expect(app.texts()).toContain("Connected");
+  expect(app.accessibility("id:status-host")?.label).toBe("dev@lab · Connected");
   expect(app.shows("id:status-problems")).toBe(true);
   expect(app.spanStyle("id:entry-src >> text:src").color.startsWith(colors.git.modified)).toBe(true);
   expect(app.spanStyle("id:entry-README.md >> text:README.md").color.startsWith(colors.foreground)).toBe(true);
@@ -2986,7 +2991,7 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
   await app.waitFor("id:status-language");
   expect(app.texts()).toContain("Ln 1, Col 1");
   expect(app.texts()).toContain("Rust");
-  await app.waitUntil(() => app.texts().includes("Errors 0 · Warnings 1"));
+  await app.waitUntil(() => app.accessibility("id:status-problems")?.label?.includes("Errors 0 · Warnings 1") === true);
 
   await app.press("id:status-problems");
   await app.waitFor("id:problems-panel");
@@ -3916,7 +3921,7 @@ test("renames symbols and applies code actions with diff preview across open and
     await app.keyboard.press(ch === " " ? "space" : ch);
     await app.wait(15);
   }
-  await app.waitUntil(() => app.texts().includes("Unsaved"));
+  await app.waitFor("id:editor-tab-dirty-main.py");
 
   const setRenameInput = async (name: string) => {
     await app.type("id:lsp-rename-input", "");
@@ -3960,7 +3965,7 @@ test("renames symbols and applies code actions with diff preview across open and
   await app.press("id:lsp-edit-apply");
   await app.waitUntil(() => !app.shows("id:lsp-workspace-edit-preview"));
   await app.waitUntil(() => app.value("id:file-view")!.includes("def hello():"));
-  expect(app.texts()).toContain("Unsaved");
+  expect(app.shows("id:editor-tab-dirty-main.py")).toBe(true);
   expect(disk.get("helpers.py")).toContain("def hello_helper():");
 
   // Trigger Code Actions (Mod+.) -> deferred resolve + preview -> Apply.
@@ -4112,7 +4117,7 @@ test("inspects language server status, views logs, and controls start/stop/resta
   servers[1].progress = "Automatic restart 1 of 3";
   await app.press("id:lsp-servers-refresh");
   await app.waitUntil(() => app.texts().includes("Restarting"));
-  expect(app.texts()).toContain("LSP: 1 restarting");
+  expect(app.accessibility("id:status-lsp")?.label).toContain("LSP: 1 restarting");
   expect(app.texts()).toContain("Automatic restart 1 of 3");
   expect(app.shows("id:lsp-server-stop-ruff")).toBe(true);
 
@@ -4491,7 +4496,7 @@ test("workspace search and replace panel supports filters, cancellation, preview
   await app.type("id:ws-search-include", "src/**/*.rs");
   await app.type("id:ws-search-exclude", "vendor/**");
   await app.press("id:ws-search-ignore");
-  await app.press("id:ws-search-refresh");
+  await app.submit("id:ws-search-query");
   await app.waitUntil(() =>
     queryCalls.some((c) =>
       !c.caseSensitive &&
@@ -4517,7 +4522,7 @@ test("workspace search and replace panel supports filters, cancellation, preview
 
   await app.clear("id:ws-search-query");
   await app.type("id:ws-search-query", "canceled_query");
-  await app.press("id:ws-search-refresh");
+  await app.submit("id:ws-search-query");
   await app.waitUntil(() => app.texts().some((text) => text.includes("Search canceled")));
 
   // Replace preview, layout toggle, file checkbox selection, conflict reporting, and apply.
@@ -5092,7 +5097,7 @@ test("resizes the shared sidebar and the terminal dock", async () => {
   await app.waitFor("id:entry-README.md");
   await app.waitUntil(() => Math.abs((app.layout("id:sidebar-panel")?.width ?? 0) - 320) <= 4);
   await app.press("id:tab-source-control");
-  await app.waitFor("text:SOURCE CONTROL");
+  await app.waitFor("text:Source Control");
   expect(Math.abs((app.layout("id:sidebar-panel")?.width ?? 0) - 320)).toBeLessThanOrEqual(4);
   const before = app.layout("id:sidebar-panel")!.width;
   await app.drag("Resize sidebar", { x: 40, y: 0 });
@@ -5590,8 +5595,7 @@ test("keeps UI zoom separate from content zoom", async () => {
   await app.press("id:top-command-trigger");
   await app.type("id:palette-query", "Increase content zoom");
   await app.press("id:palette-zoom-content-in");
-  await app.waitUntil(() => app.texts().includes("Content 160"));
-  expect(app.texts()).toContain("UI 120");
+  await app.waitUntil(() => app.texts().includes("160%"));
   const saved = JSON.parse(clientJson) as { appearance?: { contentZoom?: number; uiZoom?: number } };
   expect(saved.appearance?.contentZoom).toBe(160);
   expect(saved.appearance?.uiZoom).toBe(120);
@@ -5854,7 +5858,7 @@ test("shows the commit graph, collapses it, loads more, and opens a commit", asy
   await app.waitFor("id:git-graph-header");
   await app.waitFor("id:git-graph-row-0123456");
   await app.waitFor("id:git-graph-row-bbbbbbb");
-  expect(app.texts()).toContain("GRAPH");
+  expect(app.texts()).toContain("Graph");
   expect(app.texts()).toContain("Merge branch");
   expect(app.texts()).toContain("HEAD -> main");
   expect(app.texts()).toContain("Side topic");
@@ -6273,7 +6277,7 @@ test("handles daemon client commands for open, actions, and virtual buffers", as
     },
   });
 
-  await app.waitFor("text:Content 150");
+  await app.waitFor("text:150%");
   queue = [{ id: 1, command: { type: "open", path: "/home/dev/project/src/main.rs", line: 12, column: 3, wait: false } }];
   await app.waitUntil(() => done.some((item) => item.id === 1 && item.result === "opened") && app.texts().includes("Ln 12, Col 3"));
   expect(app.value("id:file-view")).toContain("line 12");
@@ -6293,7 +6297,7 @@ test("handles daemon client commands for open, actions, and virtual buffers", as
     { id: 4, command: { type: "run_action", action: "not-a-command" } },
   ];
   await app.waitUntil(() => done.some((item) => item.id === 3 && item.result === "ran") && done.some((item) => item.id === 4 && item.result === "unknown action"));
-  await app.waitUntil(() => !app.texts().includes("Content 150") && !app.texts().includes("UI 120"));
+  await app.waitUntil(() => !app.shows("id:status-zoom"));
 
   queue = [
     ...queue,
@@ -6875,7 +6879,7 @@ test("updates mounted agent cards from live tool events", async () => {
   await app.press("id:agent-tool-toggle-cursor-read");
 
   push(12, { ...namedRead, status: "completed", output });
-  await app.waitFor(`${card} >> text:Done`);
+  await app.waitUntil(() => app.accessibility("id:agent-tool-status-cursor-read")?.label === "Done");
   await app.waitFor(`${card} >> text:/next high tide/`);
   expect(app.shows(`${card} >> text:Read README.md`)).toBe(true);
 
@@ -7406,7 +7410,7 @@ test("moves a terminal into the dock and back, and lists its OSC 7501 activity",
   await app.waitFor("id:terminal-tab-label-1");
   await app.waitUntil(() => app.texts().includes("deploy"));
   // The status bar counts what waits on you; the list puts it under Blocked.
-  await app.waitUntil(() => app.texts().includes("1 waiting"));
+  await app.waitUntil(() => app.accessibility("id:status-activity")?.label === "1 waiting");
   await app.press("id:status-activity");
   await app.waitFor("id:editor-tab-block:activity");
   await app.waitFor("id:activity-group-blocked");
@@ -7670,7 +7674,7 @@ test("a port a terminal's program listens on shows in the status bar and opens t
   expect(app.shows("id:status-ports")).toBe(false);
   listening = [{ port: 5173, address: "127.0.0.1", pid: 42, command: "node", pty: "1" }];
   await app.waitFor("id:status-ports", { timeout: 8000 });
-  expect(app.texts()).toContain("Port 5173");
+  expect(app.accessibility("id:status-ports")?.label).toBe("Port 5173");
   await app.press("id:status-ports");
   await app.waitFor("id:port-5173");
   await app.press("id:port-5173-open");

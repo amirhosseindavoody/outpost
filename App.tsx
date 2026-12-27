@@ -4221,7 +4221,6 @@ function App() {
                     onHunkAction={applyDiffHunk}
                     onOpenFile={(path) => openFile(path)}
                     onShowFileHistory={() => openHistory(item().spec.path)}
-                    onClose={closeActiveDiff}
                     onError={reportError}
                   />
                 </View>

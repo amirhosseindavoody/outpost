@@ -563,7 +563,6 @@ export const fa: Catalog = {
   "diff.unified": "نمایش در یک ستون",
   "diff.split": "نمایش کنار هم",
   "diff.openFile": "باز کردن پرونده",
-  "diff.close": "بستن مقایسه",
   "diff.hunk.stage": "آماده کردن این تغییر",
   "diff.hunk.unstage": "لغو آماده‌سازی این تغییر",
   "diff.hunk.revert": "دور انداختن این تغییر",

@@ -563,7 +563,6 @@ export const de: Catalog = {
   "diff.unified": "In einer Spalte zeigen",
   "diff.split": "Nebeneinander zeigen",
   "diff.openFile": "Datei öffnen",
-  "diff.close": "Vergleich schließen",
   "diff.hunk.stage": "Diese Änderung vormerken",
   "diff.hunk.unstage": "Vormerkung dieser Änderung aufheben",
   "diff.hunk.revert": "Diese Änderung verwerfen",

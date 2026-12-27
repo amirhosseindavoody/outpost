@@ -563,7 +563,6 @@ export const en: Catalog = {
   "diff.unified": "Show in one column",
   "diff.split": "Show side by side",
   "diff.openFile": "Open file",
-  "diff.close": "Close diff",
   "diff.hunk.stage": "Stage this change",
   "diff.hunk.unstage": "Unstage this change",
   "diff.hunk.revert": "Discard this change",

@@ -1516,7 +1516,9 @@ function ToolCard(props: {
             <If when={tool().status === "completed" || tool().status === "failed"} else={
               <Text style={{ color: toolStatusColor(tool().status), fontSize: fontSize.label }}>{namedStatus("agent.toolStatus", tool().status)}</Text>
             }>
-              <Icon name={tool().status === "failed" ? "circle-x" : "check"} size={layout.iconXs} color={toolStatusColor(tool().status)} />
+              <View testID={"agent-tool-status-" + tool().id} accessibilityLabel={namedStatus("agent.toolStatus", tool().status)}>
+                <Icon name={tool().status === "failed" ? "circle-x" : "check"} size={layout.iconXs} color={toolStatusColor(tool().status)} />
+              </View>
             </If>
           </Button>
           <If when={props.open()}>

@@ -43,7 +43,6 @@ export function DiffPane(props: {
   onHunkAction: (action: "stage" | "unstage" | "revert", patch: string) => Promise<void>;
   onOpenFile: (path: string, location?: { line: number; column?: number }) => void;
   onShowFileHistory?: () => void;
-  onClose?: () => void;
   onError?: (failure: unknown) => void;
 }) {
   const diff = () => props.item().diff;
@@ -226,9 +225,6 @@ export function DiffPane(props: {
         <IconButton testID="diff-open-file" icon="file-text" label={t("diff.openFile")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onOpenFile(diff().path)} />
         <If when={props.onShowFileHistory}>
           <IconButton testID="diff-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={openMoreMenu} />
-        </If>
-        <If when={props.onClose}>
-          <IconButton testID="diff-close" icon="x" label={t("diff.close")} size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
         </If>
       </View>
 
