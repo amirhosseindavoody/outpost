@@ -2027,6 +2027,9 @@ export function FileEditor(props: {
       { label: t("menu.save"), onSelect: () => perform(editor.save()) },
       { label: t("menu.saveAs"), onSelect: () => showForm("save-as") },
       { type: "separator" },
+      { label: "Find in file", onSelect: () => { void editor.openFind("find"); } },
+      { label: t("command.formatDocument"), onSelect: () => perform(editor.format(path)) },
+      { type: "separator" },
       { label: t("menu.wordWrap"), checked: editor.wrap(), onSelect: () => perform(editor.toggleWrap()) },
       { label: t("menu.showWhitespace"), checked: editor.showWhitespaces(), onSelect: () => editor.toggleWhitespace() },
       { type: "separator" },
@@ -2378,6 +2381,7 @@ export function FileEditor(props: {
             const isActiveTab = () => isGlobalSelected() || tab.active;
             return (
               <View
+                class="group"
                 testID={"editor-tab-" + tab.panel}
                 onContextMenu={(event) => openTabMenu(tab.panel, event.pagePosition)}
                 onPressDown={() => {
@@ -2406,7 +2410,7 @@ export function FileEditor(props: {
                 <If when={tabFile() && dirty(tabFile()!)}>
                   <View testID={"editor-tab-dirty-" + tab.panel} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary }} />
                 </If>
-                <IconButton testID={"close-file-" + tab.panel} icon="x" label="Close file" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
+                <IconButton testID={"close-file-" + tab.panel} onRowHover={!isActiveTab()} icon="x" label="Close file" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
               </View>
             );
           }}
@@ -2421,8 +2425,6 @@ export function FileEditor(props: {
             }
             return (
               <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
-                <IconButton testID={isSelected() ? "editor-find" : "editor-find-" + tab.panel} icon="search" label="Find in file" tooltip="Find in file (Ctrl+F)" selected={isSelected() && editor.findOpen()} size={layout.controlXs} iconSize={layout.iconXs}
-                  onPress={() => { if (!isSelected()) editor.select(tab.panel); void editor.openFind("find"); }} />
                 <If when={editor.canSplit(tab.panel)}>
                   <IconButton testID={"editor-split-right-" + tab.panel} icon="columns-2" label="Split editor right" tooltip="Split editor right" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.split("right", tab.panel)} />
                 </If>
@@ -2470,20 +2472,14 @@ export function FileEditor(props: {
                   <View
                     testID={isSelected() ? "file-breadcrumbs" : "file-breadcrumbs-" + panel.id}
                     style={{
-                      height: 26,
+                      height: 24,
                       flexDirection: "row",
                       alignItems: "center",
                       gap: space.base,
                       paddingHorizontal: space.comfy,
                       backgroundColor: colors.background,
-                      borderBottomWidth: 1,
-                      borderColor: colors.border,
                     }}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -space.snug }}>
-                      <IconButton testID={isSelected() ? "nav-back" : "nav-back-" + panel.id} icon="chevron-left" label="Back" disabled={!editor.nav.canGoBack()} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.goBack())} />
-                      <IconButton testID={isSelected() ? "nav-forward" : "nav-forward-" + panel.id} icon="chevron-right" label="Forward" disabled={!editor.nav.canGoForward()} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.goForward())} />
-                    </View>
                     <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.tight }}>
                       <Each of={segments()} key={(seg) => seg.folderPath ?? seg.label}>
                         {(seg, idx) => (
@@ -2516,15 +2512,9 @@ export function FileEditor(props: {
                         )}
                       </Each>
                     </View>
-                    <Text testID={isSelected() ? "file-state" : "file-state-" + panel.id} style={{ color: file() && dirty(file()!) ? colors.warning : colors.subtle, fontSize: fontSize.label }}>
-                      {file() && dirty(file()!) ? "Unsaved" : "Saved"}
-                    </Text>
                     <If when={isMarkdownFile(panel.id)}>
                       <IconButton testID={isSelected() ? "markdown-open-preview" : "markdown-open-preview-" + panel.id} icon="columns-2" label={t("command.toggleMarkdownSplit")} tooltip={t("command.toggleMarkdownSplit")}
                         size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenPreview?.(panel.id)} />
-                    </If>
-                    <If when={!isUntitledPath(panel.id) && !notBuffer(panel.id)}>
-                      <IconButton testID={isSelected() ? "lsp-format" : "lsp-format-" + panel.id} icon="sparkles" label={t("command.formatDocument")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => perform(editor.format(panel.id))} />
                     </If>
                   </View>
                   <View style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>

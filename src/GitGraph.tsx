@@ -26,6 +26,7 @@ export function GitGraph(props: {
   return (
     <View style={{ flexShrink: 0 }}>
       <Button
+        class="group"
         testID="git-graph-header"
         onPress={props.onToggle}
         hoverStyle={{ backgroundColor: colors.accent }}
@@ -40,9 +41,10 @@ export function GitGraph(props: {
         }}
       >
         <Icon name={props.collapsed ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>GRAPH</Text>
+        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>Graph</Text>
         <Text style={{ flex: 1, color: colors.subtle, fontSize: fontSize.label }}>{props.rows.length}</Text>
         <IconButton
+          onRowHover
           testID="git-graph-refresh"
           icon="refresh-cw"
           label="Refresh graph"

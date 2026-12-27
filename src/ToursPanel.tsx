@@ -1,3 +1,4 @@
+import { PanelHeader } from "./ui";
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { MarkdownPreview } from "./MarkdownPreview";
@@ -28,16 +29,7 @@ export function ToursPanel(props: {
 
   return (
     <View testID="tours-panel" style={{ flex: 1, minHeight: 0 }}>
-      <View style={{
-        height: layout.sidebarHeaderHeight,
-        paddingHorizontal: space.section,
-        flexDirection: "row",
-        alignItems: "center",
-        borderBottomWidth: 1,
-        borderColor: colors.border,
-      }}>
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.tours")}</Text>
-      </View>
+      <PanelHeader title={t("activity.tours")} />
       {active() ? (
         <View style={{ flex: 1, minHeight: 0, padding: space.section, gap: space.base }}>
           <Text testID="tour-step-title" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>

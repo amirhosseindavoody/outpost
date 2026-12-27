@@ -1,3 +1,4 @@
+import { PanelHeader } from "./ui";
 import { Scroll, Text, View, cleanup, effect, signal } from "nsh";
 import { Button, DiffView, Input } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
@@ -273,6 +274,15 @@ export function SearchPanel(props: {
 
   const groups = () => groupSearchMatches(matches());
 
+  /** One of the small marks inside the search box. */
+  const option = (testID: string, mark: string, label: string, on: { (): boolean; set(next: boolean): void }) => (
+    <Button testID={testID} accessibilityLabel={label} tooltip={label} accessibilityState={{ selected: on() }} onPress={() => on.set(!on())}
+      hoverStyle={{ backgroundColor: on() ? colors.primaryBg : colors.accent }}
+      style={{ height: 20, minWidth: 20, paddingHorizontal: 3, borderRadius: radius.base, alignItems: "center", justifyContent: "center", backgroundColor: on() ? colors.primaryBg : "transparent" }}>
+      <Text style={{ color: on() ? colors.primary : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>{mark}</Text>
+    </Button>
+  );
+
   const toggleChip = (active: boolean) => ({
     height: layout.controlXs,
     paddingHorizontal: space.cozy,
@@ -286,26 +296,14 @@ export function SearchPanel(props: {
 
   return (
     <View testID="search-panel" style={{ flex: 1, minHeight: 0 }}>
-      <View style={{
-        height: layout.sidebarHeaderHeight,
-        paddingHorizontal: space.section,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        borderBottomWidth: 1,
-        borderColor: colors.border,
-      }}>
-        <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.search")}</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-          <If when={searching()}>
-            <IconButton testID="ws-search-cancel" icon="x" label="Cancel search" color={colors.destructive} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void cancelSearch(); }} />
-          </If>
-          <IconButton testID="ws-search-refresh" icon="refresh-cw" label="Search again" disabled={!query()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void runSearch(true); }} />
-          <IconButton testID="ws-search-filters-toggle" icon="filter" label="Toggle file filters" selected={filtersOpen()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => filtersOpen.set(!filtersOpen())} />
-        </View>
-      </View>
+      <PanelHeader title="Search">
+        <If when={searching()}>
+          <IconButton testID="ws-search-cancel" icon="x" label="Cancel search" size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void cancelSearch(); }} />
+        </If>
+        <IconButton testID="ws-search-filters-toggle" icon="ellipsis" label="Choose which files to search" selected={filtersOpen()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => filtersOpen.set(!filtersOpen())} />
+      </PanelHeader>
 
-      <View style={{ padding: space.base, gap: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
+      <View style={{ paddingHorizontal: space.base, paddingBottom: space.base, gap: space.cozy }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
           <IconButton
             testID="ws-replace-toggle"
@@ -315,36 +313,22 @@ export function SearchPanel(props: {
             iconSize={layout.iconXs}
             onPress={() => replaceOpen.set(!replaceOpen())}
           />
-          <Input
-            testID="ws-search-query"
-            ref={(ref) => { queryInputRef = ref; }}
-            value={query()}
-            placeholder="Search across workspace"
-            autoCorrect={false}
-            autoCapitalize="none"
-            onChange={({ value }) => query.set(value)}
-            onSubmit={() => { void runSearch(true); }}
-            style={[styles.compactInput, { flex: 1, minWidth: 0, height: 26 }]}
-          />
-        </View>
-
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: layout.controlXs + space.snug }}>
-          <Button testID="ws-search-case" accessibilityLabel="Match case" accessibilityState={{ selected: caseSensitive() }}
-            onPress={() => caseSensitive.set(!caseSensitive())} style={toggleChip(caseSensitive())}>
-            <Text style={{ color: caseSensitive() ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>Aa</Text>
-          </Button>
-          <Button testID="ws-search-word" accessibilityLabel="Match whole word" accessibilityState={{ selected: wholeWord() }}
-            onPress={() => wholeWord.set(!wholeWord())} style={toggleChip(wholeWord())}>
-            <Text style={{ color: wholeWord() ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>W</Text>
-          </Button>
-          <Button testID="ws-search-regex" accessibilityLabel="Use regular expression" accessibilityState={{ selected: regex() }}
-            onPress={() => regex.set(!regex())} style={toggleChip(regex())}>
-            <Text style={{ color: regex() ? colors.foreground : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>.*</Text>
-          </Button>
-          <Button testID="ws-search-ignore" accessibilityLabel="Use ignore files" accessibilityState={{ selected: respectIgnore() }}
-            onPress={() => respectIgnore.set(!respectIgnore())} style={toggleChip(respectIgnore())}>
-            <Text style={{ color: respectIgnore() ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Ignore</Text>
-          </Button>
+          <View style={{ flex: 1, minWidth: 0, height: 28, flexDirection: "row", alignItems: "center", gap: 1, paddingRight: 3, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }}>
+            <Input
+              testID="ws-search-query"
+              ref={(ref) => { queryInputRef = ref; }}
+              value={query()}
+              placeholder="Search"
+              autoCorrect={false}
+              autoCapitalize="none"
+              onChange={({ value }) => query.set(value)}
+              onSubmit={() => { void runSearch(true); }}
+              style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: fontSize.sm, paddingHorizontal: space.cozy }}
+            />
+            {option("ws-search-case", "Aa", "Match case", caseSensitive)}
+            {option("ws-search-word", "ab", "Match whole word", wholeWord)}
+            {option("ws-search-regex", ".*", "Use regular expression", regex)}
+          </View>
         </View>
 
         <If when={replaceOpen()}>
@@ -374,6 +358,10 @@ export function SearchPanel(props: {
 
         <If when={filtersOpen()}>
           <View style={{ gap: space.snug, paddingLeft: layout.controlXs + space.snug }}>
+            <Button testID="ws-search-ignore" accessibilityLabel="Use ignore files" accessibilityState={{ selected: respectIgnore() }}
+              onPress={() => respectIgnore.set(!respectIgnore())} style={{ ...toggleChip(respectIgnore()), alignSelf: "flex-start" }}>
+              <Text style={{ color: respectIgnore() ? colors.foreground : colors.muted, fontSize: fontSize.label }}>Skip ignored files</Text>
+            </Button>
             <Input
               testID="ws-search-include"
               value={includeText()}

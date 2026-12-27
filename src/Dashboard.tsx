@@ -61,18 +61,13 @@ export function Dashboard(props: {
     flexGrow: 1,
     flexBasis: 280,
     minWidth: 240,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    padding: space.section,
-    gap: space.snug,
+    paddingVertical: space.base,
+    gap: space.tight,
   };
   const sectionLabel = {
     color: colors.muted,
-    fontSize: fontSize.label,
-    fontWeight: 600,
-    letterSpacing: 0.4,
+    fontSize: fontSize.sm,
+    fontWeight: 500,
     marginBottom: space.tight,
   };
   const row = {
@@ -93,9 +88,6 @@ export function Dashboard(props: {
     paddingHorizontal: space.cozy,
     paddingVertical: space.hair,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.elevated,
   };
   const git = () => props.git;
   return (
@@ -103,34 +95,14 @@ export function Dashboard(props: {
     <Scroll style={{ flex: 1, minHeight: 0 }}>
       <View style={{ padding: space.wide, gap: space.section, maxWidth: 920 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
-          <Text style={{ color: colors.foreground, fontSize: fontSize.title, fontWeight: 600, letterSpacing: -0.2, flex: 1 }}>Dashboard</Text>
+          <Text style={{ color: colors.foreground, fontSize: fontSize.title, fontWeight: 600, letterSpacing: -0.2, flex: 1 }}>{props.name}</Text>
           <If when={props.closable}>
             <IconButton testID="dashboard-close" icon="x" label="Close dashboard" size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
           </If>
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.section }}>
-          <View testID="dashboard-workspace" style={card}>
-            <Text style={sectionLabel}>WORKSPACE</Text>
-            <Text testID="dashboard-name" style={{ color: colors.foreground, fontSize: fontSize.lg, fontWeight: 600 }}>{props.name}</Text>
-            <Text testID="dashboard-host" style={{ color: colors.muted, fontSize: fontSize.sm }}>{props.host}</Text>
-            <Text testID="dashboard-branch" style={{ color: colors.foreground, fontSize: fontSize.sm }}>
-              {git().branch ?? "No Git repository"}
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.base }}>
-              <If when={git().dirty !== null}>
-                <Text testID="dashboard-dirty" style={{ color: colors.muted, fontSize: fontSize.sm }}>{`${git().dirty} dirty`}</Text>
-              </If>
-              <If when={git().ahead !== null}>
-                <Text testID="dashboard-ahead" style={{ color: colors.success, fontSize: fontSize.sm }}>{`${git().ahead} ahead`}</Text>
-              </If>
-              <If when={git().behind !== null}>
-                <Text testID="dashboard-behind" style={{ color: colors.warning, fontSize: fontSize.sm }}>{`${git().behind} behind`}</Text>
-              </If>
-            </View>
-            <Text testID="dashboard-trust" style={{ color: trustColor(props.trust), fontSize: fontSize.sm }}>{trustLabel(props.trust)}</Text>
-          </View>
           <View testID="dashboard-recent" style={card}>
-            <Text style={sectionLabel}>RECENT FILES</Text>
+            <Text style={sectionLabel}>Recent files</Text>
             <If when={props.recent.length > 0} else={
               <Text testID="dashboard-recent-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No recent files</Text>
             }>
@@ -150,8 +122,9 @@ export function Dashboard(props: {
               </Each>
             </If>
           </View>
+          <If when={props.commands.length > 0}>
           <View testID="dashboard-commands" style={card}>
-            <Text style={sectionLabel}>WORKSPACE COMMANDS</Text>
+            <Text style={sectionLabel}>Workspace commands</Text>
             <If when={props.commands.length > 0} else={
               <Text testID="dashboard-commands-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No commands in .outpost/commands.json</Text>
             }>
@@ -178,8 +151,10 @@ export function Dashboard(props: {
               </Each>
             </If>
           </View>
+          </If>
+          <If when={props.tours.length > 0}>
           <View testID="dashboard-tours" style={card}>
-            <Text style={sectionLabel}>TOURS</Text>
+            <Text style={sectionLabel}>Tours</Text>
             <If when={props.tours.length > 0} else={
               <Text testID="dashboard-tours-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No tours in .tours or .outpost/tours</Text>
             }>
@@ -205,8 +180,9 @@ export function Dashboard(props: {
               </Each>
             </If>
           </View>
+          </If>
           <View testID="dashboard-shortcuts" style={card}>
-            <Text style={sectionLabel}>SHORTCUTS</Text>
+            <Text style={sectionLabel}>Shortcuts</Text>
             <Each of={SHORTCUTS} key={(item) => item.id}>
               {(item) => (
                 <Button

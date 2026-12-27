@@ -114,7 +114,8 @@ import {
 import { rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
-import { Appear, Button as UiButton, popoverStyle, setAnimationStyle, StatusDot } from "./src/ui";
+import { Appear, Button as UiButton, PanelHeader, popoverStyle, setAnimationStyle, StatusDot, StatusItem } from "./src/ui";
+import { detectIndentation, selectedLength } from "./src/indentation";
 import { isViewerPath, packageOpenerKind, packageOpeners, viewerTarget } from "./src/blocks/openers";
 import { blockId, blockTestId, isBlockPath, parseBlockId, type BlockInfo } from "./src/blocks/registry";
 import { dockIdOfAny, publicIdOfDock, reportWindowBlocks, windowBlockInstances, windowCallResult, type WindowBlockHost } from "./src/blocks/windowBlocks";
@@ -227,6 +228,11 @@ function App() {
   const sidebarWidth = signal(SIDEBAR_DEFAULT);
   const terminalHeight = signal(TERMINAL_DEFAULT);
   const terminalOpen = signal(false);
+  /** The terminal panel is put away; its shells keep running. */
+  const panelHidden = signal(false);
+  const explorerFilterOpen = signal(false);
+  const goToLineOpen = signal(false);
+  const goToLineText = signal("");
   const projectMenuOpen = signal(false);
   const editorStatus = signal<EditorStatusInfo>({
     cursor: null,
@@ -2040,6 +2046,11 @@ function App() {
   /** The explorer header's menu: what the tree shows and how it is ordered. */
   function openExplorerViewMenu() {
     void Menu.popup([
+      { label: "Filter files", onSelect: () => { explorerFilterOpen.set(true); setTimeout(() => explorerFilterInput?.focus(), 0); } },
+      { label: "Refresh", onSelect: () => { void run(() => refreshExplorer()); } },
+      { label: "Collapse folders", disabled: !expanded().length, onSelect: collapseExplorer },
+      { label: t("menu.paste"), disabled: !cutPaths().length, onSelect: () => { void pasteCutEntries(); } },
+      { type: "separator" },
       { label: t("menu.showHidden"), checked: showHidden(), onSelect: () => showHidden.set(!showHidden()) },
       { label: t("menu.showIgnored"), checked: showIgnored(), onSelect: () => showIgnored.set(!showIgnored()) },
       { label: t("menu.foldersFirst"), checked: foldersFirst(), onSelect: () => foldersFirst.set(!foldersFirst()) },
@@ -2084,6 +2095,57 @@ function App() {
       { type: "separator" },
       { label: targets.length > 1 ? t("menu.deleteItems", { count: targets.length }) : t("menu.delete"), onSelect: () => { void deleteExplorerSelection(targets); } },
     ], at).catch(reportError);
+  }
+
+  const activeText = () => editor.active()?.value ?? "";
+  const indentationLabel = computed(() => {
+    const found = detectIndentation(activeText());
+    return !found ? "" : found.kind === "tabs" ? "Tabs" : `Spaces: ${found.size}`;
+  });
+  /** Where the caret is, and how much is selected. */
+  const cursorLabel = () => {
+    const cursor = editorStatus().cursor;
+    if (!cursor) return "";
+    const at = t("status.cursor", { line: cursor.line, column: cursor.column });
+    const selections = editor.selections(editor.selected() ?? "") ?? [];
+    if (selections.length > 1) return `${selections.length} cursors`;
+    const only = selections[0];
+    if (!only || (only.anchor.line === only.head.line && only.anchor.column === only.head.column)) return at;
+    return `${at} (${selectedLength(activeText(), only.anchor, only.head)} selected)`;
+  };
+  function goToTypedLine() {
+    const [line, column] = goToLineText().split(/[:,]/).map((part) => Number.parseInt(part, 10));
+    goToLineOpen.set(false);
+    goToLineText.set("");
+    const path = editor.selected();
+    if (!path || !line || line < 1) return;
+    editor.refs.get(path)?.goToLine(line - 1);
+    if (column && column > 1) editor.refs.get(path)?.revealPosition({ line: line - 1, column: column - 1 }, true);
+    editor.refs.get(path)?.focus();
+  }
+  function runCommandById(id: string) {
+    void commandHandlers[id]?.();
+  }
+  function openSyncMenu() {
+    void Menu.popup([
+      { label: "Pull", onSelect: () => { void pullRepo(); } },
+      { label: "Push", onSelect: () => { void pushRepo(); } },
+      { type: "separator" },
+      { label: "Show history", onSelect: () => runCommandById("git-history") },
+    ]).catch(reportError);
+  }
+  function openEncodingMenu() {
+    const names: [string, string][] = [["UTF-8", "utf8"], ["UTF-16 LE", "utf16le"], ["UTF-16 BE", "utf16be"], ["Latin-1", "latin1"]];
+    void Menu.popup([
+      { label: "Reopen with", submenu: names.map(([label, id]) => ({ label, onSelect: () => runCommandById(`editor-reload-${id}`) })) },
+      { label: "Save with", submenu: names.map(([label, id]) => ({ label, onSelect: () => runCommandById(`editor-save-${id}`) })) },
+    ]).catch(reportError);
+  }
+  function openEolMenu() {
+    const eol = editor.active()?.eol;
+    void Menu.popup((["lf", "crlf", "cr"] as const).map((id) => ({
+      label: id.toUpperCase(), checked: eol === id, onSelect: () => runCommandById(`editor-eol-${id}`),
+    }))).catch(reportError);
   }
 
   function openTrustMenu() {
@@ -2616,12 +2678,15 @@ function App() {
         editor.closeBulk("all");
         break;
       case "newTerminal":
+        panelHidden.set(false);
         void terminalActions?.spawn();
         break;
       case "splitTerminal":
+        panelHidden.set(false);
         void terminalActions?.splitRight();
         break;
       case "splitTerminalDown":
+        panelHidden.set(false);
         void terminalActions?.splitDown();
         break;
       case "refreshExplorer":
@@ -3020,7 +3085,7 @@ function App() {
     "new-explorer": () => { const path = editor.lastFile(); openExplorerBlock(folder(), path ? viewerTarget(path) : undefined); },
     "reveal-active-file": () => { void revealActiveFile(); },
     "open-with": () => openActiveWithMenu(),
-    "filter-explorer": () => { switchSidebar("explorer"); setTimeout(() => explorerFilterInput?.focus(), 0); },
+    "filter-explorer": () => { switchSidebar("explorer"); explorerFilterOpen.set(true); setTimeout(() => explorerFilterInput?.focus(), 0); },
     "explorer": () => switchSidebar("explorer"),
     "source-control": () => switchSidebar("git"),
     "agents": () => switchSidebar("agents"),
@@ -4249,11 +4314,8 @@ function App() {
                     flexDirection: "row",
                     alignItems: "center",
                     gap: space.cozy,
-                    paddingHorizontal: space.base,
+                    paddingHorizontal: space.cozy,
                     borderRadius: radius.base,
-                    backgroundColor: colors.elevated,
-                    borderWidth: 1,
-                    borderColor: colors.border,
                     maxWidth: 240,
                   }}
                 >
@@ -4500,7 +4562,9 @@ function App() {
               </Appear>
             </Popover>
           </View>
-          <View style={{ flex: 1, alignItems: "center", minWidth: 0 }}>
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.tight, minWidth: 0 }}>
+            <IconButton testID="nav-back" icon="chevron-left" label="Back" tooltip={`Back (${shortcut("navigateBack") || "Alt+Left"})`} disabled={!editor.nav.canGoBack()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void editor.goBack().catch(reportError); }} />
+            <IconButton testID="nav-forward" icon="chevron-right" label="Forward" tooltip={`Forward (${shortcut("navigateForward") || "Alt+Right"})`} disabled={!editor.nav.canGoForward()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void editor.goForward().catch(reportError); }} />
             <Button
               testID="top-command-trigger"
               accessibilityLabel="Search or run a command"
@@ -4512,8 +4576,8 @@ function App() {
               }
               hoverStyle={{ backgroundColor: colors.accent }}
               style={{
-                width: "100%",
-                maxWidth: 340,
+                flexShrink: 1,
+                width: 340,
                 height: layout.controlSm,
                 flexDirection: "row",
                 alignItems: "center",
@@ -4528,28 +4592,19 @@ function App() {
             >
               <Icon name="search" size={layout.iconXs} color={colors.subtle} />
               <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                {workspace()?.root ? `${activeWorkspaceName()} · Search or run a command` : "Search or run a command"}
+                Search or run a command
               </Text>
             </Button>
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy }}>
             <IconButton
-              testID="open-quick-open"
-              icon="folder-open"
-              label="Quick open"
-              tooltip={`Quick open (${shortcut("quickOpen") || "Ctrl+P"})`}
+              testID="toggle-panel"
+              icon="panel-bottom"
+              label="Toggle terminal"
               size={layout.controlSm}
               iconSize={layout.iconSm}
-              onPress={() => showPalette("files")}
-            />
-            <IconButton
-              testID="open-command-palette"
-              icon="command"
-              label="Commands"
-              tooltip={`Commands (${shortcut("commands") || "Ctrl+Shift+P"})`}
-              size={layout.controlSm}
-              iconSize={layout.iconSm}
-              onPress={() => showPalette("commands")}
+              selected={!panelHidden()}
+              onPress={() => panelHidden.set(!panelHidden())}
             />
           </View>
         </If>
@@ -4770,6 +4825,7 @@ function App() {
                 selected={sidebarVisible() && sidebar() === "search"}
                 onPress={() => openSearchSidebar(false)}
               />
+<If when={codeTours().length > 0 || sidebar() === "tours"}>
               <IconButton
                 testID="tab-tours"
                 icon="map"
@@ -4781,6 +4837,7 @@ function App() {
                 selected={sidebarVisible() && sidebar() === "tours"}
                 onPress={() => switchSidebar("tours")}
               />
+</If>
             </View>
             <View style={{ alignItems: "center", gap: space.snug }}>
               <IconButton
@@ -4822,43 +4879,26 @@ function App() {
             borderColor: colors.border,
           }}>
             <View style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
-              <View style={{
-                height: layout.sidebarHeaderHeight,
-                paddingHorizontal: space.section,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                borderBottomWidth: 1,
-                borderColor: colors.border,
-              }}>
-                <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, ...rtlLabel }}>{t("panel.explorer")}</Text>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-                  <IconButton testID="explorer-new-file" icon="file-plus" label="New file" size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(false)} />
-                  <IconButton testID="explorer-new-folder" icon="folder-plus" label="New folder" size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(true)} />
-                  <If when={cutPaths().length > 0}>
-                    <IconButton testID="explorer-paste" icon="save" label="Paste" tooltip="Paste cut items" size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void pasteCutEntries(); }} />
-                  </If>
-                  <IconButton testID="refresh-explorer" icon="refresh-cw" label="Refresh explorer" disabled={busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void run(() => refreshExplorer()); }} />
-                  <IconButton testID="explorer-collapse" icon="chevrons-down-up" label="Collapse folders" disabled={!expanded().length} size={layout.controlXs} iconSize={layout.iconSm} onPress={collapseExplorer} />
-                  <IconButton testID="explorer-view-options" icon="sliders-horizontal" label={t("menu.viewOptions")} tooltip={t("menu.viewOptions")} selected={multiSelecting()} size={layout.controlXs} iconSize={layout.iconSm} onPress={openExplorerViewMenu} />
-                </View>
-              </View>
-              <View style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+              <PanelHeader title={t("activity.explorer")}>
+                <IconButton testID="explorer-new-file" icon="file-plus" label="New file" size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(false)} />
+                <IconButton testID="explorer-new-folder" icon="folder-plus" label="New folder" size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(true)} />
+                <IconButton testID="explorer-view-options" icon="ellipsis" label="More" selected={multiSelecting()} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openExplorerViewMenu} />
+              </PanelHeader>
+              <If when={explorerFilterOpen() || explorerFilter()}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingBottom: space.cozy }}>
                   <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
                     value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
                     onChange={({ value }) => setExplorerFilter(value)}
+                    onKeyDown={(event) => { if (event.key === "Escape") { setExplorerFilter(""); explorerFilterOpen.set(false); } }}
                     style={[styles.compactInput, { flex: 1, height: 26 }]} />
-                  <If when={explorerFilter()}>
-                    <IconButton testID="clear-explorer-filter" icon="x" label="Clear filter" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => setExplorerFilter("")} />
-                  </If>
+                  <IconButton testID="clear-explorer-filter" icon="x" label="Close filter" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { setExplorerFilter(""); explorerFilterOpen.set(false); }} />
                 </View>
-                <If when={cutPaths().length > 0}>
-                  <Text testID="explorer-cut-status" style={{ color: colors.muted, fontSize: fontSize.label }}>
-                    {`${cutPaths().length} cut. Paste here. Escape cancels.`}
-                  </Text>
-                </If>
-              </View>
+              </If>
+              <If when={cutPaths().length > 0}>
+                <Text testID="explorer-cut-status" style={{ color: colors.muted, fontSize: fontSize.label, paddingHorizontal: space.section, paddingBottom: space.cozy }}>
+                  {`${cutPaths().length} cut. Paste here. Escape cancels.`}
+                </Text>
+              </If>
               <If when={explorerSelection().length > 0}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.base, paddingVertical: space.cozy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
                   <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{explorerSelection().length} selected</Text>
@@ -5211,6 +5251,7 @@ function App() {
           </View>
                 </ResizablePanel>
                 <ResizablePanel
+                  visible={!panelHidden()}
                   size={terminalOpen() ? terminalHeight() : TERMINAL_COLLAPSED}
                   minSize={terminalOpen() ? TERMINAL_MIN : TERMINAL_COLLAPSED}
                   maxSize={terminalOpen() ? TERMINAL_MAX : TERMINAL_COLLAPSED}
@@ -5253,194 +5294,125 @@ function App() {
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            paddingHorizontal: space.base,
+            paddingHorizontal: space.snug,
             backgroundColor: colors.surface,
             borderTopWidth: 1,
             borderColor: colors.border,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.section }}>
-            <If when={gitStatus()?.repo}>
-              <Button
-                testID="status-branch"
-                accessibilityLabel={t("status.gitBranch", { branch: gitStatus()!.branch || "HEAD" })}
-                onPress={() => switchSidebar("git")}
-                hoverStyle={{ backgroundColor: colors.accent }}
-                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
-              >
-                <Icon name="git-branch" size={layout.iconXs} color={colors.muted} />
-                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{gitStatus()!.branch || "HEAD"}</Text>
-              </Button>
+          {/* The left side is about the workspace. */}
+          <View style={{ flexDirection: "row", alignItems: "center", height: "100%" }}>
+            <StatusItem
+              testID="status-host"
+              label={`${workspace()?.host || t("status.local")} · ${connectionLabel()}`}
+              icon={workspace()?.host ? "server" : "laptop"}
+              iconColor={connectionColor()}
+              color={connectionState() === "connected" ? colors.muted : connectionColor()}
+              textID="connection-status"
+              text={connectionState() === "connected" ? workspace()?.host ?? "" : connectionLabel()}
+              onPress={() => projectMenuOpen.set(true)}
+            />
+            <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
+              <StatusItem testID="reconnect-now" icon="refresh-cw" color={colors.primary}
+                label={connectionState() === "stopped" ? t("status.startServer") : t("status.reconnectNow")}
+                onPress={() => void triggerManualReconnect()} />
             </If>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
-              <Icon name={workspace()?.host ? "server" : "laptop"} size={layout.iconXs} color={connectionColor()} />
-              <Text testID="status-host" style={{ color: colors.muted, fontSize: Math.round(fontSize.sm * effective().uiZoom / 100), ...(workspace()?.host ? {} : rtlLabel) }}>{workspace()?.host || t("status.local")}</Text>
-              <If when={effective().uiZoom !== 100}>
-                <Text testID="zoom-ui" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("status.uiZoom", { percent: effective().uiZoom })}</Text>
-              </If>
-              <If when={effective().contentZoom !== 100}>
-                <Text testID="zoom-content" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("status.contentZoom", { percent: effective().contentZoom })}</Text>
-              </If>
-              <If when={workspaceTrust()?.environment && workspaceTrust()!.environment !== "none" && workspaceTrust()!.choice === "trusted"}>
-                <Text testID="workspace-env" style={{ color: colors.muted, fontSize: fontSize.sm }}>{workspaceTrust()!.environment}</Text>
-              </If>
-              <Text testID="connection-status" style={{ color: connectionColor(), fontSize: fontSize.sm, ...rtlLabel }}>{connectionLabel()}</Text>
-            </View>
+            <If when={devcontainerWorkspaceKind(workspace()?.host, workspace() !== null) === "container" || devcontainerDetection()?.found === true}>
+              <StatusItem testID="status-devcontainer" icon="package"
+                label={devcontainerWorkspaceKind(workspace()?.host, workspace() !== null) === "container"
+                  ? t("status.container", { name: devcontainerLink()?.name || containerIdFromHost(workspace()?.host) || "" })
+                  : t("status.devContainer")}
+                text={devcontainerLink()?.name ?? ""}
+                onPress={devcontainerWorkspaceKind(workspace()?.host, workspace() !== null) === "container" ? undefined : () => { void runDevcontainerCommand("reopen"); }} />
+            </If>
+            <If when={workspaceTrust() && workspaceTrust()!.choice !== "trusted"}>
+              <StatusItem testID="status-trust" icon="shield-alert" color={colors.warning} background={colors.warningBg} hasPopup
+                label={t(workspaceTrust()!.choice === "blocked" ? "trust.blockedLabel" : "trust.restrictedLabel")}
+                text={t(workspaceTrust()!.choice === "blocked" ? "trust.blocked" : "trust.restricted")}
+                onPress={openTrustMenu} />
+            </If>
+            <If when={gitStatus()?.repo}>
+              <StatusItem testID="status-branch" icon="git-branch"
+                label={`${t("status.gitBranch", { branch: gitStatus()!.branch || "HEAD" })}${gitStatus()!.entries.length ? `, ${gitStatus()!.entries.length} changed` : ""}`}
+                text={(gitStatus()!.branch || "HEAD") + (gitStatus()!.entries.length ? "*" : "")}
+                onPress={() => switchSidebar("git")} />
+              <StatusItem testID="status-sync" hasPopup icon="refresh-cw"
+                label={`${workspaceDashboardGit().behind ?? 0} to pull, ${workspaceDashboardGit().ahead ?? 0} to push`}
+                text={workspaceDashboardGit().ahead || workspaceDashboardGit().behind ? `${workspaceDashboardGit().behind ?? 0}↓ ${workspaceDashboardGit().ahead ?? 0}↑` : ""}
+                onPress={openSyncMenu} />
+            </If>
+            <StatusItem testID="status-problems"
+              label={t("status.problemsAccessible", { counts: problemSummary() })}
+              more={[
+                { icon: "circle-x", text: String(editorStatus().errorCount), color: editorStatus().errorCount ? colors.destructive : undefined },
+                { icon: "triangle-alert", text: String(editorStatus().warningCount), color: editorStatus().warningCount ? colors.warning : undefined },
+              ]}
+              onPress={() => editorToolActions?.toggleProblems()} />
+            <If when={ports().length}>
+              <StatusItem testID="status-ports" icon="link" textID="status-ports-text" text={String(ports().length)}
+                label={ports().length === 1 ? t("ports.one", { port: String(ports()[0]!.port) }) : t("ports.many", { count: String(ports().length) })}
+                onPress={togglePorts} />
+            </If>
+            <If when={effective().uiZoom !== 100 || effective().contentZoom !== 100}>
+              <StatusItem testID="status-zoom" icon="search" label="Reset zoom"
+                text={effective().contentZoom !== 100 ? `${effective().contentZoom}%` : t("status.uiZoom", { percent: effective().uiZoom })}
+                onPress={() => runCommandById("zoom-reset")} />
+            </If>
             <If when={organizeImportsStatus()}>
-              <Text testID="status-organize-imports" accessibilityLiveRegion="polite" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
+              <Text testID="status-organize-imports" accessibilityLiveRegion="polite" style={{ color: colors.muted, fontSize: fontSize.sm, paddingHorizontal: space.cozy, ...rtlLabel }}>
                 {organizeImportsStatus()}
               </Text>
             </If>
-            <If when={devcontainerStatusLabel({
-              kind: devcontainerWorkspaceKind(workspace()?.host, workspace() !== null),
-              configFound: devcontainerDetection()?.found === true,
-              containerName: devcontainerLink()?.name || containerIdFromHost(workspace()?.host),
-            })?.action === "reopen"}>
-              <Button
-                testID="status-devcontainer"
-                accessibilityLabel={t("status.devContainer")}
-                onPress={() => { void runDevcontainerCommand("reopen"); }}
-                hoverStyle={{ backgroundColor: colors.accent }}
-                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
-              >
-                <Icon name="server" size={layout.iconXs} color={colors.muted} />
-                <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("status.devContainer")}</Text>
-              </Button>
-            </If>
-            <If when={devcontainerWorkspaceKind(workspace()?.host, workspace() !== null) === "container"}>
-              <View testID="status-devcontainer" style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18 }}>
-                <Icon name="server" size={layout.iconXs} color={colors.muted} />
-                <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
-                  {containerStatusText(devcontainerStatusLabel({
-                    kind: "container",
-                    configFound: false,
-                    containerName: devcontainerLink()?.name || containerIdFromHost(workspace()?.host),
-                  })?.label ?? "")}
-                </Text>
-              </View>
-            </If>
-            <If when={connectionState() === "reconnecting" || connectionState() === "stopped"}>
-              <Button
-                testID="reconnect-now"
-                accessibilityLabel={connectionState() === "stopped" ? t("status.startServer") : t("status.reconnectNow")}
-                onPress={() => void triggerManualReconnect()}
-                style={{ paddingHorizontal: space.cozy, height: 18, justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.selected }}
-              >
-                <Text style={{ color: colors.primary, fontSize: fontSize.label, ...rtlLabel }}>
-                  {connectionState() === "stopped" ? t("status.startServer") : t("status.reconnectNow")}
-                </Text>
-              </Button>
-            </If>
-            <If when={workspaceTrust() && workspaceTrust()!.choice !== "trusted"}>
-              <Button
-                testID="status-trust"
-                accessibilityLabel={t(workspaceTrust()!.choice === "blocked" ? "trust.blockedLabel" : "trust.restrictedLabel")}
-                hasPopup
-                onPress={openTrustMenu}
-                hoverStyle={{ backgroundColor: colors.accent }}
-                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm, backgroundColor: colors.warningBg }}
-              >
-                <Icon name="shield-alert" size={layout.iconXs} color={colors.warning} />
-                <Text style={{ color: colors.warning, fontSize: fontSize.sm }}>{t(workspaceTrust()!.choice === "blocked" ? "trust.blocked" : "trust.restricted")}</Text>
-              </Button>
-            </If>
-            <If when={ports().length}>
-              <Button
-                testID="status-ports"
-                accessibilityLabel={t("ports.title")}
-                onPress={togglePorts}
-                hoverStyle={{ backgroundColor: colors.accent }}
-                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
-              >
-                <Icon name="link" size={layout.iconXs} color={colors.muted} />
-                <Text testID="status-ports-text" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                  {ports().length === 1 ? t("ports.one", { port: String(ports()[0]!.port) }) : t("ports.many", { count: String(ports().length) })}
-                </Text>
-              </Button>
-            </If>
-            <View>
-              <Button
-                testID="status-activity"
-                accessibilityLabel={t("activity.title")}
-                onPress={toggleActivity}
-                hoverStyle={{ backgroundColor: colors.accent }}
-                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
-              >
-                <StatusDot activity={sortActivity(activityItems())[0]?.activity ?? "idle"} />
-                <Text testID="status-activity-count" style={{ color: attentionCount(activityItems()) ? colors.warning : colors.muted, fontSize: fontSize.sm }}>
-                  {attentionCount(activityItems()) ? t("activity.waiting", { count: attentionCount(activityItems()) }) : t("activity.title")}
-                </Text>
-              </Button>
-            </View>
-            <Button
-              testID="status-problems"
-              accessibilityLabel={t("status.problemsAccessible", { counts: problemSummary() })}
-              onPress={() => editorToolActions?.toggleProblems()}
-              hoverStyle={{ backgroundColor: colors.accent }}
-              style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
-            >
-              <Icon
-                name="circle-alert"
-                size={layout.iconXs}
-                color={editorStatus().errorCount > 0 ? colors.destructive : editorStatus().warningCount > 0 ? colors.warning : colors.muted}
-              />
-              <Text testID="status-problem-counts" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
-                {problemSummary()}
-              </Text>
-            </Button>
-            <Button
-              testID="status-lsp"
-              accessibilityLabel={t("status.languageServers")}
-              onPress={() => editorToolActions?.toggleServers()}
-              hoverStyle={{ backgroundColor: colors.accent }}
-              style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.snug, height: 18, borderRadius: radius.sm }}
-            >
-              <Icon
-                name="server"
-                size={layout.iconXs}
-                color={editorStatus().lspErrorCount || editorStatus().lspInstallErrorCount ? colors.destructive
-                  : editorStatus().lspInstallingCount || editorStatus().lspRestartingCount ? colors.warning
-                  : editorStatus().lspRunningCount ? colors.success : colors.muted}
-              />
-              <Text testID="status-lsp-summary" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
-                {lspSummary()}
-              </Text>
-            </Button>
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.group }}>
-            <If when={editorStatus().cursor}>
-              <Text testID="status-cursor" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
-                {t("status.cursor", { line: editorStatus().cursor!.line, column: editorStatus().cursor!.column })}
-              </Text>
-            </If>
+          {/* The right side is about the file on screen. */}
+          <View style={{ flexDirection: "row", alignItems: "center", height: "100%" }}>
             <If when={extrasStatus("default", (editor.bookmarks()[editor.selected() ?? ""] ?? []).length > 0, editor.recording(), editor.macro().length) !== ""}>
-              <Text testID="editor-extras-status" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                {extrasStatus("default", (editor.bookmarks()[editor.selected() ?? ""] ?? []).length > 0, editor.recording(), editor.macro().length)}
-              </Text>
-            </If>
-            <If when={editorStatus().language}>
-              <Text testID="status-language" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                {editorStatus().language}
-              </Text>
+              <StatusItem testID="editor-extras-status" label="Bookmarks and macros"
+                text={extrasStatus("default", (editor.bookmarks()[editor.selected() ?? ""] ?? []).length > 0, editor.recording(), editor.macro().length)} />
             </If>
             <If when={editor.foldCount() > 0}>
-              <Text testID="status-folds" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
-                {t("status.folded", { count: editor.foldCount() })}
-              </Text>
+              <StatusItem testID="status-folds" label="Folded regions" text={t("status.folded", { count: editor.foldCount() })} />
             </If>
             <If when={editor.viewReadOnly()}>
-              <Text testID="status-view-readonly" style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>
-                {t("status.readOnlyView")}
-              </Text>
+              <StatusItem testID="status-view-readonly" label={t("status.readOnlyView")} text={t("status.readOnlyView")} onPress={() => runCommandById("editor-toggle-readonly")} />
             </If>
-            <If when={editor.active()}>
-              <Text testID="status-encoding" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                {encodingLabel(editor.active()!.encoding, editor.active()!.bom)}
-              </Text>
-              <Text testID="status-eol" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                {eolLabel(editor.active()!.eol)}
-              </Text>
+            <If when={editor.active() && editorStatus().cursor}>
+              <Popover
+                open={goToLineOpen()}
+                onOpenChange={({ open }) => goToLineOpen.set(open)}
+                placement="top"
+                align="end"
+                offset={4}
+                popupStyle={popoverStyle({ width: 180 })}
+                trigger={<StatusItem testID="status-cursor" label="Go to line" text={cursorLabel()} onPress={() => goToLineOpen.set(true)} />}
+              >
+                <Input testID="go-to-line" autoFocus value={goToLineText()} placeholder="Line, or line:column"
+                  autoCorrect={false} autoCapitalize="none"
+                  onChange={({ value }) => goToLineText.set(value)} onSubmit={goToTypedLine} style={styles.compactInput} />
+              </Popover>
+              <If when={indentationLabel()}>
+                <StatusItem testID="status-indentation" label="Indentation of this file" text={indentationLabel()} />
+              </If>
+              <StatusItem testID="status-encoding" hasPopup label="Encoding" text={encodingLabel(editor.active()!.encoding, editor.active()!.bom)} onPress={openEncodingMenu} />
+              <StatusItem testID="status-eol" hasPopup label="Line ending" text={eolLabel(editor.active()!.eol)} onPress={openEolMenu} />
             </If>
+            <If when={workspaceTrust()?.environment && workspaceTrust()!.environment !== "none" && workspaceTrust()!.choice === "trusted"}>
+              <StatusItem testID="workspace-env" label="Project environment" text={workspaceTrust()!.environment} />
+            </If>
+            <StatusItem testID="status-lsp" icon="braces" textID="status-lsp-summary"
+              label={`${t("status.languageServers")}: ${lspSummary()}`}
+              iconColor={editorStatus().lspErrorCount || editorStatus().lspInstallErrorCount ? colors.destructive
+                : editorStatus().lspInstallingCount || editorStatus().lspRestartingCount ? colors.warning : colors.muted}
+              text={editorStatus().lspErrorCount || editorStatus().lspInstallErrorCount || editorStatus().lspInstallingCount || editorStatus().lspRestartingCount ? lspSummary() : ""}
+              onPress={() => editorToolActions?.toggleServers()} />
+            <If when={editor.active() && editorStatus().language}>
+              <StatusItem testID="status-language" label="Language mode" text={editorStatus().language ?? ""} onPress={() => showPalette("languages")} />
+            </If>
+            <StatusItem testID="status-activity" textID="status-activity-count" icon="bell"
+              label={attentionCount(activityItems()) ? t("activity.waiting", { count: attentionCount(activityItems()) }) : t("activity.title")}
+              color={attentionCount(activityItems()) ? colors.warning : colors.muted}
+              text={attentionCount(activityItems()) ? String(attentionCount(activityItems())) : ""}
+              onPress={toggleActivity} />
           </View>
         </View>
       </If>
