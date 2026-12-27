@@ -25,7 +25,7 @@ test("the Markdown preview opens beside its file and follows the text", async ()
   await app.screenshot(`${out}/m2-typed.png`);
 
   // An image of the workspace shows, and one that isn't there leaves its text.
-  await app.type("id:file-view-README.md", "\n![dunes](data/dunes.png)\n\n![no such picture](data/none.png)\n");
+  await app.type("id:file-view", "\n![dunes](data/dunes.png)\n\n![no such picture](data/none.png)\n");
   await app.waitFor("id:markdown-image-shown", { timeout: 15_000 });
   await app.waitUntil(() => says(app, "no such picture"), { timeout: 10_000 });
   expect(app.count("id:markdown-image-shown")).toBe(1);
