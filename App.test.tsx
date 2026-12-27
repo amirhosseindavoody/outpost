@@ -5280,8 +5280,9 @@ test("a dark theme also colors what nsh draws itself", async () => {
         ...stubs["outpost-native"],
         "WorkspaceHost.bufferOpen": plain,
         "WorkspaceHost.bufferRefresh": plain,
-        "WorkspaceHost.clientTheme": () => theme,
-        "WorkspaceHost.themeFiles": () => JSON.stringify(files),
+        // Values, not functions: the app reads both as it starts, without waiting.
+        "WorkspaceHost.clientTheme": theme,
+        "WorkspaceHost.themeFiles": JSON.stringify(files),
       },
     },
   });
