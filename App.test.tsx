@@ -8,14 +8,14 @@ import {
   terminalMouseReports,
   terminalLocationAt,
 } from "./src/TerminalPane";
-import { isMarkdownFile, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
+import { isMarkdownFile, markdownImageSize, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
 import { pathBreadcrumbSegments } from "./src/FileEditor";
 import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
 import { fileIconAsset } from "./src/fileIcons";
 import { createNavigationHistory } from "./src/navigation";
 import { formatEditorSearchStatus, previewReplacementText } from "./src/editorSearch";
 import { groupSearchMatches, parseGlobList } from "./src/SearchPanel";
-import { colors } from "./src/theme";
+import { colors, darkColors } from "./src/theme";
 import { duration, motion, parseAnimationStyle } from "./src/ui";
 import { resolveEffectiveSettings } from "./src/settings";
 import type { AgentEvent } from "./src/agentTranscript";
@@ -5189,6 +5189,111 @@ test("opens a large file as a window: go to line, find, edit, save and recover",
   await app.press("id:large-file-close");
   await app.waitUntil(() => !app.shows("id:large-file-view"));
   expect(large.calls.at(-1)!.kind).toBe("close");
+});
+
+test("the Markdown preview shows the workspace's images", async () => {
+  const stubs = modules();
+  const note = [
+    "# Note",
+    "",
+    "![pasted](image.png)",
+    "",
+    "The ![logo](../data/logo%20one.svg) in a line.",
+    "",
+    "![gone](missing.png)",
+    "",
+    "![out](../../secret.png)",
+  ].join("\n");
+  const tree: Record<string, Array<{ name: string; kind: string }>> = {
+    "": [{ name: "notes", kind: "directory" }],
+    notes: [{ name: "ideas.md", kind: "file" }, { name: "image.png", kind: "file" }],
+  };
+  const read: string[] = [];
+  const sizes: Record<string, number> = { "notes/image.png": 900, "data/logo one.svg": 300 };
+  let text = note;
+  const snapshot = (path: string) => JSON.stringify({ path, text: path.endsWith(".md") ? text : "", revision: 0, dirty: false, conflict: false, exists: true });
+  const app = await open("./App.tsx", {
+    width: 1200,
+    height: 760,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: tree[""] }),
+        "WorkspaceHost.list": (folder: string) => JSON.stringify(tree[folder] ?? tree[""]),
+        "WorkspaceHost.bufferOpen": snapshot,
+        "WorkspaceHost.bufferRefresh": snapshot,
+        "WorkspaceHost.bufferEdit": (path: string, revision: number, next: string) => {
+          text = next;
+          return JSON.stringify({ path, text, revision: revision + 1, dirty: true, conflict: false, exists: true });
+        },
+        "WorkspaceHost.fsStat": (path: string) => {
+          if (!(path in sizes)) throw new Error("No such file or directory (os error 2)");
+          return JSON.stringify({ path, kind: "file", size: sizes[path], modified_ms: 1, content: "image", mime: path.endsWith(".svg") ? "image/svg+xml" : "image/png" });
+        },
+        "WorkspaceHost.fsImage": (path: string, mime: string) => {
+          read.push(`${path} ${mime}`);
+          return JSON.stringify({ uri: "data:image/png;base64,iVBORw0KGgo=", width: path.endsWith(".svg") ? 40 : 2000, height: path.endsWith(".svg") ? 20 : 1000, mime });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-notes");
+  await app.press("id:entry-notes");
+  await app.waitFor("id:entry-notes/ideas.md");
+  await app.press("id:entry-notes/ideas.md");
+  await app.waitFor("id:markdown-open-preview");
+  await app.press("id:markdown-open-preview");
+  await app.waitUntil(() => app.count("id:markdown-image-shown") === 2);
+  // Each comes from beside the Markdown file, through the daemon.
+  expect([...read].sort()).toEqual(["data/logo one.svg image/svg+xml", "notes/image.png image/png"]);
+  // One that is missing, or outside the workspace, leaves its text.
+  await app.waitUntil(() => app.count("id:markdown-image-alt") === 2);
+  expect(app.texts()).toContain("gone");
+  expect(app.texts()).toContain("out");
+
+  // Typing does not fetch them again.
+  await app.type("id:file-view-notes/ideas.md", "\nTyped after\n");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("Typed after")));
+  expect(app.count("id:markdown-image-shown")).toBe(2);
+  expect(read.length).toBe(2);
+});
+
+test("sizes a Markdown image by what the text asks for, else its own size", () => {
+  const natural = { width: 800, height: 400 };
+  expect(markdownImageSize({}, natural)).toEqual({ width: 800, aspectRatio: 2 });
+  expect(markdownImageSize({ width: 200 }, natural)).toEqual({ width: 200, aspectRatio: 2 });
+  expect(markdownImageSize({ height: 100 }, natural)).toEqual({ width: 200, aspectRatio: 2 });
+  expect(markdownImageSize({ width: 100, height: 100 }, natural)).toEqual({ width: 100, aspectRatio: 1 });
+  expect(markdownImageSize({ width: "50%" }, natural)).toEqual({ width: "50%", aspectRatio: 2 });
+});
+
+test("a dark theme also colors what nsh draws itself", async () => {
+  const stubs = modules();
+  // A Markdown paragraph has no code color, so it takes nsh's text color.
+  const plain = () => JSON.stringify({ path: "README.md", text: "plain words", revision: 0, dirty: false, conflict: false, exists: true });
+  const opened = (theme: string, files: unknown[] = []) => open("./App.tsx", {
+    width: 1050,
+    height: 700,
+    modules: {
+      "outpost-native": {
+        ...stubs["outpost-native"],
+        "WorkspaceHost.bufferOpen": plain,
+        "WorkspaceHost.bufferRefresh": plain,
+        "WorkspaceHost.clientTheme": () => theme,
+        "WorkspaceHost.themeFiles": () => JSON.stringify(files),
+      },
+    },
+  });
+  const editorText = async (app: Awaited<ReturnType<typeof open>>) => {
+    await app.waitFor("id:entry-README.md");
+    await app.press("id:entry-README.md");
+    await app.waitFor("id:file-view");
+    return app.spanStyle("id:file-view >> text:plain words").color;
+  };
+  expect((await editorText(await opened("Light"))).startsWith(colors.foreground)).toBe(true);
+  expect((await editorText(await opened("Dark"))).startsWith(darkColors.foreground)).toBe(true);
+  const ocean = { file: "ocean.json", text: JSON.stringify({ outpost: 1, name: "Ocean", extends: "light", colors: { background: "#001122", foreground: "#e0f0ff" } }) };
+  expect((await editorText(await opened("Ocean", [ocean]))).startsWith("#e0f0ff")).toBe(true);
 });
 
 test("shows a Mermaid block as source when it cannot be drawn", async () => {

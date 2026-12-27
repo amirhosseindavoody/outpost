@@ -35,6 +35,8 @@ export function PreviewBlock(props: {
 }) {
   const loaded = signal<string | null>(null);
   const failure = signal("");
+  /** How often the tab has been shown: each time, its images are looked at again. */
+  const showings = signal(0);
 
   async function load() {
     try {
@@ -50,6 +52,10 @@ export function PreviewBlock(props: {
     if (props.shown() && props.source() === undefined) void load();
   });
 
+  effect(() => {
+    if (props.shown()) showings.set((count) => count + 1);
+  });
+
   const text = () => props.source() ?? loaded();
 
   return (
@@ -63,6 +69,7 @@ export function PreviewBlock(props: {
           path={props.path}
           markdown={text() ?? ""}
           fontSize={props.fontSize}
+          revision={showings()}
           onEdit={props.onEdit}
           onOpenFile={props.onOpenFile}
           onError={props.onError}

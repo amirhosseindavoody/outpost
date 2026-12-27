@@ -2,10 +2,12 @@ import { expect, test } from "nsh/test";
 import {
   DARK_THEME_NAME,
   LIGHT_THEME_NAME,
+  designTokens,
+  isDarkColor,
   listThemes,
   mergeTheme,
   readThemeSources,
-  resolveThemeColors,
+  resolveTheme,
   terminalPalette,
   validateTheme,
   type TerminalColors,
@@ -76,7 +78,7 @@ test("lists built-in themes and shows invalid user themes with their error", () 
   expect(entries[4]?.error).toContain("already used");
 });
 
-test("resolveThemeColors falls back to light and applies a valid override", () => {
+test("resolveTheme falls back to light and applies a valid override", () => {
   const ocean = {
     file: "ocean.json",
     text: JSON.stringify({
@@ -86,16 +88,43 @@ test("resolveThemeColors falls back to light and applies a valid override", () =
       colors: { background: "#001122", git: { added: "#22aa88" } },
     }),
   };
-  expect(resolveThemeColors("", [], light, dark)).toBe(light);
-  expect(resolveThemeColors("Dark", [], light, dark)).toBe(dark);
-  expect(resolveThemeColors("Missing", [ocean], light, dark)).toBe(light);
-  expect(resolveThemeColors("Ocean", [{ file: "bad.json", text: "{" }], light, dark)).toBe(light);
-  const resolved = resolveThemeColors("Ocean", [ocean], light, dark);
+  expect(resolveTheme("", [], light, dark)).toEqual({ colors: light, base: light, dark: false });
+  expect(resolveTheme("Dark", [], light, dark)).toEqual({ colors: dark, base: dark, dark: true });
+  expect(resolveTheme("Missing", [ocean], light, dark).colors).toBe(light);
+  expect(resolveTheme("Ocean", [{ file: "bad.json", text: "{" }], light, dark).colors).toBe(light);
+  const { colors: resolved, base } = resolveTheme("Ocean", [ocean], light, dark);
+  expect(base).toBe(dark);
   expect(resolved.background).toBe("#001122");
   expect(resolved.primary).toBe(dark.primary);
   expect(resolved.git.added).toBe("#22aa88");
   expect(resolved.git.modified).toBe(dark.git.modified);
   expect(dark.git.added).toBe("#4cb782");
+});
+
+test("a theme is dark by its background, or by what it extends", () => {
+  const isDark = (base: string, background?: string) => resolveTheme("Mine", [{
+    file: "mine.json",
+    text: JSON.stringify({ outpost: 1, name: "Mine", extends: base, colors: background ? { background } : {} }),
+  }], light, dark).dark;
+  expect(isDark("dark")).toBe(true);
+  expect(isDark("light")).toBe(false);
+  expect(isDark("light", "#1e1e2e")).toBe(true);
+  expect(isDark("dark", "#fdf6e3")).toBe(false);
+  expect(isDark("dark", "rgb(20, 20, 30)")).toBe(true);
+  expect(isDarkColor("#222")).toBe(true);
+  expect(isDarkColor("#ffffffcc")).toBe(false);
+  expect(isDarkColor("black")).toBe(undefined);
+});
+
+test("design tokens carry the theme's text color to nsh's own components", () => {
+  const tokens = designTokens({
+    background: "#001122", surface: "#000a14", elevated: "#02223a", accent: "#0a2a44", border: "#123456",
+    foreground: "#e0f0ff", muted: "#88a0b0", primary: "#44aaff", destructive: "#ff5566",
+  });
+  expect(tokens.background).toBe("#001122");
+  expect(tokens.foreground).toBe("#e0f0ff");
+  expect(tokens.popover).toBe("#02223a");
+  expect(tokens["muted-foreground"]).toBe("#88a0b0");
 });
 
 test("readThemeSources keeps file and text pairs", () => {
