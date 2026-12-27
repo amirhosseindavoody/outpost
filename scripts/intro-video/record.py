@@ -14,10 +14,8 @@ demo_agent.py is the scripted agent it talks to.
 """
 
 import argparse
-import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -31,6 +29,7 @@ REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 WORK = Path(os.environ.setdefault("DBG_WORK", str(Path(tempfile.gettempdir()) / "outpost-intro-video")))
 os.environ.setdefault("DISPLAY", ":99")
+os.environ.setdefault("DBG_START_MINUTES", "35")
 os.environ.update(XCURSOR_THEME="DMZ-White", XCURSOR_SIZE="32")
 
 import scene  # noqa: E402
@@ -41,15 +40,18 @@ WIDTH, HEIGHT, CAPTION = 1440, 900, 60
 FPS = 30
 
 
-def start_app(project):
-    """Starts outpost on the project. The first start builds the desktop app, which takes minutes."""
+def start_app():
+    """Starts outpost on a fresh project. The first start builds the desktop app, which takes minutes."""
+    stop_app()  # before its settings and state go, or it writes them again
+    project = workspace.make(WORK)
     with open(WORK / "start.log", "a") as log:
         done = subprocess.run([TOOLS / "app.sh", "start", project], stdout=log, stderr=log)
     if done.returncode != 0:
         raise SceneError(f"outpost did not start:\n{(WORK / 'app.log').read_text()[-3000:]}")
     app = App(WORK)
     window, _, _ = app.window()
-    run("wmctrl", "-i", "-r", window, "-b", "add,maximized_vert,maximized_horz")
+    run("wmctrl", "-i", "-r", window, "-b", "add,fullscreen")
+    time.sleep(1)
     app.wait_for("id:entry-README.md", 60)
     return app
 
@@ -60,7 +62,7 @@ def stop_app():
 
 def warm_up():
     """Builds the app and installs the language servers before anything is filmed."""
-    app = start_app(workspace.make(WORK))
+    app = start_app()
     app.ask('await app.press("id:status-trust"); await app.chooseMenuItem("Trust workspace");')
     app.ask('await app.press("id:entry-main.py");')
     deadline = time.monotonic() + 180
@@ -78,23 +80,25 @@ def warm_up():
 
 def take(number, until):
     """Films the scene once and returns the raw file, the captions' times and its length."""
-    app = start_app(workspace.make(WORK))
+    app = start_app()
     app.mouse.glide(1150, 640)
     time.sleep(8)  # the window settles: Git status, fonts, the first index
-    raw = WORK / f"take-{number}.mkv"
+    raw, log = WORK / f"take-{number}.mkv", WORK / f"take-{number}.log"
     recorder = subprocess.Popen(
-        ["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "1", "-framerate", str(FPS),
+        ["ffmpeg", "-y", "-nostats", "-f", "x11grab", "-draw_mouse", "1", "-framerate", str(FPS),
          "-video_size", f"{WIDTH}x{HEIGHT}", "-i", os.environ["DISPLAY"],
-         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(raw)])
+         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(raw)],
+        stdin=subprocess.DEVNULL, stderr=open(log, "w"))
     marks = []
     try:
-        while not raw.exists() or raw.stat().st_size == 0:
+        # ffmpeg says when the first frame was, by the clock on the wall.
+        while not (first := re.search(r"start: (\d+\.\d+)", log.read_text())):
             if recorder.poll() is not None:
-                raise SceneError("ffmpeg could not film the display")
+                raise SceneError(f"ffmpeg could not film the display:\n{log.read_text()[-1500:]}")
             time.sleep(0.05)
-        began = time.monotonic()
+        began = float(first[1])
         for index, (caption, action) in enumerate(scene.STEPS[:until], 1):
-            marks.append((time.monotonic() - began, caption))
+            marks.append((time.time() - began, caption))
             print(f"{marks[-1][0]:6.1f}s  {index:2}. {caption}", flush=True)
             action(app)
         time.sleep(1.5)

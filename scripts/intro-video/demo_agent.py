@@ -2,9 +2,10 @@
 """The agent in the intro video: a script, not a model.
 
 It speaks the Agent Client Protocol on stdin and stdout, so outpost runs it as
-it runs a real agent. It knows three requests about the harbour project, and it
-really does the work: it writes the files, and it runs the command after it is
-allowed to.
+it runs a real agent. It knows three requests about the harbour project. It
+really writes the test and the notes, and it really runs the tests once it is
+allowed to. The profiling is only for show, a session that keeps working until
+someone stops it.
 """
 
 import json

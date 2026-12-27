@@ -70,7 +70,11 @@ class Mouse:
 
 class Keyboard:
     def type(self, text, delay=80):
-        run("xdotool", "type", "--delay", delay, "--", text)
+        for index, line in enumerate(text.split("\n")):
+            if index:
+                self.press("Return")
+            if line:
+                run("xdotool", "type", "--delay", delay, "--", line)
 
     def press(self, *keys):
         for key in keys:
@@ -136,24 +140,25 @@ class App:
         self.mouse.glide(round(x + width / 2), round(y + height / 2))
         self.mouse.click()
 
-    def pick(self, items, label):
+    def pick(self, label, separators):
         """Moves the pointer to an item of the open native menu and clicks it.
-        `items` are the menu's labels from the top, with None for a separator.
+        `separators` is how many lines the menu draws above the item.
 
-        The menu is GTK's and the app can't say where its items are, so their
-        places come from Native Shell's menu style: items of 28 px, separators
-        of 9 px, and 5 px of padding and border, inside the menu's shadow."""
+        The app knows the menu's items but not where GTK drew them, so their
+        places come from Native Shell's menu style: 28 px an item, 9 px a
+        separator, and 5 px of border and padding around them."""
         pause(0.6)
-        menu = run("xdotool", "search", "--onlyvisible", "--class", "outpost").split()
+        items = [item["label"] for item in self.ask("return app.menu();") or []]
         own, _, _ = self.window()
-        menu = [window for window in menu if window != own]
-        info = run("xwininfo", "-id", menu[-1]) if menu else ""
-        x, y, width, height = (int(re.search(rf"{name}:\s+(-?\d+)", info)[1]) for name in
-                               ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height"))
-        sizes = [9 if item is None else 28 for item in items]
-        shadow = height - sum(sizes) - 10
-        top = y + shadow * 0.35 + 5 + sum(sizes[:items.index(label)])
-        self.mouse.glide(round(x + min(width / 2, 100)), round(top + 14))
+        windows = [window for window in run("xdotool", "search", "--onlyvisible", "--class", "outpost").split()
+                   if window != own]
+        if label not in items or not windows:
+            raise SceneError(f"no menu with {label}: {items}")
+        info = run("xwininfo", "-id", windows[0])
+        x, y, width = (int(re.search(rf"{name}:\s+(-?\d+)", info)[1]) for name in
+                       ("Absolute upper-left X", "Absolute upper-left Y", "Width"))
+        self.mouse.glide(round(x + width * 0.45), y + 5 + items.index(label) * 28 + separators * 9 + 14)
+        pause(0.3)
         self.mouse.click()
 
     def wait_text(self, words, timeout=20):

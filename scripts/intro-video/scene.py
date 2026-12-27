@@ -12,16 +12,6 @@ STEPS = []
 POSTER = "Look through what the first session changed"
 
 
-# The labels of the two menus the scene uses, down to the item it picks and on
-# to the end; None is a separator. See openTrustMenu in App.tsx and
-# openEditorMenu in src/FileEditor.tsx.
-TRUST_MENU = ["Tools are off", None, "Trust workspace", "Restrict", "Block"]
-EDITOR_MENU = ["Fold", "Unfold", "Comment", "Cursor above", "Cursor below", "Next occurrence", None,
-               "Find", "Replace", "Query replace", None,
-               "Go to Definition", "References", "Implementation", None,
-               "Rename", "Code actions", None, "Symbol in editor", "Symbol in workspace", None, "Back", "Forward"]
-
-
 def step(caption):
     def add(function):
         STEPS.append((caption, function))
@@ -30,13 +20,13 @@ def step(caption):
 
 
 # The editor draws 13 px text at the content zoom in workspace.SETTINGS.
-CHAR, LINE, GUTTER, TOP = 10.53, 27, 64, 0
+CHAR, LINE, GUTTER = 10.8, 28, 70
 
 
-def spot(app, line, column):
+def spot(app, line, column, view="id:file-view"):
     """The place on the screen of a character in the open file, while it is not scrolled."""
-    x, y, _, _ = app.box("id:file-view")
-    return round(x + GUTTER + (column - 0.5) * CHAR), round(y + TOP + (line - 0.5) * LINE)
+    x, y, _, _ = app.box(view)
+    return round(x + GUTTER + (column - 0.5) * CHAR), round(y + (line - 0.5) * LINE)
 
 
 def hover(app, line, column, words):
@@ -46,8 +36,15 @@ def hover(app, line, column, words):
     pause(3)
 
 
-def click_at(app, line, column):
-    app.mouse.glide(*spot(app, line, column))
+def click_blank(app):
+    """Clicks the empty space below the text, where the resting pointer hovers nothing."""
+    x, y, width, height = app.box("id:file-view")
+    app.mouse.glide(round(x + width * 0.6), round(y + height * 0.8))
+    app.mouse.click()
+
+
+def click_at(app, line, column, view="id:file-view"):
+    app.mouse.glide(*spot(app, line, column, view))
     app.mouse.click()
 
 
@@ -59,7 +56,7 @@ def start(app):
 @step("Trust the workspace, so its language servers can run")
 def trust(app):
     app.go("id:status-trust")
-    app.pick(TRUST_MENU, "Trust workspace")
+    app.pick("Trust workspace", separators=1)
     app.wait_gone("id:status-trust")
     pause(1.5)
 
@@ -86,16 +83,14 @@ def definition(app):
     app.mouse.glide(*spot(app, 7, 21))
     pause(0.4)
     app.mouse.click(3)
-    app.pick(EDITOR_MENU, "Go to Definition")
+    app.pick("Go to Definition", separators=2)
     app.wait_for("id:editor-tab-tides.py")
     pause(2)
 
 
 @step("Write the missing function, with completion and signature help")
 def write_function(app):
-    x, y, width, height = app.box("id:file-view")
-    app.mouse.glide(round(x + width * 0.6), round(y + height * 0.8))
-    app.mouse.click()
+    click_blank(app)
     app.keys.press("ctrl+End", "Return", "Return")
     app.keys.type("def highest(tides: list[Tide]) -> Tide:\n")
     app.keys.type('"""The highest tide of the day."""\n')
@@ -112,7 +107,7 @@ def finish_main(app):
     app.go("id:editor-tab-main.py")
     pause(1)
     hover(app, 6, 17, "highest tide of the day")
-    click_at(app, 8, 30)
+    click_blank(app)
     app.keys.press("ctrl+End")
     app.keys.type('print(f"Best tide: {best.hour:02d}:00, {best.height_m} m")')
     pause(0.6)
@@ -138,7 +133,7 @@ def preview(app):
     app.go("id:markdown-open-preview")
     app.wait_for("id:block-preview-README-md")
     pause(1)
-    click_at(app, 7, 10)
+    click_at(app, 12, 20, "id:file-view-README.md")  # the preview has the focus now
     app.keys.press("ctrl+End", "Return")
     app.keys.type("## Today\n\nThe best tide is at 09:00, 2.6 m.")
     pause(1.5)
@@ -185,7 +180,7 @@ def review(app):
     app.go("id:agent-live-list >> text:Add a test for highest()")
     app.go("id:agent-tab-changes")
     pause(1.5)
-    app.go("id:agent-change-toggle-docs/notes.md")
+    app.go("id:agent-change-toggle-test_tides.py")
     pause(3)
 
 
@@ -204,7 +199,10 @@ def answer(app):
 @step("The explorer marks the files that agents read and changed")
 def explorer(app):
     app.go("id:tab-explorer")
+    app.go("id:explorer-view-options")
+    app.pick("Refresh", separators=0)
     app.wait_for("id:entry-test_tides.py")
+    pause(0.6)
     x, y, width, height = app.box("id:entry-tides.py")
     app.mouse.glide(round(x + width * 0.7), round(y + height / 2))
     pause(3)

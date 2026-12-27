@@ -75,9 +75,11 @@ case ${1:-} in
         dir=${1:-$work/demo}
         [ -d "$dir" ] || demo "$dir" >/dev/null
         "$0" stop
+        # The first start builds the desktop app, which takes many minutes.
+        limit=${DBG_START_MINUTES:-15}
         nohup dbus-run-session -- ./target/debug/outpost "$dir" >"$work/app.log" 2>&1 &
         echo $! >"$work/app.pid"
-        for i in $(seq 1 1800); do
+        for i in $(seq 1 $((limit * 120))); do
             if win=$(xdotool search --onlyvisible --name outpost 2>/dev/null | head -1) && [ -n "$win" ]; then
                 echo "outpost window is up after $((i / 2))s"
                 sleep 3
@@ -89,7 +91,7 @@ case ${1:-} in
             fi
             sleep 0.5
         done
-        echo "no outpost window after 15 minutes; log:" >&2
+        echo "no outpost window after $limit minutes; log:" >&2
         tail -50 "$work/app.log" >&2
         exit 1
         ;;

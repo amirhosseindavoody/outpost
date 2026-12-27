@@ -45,7 +45,7 @@ for tide in tides.high_tides(today):
     "data/tides.csv": "3,1.2\n9,2.6\n15,0.9\n21,2.4\n",
     "README.md": '''# Harbour tides
 
-Reads the harbour's tide table and says when the boats can go out.
+Says when the boats can go out.
 
 ## Run it
 
@@ -84,6 +84,6 @@ def make(work):
     rc.write_text(SHELL)
     (config / "config.json").write_text(json.dumps({
         "terminal": {"shell": "/bin/bash", "args": ["--rcfile", str(rc)]},
-        "agents": [{"name": "Demo agent", "command": "python3", "args": [str(HERE / "demo_agent.py")]}],
+        "agents": [{"name": "Demo agent", "command": str(HERE / "demo_agent.py")}],
     }))
     return project
