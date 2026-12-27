@@ -3266,8 +3266,11 @@ test("supports hover, snippet completions with additional edits, and signature h
   await app.waitUntil(() => asked() === before + 1);
   await typeKeys("re");
   await app.waitUntil(() => pythonText.endsWith("\ngre"));
+  // The editor shows the word already, so the list is one more of it.
+  const shown = () => app.texts().filter((text) => text.includes("greet_imported")).length;
+  const inText = shown();
   release();
-  await app.waitFor("text:greet_imported");
+  await app.waitUntil(() => shown() > inText);
   expect(asked()).toBe(before + 2);
   await app.keyboard.press("escape");
   for (let i = 0; i < 4; i++) await app.keyboard.press("backspace");
