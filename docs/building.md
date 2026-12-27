@@ -28,6 +28,8 @@ cargo build --locked
 
 ## CLI commands
 
+These are commands of the Linux `outpost`. The Windows `outpost.exe` takes only a target to open, `--version` and `--help`.
+
 Daemon commands target the local daemon by default. To target a remote host, pass `ssh <[user@]host[:path] | name>` or `[user@]host`.
 
 ```sh
@@ -138,6 +140,8 @@ The install script checks `SHA256SUMS` before it copies files. The uninstall scr
 ## Update a published release
 
 `outpost update` downloads the latest GitHub release for this computer. It checks the SHA256 sum. It replaces `outpost` and `outpostd` in the directory of the current binary. The replace uses a temporary file and `rename`, so one name never points at a partial file. `outpost update ssh <host>` also installs that `outpostd` on the host. It uses the same SSH install path as a normal daemon upgrade. It asks before it stops a running daemon.
+
+The Windows `outpost.exe` has no `update` command. To update it, close outpost and run the `install.ps1` line from the [README](../README.md#update) again.
 
 The download uses `curl` and honors the proxy variables that curl reads, such as `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Archives are unpacked with `tar`. On Windows that is the `tar.exe` that ships in `System32`, which reads zip files, so no Python is needed.
 

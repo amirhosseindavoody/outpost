@@ -22,13 +22,19 @@ On Windows, run this in PowerShell. It installs the portable `outpost.exe` into 
 irm https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.ps1 | iex
 ```
 
-Both scripts download the latest release, check it against its `.sha256` file and stop if it doesn't match. Set `OUTPOST_VERSION=v0.6.0` to install a given release. On Linux, `PREFIX` changes the install folder and `OUTPOST_LIBC=gnu` picks the glibc build in place of the static musl one. On Windows, `OUTPOST_INSTALL_DIR` changes the folder and `OUTPOST_NO_PATH=1` leaves your PATH alone. Run `outpost update` later to update.
+Both scripts download the latest release, check it against its `.sha256` file and stop if it doesn't match. Set `OUTPOST_VERSION=v0.6.0` to install a given release. On Linux, `PREFIX` changes the install folder and `OUTPOST_LIBC=gnu` picks the glibc build in place of the static musl one. On Windows, `OUTPOST_INSTALL_DIR` changes the folder and `OUTPOST_NO_PATH=1` leaves your PATH alone.
 
 To install by hand instead:
 
 1. Download the archive for your system from the GitHub Releases page. Use a Linux tar.gz or .deb file. Use a Windows zip file for the client.
 2. Check the SHA256 file.
 3. On Linux, run the included `install.sh`, or install the .deb package. On Windows, unzip the archive and run `outpost.exe`. The Windows client connects to a Linux daemon over SSH.
+
+### Update
+
+- **Linux:** run `outpost update`. The running daemon and its terminals carry on with the old version until you run `outpost restart`, which ends those terminals.
+- **Windows:** close outpost, then run the PowerShell install line above again. If you set `OUTPOST_INSTALL_DIR` when you installed, set it again first. The Windows app has no `outpost update` command.
+- **SSH hosts:** the daemon on the host has to match the app's version, so the app updates it when you connect. If an older daemon is running there, the app asks first, because replacing it ends its terminals.
 
 ### What each release file contains
 
