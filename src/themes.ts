@@ -198,24 +198,85 @@ export function listThemes(files: readonly ThemeSource[], base: PaletteBase): Th
   return entries;
 }
 
+/** Whether a `#rgb`, `#rrggbb` or `#rrggbbaa` color is a dark one; undefined for any other way to write a color. */
+export function isDarkColor(color: string): boolean | undefined {
+  const digits = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color.trim())?.[1];
+  if (!digits) return undefined;
+  const pairs = digits.length === 3 ? [...digits].map((digit) => digit + digit) : digits.match(/../g)!;
+  const [r, g, b] = pairs.map((pair) => parseInt(pair, 16));
+  return (0.2126 * r! + 0.7152 * g! + 0.0722 * b!) / 255 < 0.5;
+}
+
+export type ResolvedTheme<T> = {
+  colors: T;
+  /** The built-in palette `colors` is, or starts from. */
+  base: T;
+  /** Whether nsh draws its own parts (editor text, code colors, menus) for a dark window. */
+  dark: boolean;
+};
+
 /**
  * Resolve a saved theme name against built-ins and user files.
  * Any problem (unknown name, invalid file, thrown parse) returns `light`.
  */
-export function resolveThemeColors<T extends PaletteBase>(
+export function resolveTheme<T extends PaletteBase & { background: string }>(
   savedName: string,
   files: readonly ThemeSource[],
   light: T,
   dark: T,
-): T {
+): ResolvedTheme<T> {
   try {
     const name = savedName.trim() || LIGHT_THEME_NAME;
     const match = listThemes(files, light).find((entry) => entry.name === name && entry.error === null);
-    if (!match) return light;
-    const base = match.extends === "dark" ? dark : light;
-    if (match.colors === undefined) return base;
-    return mergeTheme(base, match.colors);
+    if (!match) return { colors: light, base: light, dark: false };
+    const extendsDark = match.extends === "dark";
+    const base = extendsDark ? dark : light;
+    if (match.colors === undefined) return { colors: base, base, dark: extendsDark };
+    const colors = mergeTheme(base, match.colors);
+    // A theme can extend Light and still set a dark background.
+    return { colors, base, dark: isDarkColor(colors.background) ?? extendsDark };
   } catch {
-    return light;
+    return { colors: light, base: light, dark: false };
   }
+}
+
+type WindowColors = Record<
+  "background" | "surface" | "elevated" | "accent" | "border" | "foreground" | "muted" | "primary" | "destructive",
+  string
+>;
+
+/**
+ * The palette as nsh's design tokens, which its own components (the editor's
+ * text and caret, completion lists) draw with. The same mapping as the
+ * `theme` in nsh.json, which has these tokens for Light and Dark.
+ */
+export function designTokens(colors: WindowColors): Record<string, string> {
+  return {
+    background: colors.background,
+    foreground: colors.foreground,
+    card: colors.surface,
+    "card-foreground": colors.foreground,
+    popover: colors.elevated,
+    "popover-foreground": colors.foreground,
+    primary: colors.primary,
+    "primary-foreground": "#ffffff",
+    secondary: colors.accent,
+    "secondary-foreground": colors.foreground,
+    muted: colors.accent,
+    "muted-foreground": colors.muted,
+    accent: colors.accent,
+    "accent-foreground": colors.foreground,
+    destructive: colors.destructive,
+    border: colors.border,
+    input: colors.border,
+    ring: colors.primary,
+    sidebar: colors.surface,
+    "sidebar-foreground": colors.foreground,
+    "sidebar-primary": colors.primary,
+    "sidebar-primary-foreground": "#ffffff",
+    "sidebar-accent": colors.accent,
+    "sidebar-accent-foreground": colors.foreground,
+    "sidebar-border": colors.border,
+    "sidebar-ring": colors.primary,
+  };
 }

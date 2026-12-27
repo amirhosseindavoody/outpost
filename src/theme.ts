@@ -1,5 +1,6 @@
+import { setColorScheme, setTheme } from "nsh";
 import { WorkspaceHost } from "outpost-native";
-import { readThemeSources, resolveThemeColors, terminalPalette } from "./themes";
+import { designTokens, readThemeSources, resolveTheme, terminalPalette, type ResolvedTheme } from "./themes";
 import geistFamily from "../assets/fonts/Geist-Regular.ttf";
 import "../assets/fonts/Geist-Medium.ttf";
 import "../assets/fonts/Geist-SemiBold.ttf";
@@ -109,18 +110,20 @@ export const darkColors = {
     brightWhite: "#ffffff",
   },
 };
-function loadColors(): typeof lightColors {
+function loadTheme(): ResolvedTheme<typeof lightColors> {
   try {
     const saved = WorkspaceHost.clientTheme();
     const files = readThemeSources(WorkspaceHost.themeFiles());
-    return resolveThemeColors(typeof saved === "string" ? saved : "", files, lightColors, darkColors);
+    return resolveTheme(typeof saved === "string" ? saved : "", files, lightColors, darkColors);
   } catch {
-    return lightColors;
+    return { colors: lightColors, base: lightColors, dark: false };
   }
 }
 
+const active = loadTheme();
+
 /** The active palette, resolved once at startup. Light is the default. */
-export const colors: typeof lightColors = loadColors();
+export const colors: typeof lightColors = active.colors;
 
 /** The active theme's terminal colors. */
 export const terminalColors = terminalPalette(colors);
@@ -160,6 +163,34 @@ export const font = {
   ui: `${geistFamily}, Inter, sans-serif`,
   mono: `${geistMonoFamily}, JetBrains Mono, monospace`,
 } as const;
+
+/**
+ * Gives nsh the active theme. nsh.json starts the window light, and nsh draws
+ * the editor's text, its code colors and its menus with colors of its own, so
+ * without this they stay a light window's on a dark theme's background.
+ */
+function applyTheme({ colors, base, dark }: ResolvedTheme<typeof lightColors>) {
+  setColorScheme(dark ? "dark" : "light");
+  // nsh.json has the tokens of Light and Dark; a theme file needs its own.
+  if (colors === base) return;
+  const use = (palette: typeof lightColors) => {
+    const tokens = designTokens(palette);
+    setTheme({
+      cssVars: {
+        theme: { radius: `${radius.base}px`, "font-sans": font.ui, "font-mono": font.mono },
+        light: tokens,
+        dark: tokens,
+      },
+    });
+  };
+  try {
+    use(colors);
+  } catch {
+    // setTheme refuses a palette with a color it can't read.
+    use(base);
+  }
+}
+applyTheme(active);
 
 export const fontSize = {
   label: 11,

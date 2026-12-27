@@ -1,8 +1,10 @@
-import { Clipboard, Image, Scroll, Text, View, cleanup, openUrl, signal } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, cleanup, effect, openUrl, signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
 import { Button, TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
 import type { FileLocation } from "./TerminalPane";
+import { fsImage, fsStat, type FileStat } from "./blocks/fs";
 import { colors, font, fontSize, radius, space } from "./theme";
+import { isDarkColor } from "./themes";
 
 export type MarkdownViewMode = "source" | "preview" | "split";
 
@@ -143,19 +145,11 @@ const MERMAID_MIN_SCALE = 0.6;
 // Drawn diagrams by source, so an edit elsewhere in the file does not draw them again.
 const mermaidDiagrams = new Map<string, Promise<MermaidDiagram>>();
 
-function isDarkColor(color: string): boolean {
-  const hex = /^#([0-9a-f]{6})$/i.exec(color.trim());
-  if (!hex) return false;
-  const value = parseInt(hex[1]!, 16);
-  const [r, g, b] = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
-  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
-}
-
 function drawMermaid(source: string): Promise<MermaidDiagram> {
   let drawn = mermaidDiagrams.get(source);
   if (!drawn) {
     const palette = JSON.stringify({
-      dark: isDarkColor(colors.background),
+      dark: isDarkColor(colors.background) ?? false,
       background: colors.background,
       surface: colors.surface,
       foreground: colors.foreground,
@@ -252,6 +246,102 @@ function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code:
   );
 }
 
+type LoadedImage = { uri: string; width: number; height: number };
+
+/**
+ * The workspace images of one preview. nsh loads only web and `data:`
+ * addresses, so these come through the daemon, from the host that has the
+ * file. Each is kept, so an edit elsewhere in the text doesn't fetch it again,
+ * and read again only when the file has changed.
+ */
+function workspaceImages() {
+  const kept = new Map<string, { stat: string; image: LoadedImage }>();
+  const stamp = (stat: FileStat) => `${stat.size}:${stat.modified_ms ?? ""}`;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  async function read(path: string): Promise<LoadedImage> {
+    const stat = await fsStat(path);
+    const before = kept.get(path);
+    if (before?.stat === stamp(stat)) return before.image;
+    if (stat.content !== "image") throw new Error(`${path} is not an image`);
+    const view = await fsImage(path, stat.mime ?? "image/png");
+    const size = view.width && view.height ? { width: view.width, height: view.height } : await Image.getSize(view.uri);
+    const image = { uri: view.uri, width: size.width, height: size.height };
+    kept.set(path, { stat: stamp(stat), image });
+    return image;
+  }
+
+  return {
+    kept: (path: string) => kept.get(path)?.image ?? null,
+    /** One at a time, so that many images don't hold up the rest of the window on a slow connection. */
+    load(path: string): Promise<LoadedImage> {
+      const loading = queue.then(() => read(path));
+      queue = loading.catch(() => undefined);
+      return loading;
+    },
+  };
+}
+
+async function loadWebImage(uri: string): Promise<LoadedImage> {
+  if (!/^(https?:|data:image\/)/i.test(uri)) throw new Error("This image is not in the workspace or on the web");
+  const { width, height } = await Image.getSize(uri);
+  return { uri, width, height };
+}
+
+/** What the text says of an image: `<img width height>` give points or a share of the text's width. */
+type MarkdownImageNode = { src: string; alt?: string; width?: number | string; height?: number | string };
+
+/** The size an image is shown at: what the text asks for, else its own. The height follows the width. */
+export function markdownImageSize(
+  node: Pick<MarkdownImageNode, "width" | "height">,
+  natural: { width: number; height: number },
+): { width: number | `${number}%`; aspectRatio: number } {
+  const points = (length: number | string | undefined) => typeof length === "number" && length > 0 ? length : undefined;
+  const [width, height] = [points(node.width), points(node.height)];
+  const own = natural.width > 0 && natural.height > 0 ? natural.width / natural.height : 1;
+  const aspectRatio = width && height ? width / height : own;
+  if (typeof node.width === "string" && /^\d+(\.\d+)?%$/.test(node.width)) return { width: node.width as `${number}%`, aspectRatio };
+  return { width: width ?? (height ? height * aspectRatio : natural.width), aspectRatio };
+}
+
+function MarkdownImage(props: {
+  /** The Markdown file, which a relative address starts from. */
+  path: string;
+  image: MarkdownImageNode;
+  images: ReturnType<typeof workspaceImages>;
+  /** Each change looks at the file again. */
+  shown: boolean;
+}) {
+  const target = () => resolveMarkdownTarget(props.path, props.image.src);
+  const start = target();
+  const loaded = signal<LoadedImage | null>(start.kind === "workspace" ? props.images.kept(start.path) : null);
+  effect(() => {
+    void props.shown;
+    const to = target();
+    let current = true;
+    cleanup(() => { current = false; });
+    const show = (image: LoadedImage | null) => { if (current) loaded.set(image); };
+    const loading = to.kind === "workspace" ? props.images.load(to.path) : loadWebImage(props.image.src.trim());
+    loading.then(show, () => show(null));
+  });
+  const size = () => markdownImageSize(props.image, loaded()!);
+  return (
+    <View testID="markdown-image" style={{ maxWidth: "100%" }}>
+      {loaded() ? (
+        <Image
+          testID="markdown-image-shown"
+          src={loaded()!.uri}
+          accessibilityLabel={props.image.alt ?? ""}
+          onError={() => loaded.set(null)}
+          style={{ width: size().width, maxWidth: "100%", aspectRatio: size().aspectRatio, objectFit: "contain", borderRadius: radius.base }}
+        />
+      ) : (
+        <Text testID="markdown-image-alt" style={{ color: colors.muted }}>{props.image.alt || props.image.src}</Text>
+      )}
+    </View>
+  );
+}
+
 function renderCustomNode(node: TextViewCustomNode, monoSize: number, onCopyMermaid: (code: string) => void) {
   if (node.name === "mermaid") {
     return <MermaidBlock diagram={node.text ?? ""} monoSize={monoSize} onCopy={onCopyMermaid} />;
@@ -279,11 +369,14 @@ export function MarkdownPreview(props: {
   path: string;
   markdown: string;
   fontSize?: number;
+  /** Whether its tab is the one shown. Coming back to it looks at the images' files again. */
+  shown?: boolean;
   onEdit: (next: string) => void;
   onOpenFile: (path: string, location?: FileLocation) => Promise<void>;
   onError: (failure: unknown) => void;
 }) {
   const notice = signal("");
+  const images = workspaceImages();
   let noticeTimer: number | undefined;
   let disposed = false;
 
@@ -353,6 +446,7 @@ export function MarkdownPreview(props: {
           extensions={MARKDOWN_EXTENSIONS}
           codeBlockActions={[{ id: "copy", label: "Copy code" }]}
           renderCustom={(node) => renderCustomNode(node, monoSize(), copyMermaid)}
+          renderImage={(image) => <MarkdownImage path={props.path} image={image} images={images} shown={props.shown ?? true} />}
           onLinkPress={({ url }) => handleLinkPress(url)}
           onTaskPress={({ index, checked }) => props.onEdit(toggleMarkdownTask(props.markdown, index, checked))}
           styles={{

@@ -63,6 +63,7 @@ export function PreviewBlock(props: {
           path={props.path}
           markdown={text() ?? ""}
           fontSize={props.fontSize}
+          shown={props.shown()}
           onEdit={props.onEdit}
           onOpenFile={props.onOpenFile}
           onError={props.onError}
