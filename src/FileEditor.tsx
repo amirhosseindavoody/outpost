@@ -744,7 +744,7 @@ export function createFileEditor(
   function scheduleAutoSave(path: string) {
     clearTimeout(autoSaveTimers.get(path));
     autoSaveTimers.delete(path);
-    if (!autoSave) return;
+    if (!autoSave || isUntitledPath(path)) return;
     autoSaveTimers.set(path, setTimeout(() => {
       autoSaveTimers.delete(path);
       if (disposed) return;
@@ -873,7 +873,7 @@ export function createFileEditor(
 
   async function formatNow(path: string, optional: boolean) {
     const file = find(path);
-    if (!file) return;
+    if (!file || isUntitledPath(path)) return;
     if (file.readOnly || viewReadOnly(path)) {
       if (optional) return;
       throw new Error(t("lsp.formatReadOnly"));
