@@ -5306,7 +5306,6 @@ function App() {
               testID="status-host"
               label={`${workspace()?.host || t("status.local")} · ${connectionLabel()}`}
               icon={workspace()?.host ? "server" : "laptop"}
-              iconColor={connectionColor()}
               color={connectionState() === "connected" ? colors.muted : connectionColor()}
               textID="connection-status"
               text={connectionState() === "connected" ? workspace()?.host ?? "" : connectionLabel()}
@@ -5376,7 +5375,7 @@ function App() {
             <If when={editor.viewReadOnly()}>
               <StatusItem testID="status-view-readonly" label={t("status.readOnlyView")} text={t("status.readOnlyView")} onPress={() => runCommandById("editor-toggle-readonly")} />
             </If>
-            <If when={editor.active() && editorStatus().cursor}>
+            <If when={editor.active() && editorStatus().cursor && !isBlockPath(editor.selected() ?? "")}>
               <Popover
                 open={goToLineOpen()}
                 onOpenChange={({ open }) => goToLineOpen.set(open)}
@@ -5405,7 +5404,7 @@ function App() {
                 : editorStatus().lspInstallingCount || editorStatus().lspRestartingCount ? colors.warning : colors.muted}
               text={editorStatus().lspErrorCount || editorStatus().lspInstallErrorCount || editorStatus().lspInstallingCount || editorStatus().lspRestartingCount ? lspSummary() : ""}
               onPress={() => editorToolActions?.toggleServers()} />
-            <If when={editor.active() && editorStatus().language}>
+            <If when={editor.active() && editorStatus().language && !isBlockPath(editor.selected() ?? "")}>
               <StatusItem testID="status-language" label="Language mode" text={editorStatus().language ?? ""} onPress={() => showPalette("languages")} />
             </If>
             <StatusItem testID="status-activity" textID="status-activity-count" icon="bell"

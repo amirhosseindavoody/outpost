@@ -1388,12 +1388,13 @@ function TranscriptRow(props: {
     <View>
       <If when={item().kind === "user"}>
         {() => (
-          <View style={{ alignItems: "flex-end", gap: 2 }}>
+          <View class="group" style={{ alignItems: "flex-end", gap: 2 }}>
             <View testID="agent-user" style={{ maxWidth: "85%", backgroundColor: colors.primaryBg, borderRadius: radius.lg, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}>
               <Text style={{ color: colors.foreground, fontSize: fontSize.base }}>{liveText(item())}</Text>
             </View>
             <If when={props.onForkFrom && itemSeq(item()) !== null}>
               <IconButton
+                onRowHover
                 testID={"agent-fork-from-" + String(itemSeq(item()))}
                 icon="git-fork"
                 label={t("agent.forkFrom")}
@@ -1487,8 +1488,8 @@ function TranscriptRow(props: {
 
 function ThoughtRow(props: { text: () => string; rowKey: () => string; open: () => boolean; onToggle: () => void }) {
   return (
-    <View testID={"agent-thought-" + props.rowKey()} style={card}>
-      <Button onPress={props.onToggle} style={cardHeader}>
+    <View testID={"agent-thought-" + props.rowKey()} style={step}>
+      <Button onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
         <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
         <Icon name="sparkles" size={layout.iconXs} color={colors.muted} />
         <Text style={{ color: colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.thought")}</Text>
@@ -1510,8 +1511,8 @@ function ToolCard(props: {
   return (
     <If when={props.item()}>
       {(tool) => (
-        <View testID={"agent-tool-" + tool().id} style={card}>
-          <Button testID={"agent-tool-toggle-" + tool().id} onPress={props.onToggle} style={cardHeader}>
+        <View testID={"agent-tool-" + tool().id} style={step}>
+          <Button testID={"agent-tool-toggle-" + tool().id} onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
             <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
             <Icon name={TOOL_ICON[tool().toolKind] ?? "command"} size={layout.iconXs} color={colors.primary} />
             <InlineTitle text={tool().title} />
@@ -1640,8 +1641,8 @@ function PlanCard(props: {
   onToggle: () => void;
 }) {
   return (
-    <View testID="agent-plan" style={card}>
-      <Button onPress={props.onToggle} style={cardHeader}>
+    <View testID="agent-plan" style={step}>
+      <Button onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
         <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
         <Icon name="list-checks" size={layout.iconXs} color={colors.primary} />
         <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.plan")}</Text>
@@ -1815,6 +1816,19 @@ const card = {
   borderRadius: radius.md,
   backgroundColor: colors.elevated,
   overflow: "hidden" as const,
+};
+
+/** What the agent did on the way, as a plain line rather than a card. */
+const step = { borderRadius: radius.md, overflow: "hidden" as const };
+
+const stepHeader = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: space.cozy,
+  height: 26,
+  marginLeft: -space.cozy,
+  paddingHorizontal: space.cozy,
+  borderRadius: radius.base,
 };
 
 const cardHeader = {

@@ -2095,9 +2095,13 @@ export function FileEditor(props: {
       <If when={!editor.files().length}>
         <View style={{ flexDirection: "row", paddingHorizontal: space.base, height: layout.tabBarHeight, gap: space.snug, alignItems: "center", backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
           <View style={{ flex: 1 }} />
-          <IconButton testID="new-untitled" icon="file-plus" label="New untitled" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.newUntitled())} />
-          <IconButton testID="new-file" icon="file-pen" label="New file" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => showForm("new")} />
-          <IconButton testID="recovered-drafts" icon="history" label="Drafts" tooltip="Recovered drafts" size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(showDrafts())} />
+          <IconButton testID="new-untitled" icon="plus" label={t("command.newUntitledFile")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(editor.newUntitled())} />
+          <IconButton testID="no-tab-more" icon="ellipsis" label="More" hasPopup size={layout.controlSm} iconSize={layout.iconSm} onPress={() => {
+            void Menu.popup([
+              { label: t("menu.openByPath"), onSelect: () => showForm("new") },
+              { label: t("menu.recoveredDrafts"), onSelect: () => perform(showDrafts()) },
+            ]).catch(props.onError);
+          }} />
         </View>
       </If>
       <If when={form()}>

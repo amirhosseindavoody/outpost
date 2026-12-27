@@ -272,9 +272,9 @@ export function SourceControl(props: {
             <ResizablePanelGroup
               axis="vertical"
               handleAccessibilityLabel="Resize git graph"
-              handleStyle={{ height: GRAPH_HANDLE, backgroundColor: colors.border, cursor: "row-resize" }}
+              handleStyle={{ height: GRAPH_HANDLE, cursor: "row-resize" }}
               renderHandle={() => (
-                <View testID="git-graph-resize" style={{ height: GRAPH_HANDLE, alignSelf: "stretch", backgroundColor: colors.border, cursor: "row-resize" }} />
+                <View testID="git-graph-resize" style={{ height: GRAPH_HANDLE, alignSelf: "stretch", borderTopWidth: 1, borderColor: colors.border, cursor: "row-resize" }} />
               )}
               style={{ flex: 1, minHeight: 0 }}
             >
