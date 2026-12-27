@@ -5227,6 +5227,7 @@ test("the Markdown preview shows the workspace's images", async () => {
           return JSON.stringify({ path, text, revision: revision + 1, dirty: true, conflict: false, exists: true });
         },
         "WorkspaceHost.fsStat": (path: string) => {
+          if (path.endsWith(".md")) return JSON.stringify({ path, kind: "file", size: 200, content: "text" });
           if (!(path in sizes)) throw new Error("No such file or directory (os error 2)");
           return JSON.stringify({ path, kind: "file", size: sizes[path], modified_ms: 1, content: "image", mime: path.endsWith(".svg") ? "image/svg+xml" : "image/png" });
         },
@@ -5290,10 +5291,10 @@ test("a dark theme also colors what nsh draws itself", async () => {
     await app.waitFor("id:file-view");
     return app.spanStyle("id:file-view >> text:plain words").color;
   };
-  expect((await editorText(await opened("Light"))).startsWith(colors.foreground)).toBe(true);
-  expect((await editorText(await opened("Dark"))).startsWith(darkColors.foreground)).toBe(true);
   const ocean = { file: "ocean.json", text: JSON.stringify({ outpost: 1, name: "Ocean", extends: "light", colors: { background: "#001122", foreground: "#e0f0ff" } }) };
-  expect((await editorText(await opened("Ocean", [ocean]))).startsWith("#e0f0ff")).toBe(true);
+  expect(await editorText(await opened("Light"))).toBe(`${colors.foreground}ff`);
+  expect(await editorText(await opened("Dark"))).toBe(`${darkColors.foreground}ff`);
+  expect(await editorText(await opened("Ocean", [ocean]))).toBe("#e0f0ffff");
 });
 
 test("shows a Mermaid block as source when it cannot be drawn", async () => {
