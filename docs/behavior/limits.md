@@ -16,6 +16,7 @@ Every fixed size, count and timeout in outpost, in one place. The page each row 
 | Large files open per connection | 16 | |
 | `fs_read_range` / `fs_write` | up to 1 MiB per call | |
 | Image pasted into a Markdown file | up to 32 MiB | [Editor](../ui/editor-and-viewers.md#markdown) |
+| Image in the Markdown preview or the image viewer | up to 32 MiB | [Editor](../ui/editor-and-viewers.md#markdown) |
 | Archive listing | 10,000 members | [Openers](../concepts/openers.md) |
 | Tar read to find a member | up to 1 GiB | |
 | Copy between hosts | 2,000 files or 1 GiB | [Connections](../architecture/connections.md#several-hosts-in-one-window) |

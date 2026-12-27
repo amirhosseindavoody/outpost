@@ -282,6 +282,12 @@ function workspaceImages() {
   };
 }
 
+async function loadWebImage(uri: string): Promise<LoadedImage> {
+  if (!/^(https?:|data:image\/)/i.test(uri)) throw new Error("This image is not in the workspace or on the web");
+  const { width, height } = await Image.getSize(uri);
+  return { uri, width, height };
+}
+
 /** What the text says of an image: `<img width height>` give points or a share of the text's width. */
 type MarkdownImageNode = { src: string; alt?: string; width?: number | string; height?: number | string };
 
@@ -303,26 +309,20 @@ function MarkdownImage(props: {
   path: string;
   image: MarkdownImageNode;
   images: ReturnType<typeof workspaceImages>;
-  /** Changes when the files may have changed. */
-  revision: number;
+  /** Each change looks at the file again. */
+  shown: boolean;
 }) {
   const target = () => resolveMarkdownTarget(props.path, props.image.src);
-  const loaded = signal<LoadedImage | null>(null);
+  const start = target();
+  const loaded = signal<LoadedImage | null>(start.kind === "workspace" ? props.images.kept(start.path) : null);
   effect(() => {
-    void props.revision;
+    void props.shown;
     const to = target();
     let current = true;
     cleanup(() => { current = false; });
     const show = (image: LoadedImage | null) => { if (current) loaded.set(image); };
-    if (to.kind === "workspace") {
-      show(props.images.kept(to.path));
-      props.images.load(to.path).then(show, () => show(null));
-    } else if (to.kind === "external" || /^data:image\//i.test(props.image.src)) {
-      const uri = props.image.src.trim();
-      Image.getSize(uri).then((size) => show({ uri, width: size.width, height: size.height }), () => show(null));
-    } else {
-      show(null);
-    }
+    const loading = to.kind === "workspace" ? props.images.load(to.path) : loadWebImage(props.image.src.trim());
+    loading.then(show, () => show(null));
   });
   const size = () => markdownImageSize(props.image, loaded()!);
   return (
@@ -369,8 +369,8 @@ export function MarkdownPreview(props: {
   path: string;
   markdown: string;
   fontSize?: number;
-  /** Changes when the workspace's files may have changed, to look at the images again. */
-  revision?: number;
+  /** Whether its tab is the one shown. Coming back to it looks at the images' files again. */
+  shown?: boolean;
   onEdit: (next: string) => void;
   onOpenFile: (path: string, location?: FileLocation) => Promise<void>;
   onError: (failure: unknown) => void;
@@ -446,7 +446,7 @@ export function MarkdownPreview(props: {
           extensions={MARKDOWN_EXTENSIONS}
           codeBlockActions={[{ id: "copy", label: "Copy code" }]}
           renderCustom={(node) => renderCustomNode(node, monoSize(), copyMermaid)}
-          renderImage={(image) => <MarkdownImage path={props.path} image={image} images={images} revision={props.revision ?? 0} />}
+          renderImage={(image) => <MarkdownImage path={props.path} image={image} images={images} shown={props.shown ?? true} />}
           onLinkPress={({ url }) => handleLinkPress(url)}
           onTaskPress={({ index, checked }) => props.onEdit(toggleMarkdownTask(props.markdown, index, checked))}
           styles={{

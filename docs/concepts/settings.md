@@ -69,7 +69,7 @@ A theme is a JSON file in `themes/` next to `client.json`. It can extend `light`
 }
 ```
 
-`colors.terminal` sets the colors programs in a terminal use: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, and the same eight with `bright` in front (`brightBlack`, `brightRed` and so on). `background` and `foreground` in it apply to terminals only; without them a terminal takes the window's. Write them as `#rgb`, `#rrggbb` or `#rrggbbaa`. Colors a theme leaves out come from the theme it extends. The other 240 indexed colors and 24-bit colors stay as the program asks for them.
+`colors.terminal` sets the colors programs in a terminal use: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, and the same eight with `bright` in front (`brightBlack`, `brightRed` and so on). `background` and `foreground` in it apply to terminals only; without them a terminal takes the window's. Write them as `#rgb`, `#rrggbb` or `#rrggbbaa`. Colors a theme leaves out come from the theme it extends. The editor's code colors aren't in a theme file: they are the ones for a dark or a light window, whichever suits the theme's `background`, whatever mode the computer is in. The other 240 indexed colors and 24-bit colors stay as the program asks for them.
 
 **Select Theme** picks one. The display language is English, German or Persian: **Select Display Language**, or `locale` in `client.json` (`auto` or a tag such as `de` or `de-AT`). `auto` reads `LC_ALL`, then `LC_MESSAGES`, then `LANG`; Windows, `C`, `POSIX` and languages without a catalog use English. Both take effect after a restart, because the app reads them when it starts.
 
