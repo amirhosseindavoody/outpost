@@ -838,8 +838,9 @@ export function TerminalPane(props: {
     return titles()[tab.id] || `${tab.command.split("/").pop()} ${tab.id}`;
   }
 
-  /** What a tab says: a prompt's `user@host: ~/a/b` is just `b`; the tooltip has it all. */
+  /** What a tab says: the program, or for a prompt's `user@host: ~/a/b` just `b`; the tooltip has it all. */
   function shortLabel(tab: PtySession): string {
+    if (!titles()[tab.id]) return tab.command.split("/").pop() || tab.command;
     const label = tabLabel(tab);
     const place = /^[^\s@]+@[^:\s]+:\s*(.+)$/.exec(label)?.[1];
     return place ? place.replace(/\/$/, "").split("/").pop() || place : label;
