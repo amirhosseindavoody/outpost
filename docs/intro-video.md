@@ -43,3 +43,12 @@ DISPLAY=:99 scripts/intro-video/record.py /tmp/video --warm --until 5   # again,
 ```
 
 It stops any outpost that is running on the computer, as `scripts/linux-debug/app.sh` does.
+
+## The website's screenshots
+
+`scripts/site-screenshots/take.py` takes the pictures in `site/screenshots` from the same app, the same way, on the same project with some more files and history. Nothing runs it for you: run it after a change to how the window looks, look at every picture, and commit them. It needs a build and a display, as above:
+
+```sh
+DISPLAY=:99 scripts/site-screenshots/take.py site/screenshots
+cp site/screenshots/lsp-lint.png docs/screenshots/   # the language servers' page shows it too
+```
