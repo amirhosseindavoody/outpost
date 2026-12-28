@@ -2,6 +2,7 @@
 // installed that way, and fill in a package's own settings.
 import { signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input } from "nsh/base";
+import { keystrokeLabel } from "../keybindings";
 import { isGitUrl, type PackageEntry, type PackageSetting } from "../packages";
 import { installPackage, packageInstallAvailable, packageSettings, savePackageSettings, settingsChanges, uninstallPackage } from "../state/packageInstall";
 import { IconButton } from "../Icon";
@@ -121,7 +122,7 @@ export function PackageRowTools(props: {
   const note = signal("");
   const id = () => props.entry.id;
   const settings = () => props.entry.settings;
-  const keys = () => props.entry.kinds.flatMap((kind) => kind.methods.filter((method) => method.key).map((method) => `${method.key} runs ${method.palette ?? method.name}`));
+  const keys = () => props.entry.kinds.flatMap((kind) => kind.methods.flatMap((method) => method.key ? [`${keystrokeLabel(method.key)} runs ${method.palette ?? method.name}`] : []));
   const roles = () => props.entry.kinds.flatMap((kind) => kind.roles.filter((role) => role !== "viewer").map((role) => {
     if (role === "formatter") return `${kind.title} formats ${kind.formats.map((ext) => "." + ext).join(", ")}`;
     if (role === "language") return `${kind.title} is a language server for ${kind.languages.map((language) => language.id).join(", ")}`;
