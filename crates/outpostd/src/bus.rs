@@ -3,6 +3,7 @@
 //!
 //! Topics:
 //!   file.saved          {path}                       written through fs_write or buffer_save
+//!   files.changed       {files, folders, git, rescan} anything changed on disk, by anyone
 //!   selection.changed   {paths}                      a window's explorer selection
 //!   agent.status        {block, session, agent, title, status}
 //!   agent.touched       {block, session, paths}      files a session read or edited
@@ -23,8 +24,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const TOPICS: [&str; 9] = [
+pub const TOPICS: [&str; 10] = [
     "file.saved",
+    "files.changed",
     "selection.changed",
     "agent.status",
     "agent.touched",
@@ -36,6 +38,8 @@ pub const TOPICS: [&str; 9] = [
 ];
 
 const KEEP: usize = 1000;
+/// Of those, changes on disk: a build must not push out everything else.
+const KEEP_FILES: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
@@ -78,9 +82,13 @@ pub fn publish(root: &Path, topic: &'static str, data: Value) {
     };
     {
         let mut kept = events();
-        let count = kept.iter().filter(|item| item.root == root).count();
-        if count >= KEEP
-            && let Some(at) = kept.iter().position(|item| item.root == root)
+        let files = topic == "files.changed";
+        let limit = if files { KEEP_FILES } else { KEEP };
+        let counts = |item: &Kept| {
+            item.root == root && (!files || item.event.topic == topic)
+        };
+        if kept.iter().filter(|item| counts(item)).count() >= limit
+            && let Some(at) = kept.iter().position(counts)
         {
             kept.remove(at);
         }

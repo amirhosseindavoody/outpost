@@ -3,6 +3,7 @@
 // dock has one, so two explorers can show different folders side by side.
 import { signal } from "nsh";
 import { explorerTreeRows, parentFolder, type ExplorerEntry, type ExplorerTreeRow, type ExplorerViewOptions } from "../explorerOps";
+import { foldersToList, type FileChange } from "./fileChanges";
 
 export interface FileTreeOptions {
   /** Lists a workspace-relative folder ("" for the root). */
@@ -78,7 +79,20 @@ export function createFileTree(options: FileTreeOptions) {
     for (const path of shown) await load(path);
   }
 
+  /** Lists again what `change` touched. Folders that went away close. */
+  async function follow(change: FileChange) {
+    for (const path of foldersToList(change, Object.keys(tree()))) {
+      try {
+        await load(path);
+      } catch {
+        const { [path]: _gone, ...rest } = tree();
+        tree.set(rest);
+        expanded.set(expanded().filter((open) => open !== path && !within(path, open)));
+      }
+    }
+  }
+
   void load(options.root).catch(options.onError);
 
-  return { root, tree, expanded, selected, rows, toggle, navigate, up, reveal, refresh, select: (path: string | null) => selected.set(path) };
+  return { root, tree, expanded, selected, rows, toggle, navigate, up, reveal, refresh, follow, select: (path: string | null) => selected.set(path) };
 }

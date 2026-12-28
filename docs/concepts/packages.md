@@ -87,7 +87,7 @@ A block's program reads and writes JSON lines on stdin and stdout. What it write
 
 ### Events
 
-A block hears about the workspace without anyone calling it. List the topics in the kind's `"subscribe"`, or send `subscribe` later: `file.saved`, `selection.changed`, `agent.status`, `agent.touched`, `terminal.activity`, `terminal.exit`, `block.opened`, `block.closed` and `layout.changed`. Scripts and agents follow the same events with `outpost events --topic file.saved,agent.status`.
+A block hears about the workspace without anyone calling it. List the topics in the kind's `"subscribe"`, or send `subscribe` later: `file.saved` (saved through outpost), `files.changed` (anything on disk, by anyone, while a window or a follower is connected), `selection.changed`, `agent.status`, `agent.touched`, `terminal.activity`, `terminal.exit`, `block.opened`, `block.closed` and `layout.changed`. Scripts and agents follow the same events with `outpost events --topic file.saved,agent.status`.
 
 ### The dock
 

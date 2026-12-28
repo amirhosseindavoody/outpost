@@ -58,6 +58,7 @@ import {
   type PersistedEditorExtras,
 } from "./editorExtras";
 import { FileIcon } from "./fileIcons";
+import { workspaceFilesWatched } from "./workspaceEvents";
 import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
 import {
@@ -1274,11 +1275,20 @@ export function createFileEditor(
   }
 
   async function checkActive() {
-    if (!connected()) return;
     const file = active();
-    if (!file || notBuffer(file.path) || file.stale || operations.has(file.path) || timers.has(file.path)) return;
-    await enqueue(file.path, async () => {
-      if (!connected()) return;
+    if (!file || operations.has(file.path) || timers.has(file.path)) return;
+    await checkFiles([file.path]);
+  }
+
+  /** Reads open files again whose text on disk may have changed. */
+  async function checkFiles(paths: string[]) {
+    for (const path of paths) if (connected() && !notBuffer(path) && find(path)) await checkFile(path);
+  }
+
+  async function checkFile(path: string) {
+    await enqueue(path, async () => {
+      const file = find(path);
+      if (!file || file.stale || !connected()) return;
       const next = await refresh(file, "check");
       const current = find(file.path);
       if (!current || (next.revision === file.revision && next.dirty === file.dirty && next.conflict === file.conflict && next.exists === file.exists)) return;
@@ -1292,11 +1302,13 @@ export function createFileEditor(
 
   function poll() {
     if (disposed) return;
+    // The daemon reports changes itself while it watches the folders; the slow
+    // check is for file systems that report none, such as NFS.
     refreshTimer = setTimeout(async () => {
       try { await checkActive(); }
       catch (failure) { if (!disposed) onError(failure); }
       finally { poll(); }
-    }, 1200);
+    }, workspaceFilesWatched() ? 15_000 : 1200);
   }
   poll();
 
@@ -1717,7 +1729,7 @@ export function createFileEditor(
     findOpen, replaceOpen, queryReplaceMode, findQuery, replaceText, findOptions, findResult, currentMatchText, replaceNotice, findFocusSeq,
     applyPersistedSearchOptions, persistedSearchOptions, openFind, closeFind, updateFindQuery, toggleFindOption,
     findNext, findPrevious, replaceCurrent, skipMatch, replaceAllMatches, startQueryReplace, refreshCurrentMatchText,
-    synchronize, syncExternal, knownRevisions, applyDocumentEdit, applyBufferUpdates, prepareWorkspaceSwitch, clearWorkspace, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
+    synchronize, syncExternal, checkFiles, knownRevisions, applyDocumentEdit, applyBufferUpdates, prepareWorkspaceSwitch, clearWorkspace, connected, setConnected: (value: boolean) => connected.set(value), reconnectSync,
   };
 }
 

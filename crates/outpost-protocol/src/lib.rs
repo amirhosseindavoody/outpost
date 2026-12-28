@@ -11,7 +11,7 @@ pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 58;
+pub const VERSION: u32 = 59;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -671,6 +671,22 @@ pub enum StreamEvent {
     /// A package block started, stopped, or pushed a new view, title or
     /// activity. The client asks for the views it shows again (`view`).
     BlocksChanged { generation: u64 },
+    /// Files, folders or the repository changed on disk, whoever changed them.
+    /// Paths are relative to the root, which is an empty string in `folders`.
+    FilesChanged {
+        /// Files written, created, moved or deleted.
+        files: Vec<String>,
+        /// Folders whose entries changed.
+        folders: Vec<String>,
+        /// The repository's HEAD, index or refs changed.
+        git: bool,
+        /// More changed than the lists say: look at everything again.
+        rescan: bool,
+    },
+    /// Whether `files_changed` covers the whole workspace. Sent once the first
+    /// walk ends, and when that changes. A client that hears nothing, or
+    /// `complete: false`, checks for changes itself.
+    FilesWatched { complete: bool },
     /// Client commands claimed by this stream.
     ClientCommands { commands: Vec<QueuedClientCommand> },
     /// A stream frame the daemon could not use.
@@ -3085,6 +3101,19 @@ mod tests {
         assert_eq!(
             serde_json::to_value(StreamEvent::BlocksChanged { generation: 3 }).unwrap()["kind"],
             "blocks_changed"
+        );
+        assert_eq!(
+            serde_json::to_value(StreamEvent::FilesChanged {
+                files: vec!["src/a.rs".into()],
+                folders: vec![String::new()],
+                git: true,
+                rescan: false,
+            })
+            .unwrap(),
+            serde_json::json!({
+                "kind": "files_changed", "files": ["src/a.rs"], "folders": [""],
+                "git": true, "rescan": false,
+            })
         );
         let info = PackageInfo {
             id: "dev.outpost.counter".into(),

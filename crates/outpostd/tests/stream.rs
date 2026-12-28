@@ -382,6 +382,68 @@ fn stream_claims_and_pushes_client_commands_for_its_workspace() {
 }
 
 #[test]
+fn stream_reports_files_that_change_outside_the_daemon() {
+    let daemon = Daemon::start(None);
+    let workspace = daemon.workspace();
+    fs::create_dir_all(workspace.join("src")).unwrap();
+    fs::create_dir_all(workspace.join("node_modules/dep")).unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&workspace)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    git(&["init", "-q"]);
+    let mut stream = daemon.stdio();
+    stream.subscribe(&workspace);
+    let watched = |stream: &mut StdioDaemon| {
+        stream.event_where(WAIT, |event| match event {
+            StreamEvent::FilesWatched { complete } => Some(complete),
+            _ => None,
+        })
+    };
+    assert_eq!(watched(&mut stream), Some(true));
+
+    fs::write(workspace.join("node_modules/dep/a.js"), "ignored").unwrap();
+    fs::write(workspace.join("src/new.rs"), "fn new() {}").unwrap();
+    let changed = |stream: &mut StdioDaemon| {
+        stream.event_where(WAIT, |event| match event {
+            StreamEvent::FilesChanged {
+                files,
+                folders,
+                git,
+                rescan,
+            } => Some((files, folders, git, rescan)),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        changed(&mut stream),
+        Some((vec!["src/new.rs".into()], vec!["src".into()], false, false))
+    );
+
+    // Asking Git for the status must not wake the watch again.
+    let mut client = daemon.stdio();
+    client.open(&workspace);
+    git(&["add", "."]);
+    let (files, _, git_changed, _) = changed(&mut stream).expect("the index changed");
+    assert!(git_changed && files.is_empty(), "{files:?}");
+    let _ = stream.event_where(QUIET, |_| None::<()>);
+    assert!(matches!(
+        client.request(Request::GitStatus),
+        Response::GitStatus { .. }
+    ));
+    let quiet = stream.event_where(QUIET, |event| {
+        matches!(event, StreamEvent::FilesChanged { .. }).then_some(event)
+    });
+    assert_eq!(quiet, None);
+}
+
+#[test]
 fn stream_signals_language_server_activity_for_its_workspace() {
     let temp = tempfile::tempdir().unwrap();
     let script = temp.path().join("server.py");

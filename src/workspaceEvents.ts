@@ -2,6 +2,7 @@ import { signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
 import type { AgentEvent } from "./agentTranscript";
 import { isDisconnectError } from "./session";
+import type { FileChange } from "./state/fileChanges";
 
 export type LspInstallStatus = {
   server: string;
@@ -26,6 +27,8 @@ export type WorkspaceEventListener = {
   agents?: () => void;
   /** A package block started, stopped, or pushed a view, title or activity. */
   blocks?: () => void;
+  /** Files, folders or the repository changed on the workspace's disk. */
+  files?: (change: FileChange) => void;
   /** Transcript events pushed since the previous wait. The caller dedupes by `seq`. */
   agentEvents?: (events: readonly AgentEvent[]) => void;
   /** Client commands as `{"commands": [...]}`, the shape of `clientCommandPoll`. */
@@ -44,6 +47,8 @@ type Pushed = {
   agents?: number;
   agent_events?: AgentEvent[];
   blocks?: number;
+  files?: FileChange | null;
+  files_watched?: boolean | null;
 };
 
 /** How long one wait lasts before the loop asks again. */
@@ -61,6 +66,16 @@ let agentsSeen = 0;
 let blocksSeen = 0;
 /** Turns false when the native module cannot stream, so listeners poll instead. */
 const supported = signal(true);
+const watched = signal(false);
+
+/**
+ * Whether the daemon reports every change in the workspace's folders. While it
+ * is false (an older host, too many folders, no connection) panels check for
+ * changes themselves.
+ */
+export function workspaceFilesWatched(): boolean {
+  return watched();
+}
 
 /**
  * Whether the window gets pushed events. Effects that read this rerun and
@@ -95,6 +110,7 @@ async function run() {
       try {
         pushed = JSON.parse(await WorkspaceHost.workspaceEventsNext(lspSeen, ptysSeen, commandsAfter(), waitMs));
       } catch (failure) {
+        watched.set(false);
         if (!isDisconnectError(failure)) {
           // Poll for a while, then try the stream again.
           supported.set(false);
@@ -116,6 +132,7 @@ async function run() {
       lspSeen = pushed.lsp;
       ptysSeen = pushed.ptys;
       agentsSeen = agents;
+      if (typeof pushed.files_watched === "boolean") watched.set(pushed.files_watched);
       const commands = pushed.commands.length ? JSON.stringify({ commands: pushed.commands }) : null;
       for (const listener of [...listeners]) {
         if (pushed.lsp_installs?.length) listener.lspInstalls?.(pushed.lsp_installs);
@@ -123,6 +140,7 @@ async function run() {
         if (ptysChanged) listener.ptys?.();
         if (agentsChanged) listener.agents?.();
         if (blocksChanged) listener.blocks?.();
+        if (pushed.files) listener.files?.(pushed.files);
         if (agentEvents.length) listener.agentEvents?.(agentEvents);
         if (commands) listener.commands?.(commands);
       }

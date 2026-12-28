@@ -190,6 +190,75 @@ async function openTerminalAgents(app: Awaited<ReturnType<typeof open>>) {
   await chooseIn(app, "id:agent-more", "Terminal agents");
 }
 
+test("shows files, text and Git changes that arrive from outside, without a refresh", async () => {
+  const base = modules()["outpost-native"];
+  const entry = (name: string, kind = "file") => ({ name, kind, ignored: false });
+  let rootEntries = [entry("src", "directory"), entry("README.md")];
+  let text = "one";
+  let revision = 0;
+  let gitEntries: unknown[] = [];
+  let graphs = 0;
+  let queued: unknown;
+  const listed: string[][] = [];
+  const app = await open("./App.tsx", {
+    platform: "linux", width: 1100, height: 720,
+    modules: {
+      "outpost-native": {
+        ...base,
+        "WorkspaceHost.open": () => JSON.stringify({ target: "local", root: "/home/dev/project", entries: rootEntries }),
+        "WorkspaceHost.list": (path: string) => JSON.stringify(path === "." ? rootEntries : [entry("main.rs")]),
+        "WorkspaceHost.listMany": (paths: string[]) => {
+          listed.push(paths);
+          return JSON.stringify(paths.map((path) => ({ path, entries: path === "." ? rootEntries : [entry("main.rs")] })));
+        },
+        "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({ path, text, revision, dirty: false, conflict: false, exists: true }),
+        "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({ path, text, revision, dirty: false, conflict: false, exists: true }),
+        "WorkspaceHost.gitStatus": () => JSON.stringify({ repo: true, branch: "main", entries: gitEntries }),
+        "WorkspaceHost.gitGraph": () => { graphs += 1; return JSON.stringify({ rows: [], has_more: false }); },
+        "WorkspaceHost.workspaceEventsNext": async (lsp: number, ptys: number) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          const files = queued;
+          queued = undefined;
+          return JSON.stringify({ lsp, ptys, commands: [], files, files_watched: true });
+        },
+      },
+    },
+  });
+  await app.waitFor("id:entry-README.md");
+  await app.press("id:entry-README.md");
+  await app.waitFor("id:file-view");
+  expect(app.value("id:file-view")).toBe("one");
+  await app.press("id:entry-src");
+  await app.waitFor("id:entry-src/main.rs");
+
+  // Another program makes a file and rewrites the open one.
+  const graphsBefore = graphs;
+  rootEntries = [entry("src", "directory"), entry("README.md"), entry("made-outside.txt")];
+  text = "two";
+  revision = 1;
+  gitEntries = [{ path: "README.md", staged: " ", unstaged: "M" }];
+  listed.length = 0;
+  queued = { files: ["README.md", "made-outside.txt"], folders: [""], git: false, rescan: false };
+  await app.waitFor("id:entry-made-outside.txt");
+  await app.waitUntil(() => app.value("id:file-view") === "two");
+  await app.waitFor("text:main*");
+  // Only the folder that changed is listed, and commits are not read again.
+  expect(listed).toEqual([["."]]);
+  expect(graphs).toBe(graphsBefore);
+
+  // A commit from a terminal changes no file.
+  gitEntries = [];
+  queued = { files: [], folders: [], git: true, rescan: false };
+  await app.waitUntil(() => app.shows("text:main"));
+  await app.waitUntil(() => graphs > graphsBefore);
+  expect(listed.length).toBe(1);
+
+  // After lost notices everything shown is read again.
+  queued = { files: [], folders: [], git: false, rescan: true };
+  await app.waitUntil(() => listed.length === 2);
+  expect(listed[1]).toEqual([".", "src"]);
+});
+
 test("browses folders and opens a daemon file", async () => {
   const app = await open("./App.tsx", { platform: "linux", width: 1050, height: 700, modules: modules() });
   await app.waitFor("id:entry-src");

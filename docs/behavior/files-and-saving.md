@@ -26,6 +26,16 @@ If the file changed on disk while you had unsaved edits, the editor shows **The 
 
 A file without unsaved edits simply reloads when it changes on disk.
 
+## Changes made outside outpost
+
+The daemon watches the workspace's folders on the host that has them, and tells every window what changed. The window then reads only that: it lists the folders whose entries changed, checks the open files that were written, and asks Git for the status again. So a file an agent makes in a terminal appears in the explorer, and a `git commit` typed in a shell empties Source Control, both without a refresh and without the window asking on a timer.
+
+- Folders your ignore rules leave out, and `.git`, `node_modules`, `vendor`, `target`, `build` and `dist`, aren't watched. Files made there show after **Refresh**.
+- A burst, such as a checkout or a build, is gathered for 60 ms and arrives as one change. If it touches more than 400 paths the window looks at everything it shows again.
+- If the host can't watch every folder (the kernel allows a user only so many, `fs.inotify.max_user_watches`), or the file system reports no changes, as NFS doesn't for another machine's writes, the window checks the file you are editing itself.
+
+Scripts and package blocks hear the same changes as the event `files.changed`: `outpost events --topic files.changed`.
+
 ## Unsaved work survives
 
 The daemon checkpoints every dirty buffer, and every untitled buffer, in its private state folder. If the window closes, the connection drops or the daemon restarts, the drafts come back the next time the file opens. Untitled buffers must be given a path before they can be saved.
