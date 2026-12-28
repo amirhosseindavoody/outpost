@@ -34,7 +34,7 @@ Each workspace setting can **Inherit** the Local value or override it with **On*
 
 ## Packages
 
-![The Packages category with Install from Git and the demo notes package](../images/settings-packages.png)
+![The Packages category with Install from Git and a package this host can't run](../images/settings-packages.png)
 
 - **Reload packages** reads the manifests again.
 - **Install from Git** takes a repository URL and an optional branch or tag; the window asks before the daemon installs it.
