@@ -16,7 +16,8 @@ import {
   type EditorSelection,
 } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
-import { isUntitledPath, type BufferRevision, type FileEditorState, type WorkspaceEditBufferUpdate } from "./FileEditor";
+import { isUntitledPath } from "./editor/labels";
+import { type BufferRevision, type FileEditorState, type WorkspaceEditBufferUpdate } from "./FileEditor";
 import { isVirtualBufferPath } from "./clientCommands";
 import { isDisconnectError } from "./session";
 import { watchWorkspaceEvents, workspaceEventsAvailable, type LspInstallStatus } from "./workspaceEvents";
@@ -395,7 +396,6 @@ function buildSignatureView(help: SignatureHelpPayload, activeIndex: number): Si
     count: signatures.length,
   };
 }
-
 
 export function language(path: string, ctx?: LanguageContext) {
   return languageIdForHint(editorLanguageHint(path, ctx));

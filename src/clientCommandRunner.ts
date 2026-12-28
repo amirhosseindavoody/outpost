@@ -2,7 +2,7 @@ import { effect, signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
 import { lookupCommand, parseClientCommands, pathInsideWorkspace, type QueuedClientCommand } from "./clientCommands";
 import { isDisconnectError } from "./session";
-import type { FileLocation } from "./TerminalPane";
+import type { FileLocation } from "./terminal/locations";
 import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
 
 /// What the client command runner needs from the window that owns it.
@@ -13,6 +13,8 @@ export type ClientCommandHost = {
   root(): string | null;
   openFile(path: string, location?: FileLocation): Promise<unknown>;
   isFileOpen(path: string): boolean;
+  /// Adds a folder on this host to the window's workspaces and shows it.
+  openFolder(path: string): Promise<unknown>;
   /// The last error shown in the window, used as the result of a failed open.
   lastError(): string;
   actions(): readonly { id: string; run(): unknown }[];
@@ -103,6 +105,13 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
         host.focusWindow();
         if (command.wait) rememberWait(relative, id);
         else await complete(id, "opened");
+        return;
+      }
+      if (command.type === "open_folder") {
+        // The window leaves this workspace's connection, so it answers first.
+        await complete(id, "opened");
+        host.focusWindow();
+        await host.openFolder(command.path);
         return;
       }
       if (command.type === "run_action") {

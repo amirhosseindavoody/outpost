@@ -2,7 +2,7 @@ import { PanelHeader } from "./ui";
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { MarkdownPreview } from "./MarkdownPreview";
-import type { FileLocation } from "./TerminalPane";
+import type { FileLocation } from "./terminal/locations";
 import { tourDescriptionIsSimpleMarkdown, type CodeTour } from "./tours";
 import { t } from "./i18n";
 import { colors, fontSize, radius, space } from "./theme";

@@ -1,15 +1,9 @@
 import { expect, open, test } from "nsh/test";
 import { logDecorations } from "./src/logHighlight";
-import {
-  applyTerminalModeSequence,
-  createTerminalModeState,
-  encodeMouseReport,
-  parseTerminalLocation,
-  terminalMouseReports,
-  terminalLocationAt,
-} from "./src/TerminalPane";
+import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, terminalMouseReports } from "./src/terminal/mouse";
+import { parseTerminalLocation, terminalLocationAt } from "./src/terminal/locations";
 import { isMarkdownFile, markdownImageSize, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
-import { pathBreadcrumbSegments } from "./src/FileEditor";
+import { pathBreadcrumbSegments } from "./src/editor/labels";
 import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
 import { fileIconAsset } from "./src/fileIcons";
 import { createNavigationHistory } from "./src/navigation";

@@ -8,7 +8,7 @@ Terminals are shells the daemon runs (see [terminals](../concepts/terminals.md))
 
 - **Tabs**: one per terminal, named by the shell (OSC 0 or 2) and shortened to the folder or program; point at a tab for the full title and the close button. A terminal that reports a state (OSC 7501) shows a colored dot.
 - **New terminal** (`+`) at the right end of the tabs. The panel collapses when it has no terminals; **New terminal** in the palette (or `Ctrl+Shift+T` in a terminal) opens one.
-- **"…"** holds the rest: **Split right**, **Split down**, **Move to the other split**, **Move to Editor Area**, **Find in scrollback**, **Send selected line**, **Hold output**, **Send every key to the shell** (`Escape` leaves), **Restart shell** and **Close terminal**.
+- **"…"** holds the rest: **Split right**, **Split down**, **Move to the other split**, **Move to Editor Area**, **Run** (see [run configurations](#run-configurations)), **Find in scrollback**, **Send selected line**, **Hold output**, **Send every key to the shell** (`Escape` leaves), **Restart shell** and **Close terminal**.
 - **Splits**: each pane shows one terminal. Drag the panel's top edge to change its height, or hide the whole panel with its button in the title bar.
 - **A small note** in the corner appears only when there is something to say, such as output being held, with a button to follow it again.
 - **Right-click** a tab for **Move to Editor Area** and **Close terminal**.
@@ -16,6 +16,36 @@ Terminals are shells the daemon runs (see [terminals](../concepts/terminals.md))
 When the shell exits, the note offers to restart it. After a daemon restart the saved scrollback shows above the new shell, and a program that registered a resume command shows a **Resume** bar:
 
 ![The Resume bar offering to start the previous program again](../images/terminal-resume.png)
+
+## Run configurations
+
+A run configuration is a command the workspace keeps, with a name and, if it needs them, a folder and environment variables. **Run › New run configuration** in "…", or **Run: New configuration** in the palette, opens a form for one. Run it from the same menu, the palette or the dashboard: it starts in a new terminal. **Run › Change** opens the form again.
+
+They are kept in `.outpost/commands.json`, which you can commit so that everyone on the project has them:
+
+```json
+[
+  {
+    "id": "serve",
+    "title": "Serve",
+    "command": "npm run dev",
+    "cwd": "web",
+    "env": { "PORT": "8080" }
+  }
+]
+```
+
+| Field | Holds |
+| --- | --- |
+| `id` | Letters, digits, `.`, `_` and `-`. `outpost run run:<id>` runs it from a terminal. |
+| `title` | The name in the menus. |
+| `command` | One line for the shell. |
+| `cwd` | A folder in the workspace, optional. |
+| `env` | Variables for this command only, optional. |
+
+An open Python or shell file has a **▷** button above its text, which saves it and runs it in a new terminal. The program is the one on the file's `#!` line, or `python3` and `bash`.
+
+Both work only in a [trusted workspace](../concepts/trust.md).
 
 ## Terminal blocks in the dock
 

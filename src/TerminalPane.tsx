@@ -1,5 +1,5 @@
 import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, platform, signal } from "nsh";
-import { Menu } from "nsh/desktop";
+import { Menu, type MenuItem } from "nsh/desktop";
 import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
 import { Button, Input, Terminal, type TerminalRef } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
@@ -21,8 +21,9 @@ import {
 import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, font as themeFont, fontSize, layout, radius, space, styles, terminalColors } from "./theme";
+import { parseTerminalLocation, terminalLocationAt, type FileLocation } from "./terminal/locations";
+import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, mouseModifierBits, terminalMouseReports, type TerminalMouseStep } from "./terminal/mouse";
 
-export type FileLocation = { path: string; line?: number; column?: number };
 
 export type PtySession = {
   id: string;
@@ -49,19 +50,6 @@ function hasPtyStream(): boolean {
     && typeof WorkspaceHost.ptyStreamSend === "function"
     && typeof WorkspaceHost.ptyStreamClose === "function";
 }
-export type TerminalMouseMode = 0 | 1000 | 1002 | 1003;
-export type TerminalMouseEncoding = "x10" | "utf8" | "sgr";
-
-export type TerminalModeState = {
-  bracketedPaste: boolean;
-  altScreen: boolean;
-  appCursor: boolean;
-  mouseMode: TerminalMouseMode;
-  mouseEncoding: TerminalMouseEncoding;
-  alternateScroll: boolean;
-  inSyncUpdate: boolean;
-};
-
 const font = themeFont.mono;
 const defaultFontSize = 13;
 const scrollbackLines = 4000;
@@ -74,209 +62,11 @@ const terminalInset = { x: space.base, y: space.snug };
 const pasteKeys = platform.os === "windows" ? ["ctrl+shift+v", "ctrl+v"] : ["ctrl+shift+v"];
 const buttonText = { color: colors.primary, fontSize: fontSize.sm };
 
-export function createTerminalModeState(): TerminalModeState {
-  return {
-    bracketedPaste: false,
-    altScreen: false,
-    appCursor: false,
-    mouseMode: 0,
-    mouseEncoding: "x10",
-    alternateScroll: true,
-    inSyncUpdate: false,
-  };
-}
-
-export function applyTerminalModeSequence(state: TerminalModeState, sequence: string) {
-  if (sequence === "\x1bc") {
-    Object.assign(state, createTerminalModeState());
-    return;
-  }
-  const match = /^\x1b\[\?([\d;]+)([hl])$/.exec(sequence);
-  if (!match) return;
-  const enable = match[2] === "h";
-  for (const rawCode of match[1].split(";")) {
-    switch (Number(rawCode)) {
-      case 1:
-        state.appCursor = enable;
-        break;
-      case 47:
-      case 1047:
-      case 1049:
-        state.altScreen = enable;
-        break;
-      case 1000:
-        if (enable) state.mouseMode = 1000;
-        else if (state.mouseMode === 1000) state.mouseMode = 0;
-        break;
-      case 1002:
-        if (enable) state.mouseMode = 1002;
-        else if (state.mouseMode === 1002) state.mouseMode = 0;
-        break;
-      case 1003:
-        if (enable) state.mouseMode = 1003;
-        else if (state.mouseMode === 1003) state.mouseMode = 0;
-        break;
-      case 1005:
-        if (enable) state.mouseEncoding = "utf8";
-        else if (state.mouseEncoding === "utf8") state.mouseEncoding = "x10";
-        break;
-      case 1006:
-        if (enable) state.mouseEncoding = "sgr";
-        else if (state.mouseEncoding === "sgr") state.mouseEncoding = "x10";
-        break;
-      case 1007:
-        state.alternateScroll = enable;
-        break;
-      case 2004:
-        state.bracketedPaste = enable;
-        break;
-      case 2026:
-        state.inSyncUpdate = enable;
-        break;
-    }
-  }
-}
-
-export function mouseModifierBits(modifiers: Pick<Modifiers, "shift" | "alt" | "control">): number {
-  return (modifiers.shift ? 4 : 0) | (modifiers.alt ? 8 : 0) | (modifiers.control ? 16 : 0);
-}
-
-/** A mouse change over a terminal that reports the mouse, by button code (0 left, 1 middle, 2 right). */
-export type TerminalMouseStep =
-  | { kind: "down"; button: number }
-  | { kind: "move"; pressed: number | null }
-  | { kind: "up"; button: number };
-
-export type TerminalMouseReport = { code: number; release: boolean; motion: boolean };
-
-/**
- * The reports a mouse change sends in mouse mode `mode` (1000, 1002 or 1003),
- * and the button held after it. nsh 0.9 hears a press only for the primary
- * button (and the secondary through its context menu), so a middle button held
- * down reports its press on its first motion, and a click no press announced
- * reports press and release together on release.
- */
-export function terminalMouseReports(
-  mode: number,
-  held: number | null,
-  step: TerminalMouseStep,
-): { reports: TerminalMouseReport[]; held: number | null } {
-  const reports: TerminalMouseReport[] = [];
-  if (step.kind === "down") {
-    if (held !== null && held !== step.button) reports.push({ code: held, release: true, motion: false });
-    if (held !== step.button) reports.push({ code: step.button, release: false, motion: false });
-    return { reports, held: step.button };
-  }
-  if (step.kind === "move") {
-    let next = held;
-    if (step.pressed !== null && held === null) {
-      reports.push({ code: step.pressed, release: false, motion: false });
-      next = step.pressed;
-    }
-    if (mode === 1003) reports.push({ code: next ?? 3, release: false, motion: true });
-    else if (mode === 1002 && next !== null) reports.push({ code: next, release: false, motion: true });
-    return { reports, held: next };
-  }
-  if (held === null) {
-    // A primary release without its press (it went down outside) reports nothing.
-    if (step.button === 0) return { reports, held };
-    reports.push({ code: step.button, release: false, motion: false });
-    reports.push({ code: step.button, release: true, motion: false });
-    return { reports, held };
-  }
-  reports.push({ code: held, release: true, motion: false });
-  return { reports, held: null };
-}
-
 /** How long a primary release waits for drag motion that shows the button is still down. */
 const PRIMARY_RELEASE_DELAY_MS = 80;
 
 /** How wide the gutter over the terminal's scrollbar is, which no drag may reach on the alternate screen. */
 export const TERMINAL_SCROLLBAR_GUARD = 14;
-
-export function encodeMouseReport(
-  encoding: TerminalMouseEncoding,
-  buttonCode: number,
-  col: number,
-  row: number,
-  release: boolean,
-): string {
-  const c = Math.max(1, Math.floor(col));
-  const r = Math.max(1, Math.floor(row));
-  if (encoding === "sgr") {
-    return `\x1b[<${buttonCode};${c};${r}${release ? "m" : "M"}`;
-  }
-  const encodedButton = release ? (buttonCode & ~3) | 3 : buttonCode;
-  if (encoding === "utf8") {
-    return `\x1b[M${String.fromCodePoint(32 + encodedButton, 32 + Math.min(2015, c), 32 + Math.min(2015, r))}`;
-  }
-  if (c > 223 || r > 223 || encodedButton > 223) return "";
-  return `\x1b[M${String.fromCharCode(32 + encodedButton, 32 + c, 32 + r)}`;
-}
-
-function unwrapOuterDelimiters(raw: string): string {
-  let token = raw.trim().replace(/^[<"'`[{]+|[>"'`}]+$/g, "");
-  token = token.replace(/^\[(.*)\]$/, "$1").replace(/[,;:]+$/, "");
-  if (token.startsWith("(") && token.endsWith(")")) {
-    token = token.slice(1, -1);
-  } else {
-    token = token.replace(/^\(+/, "");
-    if (!/\(\d+(?:,\d+)?\)$/.test(token)) {
-      token = token.replace(/\)+$/, "");
-    }
-  }
-  token = token.replace(/[\]]+$/, "");
-  return token.trim();
-}
-
-export function parseTerminalLocation(value: string): FileLocation | undefined {
-  let token = unwrapOuterDelimiters(value);
-  if (!token) return;
-
-  let path = token;
-  let line: number | undefined;
-  let column: number | undefined;
-
-  const fragmentMatch = /^(.+?)#L(\d+)(?:C(\d+))?(?:-L\d+(?:C\d+)?)?$/.exec(token);
-  const parenMatch = fragmentMatch ? null : /^(.+?)\((\d+)(?:,(\d+))?\)$/.exec(token);
-  const colonMatch = fragmentMatch || parenMatch ? null : /^(.+?):(\d+)(?::(\d+))?[:.]?$/.exec(token);
-
-  if (fragmentMatch) {
-    path = fragmentMatch[1];
-    line = Number(fragmentMatch[2]);
-    column = fragmentMatch[3] ? Number(fragmentMatch[3]) : undefined;
-  } else if (parenMatch) {
-    path = parenMatch[1];
-    line = Number(parenMatch[2]);
-    column = parenMatch[3] ? Number(parenMatch[3]) : undefined;
-  } else if (colonMatch) {
-    path = colonMatch[1];
-    line = Number(colonMatch[2]);
-    column = colonMatch[3] ? Number(colonMatch[3]) : undefined;
-  } else if (token !== "." && token !== "..") {
-    path = token.replace(/([^.])\.+$/, "$1");
-  }
-
-  const fileUri = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(path);
-  if (fileUri) path = fileUri[1];
-  else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return;
-
-  if (!path || /[\r\n]/.test(path)) return;
-  if ([line, column].some((part) => part !== undefined && (!Number.isSafeInteger(part) || part < 1))) return;
-  return { path, line, column };
-}
-
-export function terminalLocationAt(text: string, index: number): FileLocation | undefined {
-  const pattern =
-    /"[^"\r\n]+"(?:\(\d+(?:,\d+)?\)|#L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?|(?::\d+){0,2})|'[^'\r\n]+'(?:\(\d+(?:,\d+)?\)|#L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?|(?::\d+){0,2})|[^\s<>"'`]+/g;
-  for (const match of text.matchAll(pattern)) {
-    const start = match.index ?? 0;
-    if (index >= start && index < start + match[0].length) {
-      const unquoted = match[0].replace(/^(["'])(.*?)\1/, "$2");
-      return parseTerminalLocation(unquoted);
-    }
-  }
-}
 
 type SessionAction = "find" | "capture" | "send" | "follow" | "mouse";
 
@@ -294,6 +84,8 @@ export function TerminalPane(props: {
   onAgentTranscript?: (id: string, text: string) => void;
   onInsertAnswer?: () => void;
   onHideAgent?: () => void;
+  /** The entry for the workspace's run configurations in the "…" menu. */
+  runMenu?: () => MenuItem;
   onFocusChange?: (focused: boolean) => void;
   onDirectory: (cwd: string) => void;
   onFile: (location: FileLocation) => void;
@@ -854,6 +646,7 @@ export function TerminalPane(props: {
       { label: t("terminal.splitDown"), onSelect: () => { void split("column"); } },
       { label: t("terminal.moveSplit"), disabled: !canMove(), onSelect: moveToSplit },
       { label: t("terminal.moveToEditor"), disabled: none, onSelect: () => { const id = focused(); if (id) moveToDock(id); } },
+      ...(props.runMenu ? [{ type: "separator" as const }, props.runMenu()] : []),
       { type: "separator" },
       { label: t("terminal.find"), disabled: none, onSelect: () => runSessionAction("find") },
       { label: t("terminal.sendLine"), disabled: none, onSelect: () => runSessionAction("send") },

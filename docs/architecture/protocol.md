@@ -45,7 +45,7 @@ This removes a round trip per terminal update over SSH, and terminal output neve
 
 ## Client commands
 
-The CLI drives a window through a queue the daemon keeps. `outpost open`, `outpost run`, `outpost show` and `outpost open <url>` post a command (`open`, `run_action`, `show_buffer`, `open_url`, `show_block`). A window of that workspace claims it, does it, and posts a result, which `outpost open --wait` waits for. A command nobody claims within 30 seconds stays unclaimed.
+The CLI drives a window through a queue the daemon keeps. `outpost open`, `outpost run`, `outpost show` and `outpost open <url>` post a command (`open`, `open_folder`, `run_action`, `show_buffer`, `open_url`, `show_block`). A window of that workspace claims it, does it, and posts a result, which `outpost open --wait` waits for. A command nobody claims within 30 seconds stays unclaimed.
 
 ## The block API
 

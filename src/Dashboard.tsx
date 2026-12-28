@@ -4,7 +4,7 @@ import { IconButton } from "./Icon";
 import { t } from "./i18n";
 import type { CodeTour } from "./tours";
 import { colors, fontSize, layout, radius, space } from "./theme";
-import type { WorkspaceCommand } from "./workspaceScripts";
+import type { WorkspaceCommand } from "./run/commands";
 
 export type DashboardGit = {
   branch: string | null;

@@ -7,7 +7,7 @@
 import { effect, signal, Text, View } from "nsh";
 import { WorkspaceHost } from "outpost-native";
 import { MarkdownPreview } from "../MarkdownPreview";
-import type { FileLocation } from "../TerminalPane";
+import type { FileLocation } from "../terminal/locations";
 import { colors, fontSize, space } from "../theme";
 
 export const PREVIEW_PREFIX = "block:preview:";
