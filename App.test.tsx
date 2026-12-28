@@ -7530,6 +7530,42 @@ test("a package's opener shows a .note file in its block, and a button calls a m
   expect(started[1]).toEqual({ kind: "user.notes/board", args: {} });
 });
 
+for (const platform of ["linux", "windows"] as const) {
+  test(`a package's shortcut in Settings reads as the keys to press on ${platform}`, async () => {
+    const app = await open("App.tsx", {
+      platform,
+      width: 1200,
+      height: 760,
+      modules: {
+        "outpost-native": {
+          ...modules()["outpost-native"],
+          "WorkspaceHost.listPackages": () => JSON.stringify({ type: "packages", packages: [{
+            id: "user.notes",
+            name: "Notes",
+            version: "1.0.0",
+            source: "user",
+            path: "/home/dev/.config/outpost/packages/user.notes",
+            enabled: true,
+            kinds: [{
+              kind: "board",
+              title: "Board",
+              show: "view",
+              run: ["./board"],
+              methods: [{ name: "summary", palette: "Show the notes", key: "mod+alt+n" }, { name: "clear" }],
+            }],
+          }] }),
+        },
+      },
+    });
+    await app.waitFor("id:entry-src");
+    await app.press("id:open-settings");
+    await app.waitFor("id:settings-view");
+    await app.press("id:settings-category-packages");
+    await app.waitFor("id:pkg-keys-user.notes");
+    expect(app.texts()).toContain("Keys: Ctrl+Alt+N runs Show the notes");
+  });
+}
+
 test("opens another workspace beside this one, previews its file and copies files both ways", async () => {
   const copies: Array<[string, string, string, string]> = [];
   const devbox = "devbox:/srv/app";

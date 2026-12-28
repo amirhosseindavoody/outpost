@@ -53,7 +53,7 @@ test("a package's blocks add a sidebar section, an opener, palette commands and 
   await app.waitFor("id:settings-view");
   await app.press("id:settings-category-packages");
   await app.waitFor("id:package-row-workspace-demo.notes", { timeout: 10_000 });
-  expect(says(app, "mod+alt+n runs Show the notes")).toBe(true);
+  expect(says(app, "Ctrl+Alt+N runs Show the notes")).toBe(true);
   await app.screenshot(`${out}/n4-settings.png`);
   await app.press("id:package-enabled-workspace-demo.notes");
   await app.waitUntil(() => !app.shows("id:pkg-sidebar-demo-notes-recent"), { timeout: 15_000 });

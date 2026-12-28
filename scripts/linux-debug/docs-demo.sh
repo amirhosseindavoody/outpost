@@ -53,7 +53,7 @@ echo "helper started (log: $work/docs-helper.log)"
 if [ "${1:-}" = helper ]; then helper; exit 0; fi
 
 "$tools/app.sh" stop
-rm -rf "$dir" "$work/home" "$shots"
+rm -rf "$dir" "$dir.git" "$work/home" "$shots"
 mkdir -p "$shots" "$XDG_CONFIG_HOME/outpost"
 "$tools/app.sh" demo "$dir" >/dev/null
 
@@ -79,6 +79,10 @@ printf '# Notes\n\nThe tide table updates every morning.\n' >docs/notes.md
 printf 'An old file the agent moves.\n' >old.txt
 git add -A
 git -c user.name=Demo -c user.email=demo@example.com commit -qm "Start the demo"
+# A remote that has the first commit only, so that the status bar has a commit to push.
+git init -q --bare "$dir.git"
+git remote add origin "$dir.git"
+git push -q -u origin main
 printf '\nRun `cargo run` to try it.\n' >>README.md
 git add README.md
 git -c user.name=Demo -c user.email=demo@example.com commit -qm "Say how to run the demo"
