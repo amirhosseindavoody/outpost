@@ -4,6 +4,7 @@
 use crate::config::*;
 use crate::connection::*;
 use crate::devcontainer::*;
+use crate::repositories::git_request;
 use crate::terminal::terminal_text;
 use nsh_core::prelude::*;
 use outpost::remote;
@@ -108,6 +109,18 @@ pub(crate) fn workspace_config_request(request: Request) -> Result<String, Strin
 /// Lists and reads files in the connected workspace.
 #[module]
 pub struct WorkspaceHost;
+
+/// Sends a Git request whose answer says nothing more than that it worked.
+async fn git_done(request: Request) -> Result<(), String> {
+    git_request(request).await.map(|_| ())
+}
+
+fn git_ref(json: Option<String>) -> Result<Option<GitDiffRef>, String> {
+    json.filter(|text| !text.trim().is_empty())
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|error| format!("Invalid Git ref: {error}"))
+}
 
 #[module]
 impl WorkspaceHost {
@@ -1481,76 +1494,86 @@ impl WorkspaceHost {
         .map(|_| ())
     }
 
-    /// Inspect Git repository status in the open workspace.
-    pub async fn git_status() -> Result<String, String> {
-        background_request(&GIT_CLIENT, Request::GitStatus).await
+    /// The status of the repository shown, or of the one in `folder` of the workspace.
+    pub async fn git_status(folder: Option<String>) -> Result<String, String> {
+        git_request(match folder {
+            Some(folder) => crate::repositories::status_of(folder),
+            None => Request::GitStatus,
+        })
+        .await
     }
 
     /// Compare a workspace file against HEAD on the daemon host.
     pub async fn git_diff(path: String) -> Result<String, String> {
-        background_request(&GIT_CLIENT, Request::GitDiff { path }).await
+        git_request(Request::GitDiff { path }).await
     }
 
     /// Stage unstaged or untracked changes for a workspace file.
     pub async fn git_stage(path: String) -> Result<(), String> {
-        background_request(&GIT_CLIENT, Request::GitStage { path })
-            .await
-            .map(|_| ())
+        git_done(Request::GitStage { path }).await
     }
 
     /// Unstage staged changes for a workspace file.
     pub async fn git_unstage(path: String) -> Result<(), String> {
-        background_request(&GIT_CLIENT, Request::GitUnstage { path })
-            .await
-            .map(|_| ())
+        git_done(Request::GitUnstage { path }).await
     }
 
     /// Restore a tracked file (including staged changes) to HEAD.
     pub async fn git_revert(path: String) -> Result<(), String> {
-        background_request(&GIT_CLIENT, Request::GitRevert { path })
-            .await
-            .map(|_| ())
+        git_done(Request::GitRevert { path }).await
     }
 
     /// Delete an untracked file from the workspace.
     pub async fn git_remove_untracked(path: String) -> Result<(), String> {
-        background_request(&GIT_CLIENT, Request::GitRemoveUntracked { path })
-            .await
-            .map(|_| ())
+        git_done(Request::GitRemoveUntracked { path }).await
     }
 
     /// Commit staged changes in the repository root.
     pub async fn git_commit(message: String) -> Result<(), String> {
-        background_request(&GIT_CLIENT, Request::GitCommit { message })
-            .await
-            .map(|_| ())
+        git_done(Request::GitCommit { message }).await
     }
 
     /// Fetch and integrate changes from the configured remote tracking branch.
     pub async fn git_pull() -> Result<String, String> {
-        background_request(&GIT_CLIENT, Request::GitPull).await
+        git_request(Request::GitPull).await
     }
 
     /// Update remote refs with committed local objects.
     pub async fn git_push() -> Result<String, String> {
-        background_request(&GIT_CLIENT, Request::GitPush).await
+        git_request(Request::GitPush).await
     }
 
     /// List commit history for the repository or a single file.
     pub async fn git_log(path: Option<String>, limit: Option<u32>) -> Result<String, String> {
         let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
-        background_request(&GIT_CLIENT, Request::GitLog { path, limit }).await
+        git_request(Request::GitLog { path, limit }).await
     }
 
-    /// List the commit graph across all refs, newest first.
-    pub async fn git_graph(limit: Option<u32>, skip: Option<u32>) -> Result<String, String> {
+    /// List the commit graph of every branch, or of `rev`, newest first.
+    pub async fn git_graph(
+        limit: Option<u32>,
+        skip: Option<u32>,
+        rev: Option<String>,
+    ) -> Result<String, String> {
         let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
-        background_request(&GIT_CLIENT, Request::GitGraph { limit, skip }).await
+        git_request(Request::GitGraph { limit, skip, rev }).await
+    }
+
+    /// The workspace's repositories, as folders, and the one the window shows.
+    pub fn git_repositories(folders: Vec<String>, shown: String) {
+        crate::repositories::choose(folders, shown);
+    }
+
+    /// Sends one of the daemon's Git requests (`GitRequest` as JSON, such as
+    /// `{"op":"branches"}`) and returns its reply as JSON.
+    pub async fn git(request: String) -> Result<String, String> {
+        let request = serde_json::from_str(&request).map_err(|error| error.to_string())?;
+        git_request(Request::Git { request }).await
     }
 
     /// List Git worktrees for the open repository, including dirty and upstream counts.
     pub async fn git_worktree_list() -> Result<String, String> {
-        background_request(&GIT_CLIENT, Request::GitWorktreeList).await
+        git_request(Request::GitWorktreeList).await
     }
 
     /// Add a Git worktree. `path` is absolute, or relative to the parent of the repository.
@@ -1561,26 +1584,23 @@ impl WorkspaceHost {
         create_branch: bool,
         base: Option<String>,
     ) -> Result<String, String> {
-        background_request(
-            &GIT_CLIENT,
-            Request::GitWorktreeAdd {
-                path,
-                branch,
-                create_branch,
-                base,
-            },
-        )
+        git_request(Request::GitWorktreeAdd {
+            path,
+            branch,
+            create_branch,
+            base,
+        })
         .await
     }
 
     /// Remove a clean linked worktree and return the updated list. The branch is kept.
     pub async fn git_worktree_remove(path: String) -> Result<String, String> {
-        background_request(&GIT_CLIENT, Request::GitWorktreeRemove { path }).await
+        git_request(Request::GitWorktreeRemove { path }).await
     }
 
     /// Fetch commit metadata and changed files for a single revision.
     pub async fn git_commit_show(rev: String) -> Result<String, String> {
-        background_request(&GIT_CLIENT, Request::GitCommitShow { rev }).await
+        git_request(Request::GitCommitShow { rev }).await
     }
 
     /// Compare two Git refs (`Worktree`, `Index`, or `Commit`) for one file.
@@ -1590,53 +1610,33 @@ impl WorkspaceHost {
         target_json: Option<String>,
         context_path: Option<String>,
     ) -> Result<String, String> {
-        let base: Option<GitDiffRef> = base_json
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(|error| format!("Invalid Git base ref: {error}"))?;
-        let target: Option<GitDiffRef> = target_json
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(|error| format!("Invalid Git target ref: {error}"))?;
-        background_request(
-            &GIT_CLIENT,
-            Request::GitDiffBetween {
-                path,
-                base,
-                target,
-                context_path,
-            },
-        )
+        let base = git_ref(base_json)?;
+        let target = git_ref(target_json)?;
+        git_request(Request::GitDiffBetween {
+            path,
+            base,
+            target,
+            context_path,
+        })
         .await
     }
 
     /// Stage, unstage, or revert a single unified diff hunk for a workspace file.
     pub async fn git_apply_hunk(path: String, patch: String, action: String) -> Result<(), String> {
-        let action = match action.as_str() {
-            "stage" => GitHunkAction::Stage,
-            "unstage" => GitHunkAction::Unstage,
-            "revert" => GitHunkAction::Revert,
-            _ => return Err(format!("Unsupported hunk action: {action}")),
-        };
-        background_request(
-            &GIT_CLIENT,
-            Request::GitApplyHunk {
-                path,
-                patch,
-                action,
-            },
-        )
+        let action: GitHunkAction = serde_json::from_value(action.into())
+            .map_err(|error| format!("Unsupported hunk action: {error}"))?;
+        git_request(Request::GitApplyHunk {
+            path,
+            patch,
+            action,
+        })
         .await
         .map(|_| ())
     }
 
     /// Load index merge-conflict stages (base, current, incoming) for a workspace file.
     pub async fn git_conflict_stages(path: String) -> Result<String, String> {
-        background_request(&GIT_CLIENT, Request::GitConflictStages { path }).await
+        git_request(Request::GitConflictStages { path }).await
     }
 
     /// List daemon-owned PTYs in the current workspace.

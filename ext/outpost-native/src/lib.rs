@@ -18,6 +18,7 @@ mod host;
 mod mermaid;
 mod paste;
 mod peers;
+mod repositories;
 mod stream;
 mod terminal;
 mod viewer;

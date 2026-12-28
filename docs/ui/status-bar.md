@@ -12,7 +12,7 @@ The left side is about the workspace and the right side about the file on screen
 | Reconnect | While the connection is down | Reconnects now, or starts the server |
 | Dev container | The container a workspace runs in, or that it could | Reopens the workspace in it |
 | Trust | **Restricted** or **Blocked** | Trust, restrict or block the workspace |
-| Branch | The Git branch, with `*` when files have changed | Opens Source Control |
+| Branch | The Git branch, with `*` when files have changed | Lists the branches and tags to switch to, the newest first; type a new name to make a branch |
 | Sync | Commits to pull and to push, such as `2↓ 1↑` | Pull, push, or show the history |
 | Problems | Error and warning counts | Toggles the Problems panel |
 | Ports | How many ports programs in terminals listen on | Opens the Ports block |
@@ -20,6 +20,7 @@ The left side is about the workspace and the right side about the file on screen
 
 | Right | Shows | Click |
 | --- | --- | --- |
+| Blame | Who last changed the caret's line and when, such as `Ada, 3 days ago` | Opens that commit |
 | Bookmarks and macros, folds, read-only | When the file has any | |
 | Cursor | Line and column, and how much is selected | Goes to a line, or `line:column` |
 | Indentation | Tabs, or how many spaces, read from the file | |

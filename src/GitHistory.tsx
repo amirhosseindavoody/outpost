@@ -2,6 +2,7 @@ import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { formatGitDate, type GitCommitFile, type GitLogEntry } from "./gitReview";
 import { Icon, IconButton } from "./Icon";
+import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 
 export function GitHistory(props: {
@@ -14,6 +15,10 @@ export function GitHistory(props: {
   files: GitCommitFile[];
   onSelect: (sha: string) => void;
   onOpenFile: (file: GitCommitFile) => void;
+  /** Every file of a commit in one tab. */
+  onOpenChanges: (sha: string) => void;
+  /** A commit and the working tree, in one tab. */
+  onCompare: (sha: string) => void;
   onLoadMore: () => void;
   onClose: () => void;
   onRefresh: () => void;
@@ -88,7 +93,11 @@ export function GitHistory(props: {
             <If when={selectedEntry()} else={
               <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Select a commit to review its files.</Text>
             }>
-              <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>{selectedEntry()?.summary ?? ""}</Text>
+              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.tight }}>
+                <Text style={{ flex: 1, color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>{selectedEntry()?.summary ?? ""}</Text>
+                <IconButton testID="git-history-open-changes" icon="file-diff" label={t("history.openChanges")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onOpenChanges(selectedEntry()!.sha)} />
+                <IconButton testID="git-history-compare" icon="arrow-left-right" label={t("history.compare")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.onCompare(selectedEntry()!.sha)} />
+              </View>
               <Text testID="git-history-message" style={{ color: colors.muted, fontSize: fontSize.sm, fontFamily: font.mono }}>{props.message}</Text>
               <Each of={props.files} key={(file) => file.path}>
                 {(file) => (

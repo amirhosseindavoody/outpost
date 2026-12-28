@@ -40,24 +40,25 @@ import {
   packageFormatterFor,
 } from "./src/packages";
 import { listPackages, setPackageEnabled as savePackageEnabled } from "./src/state/packageInstall";
-import { DiffPane, type DiffTabItem } from "./src/DiffPane";
+import { DiffPane } from "./src/DiffPane";
+import { createGitActions } from "./src/git/actions";
+import { blameLabel, createBlame, isCommitted } from "./src/git/blame";
+import { createBranches } from "./src/git/branches";
+import { createChanges } from "./src/git/changes";
+import { ChangesPane } from "./src/git/ChangesPane";
+import { createDiffTabs } from "./src/git/diffTabs";
+import { createRepositories, repositoryName } from "./src/git/repositories";
 import { GitHistory } from "./src/GitHistory";
-import { diffTabLabel, encodeDiffTabId, type DiffComparisonMode, type DiffTabSpec } from "./src/gitDiff";
 import {
-  diffSpecFromEntry,
-  gitRefsForMode,
   normalizeGitDiff,
   parseGitConflict,
   parseGitWorktrees,
-  specFromPersistedTab,
-  type GitCommitFile,
   type GitWorktree,
-  type PersistedDiffTab,
 } from "./src/gitReview";
 import { isConflictedGitEntry } from "./src/mergeConflicts";
 import { SearchPanel, WorkspaceReplacePreviewView, type WorkspaceReplacePreviewState } from "./src/SearchPanel";
 import { SettingsView, type SettingsScope } from "./src/SettingsView";
-import { gitEntryStatus, type GitDiffSnapshot, type GitEntry, type GitStatusSnapshot } from "./src/gitTree";
+import { gitEntryStatus, type GitStatusSnapshot } from "./src/gitTree";
 import { languageChoices } from "./src/languages";
 import {
   clampZoom,
@@ -291,8 +292,6 @@ function App() {
   const recentFiles = signal<string[]>([]);
   const dashboardPinned = signal(false);
   const gitLoading = signal(false);
-  const diffTabs = signal<DiffTabItem[]>([]);
-  const activeDiffId = signal<string | null>(null);
   const graphCollapsed = signal(false);
   const graphHeight = signal(GRAPH_DEFAULT);
   const liveBases = signal<Record<string, string>>({});
@@ -408,7 +407,7 @@ function App() {
   const {
     historyOpen, historyPath, historyEntries, historyHasMore, historyLimit, historyLoading,
     historySelected, historyMessage, historyFiles,
-    graphRows, graphHasMore, graphLoading, graphLimit, graphSelected,
+    graphRows, graphHasMore, graphLoading, graphLimit, graphSelected, graphBranch,
     loadGraph, clearGraph, loadHistory, openHistory, selectHistoryCommit, selectGraphCommit,
   } = gitHistory;
   let intentionalStop = false;
@@ -432,6 +431,18 @@ function App() {
     if (gitStatus() !== null || sidebar() === "git") void runGit(() => loadGitStatus());
     if (path === ".outpost/commands.json" || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
   }, (path) => clientCommands.finishWait(path));
+
+  const repositories = createRepositories();
+  /** Every changed file, whichever repository it is in. */
+  const changedEntries = () => [...(gitStatus()?.entries ?? []), ...repositories.elsewhere()];
+  const followsGitStatus = () => gitStatus() !== null || sidebar() === "git";
+  const diffs = createDiffTabs({ editor, status: gitStatus, runGit, reload: () => loadGitStatus(), followsStatus: followsGitStatus });
+  const gitActions = createGitActions({
+    editor, runGit, reload: () => loadGitStatus(), refreshExplorer: () => refreshExplorer(), notify: (message) => serverNotice.set(message),
+  });
+  const branches = createBranches({ runGit, switched: () => gitActions.showChanged() });
+  const changes = createChanges({ editor, version: gitStatus, reportError });
+  const blame = createBlame({ editor, repo: () => Boolean(gitStatus()?.repo), commits: () => graphRows()[0]?.sha });
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
   effect(() => {
@@ -588,29 +599,7 @@ function App() {
       }
       editor.restoreLayout(editorLayout, saved.pinnedTabs, saved.activeFile);
       editor.applyPersistedSearchOptions(saved.editorSearch);
-      if (saved.diffTabs?.length) {
-        const restoredTabs: DiffTabItem[] = [];
-        for (const savedTab of saved.diffTabs) {
-          const spec = specFromPersistedTab(savedTab);
-          if (!spec) continue;
-          try {
-            const diff = await fetchDiff(spec);
-            restoredTabs.push({
-              id: savedTab.id,
-              spec,
-              diff,
-              layout: savedTab.layout,
-              editable: savedTab.editable,
-              draft: null,
-              currentHunk: null,
-            });
-          } catch {
-            // Skip a diff that the repository can no longer show.
-          }
-        }
-        diffTabs.set(restoredTabs);
-        activeDiffId.set(saved.activeDiffId && restoredTabs.some((tab) => tab.id === saved.activeDiffId) ? saved.activeDiffId : null);
-      }
+      if (saved.diffTabs?.length) await diffs.restore(saved.diffTabs, saved.activeDiffId);
       if (saved.tour) activeTour.set(saved.tour);
       else activeTour.set(null);
       if (saved.sidebar) switchSidebar(saved.sidebar);
@@ -645,12 +634,6 @@ function App() {
       ? Object.fromEntries(Object.entries(rawViews).filter(([path]) => !transientTab(path)))
       : rawViews;
     const persistedViews = editorViews && Object.keys(editorViews).length ? editorViews : undefined;
-    const persistedDiffs: PersistedDiffTab[] = diffTabs().map((tab) => {
-      const item: PersistedDiffTab = { id: tab.id, layout: tab.layout, editable: tab.editable };
-      if (tab.spec.contextPath) item.contextPath = tab.spec.contextPath;
-      return item;
-    });
-    const activeDiff = activeDiffId();
     const explorer = normalizeExplorerView({
       showHidden: showHidden(),
       showIgnored: showIgnored(),
@@ -678,8 +661,8 @@ function App() {
       pinnedTabs,
       editorSearch,
       editorViews: persistedViews,
-      diffTabs: persistedDiffs,
-      activeDiffId: activeDiff,
+      diffTabs: diffs.persisted(),
+      activeDiffId: diffs.activeId(),
       explorer,
       sidebarWidth: storedSidebarWidth,
       terminalHeight: storedTerminalHeight,
@@ -763,6 +746,7 @@ function App() {
       for (const [id, tree] of explorerBlocks) if (!hostExplorers.get(id)?.target) await tree.follow(change);
       const files = filesToCheck(change, editor.files().map((file) => file.path));
       if (files.length) await editor.checkFiles(files);
+      if (touchesGit(change) && repositories.several()) await repositories.load();
       if (touchesGit(change) && gitStatus() !== null) await loadGitStatus(change.git || change.rescan);
     } catch (failure) {
       // A folder that goes away between the report and the listing is no news.
@@ -792,9 +776,10 @@ function App() {
         // stand in for this one's on the dashboard.
         gitWorktrees.set([]);
         worktreeListError.set("");
+        repositories.reset();
+        branches.clear();
         gitHistory.resetForWorkspace();
-        diffTabs.set([]);
-        activeDiffId.set(null);
+        diffs.clear();
         liveBaseMap = {};
         liveBases.set({});
         conflictStageMap = {};
@@ -828,6 +813,8 @@ function App() {
       }
     }
     await agents.load();
+    // Before the status, which is about the repository this picks.
+    await repositories.load().catch(() => {});
     if (sidebar() === "git" || gitStatus() !== null) {
       void runGit(() => loadGitStatus());
     } else {
@@ -1030,69 +1017,15 @@ function App() {
     }
   }
 
-  function activeDiffItem() {
-    const id = activeDiffId();
-    return diffTabs().find((tab) => tab.id === id) ?? null;
-  }
-
-  function updateDiffTab(id: string, patch: Partial<DiffTabItem>) {
-    diffTabs.set(diffTabs().map((tab) => tab.id === id ? { ...tab, ...patch } : tab));
-  }
-
-  async function fetchDiff(spec: DiffTabSpec): Promise<GitDiffSnapshot> {
-    if (spec.mode === "head") return normalizeGitDiff(await WorkspaceHost.gitDiff(spec.path));
-    const refs = gitRefsForMode(spec.mode, spec.rev);
-    return normalizeGitDiff(await WorkspaceHost.gitDiffBetween(
-      spec.path,
-      refs.base,
-      refs.target,
-      spec.contextPath ?? null,
-    ));
-  }
-
-  async function showDiff(spec: DiffTabSpec, replaceId?: string) {
-    const diff = await fetchDiff(spec);
-    const id = encodeDiffTabId(spec);
-    const previous = diffTabs().find((tab) => tab.id === (replaceId ?? id));
-    const next: DiffTabItem = {
-      id,
-      spec,
-      diff,
-      layout: previous?.layout ?? "split",
-      editable: previous?.editable ?? false,
-      draft: previous?.editable ? previous.draft : null,
-      currentHunk: null,
-    };
-    const kept = diffTabs().filter((tab) => tab.id !== id && tab.id !== replaceId);
-    diffTabs.set([...kept, next].slice(-16));
-    activeDiffId.set(id);
-    editor.openBlock(blockId("diff", id), { title: diffTabLabel(spec), icon: "file-diff", detail: spec.path });
-  }
-
   async function loadGitStatus(commits = true) {
     const next: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus());
     gitStatus.set(next);
     if (!next.repo) clearGraph();
-    else if (commits) void loadGraph(graphLimit()).catch(reportError);
-    const tabs = diffTabs();
-    if (!tabs.length) return;
-    const refreshed: DiffTabItem[] = [];
-    for (const tab of tabs) {
-      if (tab.spec.mode === "commit") {
-        refreshed.push(tab);
-        continue;
-      }
-      if (!next.repo || !next.entries.some((entry) => entry.path === tab.spec.path)) continue;
-      try {
-        const diff = await fetchDiff(tab.spec);
-        refreshed.push({ ...tab, diff, draft: tab.editable ? tab.draft : null });
-      } catch {
-        refreshed.push(tab);
-      }
+    else if (commits) {
+      void loadGraph(graphLimit()).catch(reportError);
+      void branches.refresh().catch(reportError);
     }
-    diffTabs.set(refreshed);
-    const active = activeDiffId();
-    if (active && !refreshed.some((tab) => tab.id === active)) activeDiffId.set(null);
+    await diffs.refresh(next);
   }
 
   effect(() => {
@@ -1252,8 +1185,7 @@ function App() {
         dashboardPinned.set(false);
         workspaceGeneration.set(workspaceGeneration() + 1);
         searchReplacePreview.set(null);
-        diffTabs.set([]);
-        activeDiffId.set(null);
+        diffs.clear();
         historyOpen.set(false);
         sidebar.set("explorer");
         settingsOpen.set(null);
@@ -1446,7 +1378,7 @@ function App() {
     && structuredAgents.screen() !== "list"
     && !settingsOpen()
     && !historyOpen()
-    && !activeDiffItem()
+    && !diffs.active()
     && !searchReplacePreview()
     && !switchingWorkspace();
 
@@ -2151,10 +2083,34 @@ function App() {
   function runCommandById(id: string) {
     void commandHandlers[id]?.();
   }
+  async function refreshRepositories() {
+    await repositories.load();
+    await loadGitStatus();
+  }
+  function openRepositories() {
+    void Menu.popup(repositories.list().map(({ folder, branch, changed }) => ({
+      label: `${repositoryName(folder)}  ${branch}${changed ? ` (${changed})` : ""}`,
+      checked: folder === repositories.shown(),
+      onSelect: () => {
+        repositories.show(folder);
+        graphBranch.set(null);
+        void runGit(() => refreshRepositories());
+      },
+    }))).catch(reportError);
+  }
+  async function openBranches() {
+    if (!gitStatus()?.repo) return;
+    try {
+      await branches.load();
+      palette.set("branches");
+    } catch (failure) {
+      reportError(failure);
+    }
+  }
   function openSyncMenu() {
     void Menu.popup([
-      { label: t("sc.pull"), onSelect: () => { void pullRepo(); } },
-      { label: t("sc.push"), onSelect: () => { void pushRepo(); } },
+      { label: t("sc.pull"), onSelect: () => { void gitActions.pull(); } },
+      { label: t("sc.push"), onSelect: () => { void gitActions.push(); } },
       { type: "separator" },
       { label: t("sc.showHistory"), onSelect: () => runCommandById("git-history") },
     ]).catch(reportError);
@@ -2463,179 +2419,6 @@ function App() {
     if (!runLine) throw new Error("Terminal is unavailable");
     panelHidden.set(false);
     await runLine(workspaceCommandInput(item));
-  }
-
-  function openDiff(path: string) {
-    const entry = gitStatus()?.entries.find((item) => item.path === path);
-    return runGit(() => showDiff(diffSpecFromEntry(path, entry)));
-  }
-
-  async function switchDiffMode(mode: DiffComparisonMode) {
-    const item = activeDiffItem();
-    if (!item || item.spec.mode === "commit" || item.spec.mode === mode) return;
-    await showDiff({ ...item.spec, mode }, item.id);
-  }
-
-  async function toggleDiffEditable() {
-    const item = activeDiffItem();
-    if (!item) return;
-    if (item.editable && item.layout === "split") {
-      updateDiffTab(item.id, { editable: false });
-      return;
-    }
-    if (!editor.files().some((file) => file.path === item.spec.path)) {
-      // The working copy opens as a tab behind the diff, which stays in front.
-      await editor.open(item.spec.path);
-      editor.select(blockId("diff", item.id));
-    }
-    const file = editor.files().find((entry) => entry.path === item.spec.path);
-    // Editing happens in the side by side layout.
-    updateDiffTab(item.id, { layout: "split", editable: true, draft: file?.value ?? item.diff.new_text });
-  }
-
-  function changeDiffText(next: string) {
-    const item = activeDiffItem();
-    if (!item || item.draft === next) return;
-    updateDiffTab(item.id, { draft: next });
-    if (editor.files().some((file) => file.path === item.spec.path)) editor.edit(item.spec.path, next);
-  }
-
-  async function saveDiffWorkingCopy() {
-    const item = activeDiffItem();
-    if (!item) return;
-    const text = item.draft ?? editor.files().find((file) => file.path === item.spec.path)?.value ?? item.diff.new_text;
-    if (!editor.files().some((file) => file.path === item.spec.path)) {
-      await editor.open(item.spec.path);
-      editor.select(blockId("diff", item.id));
-    }
-    editor.edit(item.spec.path, text);
-    await editor.save(item.spec.path);
-    const diff = await fetchDiff(item.spec);
-    updateDiffTab(item.id, { diff, draft: null });
-    if (gitStatus() !== null || sidebar() === "git") await loadGitStatus();
-  }
-
-  async function applyDiffHunk(action: "stage" | "unstage" | "revert", patch: string) {
-    const item = activeDiffItem();
-    if (!item) return;
-    await WorkspaceHost.gitApplyHunk(item.spec.path, patch, action);
-    if (editor.files().some((file) => file.path === item.spec.path)) await editor.syncExternal([item.spec.path]);
-    await loadGitStatus();
-  }
-
-  function closeActiveDiff() {
-    const id = activeDiffId();
-    if (!id) return;
-    const tabs = diffTabs().filter((tab) => tab.id !== id);
-    diffTabs.set(tabs);
-    activeDiffId.set(tabs.length ? tabs[tabs.length - 1].id : null);
-  }
-
-  function diffWorkingText() {
-    const item = activeDiffItem();
-    if (!item) return null;
-    if (item.draft !== null) return item.draft;
-    return editor.files().find((file) => file.path === item.spec.path)?.value ?? null;
-  }
-
-  function diffWorkingDirty() {
-    const item = activeDiffItem();
-    if (!item) return false;
-    if (item.draft !== null && item.draft !== item.diff.new_text) return true;
-    const file = editor.files().find((entry) => entry.path === item.spec.path);
-    return Boolean(file && (file.dirty || file.value !== file.text));
-  }
-
-  function openHistoryFile(file: GitCommitFile) {
-    const sha = historySelected();
-    if (!sha) return;
-    return runGit(() => showDiff({
-      path: file.path,
-      mode: "commit",
-      rev: sha,
-      contextPath: file.original_path ?? null,
-    }));
-  }
-
-  function stageEntry(path: string) {
-    return runGit(async () => {
-      await WorkspaceHost.gitStage(path);
-      await loadGitStatus();
-    });
-  }
-
-  function unstageEntry(path: string) {
-    return runGit(async () => {
-      await WorkspaceHost.gitUnstage(path);
-      await loadGitStatus();
-    });
-  }
-
-  async function revertEntry(entry: GitEntry) {
-    const hasStaged = entry.staged !== " " && entry.staged !== "?";
-    const result = await AlertDialog.show({
-      title: t("dialog.revertPath", { path: entry.path }),
-      description: hasStaged ? t("dialog.revertStaged") : t("dialog.revertWorking"),
-      actions: [
-        { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
-        { id: "confirm", label: t("dialog.revert"), role: "destructive" },
-      ],
-    });
-    if (result.action !== "confirm") return;
-    await runGit(async () => {
-      await WorkspaceHost.gitRevert(entry.path);
-      const syncPaths = entry.original_path ? [entry.path, entry.original_path] : [entry.path];
-      await editor.syncExternal(syncPaths);
-      await refreshExplorer();
-      await loadGitStatus();
-    });
-  }
-
-  async function removeUntrackedEntry(entry: GitEntry) {
-    const result = await AlertDialog.show({
-      title: t("dialog.deletePath", { path: entry.path }),
-      description: t("dialog.deleteUntracked"),
-      actions: [
-        { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
-        { id: "confirm", label: t("dialog.delete"), role: "destructive" },
-      ],
-    });
-    if (result.action !== "confirm") return;
-    await runGit(async () => {
-      await WorkspaceHost.gitRemoveUntracked(entry.path);
-      await editor.syncExternal([entry.path]);
-      await refreshExplorer();
-      await loadGitStatus();
-    });
-  }
-
-  async function commitChanges(message: string) {
-    let committed = false;
-    await runGit(async () => {
-      await WorkspaceHost.gitCommit(message);
-      committed = true;
-      await loadGitStatus();
-    });
-    return committed;
-  }
-
-  async function pullRepo() {
-    await runGit(async () => {
-      const summary = await WorkspaceHost.gitPull();
-      serverNotice.set(summary || "Pulled changes");
-      const openPaths = editor.files().map((file) => file.path);
-      if (openPaths.length) await editor.syncExternal(openPaths);
-      await refreshExplorer();
-      await loadGitStatus();
-    });
-  }
-
-  async function pushRepo() {
-    await runGit(async () => {
-      const summary = await WorkspaceHost.gitPush();
-      serverNotice.set(summary || "Pushed changes");
-      await loadGitStatus();
-    });
   }
 
   function showPalette(mode: PaletteMode) {
@@ -2959,6 +2742,15 @@ function App() {
     }));
   }
 
+  /** Saves one setting of a group in client.json, or drops it for `undefined`. */
+  async function saveSetting(group: string, name: string, value: unknown) {
+    const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
+    const document = tryParseJsonObject(loaded.json);
+    const { [name]: _, ...rest } = isPlainObject(document[group]) ? document[group] : {};
+    document[group] = value === undefined ? rest : { ...rest, [name]: value };
+    clientConfig.set(JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document))));
+  }
+
   async function selectTheme(name: string) {
     const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
     const document = tryParseJsonObject(loaded.json);
@@ -3120,17 +2912,20 @@ function App() {
     "dashboard-open": () => openDashboard(),
     "ask-agent": () => askOpen.set(true),
     "insert-answer": () => insertAgentAnswer(),
-    "git-refresh": () => runGit(() => loadGitStatus()),
+    "git-refresh": () => runGit(() => refreshRepositories()),
     "git-new-worktree": openWorktreeForm,
     "workspace-next": () => stepWorkspace(1),
     "workspace-previous": () => stepWorkspace(-1),
-    "git-pull": pullRepo,
-    "git-push": pushRepo,
+    "git-switch": openBranches,
+    "git-blame": blame.toggle,
+    "git-changes": () => changes.show("all"),
+    "git-pull": gitActions.pull,
+    "git-push": gitActions.push,
     "git-history": () => openHistory(null),
-    "git-file-history": () => openHistory(activeDiffItem()?.spec.path ?? editor.selected()),
+    "git-file-history": () => openHistory(diffs.active()?.spec.path ?? editor.selected()),
   };
 
-  const commands = (): Command[] => palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : buildCommands({
+  const commands = (query = ""): Command[] => palette() === "branches" ? branches.commands(query) : palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : buildCommands({
     shortcut,
     handlers: commandHandlers,
     detail: { "change-language-mode": editor.selected() ? "Editor" : "Open a file first" },
@@ -3567,30 +3362,7 @@ function App() {
     const preview = searchReplacePreview();
     untracked(() => preview ? editor.openBlock(REPLACE_BLOCK, { title: "Replace preview", icon: "search" }) : editor.closeBlock(REPLACE_BLOCK));
   });
-  let shownDiffs = new Set<string>();
-  let lastActiveDiff: string | null = null;
-  effect(() => {
-    const tabs = diffTabs();
-    const active = activeDiffId();
-    untracked(() => {
-      const ids = new Set<string>();
-      for (const tab of tabs) {
-        const id = blockId("diff", tab.id);
-        ids.add(id);
-        // A diff comes forward when it becomes the active one (shown, restored or picked).
-        const focus = tab.id === active && active !== lastActiveDiff;
-        editor.openBlock(id, { title: diffTabLabel(tab.spec), icon: "file-diff", detail: tab.spec.path }, focus);
-      }
-      for (const id of shownDiffs) if (!ids.has(id)) editor.closeBlock(id);
-      shownDiffs = ids;
-      lastActiveDiff = active;
-    });
-  });
-  effect(() => {
-    const selected = editor.selected();
-    const parsed = selected ? parseBlockId(selected) : null;
-    if (parsed?.kind === "diff" && parsed.key && untracked(() => activeDiffId()) !== parsed.key) activeDiffId.set(parsed.key);
-  });
+  diffs.followDock();
   // The new-session form is one block; every session, side question and fork
   // opened from the list or a transcript gets a block of its own
   // (block:agent:<id>), so two sessions can sit side by side.
@@ -4042,11 +3814,8 @@ function App() {
     } else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]) moveTerminalToPanel(parsed.key);
     // Closing a package block's tab stops its program.
     else if (parsed.kind === "pkg" && parsed.key) void callBlock(parsed.key, "close").catch(() => {});
-    else if (parsed.kind === "diff" && parsed.key && diffTabs().some((tab) => tab.id === parsed.key)) {
-      const remaining = diffTabs().filter((tab) => tab.id !== parsed.key);
-      diffTabs.set(remaining);
-      if (activeDiffId() === parsed.key) activeDiffId.set(remaining[remaining.length - 1]?.id ?? null);
-    }
+    else if (parsed.kind === "diff" && parsed.key) diffs.close(parsed.key);
+    else if (parsed.kind === "changes" && parsed.key) changes.close(parsed.key);
   });
 
   /** What a block tab in the centre dock shows (src/blocks/registry.ts). */
@@ -4184,7 +3953,7 @@ function App() {
             const path = editor.lastFile();
             return path ? viewerTarget(path) : null;
           }}
-          gitStatus={(path, folder) => gitEntryStatus(gitStatus()?.entries ?? [], path, folder)}
+          gitStatus={(path, folder) => gitEntryStatus(changedEntries(), path, folder)}
           agentMark={(path) => (hostExplorers.get(id)?.target ? null : agentMarks().get(path) ?? null)}
           agentBadge={(path) => (hostExplorers.get(id)?.target ? null : agentBadges().get(path) ?? null)}
           onOpen={(path, preview) => {
@@ -4228,21 +3997,21 @@ function App() {
     if (parsed.kind === "diff") {
       return (
         <>
-            <Each of={diffTabs().filter((tab) => tab.id === parsed.key)} key={(item) => item.id}>
+            <Each of={diffs.tabs().filter((tab) => tab.id === parsed.key)} key={(item) => item.id}>
               {(item) => (
-                <View style={{ flex: 1, minHeight: 0 }} onPressDown={() => { if (activeDiffId() !== item().id) activeDiffId.set(item().id); }}>
+                <View style={{ flex: 1, minHeight: 0 }} onPressDown={() => { if (diffs.activeId() !== item().id) diffs.activeId.set(item().id); }}>
                   <DiffPane
                     item={item}
                     fontSize={() => effective().editorFontSize}
-                    workingText={diffWorkingText}
-                    workingDirty={diffWorkingDirty}
-                    onChangeEditableText={changeDiffText}
-                    onSaveWorkingCopy={saveDiffWorkingCopy}
-                    onSetLayout={(nextLayout) => updateDiffTab(item().id, { layout: nextLayout, editable: nextLayout === "split" ? item().editable : false })}
-                    onToggleEditable={() => { void toggleDiffEditable().catch(reportError); }}
-                    onSwitchMode={(mode) => { void switchDiffMode(mode).catch(reportError); }}
-                    onSetCurrentHunk={(index) => updateDiffTab(item().id, { currentHunk: index })}
-                    onHunkAction={applyDiffHunk}
+                    workingText={diffs.workingText}
+                    workingDirty={diffs.workingDirty}
+                    onChangeEditableText={diffs.changeText}
+                    onSaveWorkingCopy={diffs.saveWorkingCopy}
+                    onSetLayout={(nextLayout) => diffs.update(item().id, { layout: nextLayout, editable: nextLayout === "split" ? item().editable : false })}
+                    onToggleEditable={() => { void diffs.toggleEditable().catch(reportError); }}
+                    onSwitchMode={(mode) => { void diffs.switchMode(mode).catch(reportError); }}
+                    onSetCurrentHunk={(index) => diffs.update(item().id, { currentHunk: index })}
+                    onHunkAction={diffs.applyHunk}
                     onOpenFile={(path) => openFile(path)}
                     onShowFileHistory={() => openHistory(item().spec.path)}
                     onError={reportError}
@@ -4251,6 +4020,13 @@ function App() {
               )}
             </Each>
         </>
+      );
+    }
+    if (parsed.kind === "changes" && parsed.key) {
+      const key = parsed.key;
+      return (
+        <ChangesPane changesKey={key} changes={changes.of(key)} fontSize={effective().editorFontSize}
+          onOpenFile={(path) => { void openFile(path); }} onRefresh={() => { void changes.load(key).catch(reportError); }} />
       );
     }
     if (parsed.kind === "history") {
@@ -4267,7 +4043,9 @@ function App() {
                   message={historyMessage()}
                   files={historyFiles()}
                   onSelect={(sha) => { void selectHistoryCommit(sha).catch(reportError); }}
-                  onOpenFile={(file) => { void openHistoryFile(file); }}
+                  onOpenFile={(file) => { const sha = historySelected(); if (sha) void diffs.openCommitFile(sha, file); }}
+                  onOpenChanges={(sha) => { void changes.show(`commit:${sha}`); }}
+                  onCompare={(sha) => { void changes.show(`against:${sha}`); }}
                   onLoadMore={() => { void loadHistory(historyPath(), Math.min(200, historyLimit() + 50)).catch(reportError); }}
                   onClose={() => historyOpen.set(false)}
                   onRefresh={() => { void loadHistory(historyPath(), historyLimit()).catch(reportError); }}
@@ -4999,7 +4777,7 @@ function App() {
                       const path = () => row().path;
                       const depth = () => row().depth;
                       const isFolder = () => entry().kind === "directory";
-                      const gitMatch = () => gitEntryStatus(gitStatus()?.entries ?? [], path(), isFolder());
+                      const gitMatch = () => gitEntryStatus(changedEntries(), path(), isFolder());
                       const nameColor = () => {
                         const match = gitMatch();
                         if (match) return gitStatusColor(match.code, match.staged);
@@ -5100,12 +4878,19 @@ function App() {
               </Each>
             </View>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "git" ? "flex" : "none" }}>
-              <SourceControl status={gitStatus()} loading={gitLoading()} selectedDiffPath={activeDiffItem()?.spec.path ?? null}
-                onRefresh={() => runGit(() => loadGitStatus())} onSelectDiff={openDiff}
-                onStage={stageEntry} onUnstage={unstageEntry}
-                onRevert={revertEntry} onRemoveUntracked={removeUntrackedEntry}
-                onCommit={commitChanges} onPull={pullRepo} onPush={pushRepo}
+              <SourceControl status={gitStatus()}
+                repository={repositories.several() ? repositoryName(repositories.shown()) : null} onPickRepository={openRepositories} loading={gitLoading()} selectedDiffPath={diffs.active()?.spec.path ?? null}
+                onRefresh={() => runGit(() => refreshRepositories())} onSelectDiff={diffs.open}
+                onStage={gitActions.stage} onUnstage={gitActions.unstage}
+                onRevert={gitActions.revert} onRemoveUntracked={gitActions.removeUntracked}
+                onCommit={gitActions.commit} onCommitPaths={gitActions.commitPaths}
+                ticks={effective().commitWith === "ticked"} onTicks={(on) => { void saveSetting("git", "commitWith", on ? "ticked" : undefined).catch(reportError); }}
+                onOpenChanges={(section) => { void changes.show(section === "changes" ? "unstaged" : section); }}
+                onPull={gitActions.pull} onPush={gitActions.push}
                 onShowHistory={() => openHistory(null)}
+                branches={branches} graphBranch={graphBranch()} onError={reportError}
+                onGraphBranch={(name) => { graphBranch.set(name); void loadGraph(100).catch(reportError); }}
+                onCompare={(sha) => { void changes.show(`against:${sha}`); }}
                 graphRows={graphRows()} graphHasMore={graphHasMore()} graphLoading={graphLoading()}
                 graphSelected={graphSelected()} graphCollapsed={graphCollapsed()} graphHeight={graphHeight()}
                 onGraphToggle={() => graphCollapsed.set(!graphCollapsed())}
@@ -5234,7 +5019,7 @@ function App() {
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientCommands.waitPaths}
-                    packageDecorations={(path, value) => highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))}
+                    packageDecorations={(path, value) => [...blame.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
                     onOpenPreview={(path) => { void openMarkdownPreview(path, true).catch(reportError); }}
@@ -5344,8 +5129,8 @@ function App() {
             <If when={gitStatus()?.repo}>
               <StatusItem testID="status-branch" icon="git-branch"
                 label={`${t("status.gitBranch", { branch: gitStatus()!.branch || "HEAD" })}${gitStatus()!.entries.length ? `, ${gitStatus()!.entries.length} changed` : ""}`}
-                text={(gitStatus()!.branch || "HEAD") + (gitStatus()!.entries.length ? "*" : "")}
-                onPress={() => switchSidebar("git")} />
+                text={(repositories.shown() ? `${repositories.shown()}: ` : "") + (gitStatus()!.branch || "HEAD") + (gitStatus()!.entries.length ? "*" : "")}
+                hasPopup onPress={() => { void openBranches(); }} />
               <StatusItem testID="status-sync" hasPopup icon="refresh-cw"
                 label={t("status.sync", { behind: workspaceDashboardGit().behind ?? 0, ahead: workspaceDashboardGit().ahead ?? 0 })}
                 text={workspaceDashboardGit().ahead || workspaceDashboardGit().behind ? `${workspaceDashboardGit().behind ?? 0}↓ ${workspaceDashboardGit().ahead ?? 0}↑` : ""}
@@ -5379,6 +5164,12 @@ function App() {
             <If when={extrasStatus("default", (editor.bookmarks()[editor.selected() ?? ""] ?? []).length > 0, editor.recording(), editor.macro().length) !== ""}>
               <StatusItem testID="editor-extras-status" label={t("status.extras")}
                 text={extrasStatus("default", (editor.bookmarks()[editor.selected() ?? ""] ?? []).length > 0, editor.recording(), editor.macro().length)} />
+            </If>
+            <If when={blame.atCaret()}>
+              <StatusItem testID="status-blame" icon="git-commit-horizontal"
+                label={isCommitted(blame.atCaret()!) ? `${blame.atCaret()!.summary} (${blame.atCaret()!.sha.slice(0, 7)})` : t("blame.uncommitted")}
+                text={blameLabel(blame.atCaret()!)}
+                onPress={() => { const commit = blame.atCaret(); if (commit && isCommitted(commit)) void selectGraphCommit(commit.sha).catch(reportError); }} />
             </If>
             <If when={editor.foldCount() > 0}>
               <StatusItem testID="status-folds" label="Folded regions" text={t("status.folded", { count: editor.foldCount() })} />

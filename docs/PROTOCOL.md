@@ -56,6 +56,8 @@ The client sends one request at a time and receives one reply before it sends th
 | `workspace_replace_preview` | `query`, `replacement`, options, optional `files`, `known_revisions` | `workspace_replace_previewed` with `proposal_id`, `files`, `total_matches`, and `truncated` |
 | `workspace_replace_apply` | `proposal_id`, `known_revisions`, optional `files` | `workspace_replace_applied` with `proposal_id`, `applied_files`, and `buffers` |
 | `workspace_replace_cancel` | `proposal_id` | `ok` |
+| `git` | `request`, an object with an `op`; see [Git requests with an op](#git-requests-with-an-op) | `git` with `reply`, an object with the same `op` |
+| `git_in` | `folder`, `request`, any other Git request | What `request` answers, about the repository in that folder of the workspace. Paths stay relative to the workspace both ways. |
 | `git_status` | | `git_status` with `repo`, `branch`, `entries` (`path`, `staged`, `unstaged`, optional `original_path`) |
 | `git_diff` | `path` | `git_diff` with `path`, `old_text`, `new_text`, `old_exists`, `new_exists`, `binary`, `truncated` |
 | `git_stage` | `path` | `ok` |
@@ -66,7 +68,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `git_pull` | | `git_op` with bounded `summary` |
 | `git_push` | | `git_op` with bounded `summary` |
 | `git_log` | optional `path`, optional `limit` | `git_log` with `entries` (`sha`, `short_sha`, `summary`, `author`, `date_unix`, `refs`) and `has_more` |
-| `git_graph` | optional `limit`, optional `skip` | `git_graph` with `rows` and `has_more`. Each row has `sha`, `short_sha`, `summary`, `author`, `date_unix`, `refs`, `parents`, `lane`, and `lanes`. Each lane has `column`, `color`, and `kind`. |
+| `git_graph` | optional `limit`, optional `skip`, optional `rev` for the commits of one branch instead of all | `git_graph` with `rows` and `has_more`. Each row has `sha`, `short_sha`, `summary`, `author`, `date_unix`, `refs`, `parents`, `lane`, and `lanes`. Each lane has `column`, `color`, and `kind`. |
 | `git_commit_show` | `rev` | `git_commit_details` with `commit`, `message`, and `files` (`path`, `status`, optional `original_path`) |
 | `git_diff_between` | `path`, optional `base`, optional `target`, optional `context_path` | `git_diff` |
 | `git_apply_hunk` | `path`, `patch`, `action` (`stage`, `unstage`, or `revert`) | `ok` |
@@ -127,6 +129,21 @@ An open connection has one workspace at a time. Daemon configuration requests (`
 Relative `open` paths resolve against the daemon user's home, and the local client makes local paths absolute first. For `list` and `read`, paths are workspace-relative and cannot contain `..`. Entry kinds are `directory`, `file`, and `other`, and directories can contain at most 4,096 entries. The daemon omits names that UTF-8 cannot represent. Reads cover UTF-8 files up to 1 MiB and reject NUL bytes.
 
 Explorer operations use workspace-relative paths, reject overwrites, and block changes to entries that contain unsaved drafts. Delete removes directories recursively.
+
+### Git requests with an op
+
+New Git requests are one request, `git`, whose `request` says what it asks for: `{"type":"git","request":{"op":"branches"}}`.
+
+| `op` | Fields | Reply |
+| --- | --- | --- |
+| `blame` | `path`, optional `text` to blame unsaved text instead of the file | `commits` (`sha`, `author`, `date_unix`, `summary`, optional `original_path`) and `lines`, runs of `start` (from 0), `count` and `commit`, an index into `commits`. A `sha` of zeros is not committed. Both are empty for a file Git doesn't know. |
+| `branches` | | `current` (null when HEAD is detached), `branches` and `truncated`. Each branch has `name`, `kind` (`local`, `remote` or `tag`), `sha`, `summary`, `date_unix`, `is_current`, `elsewhere` (checked out in another worktree), optional `upstream`, `ahead` and `behind`. At most 2000, the newest commit first. |
+| `repositories` | | `repositories`, the one around the workspace as folder `""` and those up to four folders below it, each with `folder`, `branch` and `changed`, a count of files. Hidden folders, `node_modules`, `target`, `dist` and `build` are not looked into. |
+| `switch` | `name`, optional `create`, optional `from` | `branch`. A remote branch gets a local one that follows it, or switches to the local one of that name. A tag detaches HEAD. Git refuses a switch that would lose changes. |
+| `patch` | optional `base` (HEAD), optional `target` (`worktree`), optional `paths` | `patch`, a Git patch of every changed file, and `omitted`, the files left out: those after the first 3 MiB, and untracked files over 256 KiB. Untracked files count as added when the target is the working tree. |
+| `commit_paths` | `message`, `paths` | `sha`. Commits these files as they are on disk; the rest of the index stays as it was. Needs the repository root. |
+
+### Git
 
 Git requests use workspace-relative paths and literal pathspecs. `git_diff` compares HEAD, including staged renames and copies, with the working tree. `git_diff_between` compares two refs for one file. A ref kind is `worktree`, `index`, or `commit` with `rev`. The default base is the HEAD commit. The default target is the worktree. `context_path` is the old path of a rename. Text sides stop at 1 MiB. Binary files omit raw bytes. The parent of a root commit has no old side. `git_log` returns at most 200 commits. The default limit is 50. A repository with no HEAD returns no commits. `git_graph` lists commits from all branches in topology order, newest first. The default limit is 200 commits. The maximum limit is 500. The daemon lays out lanes from the newest commit through `skip` plus `limit`, then drops the first `skip` rows. `has_more` is true when another commit exists. To load more, request a larger limit and replace the list. `lane` is the column of the commit dot. A lane `kind` is `pass` (the line continues through the row), `start` (the line begins at the row and goes down), `end` (the line from above ends at the dot), `merge_in` (another line from above joins the dot), or `fork_out` (a connector from the dot to an extra parent). `refs` uses the same branch and tag labels as `git_log`. `git_commit_show` returns one commit message and its files. A revision must not start with `-`. It must not contain a space or `..`. `git_apply_hunk` applies one file patch of at most 512 KiB. The action is `stage`, `unstage`, or `revert`. `git_conflict_stages` returns base, current, and incoming text. A path that is not conflicted sets `conflicted` to false. `git_revert` restores a tracked file to HEAD. That restore includes staged changes. `git_remove_untracked` deletes only an untracked file. `git_commit`, `git_pull`, and `git_push` need the repository root. They set `GIT_TERMINAL_PROMPT` to `0` and `GCM_INTERACTIVE` to `never`. `git_worktree_list` returns each checkout. `path` is absolute. `head` is the commit id. `branch` is null when HEAD is detached. `is_main` marks the primary checkout. `is_current` is true when `path` is the open workspace root. `locked` and `prunable` come from Git. `dirty` counts changed paths. `ahead` and `behind` compare the branch with its upstream. Both are 0 when the branch has no upstream. `git_worktree_add` and `git_worktree_remove` need the repository root and return the new list. `path` is absolute, or relative to the parent directory of the repository. `create_branch` true creates `branch` from optional `base`. `create_branch` false checks out the existing `branch`. Add rejects an invalid branch name and a path that exists and is not an empty directory. Remove refuses the main checkout, a locked checkout, and a checkout with changed or untracked paths. Remove keeps the branch.
 

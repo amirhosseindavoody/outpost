@@ -36,13 +36,15 @@ export function createGitHistory(host: GitHistoryHost) {
   const graphLoading = signal(false);
   const graphLimit = signal(100);
   const graphSelected = signal<string | null>(null);
+  /** The branch the graph is of, or null for every branch. */
+  const graphBranch = signal<string | null>(null);
   let graphRequest = 0;
 
   async function loadGraph(limit: number) {
     const request = ++graphRequest;
     graphLoading.set(true);
     try {
-      const result = parseGitGraph(await WorkspaceHost.gitGraph(limit, 0));
+      const result = parseGitGraph(await WorkspaceHost.gitGraph(limit, 0, graphBranch()));
       if (host.disposed() || request !== graphRequest) return;
       graphRows.set(result.rows);
       graphHasMore.set(result.hasMore);
@@ -64,6 +66,7 @@ export function createGitHistory(host: GitHistoryHost) {
   function resetForWorkspace() {
     clearGraph();
     graphSelected.set(null);
+    graphBranch.set(null);
     graphLimit.set(100);
     historyOpen.set(false);
   }
@@ -126,6 +129,7 @@ export function createGitHistory(host: GitHistoryHost) {
     graphLoading,
     graphLimit,
     graphSelected,
+    graphBranch,
     loadGraph,
     clearGraph,
     resetForWorkspace,

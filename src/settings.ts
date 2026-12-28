@@ -73,6 +73,8 @@ export type EffectiveSettings = {
   /** `roles`: the block kind that fills a role (such as `explorer`), the client's over the workspace's. */
   roles: Record<string, string>;
   fileAssociations: Record<string, string>;
+  /** `git.commitWith`: commits hold what is staged, or the files ticked in Source Control. */
+  commitWith: "staged" | "ticked";
 };
 
 export const DEFAULT_FONT_SIZE = 13;
@@ -290,6 +292,7 @@ export function resolveEffectiveSettings(
     openers: parseOpenerOverrides(client, workspace),
     roles: { ...roleChoices(workspace), ...roleChoices(client) },
     fileAssociations: { ...associationsFrom(client), ...associationsFrom(workspace) },
+    commitWith: isPlainObject(client.git) && client.git.commitWith === "ticked" ? "ticked" : "staged",
   };
 }
 

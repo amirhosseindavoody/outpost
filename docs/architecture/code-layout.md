@@ -5,10 +5,12 @@
 ├── App.tsx                  the window: composes every pane
 ├── src/                     the TSX app
 │   ├── blocks/              block and opener registries, viewers, package views
+│   ├── git/                 Git in the window: diff tabs, all changes in one tab, blame, branches
 │   ├── state/               logic without UI: commands, hosts, ports, prompts, activity
 │   ├── workspace/           dock blocks: explorer block, activity list, ports list
 │   ├── ui/                  design system: tokens, buttons, controls, panels
 │   ├── settings/            the package manager in Settings
+│   ├── testing/             stand-ins for the native module, for tests that open the whole app
 │   └── locales/             English, German and Persian strings
 ├── crates/
 │   ├── outpost-protocol/    frames, requests, responses, events, block CLI
@@ -24,7 +26,7 @@
 
 ## Protocol crate: `crates/outpost-protocol`
 
-Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Response`, stream frames and events, and the protocol `VERSION`. `local.rs` finds the runtime folder and does attach-or-start. `blockcli.rs` implements `outpost block` and `outpost api`, so the CLI and `outpostd` print the same thing. `agentguide.rs` holds the guide that `outpost __skill` prints. `window.rs` holds the client-command shapes.
+Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Response`, stream frames and events, and the protocol `VERSION`. `git.rs` holds what Git requests and answers carry; a new Git request is a variant of its `GitRequest`. `local.rs` finds the runtime folder and does attach-or-start. `blockcli.rs` implements `outpost block` and `outpost api`, so the CLI and `outpostd` print the same thing. `agentguide.rs` holds the guide that `outpost __skill` prints. `window.rs` holds the client-command shapes.
 
 ## Daemon: `crates/outpostd/src`
 
@@ -36,7 +38,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `buffer.rs`, `checkpoint.rs`, `textfile.rs` | Shared buffers, draft checkpoints, encodings and line endings. |
 | `large.rs` | Files over 1 MiB: a piece table on disk plus a journal. |
 | `pty.rs`, `shell.rs` | Terminals, the shell to start, and the environment it gets. |
-| `git.rs`, `graph.rs`, `worktree.rs` | Git status, diffs, hunks, the commit graph and worktrees. |
+| `git.rs`, `git/`, `graph.rs`, `worktree.rs` | Git status, diffs, hunks, blame, branches, patches of many files, the commit graph and worktrees. |
 | `files.rs` | The workspace's file list and its ignore rules, and work on many files over several threads. |
 | `search.rs`, `workspace_edit.rs` | Quick open, search and replace, and multi-file edits with rollback. |
 | `lsp.rs`, `lsp/` | Language server processes, installs and their lifecycle. |
