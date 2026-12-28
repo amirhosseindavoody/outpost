@@ -20,6 +20,7 @@ mod events;
 #[cfg(unix)]
 mod files;
 #[cfg(unix)]
+mod formatters;
 mod git;
 #[cfg(unix)]
 mod graph;

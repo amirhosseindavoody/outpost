@@ -6,6 +6,9 @@
 ├── src/                     the TSX app
 │   ├── blocks/              block and opener registries, viewers, package views
 │   ├── git/                 Git in the window: diff tabs, all changes in one tab, blame, branches
+│   ├── run/                 run configurations: the form, their file, running a script
+│   ├── tours/               code tours: their files and the one being followed
+│   ├── terminal/, editor/   mouse reports and file locations; names of files and encodings
 │   ├── state/               logic without UI: commands, hosts, ports, prompts, activity
 │   ├── workspace/           dock blocks: explorer block, activity list, ports list
 │   ├── ui/                  design system: tokens, buttons, controls, panels
@@ -26,7 +29,7 @@
 
 ## Protocol crate: `crates/outpost-protocol`
 
-Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Response`, stream frames and events, and the protocol `VERSION`. `git.rs` holds what Git requests and answers carry; a new Git request is a variant of its `GitRequest`. `local.rs` finds the runtime folder and does attach-or-start. `blockcli.rs` implements `outpost block` and `outpost api`, so the CLI and `outpostd` print the same thing. `agentguide.rs` holds the guide that `outpost __skill` prints. `window.rs` holds the client-command shapes.
+Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Response`, stream frames and events, and the protocol `VERSION`. `git.rs` holds what Git requests and answers carry; a new Git request is a variant of its `GitRequest`. `lsp.rs` and `format.rs` do the same for language servers and formatters. `local.rs` finds the runtime folder and does attach-or-start. `blockcli.rs` implements `outpost block` and `outpost api`, so the CLI and `outpostd` print the same thing. `agentguide.rs` holds the guide that `outpost __skill` prints. `window.rs` holds the client-command shapes.
 
 ## Daemon: `crates/outpostd/src`
 
@@ -49,6 +52,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `runtime.rs` | Package blocks as long-lived programs: start, calls, views, services that start with the workspace. |
 | `watch.rs` | The folder watch: what changed on disk, in batches, for the event streams and the bus. |
 | `bus.rs` | The workspace's event bus behind `events_poll`, `outpost events --topic` and package subscriptions. |
+| `formatters.rs` | Formatting with Prettier, Black and other programs, a table of them and how each runs. |
 | `commands.rs` | The client-command queue behind `outpost open`, `run` and `show`. |
 | `archive.rs` | Zip and tar archives read as folders. |
 | `ports.rs` | Ports that programs in workspace terminals listen on. |
@@ -63,7 +67,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 
 ## Native module: `ext/outpost-native/src`
 
-`host.rs` holds the `WorkspaceHost` methods the TSX app calls. `connection.rs` owns the request connection and reconnect state, `stream.rs` the event connection and its inbox, and `peers.rs` the extra hosts in a window. `forward.rs` runs SSH port tunnels. `config.rs` reads and writes `client.json` and `state.json`, `terminal.rs` decodes terminal text, `viewer.rs` turns image bytes (SVG drawn with resvg) into what the image viewer shows, `paste.rs` saves an image pasted into a file beside it, `mermaid.rs` draws Mermaid diagrams for the Markdown preview, and `devcontainer.rs` runs container jobs.
+`host.rs` holds the `WorkspaceHost` methods the TSX app calls. `connection.rs` owns the request connection and reconnect state, `stream.rs` the event connection and its inbox, and `peers.rs` the extra hosts in a window. `repositories.rs` sends a Git request to the repository of its file, and `agents.rs` finds agent programs. `forward.rs` runs SSH port tunnels. `config.rs` reads and writes `client.json` and `state.json`, `terminal.rs` decodes terminal text, `viewer.rs` turns image bytes (SVG drawn with resvg) into what the image viewer shows, `paste.rs` saves an image pasted into a file beside it, `mermaid.rs` draws Mermaid diagrams for the Markdown preview, and `devcontainer.rs` runs container jobs.
 
 ## Tests
 

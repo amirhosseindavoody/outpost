@@ -641,6 +641,7 @@ export const fa: Catalog = {
   "run.openFile": "باز کردن پروندهٔ پیکربندی‌ها",
   "zoom.out": "کوچک‌نمایی",
   "zoom.in": "بزرگ‌نمایی",
+  "format.doesNotFit": "{name} پرونده‌های .{extension} را قالب‌بندی نمی‌کند",
   "run.new": "پیکربندی اجرای تازه",
   "run.change": "تغییر پیکربندی اجرا",
   "run.name": "نام",

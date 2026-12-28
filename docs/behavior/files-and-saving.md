@@ -12,7 +12,7 @@ When you open a text file, the daemon loads it into a **buffer** shared by every
 - The editor always works in LF; the original line ending comes back on save.
 - Before writing, the daemon checks that the file on disk hasn't changed since it was loaded.
 
-Format on save (Settings ▸ Local ▸ Editor) formats with the file's language server first.
+Format on save (Settings ▸ Local ▸ Editor) formats the file first, with the [formatter](language-servers.md#formatting) for it.
 
 ## Conflicts
 

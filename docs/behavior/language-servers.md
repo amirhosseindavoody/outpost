@@ -18,7 +18,30 @@ A server starts when a matching file opens in a **trusted** workspace. Restricte
 
 A [package](../concepts/packages.md) can add a server too: a kind with the `language` role, whose `run` is the server's command and whose `languages` say what it serves. It starts beside the configured servers as `<package>/<kind>`, when the package is on and the workspace trusted. The servers are the `lsp` block, so scripts and agents can list them, restart one or read its log with `outpost block call lsp status`, `control` and `logs`.
 
-Format Document asks a package's **formatter** first, when one lists the file's extension (see [roles](../concepts/blocks.md#roles)), and a language server only when none does.
+## Formatting
+
+**Format Document** and format on save use the first of these that takes the file:
+
+1. A package's **formatter** that lists the file's extension (see [roles](../concepts/blocks.md#roles)).
+2. The one you name in `client.json` or `workspace.json`: `{"editor": {"formatters": {"py": "black", "md": "off"}}}`. `server` is the language server and `off` leaves such files alone.
+3. A formatter that the project has a configuration for, such as `.prettierrc`, `[tool.black]` in `pyproject.toml` or `go.mod`.
+4. The language server.
+5. Any formatter in the list below that is installed.
+
+| Name | Files |
+| --- | --- |
+| `prettier` | JavaScript, TypeScript, JSON, CSS, HTML, Vue, Markdown, YAML, GraphQL |
+| `black`, `ruff` | Python |
+| `gofmt` | Go |
+| `rustfmt` | Rust |
+| `clang-format` | C, C++, Objective-C, Protocol Buffers |
+| `shfmt` | Shell |
+| `stylua` | Lua |
+| `taplo` | TOML |
+| `zig` | Zig |
+| `terraform` | Terraform |
+
+outpost looks for the program in `node_modules/.bin` from the file's folder up, then on the PATH a terminal of the workspace has, so a project's Python environment counts. It doesn't install formatters. The daemon gives the program the text and reads the result, for at most 20 seconds, and only in a [trusted](../concepts/trust.md) workspace.
 
 ## Shared per workspace
 

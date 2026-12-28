@@ -3,6 +3,7 @@ import type { PasteEvent, Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
+import { changedLines, type FormatAnswer, type FormatPhase } from "./format";
 import { t } from "./i18n";
 import { isDisconnectError } from "./session";
 import { isVirtualBufferPath, virtualBufferPath } from "./clientCommands";
@@ -176,7 +177,7 @@ export function createFileEditor(
   /** Opens a file with a package opener; set by the app. */
   let packageOpenHandler: ((openerId: string, path: string) => void) | null = null;
   let markdownPreviewHandler: ((path: string) => void) | null = null;
-  let formatterHandler: ((path: string, text: string) => Promise<string | null>) | null = null;
+  let formatterHandler: ((path: string, text: string, phase: FormatPhase) => Promise<FormatAnswer>) | null = null;
   /** Viewer tabs (`view:<path>`): the opener each shows and its file's stat. */
   const viewers = signal<Record<string, { opener: string; stat: FileStat }>>({});
   /** Block tabs (`block:<kind>`, see src/blocks/registry.ts): their titles. */
@@ -804,33 +805,30 @@ export function createFileEditor(
   }
 
   async function requestFormatting(file: Snapshot, optional: boolean) {
-    // A package's formatter block for the file's extension comes first.
-    if (formatterHandler) {
-      try {
-        const formatted = await formatterHandler(file.path, file.text);
-        if (formatted !== null) {
-          const lines = file.text.split("\n");
-          const whole = { start: { line: 0, character: 0 }, end: { line: lines.length - 1, character: lines[lines.length - 1]!.length } };
-          return applyFormattingEdits(file.text, [{ range: whole, newText: formatted }]);
-        }
-      } catch (failure) {
-        if (!optional || isDisconnectError(failure)) throw failure;
-        onError(failure);
-        return;
-      }
-    }
-    const id = language(file.path, languageContext());
-    if (!id) {
-      if (optional) return;
-      throw new Error(t("lsp.noFormatter"));
-    }
+    /** The text from a formatter other than the language server; null when none takes the file. */
+    const outside = async (phase: FormatPhase) => {
+      const formatted = await formatterHandler?.(file.path, file.text, phase) ?? null;
+      if (formatted === null) return null;
+      const edit = formatted === false ? null : changedLines(file.text, formatted);
+      return applyFormattingEdits(file.text, edit ? [edit] : []);
+    };
     try {
+      const chosen = await outside("project");
+      if (chosen) return chosen;
+      const id = language(file.path, languageContext());
+      if (!id) {
+        const any = await outside("any");
+        if (any || optional) return any ?? undefined;
+        throw new Error(t("lsp.noFormatter"));
+      }
       const response: { revision: number; servers: Array<{ result: unknown; error: string | null }> } = JSON.parse(
         await WorkspaceHost.lspRequest(file.path, id, file.revision, "formatting", null, null),
       );
       if (response.revision !== file.revision) throw new Error(t("lsp.formatChanged"));
       const formatter = response.servers.find((server) => Array.isArray(server.result));
       if (formatter) return applyFormattingEdits(file.text, formatter.result as FormatEdit[]);
+      const any = await outside("any");
+      if (any) return any;
       const issue = response.servers.find((server) => server.error)?.error;
       if (issue) throw new Error(issue);
       if (!optional && !response.servers.length) throw new Error(t("lsp.noFormatter"));
@@ -1665,8 +1663,8 @@ export function createFileEditor(
     onPackageOpen: (handler: (openerId: string, path: string) => void) => { packageOpenHandler = handler; },
     /** Who opens a Markdown preview, for the Markdown preview opener. */
     onMarkdownPreview: (handler: (path: string) => void) => { markdownPreviewHandler = handler; },
-    /** Who formats a file before its language server: the formatter role. Null means no formatter took it. */
-    onFormat: (handler: (path: string, text: string) => Promise<string | null>) => { formatterHandler = handler; },
+    /** Who formats a file beside its language server; see format.ts. */
+    onFormat: (handler: NonNullable<typeof formatterHandler>) => { formatterHandler = handler; },
     openersFor,
     viewerOf: (path: string) => viewers()[path] ?? null,
     openBlock,

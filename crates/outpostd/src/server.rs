@@ -308,14 +308,6 @@ fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<R
     })
 }
 
-fn terminal_environment(workspace: &crate::workspace::Workspace) -> Result<Vec<(String, String)>> {
-    let choice = crate::trust::choice_for(workspace.path());
-    if choice == outpost_protocol::TrustChoice::Blocked {
-        bail!("workspace is blocked");
-    }
-    Ok(crate::trust::terminal_env(workspace.path(), choice))
-}
-
 fn agent_command_visible(
     command: &str,
     path_env: Option<&std::ffi::OsStr>,
@@ -580,7 +572,7 @@ impl Session {
                         .config()
                         .clone();
                     let workspace = self.workspace()?;
-                    let mut extra = terminal_environment(workspace)?;
+                    let mut extra = crate::trust::workspace_env(workspace)?;
                     extra.extend(crate::packages::environment(&found));
                     extra.push(("OUTPOST_BLOCK_KIND".into(), found.kind.clone()));
                     if let Some(path) = params.get("path").and_then(serde_json::Value::as_str) {
@@ -1462,6 +1454,9 @@ impl Session {
                 self.proposals.cancel(&proposal_id);
                 Response::Ok
             }
+            Request::FormatText { path, text, choice } => {
+                crate::formatters::respond(self.workspace()?, &path, &text, &choice)?
+            }
             Request::LspWorkspaceDiagnostics => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 if !crate::trust::is_trusted(workspace.path()) {
@@ -1764,7 +1759,7 @@ impl Session {
                     .config()
                     .clone();
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let (shell, program) = Shell::spawn(workspace, &spawn_config, rows, cols, &extra)?;
                 self.shells.insert(id, shell);
                 self.next_id = next_id;
@@ -1833,7 +1828,7 @@ impl Session {
                     .config()
                     .clone();
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let session = state
                     .ptys()?
                     .spawn(workspace, &config, agent, size, &extra)?;
@@ -1889,7 +1884,7 @@ impl Session {
             Request::AgentCommands { commands } => {
                 let workspace = self.workspace()?;
                 ensure!(commands.len() <= 256, "too many agent commands");
-                let environment = terminal_environment(workspace)?;
+                let environment = crate::trust::workspace_env(workspace)?;
                 let path = environment
                     .iter()
                     .rev()
@@ -1919,7 +1914,7 @@ impl Session {
                     config.config().clone()
                 };
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let session = state.agents.start(
                     workspace,
                     &agents,
@@ -1940,7 +1935,7 @@ impl Session {
             }
             Request::AgentPrompt { id, text } => {
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let session = state.agents.prompt(workspace, &id, text, &extra)?;
                 Response::AgentUpdated { session }
             }
@@ -1969,7 +1964,7 @@ impl Session {
             }
             Request::AgentSideQuestion { id, text } => {
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let session = state.agents.side_question(workspace, &id, text, &extra)?;
                 Response::AgentStarted { session }
             }

@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { modules } from "./src/testing/appModules";
 
 /** Opens the app with a Python file in the workspace; what reaches the terminal lands in `typed`. */
-async function scripts(files: Record<string, string>) {
+async function scripts(files: Record<string, string>, more: Record<string, unknown> = {}) {
   const typed: string[] = [];
   const stubs = modules()["outpost-native"];
   const buffer = (path: string, more = {}) => JSON.stringify({
@@ -32,6 +32,7 @@ async function scripts(files: Record<string, string>) {
           if (input) typed.push(input);
           return JSON.stringify({ text: "", offset, dropped: 0, eof: false, cwd: "/home/dev/project" });
         },
+        ...more,
       },
     },
   });
@@ -98,4 +99,17 @@ test("a folder from the command line joins the window's workspaces", async () =>
   await app.waitUntil(() => opened.length > 0);
   expect(opened).toEqual(["dev@lab:/home/dev/other"]);
   expect(done).toEqual(["opened"]);
+});
+
+test("saving runs the project's formatter, and the setting picks another or none", async () => {
+  const { app, files } = await scripts({ "a.py": "x=1\n" }, {
+    "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "", json: '{"editor":{"formatOnSave":true,"formatters":{"py":"black"}}}' }),
+    "WorkspaceHost.formatText": (_path: string, text: string, choice: string) =>
+      JSON.stringify(JSON.parse(choice).name === "black" ? { formatter: "black", text: text.replace("=", " = ") } : { formatter: null, text: "" }),
+  });
+  await app.press("id:entry-a.py");
+  await app.waitUntil(() => app.value("id:file-view") === "x=1\n");
+  await app.type("id:file-view", "y=2\n");
+  await app.keyboard.press("mod+s");
+  await app.waitUntil(() => files["a.py"]!.includes(" = "));
 });

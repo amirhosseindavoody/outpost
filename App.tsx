@@ -24,7 +24,8 @@ import { Icon, IconButton, type IconName } from "./src/Icon";
 import { SourceControl } from "./src/SourceControl";
 import { Dashboard, type DashboardShortcut } from "./src/Dashboard";
 import { ToursPanel } from "./src/ToursPanel";
-import { isWorkspaceTourPath, parseCodeTour, type ActiveTour, type CodeTour } from "./src/tours";
+import { isWorkspaceTourPath } from "./src/tours/files";
+import { createTours, readCodeTourList } from "./src/tours/state";
 import { workspaceCommandActionId } from "./src/run/commands";
 import { RunForm } from "./src/run/RunForm";
 import { COMMANDS_FILE, createRuns } from "./src/run/runs";
@@ -139,6 +140,7 @@ import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
 import { ActivityList } from "./src/workspace/ActivityList";
 import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
 import { createFileTree, type FileTree } from "./src/state/fileTree";
+import { createFormatter } from "./src/format";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
 import { trustState, type WorkspaceTrustState } from "./src/state/trust";
 import { watchWorkspaceEvents } from "./src/workspaceEvents";
@@ -207,8 +209,6 @@ function App() {
   const packages = signal<PackageEntry[]>([]);
   const languageModes = signal<Record<string, string>>({});
   const packagesBusy = signal(false);
-  const codeTours = signal<CodeTour[]>([]);
-  const activeTour = signal<ActiveTour | null>(null);
   const scriptsReload = signal(0);
   const sidebarVisible = signal(true);
   const sidebarWidth = signal(SIDEBAR_DEFAULT);
@@ -377,7 +377,6 @@ function App() {
       }
     | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
-  let shownTourStep = "";
   let selectionAnchor = "";
   let selectionCursor = "";
   let navigation = 0;
@@ -416,6 +415,14 @@ function App() {
     if (path === COMMANDS_FILE || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
   }, (path) => clientCommands.finishWait(path));
 
+  const tours = createTours({
+    root: () => workspace()?.root ?? "",
+    openStep: async (file, line) => {
+      await editor.open(file, line ? { path: file, line } : undefined);
+      dashboardPinned.set(false);
+    },
+    onStart: () => switchSidebar("tours"),
+  });
   const runs = createRuns({
     editor,
     trusted: () => workspaceTrust()?.choice === "trusted",
@@ -593,8 +600,8 @@ function App() {
       editor.restoreLayout(editorLayout, saved.pinnedTabs, saved.activeFile);
       editor.applyPersistedSearchOptions(saved.editorSearch);
       if (saved.diffTabs?.length) await diffs.restore(saved.diffTabs, saved.activeDiffId);
-      if (saved.tour) activeTour.set(saved.tour);
-      else activeTour.set(null);
+      if (saved.tour) tours.active.set(saved.tour);
+      else tours.active.set(null);
       if (saved.sidebar) switchSidebar(saved.sidebar);
     } finally {
       restoring = false;
@@ -633,7 +640,7 @@ function App() {
       foldersFirst: foldersFirst(),
     });
     const editorExtras = editor.persistedExtras();
-    const tour = activeTour();
+    const tour = tours.active();
     const recent = recentFiles();
     const storedSidebarWidth = sidebarWidth() === SIDEBAR_DEFAULT ? undefined : clampSize(sidebarWidth(), SIDEBAR_MIN, SIDEBAR_MAX);
     const storedTerminalHeight = terminalHeight() === TERMINAL_DEFAULT ? undefined : clampSize(terminalHeight(), TERMINAL_MIN, TERMINAL_MAX);
@@ -1172,8 +1179,7 @@ function App() {
         renaming.set(false);
         cutPaths.set([]);
         terminalOpen.set(false);
-        activeTour.set(null);
-        shownTourStep = "";
+        tours.active.set(null);
         recentFiles.set([]);
         dashboardPinned.set(false);
         workspaceGeneration.set(workspaceGeneration() + 1);
@@ -1923,17 +1929,21 @@ function App() {
 
   editor.onMarkdownPreview((path) => { void openMarkdownPreview(path).catch(reportError); });
 
-  // Format Document asks the formatter role first: a package kind that
-  // formats the file's extension (roles.formatter picks among several),
-  // on its running block or a new one. Its `format` answers `{"text"}`.
-  editor.onFormat(async (path, text) => {
-    const found = packageFormatterFor(packages(), workspaceTrust()?.choice === "trusted", path, effective().roles.formatter);
-    if (!found) return null;
-    const id = (await daemonBlocks()).find((item) => item.kind === found.kind)?.id ?? await newBlock(found.kind);
-    const value = await callBlock(id, "format", { path, text }) as { text?: unknown } | null;
-    if (typeof value?.text !== "string") throw new Error(`${found.title} returned no text`);
-    return value.text;
-  });
+  // The formatter role is a package kind that formats the file's extension
+  // (roles.formatter picks among several), on its running block or a new
+  // one. Its `format` answers `{"text"}`.
+  editor.onFormat(createFormatter({
+    trusted: () => workspaceTrust()?.choice === "trusted",
+    choices: () => effective().formatters,
+    packaged: async (path, text) => {
+      const found = packageFormatterFor(packages(), workspaceTrust()?.choice === "trusted", path, effective().roles.formatter);
+      if (!found) return null;
+      const id = (await daemonBlocks()).find((item) => item.kind === found.kind)?.id ?? await newBlock(found.kind);
+      const value = await callBlock(id, "format", { path, text }) as { text?: unknown } | null;
+      if (typeof value?.text !== "string") throw new Error(`${found.title} returned no text`);
+      return value.text;
+    },
+  }));
 
   /** Reveals a path in the sidebar's explorer. */
   async function revealInSidebar(path: string) {
@@ -2224,42 +2234,6 @@ function App() {
     });
   }
 
-  async function openTourStep(step: { file?: string; line?: number }) {
-    if (!step.file) return;
-    try {
-      await editor.open(step.file, step.line ? { path: step.file, line: step.line } : undefined);
-      dashboardPinned.set(false);
-    } catch {
-      // A missing file still shows the step description.
-    }
-  }
-
-  async function readCodeTourList(): Promise<CodeTour[]> {
-    const tours: CodeTour[] = [];
-    for (const dir of [".tours", ".outpost/tours"]) {
-      let listed: Entry[];
-      try {
-        listed = JSON.parse(await WorkspaceHost.list(dir));
-      } catch {
-        continue;
-      }
-      const names = listed
-        .filter((entry) => entry.kind === "file" && entry.name.endsWith(".json") && !entry.name.includes("/") && !entry.name.startsWith("."))
-        .map((entry) => entry.name)
-        .sort();
-      for (const name of names) {
-        const path = `${dir}/${name}`;
-        try {
-          const tour = parseCodeTour(await WorkspaceHost.read(path), path);
-          if (tour) tours.push(tour);
-        } catch {
-          // Skip a tour file the daemon cannot read.
-        }
-      }
-    }
-    return tours;
-  }
-
   let scriptsRoot = "";
   effect(() => {
     const root = workspace()?.root ?? "";
@@ -2269,24 +2243,14 @@ function App() {
     if (scriptsRoot !== root) {
       scriptsRoot = root;
       runs.list.set([]);
-      codeTours.set([]);
+      tours.list.set([]);
     }
     let cancelled = false;
     void (async () => {
-      const [commands, tours] = await Promise.all([runs.read(), readCodeTourList()]);
+      const [commands, found] = await Promise.all([runs.read(), readCodeTourList()]);
       if (cancelled || disposed || workspace()?.root !== root) return;
       runs.list.set(commands);
-      codeTours.set(tours);
-      const active = activeTour();
-      if (!active) return;
-      const tour = tours.find((item) => item.id === active.id);
-      if (!tour) {
-        activeTour.set(null);
-        return;
-      }
-      if (active.step >= tour.steps.length) {
-        activeTour.set({ id: active.id, step: Math.max(0, tour.steps.length - 1) });
-      }
+      tours.show(found);
     })();
     return () => { cancelled = true; };
   });
@@ -2315,39 +2279,6 @@ function App() {
     })();
     return () => { cancelled = true; };
   });
-
-  effect(() => {
-    const active = activeTour();
-    const tours = codeTours();
-    const root = workspace()?.root ?? "";
-    if (!active) {
-      shownTourStep = "";
-      return;
-    }
-    const tour = tours.find((item) => item.id === active.id);
-    const step = tour?.steps[active.step];
-    if (!root || !step?.file) return;
-    const marker = `${root}|${active.id}|${active.step}|${step.file}|${step.line ?? ""}`;
-    if (marker === shownTourStep) return;
-    shownTourStep = marker;
-    void openTourStep(step);
-  });
-
-  function startTour(id: string) {
-    const tour = codeTours().find((item) => item.id === id);
-    if (!tour?.steps.length) return;
-    shownTourStep = "";
-    activeTour.set({ id, step: 0 });
-    switchSidebar("tours");
-  }
-
-  function moveTour(delta: number) {
-    const active = activeTour();
-    const tour = codeTours().find((item) => item.id === active?.id);
-    if (!active || !tour) return;
-    const step = Math.max(0, Math.min(tour.steps.length - 1, active.step + delta));
-    if (step !== active.step) activeTour.set({ id: active.id, step });
-  }
 
   async function reloadPackages() {
     packagesBusy.set(true);
@@ -3237,7 +3168,11 @@ function App() {
     generation: () => workspaceGeneration(),
     root: () => workspace()?.root ?? null,
     openFile: (path, location) => openFile(path, location),
-    openFolder: showFolder,
+    openFolder: async (path) => {
+      // A command can arrive while the window still loads its workspace.
+      for (let wait = 0; wait < 100 && (busy() || switchingWorkspace()); wait++) await new Promise((done) => setTimeout(() => done(null), 50));
+      return await showFolder(path);
+    },
     isFileOpen: (path) => editor.files().some((file) => file.path === path),
     lastError: () => error(),
     actions: () => commands(),
@@ -4604,7 +4539,7 @@ function App() {
                 selected={sidebarVisible() && sidebar() === "search"}
                 onPress={() => openSearchSidebar(false)}
               />
-<If when={codeTours().length > 0 || sidebar() === "tours"}>
+<If when={tours.list().length > 0 || sidebar() === "tours"}>
               <IconButton
                 testID="tab-tours"
                 icon="map"
@@ -4921,13 +4856,13 @@ function App() {
             </If>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "tours" ? "flex" : "none" }}>
               <ToursPanel
-                tours={codeTours()}
-                activeId={activeTour()?.id ?? null}
-                activeStep={activeTour()?.step ?? 0}
-                onStart={startTour}
-                onPrevious={() => moveTour(-1)}
-                onNext={() => moveTour(1)}
-                onStop={() => activeTour.set(null)}
+                tours={tours.list()}
+                activeId={tours.active()?.id ?? null}
+                activeStep={tours.active()?.step ?? 0}
+                onStart={tours.start}
+                onPrevious={() => tours.move(-1)}
+                onNext={() => tours.move(1)}
+                onStop={() => tours.active.set(null)}
                 onOpenFile={(path, location) => openFile(path, location).then(() => {})}
                 onError={reportError}
               />
@@ -5019,12 +4954,12 @@ function App() {
                         name={activeWorkspaceName()}
                         recent={recentFiles()}
                         commands={runs.list()}
-                        tours={codeTours()}
+                        tours={tours.list()}
                         trusted={workspaceTrust()?.choice === "trusted"}
                         closable={editor.files().length > 0}
                         onOpenFile={(path) => { void openFile(path); }}
                         onRunCommand={(command) => { void runs.run(command).catch(reportError); }}
-                        onStartTour={startTour}
+                        onStartTour={tours.start}
                         onShortcut={openDashboardShortcut}
                         onClose={() => dashboardPinned.set(false)}
                       />

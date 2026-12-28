@@ -73,6 +73,8 @@ export type EffectiveSettings = {
   /** `roles`: the block kind that fills a role (such as `explorer`), the client's over the workspace's. */
   roles: Record<string, string>;
   fileAssociations: Record<string, string>;
+  /** `editor.formatters`: a program, `server` or `off` by extension, the workspace's over the client's. */
+  formatters: Record<string, string>;
   /** `git.commitWith`: commits hold what is staged, or the files ticked in Source Control. */
   commitWith: "staged" | "ticked";
 };
@@ -292,8 +294,17 @@ export function resolveEffectiveSettings(
     openers: parseOpenerOverrides(client, workspace),
     roles: { ...roleChoices(workspace), ...roleChoices(client) },
     fileAssociations: { ...associationsFrom(client), ...associationsFrom(workspace) },
+    formatters: { ...formatterChoices(clientEditor.formatters), ...formatterChoices(workspaceEditor.formatters) },
     commitWith: isPlainObject(client.git) && client.git.commitWith === "ticked" ? "ticked" : "staged",
   };
+}
+
+/** `{"editor": {"formatters": {"py": "black", "md": "off"}}}`. */
+function formatterChoices(value: unknown): Record<string, string> {
+  if (!isPlainObject(value)) return {};
+  return Object.fromEntries(Object.entries(value)
+    .filter(([, name]) => typeof name === "string" && /^[a-z][a-z0-9-]*$/.test(name))
+    .map(([extension, name]) => [extension.replace(/^\./, "").toLowerCase(), name as string]));
 }
 
 /** `{"roles": {"explorer": "dev.example.tree/tree"}}`: which kind fills each role. */

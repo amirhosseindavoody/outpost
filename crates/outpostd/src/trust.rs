@@ -99,6 +99,16 @@ pub fn detect(root: &Path) -> EnvironmentReport {
     }
 }
 
+/// What a program started for the workspace gets on top of the daemon's
+/// environment; an error when the workspace is blocked.
+pub fn workspace_env(workspace: &crate::workspace::Workspace) -> Result<Vec<(String, String)>> {
+    let choice = choice_for(workspace.path());
+    if choice == TrustChoice::Blocked {
+        anyhow::bail!("workspace is blocked");
+    }
+    Ok(terminal_env(workspace.path(), choice))
+}
+
 pub fn terminal_env(root: &Path, choice: TrustChoice) -> Vec<(String, String)> {
     let path = env::var_os("PATH");
     load_terminal_env(root, choice, path.as_deref(), ACTIVATION_TIMEOUT)

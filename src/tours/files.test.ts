@@ -1,11 +1,11 @@
 import { expect, test } from "nsh/test";
-import { extractWorkspaceState, updateWorkspaceStateDoc } from "./session";
+import { extractWorkspaceState, updateWorkspaceStateDoc } from "../session";
 import {
   isWorkspaceTourPath,
   parseCodeTour,
   sanitizeActiveTour,
   tourDescriptionIsSimpleMarkdown,
-} from "./tours";
+} from "./files";
 
 test("parses a CodeTour and skips invalid steps", () => {
   const tour = parseCodeTour(JSON.stringify({

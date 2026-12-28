@@ -641,6 +641,7 @@ export const en: Catalog = {
   "run.openFile": "Open the configurations file",
   "zoom.out": "Zoom out",
   "zoom.in": "Zoom in",
+  "format.doesNotFit": "{name} does not format .{extension} files",
   "run.new": "New run configuration",
   "run.change": "Change the run configuration",
   "run.name": "Name",
