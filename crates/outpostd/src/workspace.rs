@@ -80,11 +80,9 @@ impl Workspace {
         &self.path
     }
 
-    pub fn search_read(
-        &self,
-        path: &str,
-        remaining: usize,
-    ) -> Result<(Option<String>, usize, bool)> {
+    /// Reads a file to search it: its text, its size, and whether it was left
+    /// out for being larger than `limit`. A binary file has no text.
+    pub fn search_read(&self, path: &str, limit: usize) -> Result<(Option<String>, usize, bool)> {
         let file = self.dir.open_with(
             file_path(path)?,
             OpenOptions::new()
@@ -93,17 +91,16 @@ impl Workspace {
         )?;
         let metadata = file.metadata()?;
         ensure!(metadata.is_file(), "only regular files can be searched");
-        if metadata.len() > FILE_LIMIT as u64 {
+        if metadata.len() > limit as u64 {
             return Ok((None, 0, true));
         }
-        let limit = remaining.min(FILE_LIMIT);
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(metadata.len() as usize + 1);
         file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
         let count = bytes.len();
         if count > limit {
             return Ok((None, count, true));
         }
-        if bytes.contains(&0) {
+        if memchr::memchr(0, &bytes).is_some() {
             return Ok((None, count, false));
         }
         Ok((String::from_utf8(bytes).ok(), count, false))

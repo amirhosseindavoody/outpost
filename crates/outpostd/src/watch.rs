@@ -114,6 +114,12 @@ pub fn attach(root: &Path) -> Arc<Watched> {
     watched
 }
 
+/// The watch on `root`, if something holds one.
+pub fn current(root: &Path) -> Option<Arc<Watched>> {
+    let roots = ROOTS.lock().unwrap_or_else(|poison| poison.into_inner());
+    roots.get(root).and_then(Weak::upgrade)
+}
+
 fn start(root: &Path) -> Arc<Watched> {
     let state = |coverage| {
         Mutex::new(State {
@@ -236,6 +242,7 @@ fn run(mut folders: Folders, stop: &OwnedFd, watched: &Weak<Watched>) {
         }
         let (ready, stopped) = readable(&folders.events, stop, None);
         if stopped {
+            crate::files::forget(&folders.root);
             return;
         }
         if !ready {
@@ -338,7 +345,7 @@ impl Folders {
     fn watch_tree(&mut self, folder: &str, mut change: Option<&mut Change>) {
         let start = self.root.join(folder);
         let mut walk = WalkBuilder::new(&start);
-        crate::search::workspace_rules(&mut walk, true);
+        crate::files::rules(&mut walk, true);
         // Under the root, the rules of the folders above count as well.
         walk.parents(!folder.is_empty());
         for entry in walk.build().flatten() {
@@ -486,7 +493,7 @@ impl Folders {
             if left {
                 self.forget(&path);
                 change.folders.insert(path);
-            } else if arrived && !crate::search::ignored(&self.root, Path::new(&path), true) {
+            } else if arrived && !crate::files::ignored(&self.root, Path::new(&path), true) {
                 self.watch_tree(&path, Some(change));
             }
             return;

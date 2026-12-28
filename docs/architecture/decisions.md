@@ -34,6 +34,22 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 
 **Cost:** each watched folder takes a little kernel memory, so ignored folders are left out, and a file system that reports nothing still needs a check now and then. The idea comes from [Winc](https://github.com/DEEIX-AI/Winc), which watches WSL and SSH folders from inside the host.
 
+## One file list, searched by several threads
+
+**Choice:** Quick Open, search and replace share one list of the workspace's files, made by one walk with one set of ignore rules. While the folders are watched the list stays in memory until an entry appears or goes. Searches read files on up to eight threads and give their results in the list's order.
+
+**Why:** each of them used to walk the whole tree again, for every letter typed in Quick Open, and stopped after 20,000 entries or 16 MiB of text, so a large project got results that were missing files. Results in a fixed order make two runs of a search alike.
+
+**Cost:** the paths take memory, about 100 bytes each.
+
+## Budgets for speed
+
+**Choice:** `cargo xtask bench` measures the daemon and fails over a written budget, in CI too.
+
+**Why:** "fast" that nobody measures stops being true without anyone noticing.
+
+**Cost:** a shared runner is noisy, so the budgets are loose and catch only large slips.
+
 ## A strict protocol version
 
 **Choice:** the handshake refuses any version but its own.

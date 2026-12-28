@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/outpost-protocol", "crates/outpostd", "crates/outpost"]
+members = ["crates/outpost-protocol", "crates/outpostd", "crates/outpost", "xtask"]
+default-members = ["crates/outpost-protocol", "crates/outpostd", "crates/outpost"]
 exclude = ["ext/outpost-native", "windows"]
 resolver = "3"
 

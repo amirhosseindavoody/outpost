@@ -1,7 +1,6 @@
 use crate::{buffer::BufferInspect, workspace::Workspace};
 use anyhow::{Context, Result, ensure};
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use ignore::{DirEntry, Walk, WalkBuilder};
 use outpost_protocol::{Response, SearchMatch, WorkspaceSearchMatch};
 use regex::{Regex, RegexBuilder};
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
@@ -12,9 +11,10 @@ use std::sync::{Arc, Mutex};
 const MAX_QUERY: usize = 512;
 const MAX_RESULTS: usize = 500;
 const MAX_LEGACY_RESULTS: usize = 200;
-const MAX_ENTRIES: usize = 20_000;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
-const MAX_PATH: usize = 4096;
+/// Files past this size are left out of a search, which then says so.
+const MAX_FILE: usize = 16 * 1024 * 1024;
+/// A replace edits files the way the editor does, so its limit is a buffer's.
+const MAX_REPLACE_FILE: usize = 1024 * 1024;
 const MAX_GLOBS: usize = 64;
 const MAX_GLOB_LEN: usize = 256;
 const MAX_CANCELED_HISTORY: usize = 256;
@@ -115,6 +115,9 @@ pub struct SearchOptions<'a> {
 
 pub struct Matcher {
     regex: Regex,
+    /// The same pattern over a whole text, to skip lines it can't match.
+    /// None when the pattern anchors to the text rather than to a line.
+    scan: Option<Regex>,
     whole_word: bool,
     regex_mode: bool,
 }
@@ -137,13 +140,19 @@ impl Matcher {
         } else {
             regex::escape(query)
         };
-        let compiled = RegexBuilder::new(&pattern)
-            .case_insensitive(!case_sensitive)
-            .size_limit(2 * 1024 * 1024)
-            .build()
-            .context("invalid search pattern")?;
+        let build = |whole_text: bool| {
+            RegexBuilder::new(&pattern)
+                .case_insensitive(!case_sensitive)
+                .multi_line(whole_text)
+                .crlf(whole_text)
+                .size_limit(2 * 1024 * 1024)
+                .build()
+        };
+        let compiled = build(false).context("invalid search pattern")?;
+        let anchored = ["\\A", "\\z", "(?"].iter().any(|part| pattern.contains(part));
         Ok(Self {
             regex: compiled,
+            scan: (!anchored).then(|| build(true).ok()).flatten(),
             whole_word,
             regex_mode,
         })
@@ -170,12 +179,47 @@ impl Matcher {
         true
     }
 
+    /// The lines of `text` that may hold a match, numbered from 0. Lines the
+    /// pattern can't match are skipped without a look at each.
+    pub fn lines<'a>(&'a self, text: &'a str) -> impl Iterator<Item = (usize, &'a str)> {
+        let mut at = 0;
+        let mut number = 0;
+        std::iter::from_fn(move || {
+            if at >= text.len() {
+                return None;
+            }
+            if let Some(scan) = &self.scan {
+                let found = scan.find_at(text, at)?.start();
+                // A match of nothing after the last line break has no line.
+                if found >= text.len() {
+                    return None;
+                }
+                number += memchr::memchr_iter(b'\n', &text.as_bytes()[at..found]).count();
+                at = memchr::memrchr(b'\n', &text.as_bytes()[..found]).map_or(0, |end| end + 1);
+            }
+            let end = memchr::memchr(b'\n', &text.as_bytes()[at..]).map_or(text.len(), |len| at + len);
+            let line = &text[at..end];
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let this = (number, line);
+            at = end + 1;
+            number += 1;
+            Some(this)
+        })
+    }
+
     pub fn find_in_line<'a>(&'a self, line: &'a str) -> Vec<(usize, usize)> {
         self.regex
             .find_iter(line)
             .filter(|m| m.start() < m.end() && self.matches_boundaries(line, m.start(), m.end()))
             .map(|m| (m.start(), m.end()))
             .collect()
+    }
+
+    /// Whether a replace in `text` would find something.
+    fn matches(&self, text: &str) -> bool {
+        self.regex
+            .find_iter(text)
+            .any(|m| m.start() < m.end() && self.matches_boundaries(text, m.start(), m.end()))
     }
 
     pub fn replace_text(&self, text: &str, replacement: &str) -> (String, u32) {
@@ -272,55 +316,6 @@ fn compile_globs(patterns: &[String]) -> Result<Option<GlobSet>> {
     Ok(Some(builder.build().context("compile glob filter")?))
 }
 
-/// Folders no search, file list or watch goes into, whatever the ignore rules.
-const SKIPPED: [&str; 6] = [".git", "node_modules", "vendor", "target", "build", "dist"];
-
-/// What counts as a workspace's files, in one place: search, Quick Open,
-/// replace and the watcher all walk by these rules.
-pub fn workspace_rules(builder: &mut WalkBuilder, respect_ignore: bool) {
-    builder
-        .hidden(false)
-        .parents(false)
-        .require_git(false)
-        .follow_links(false)
-        .ignore(respect_ignore)
-        .git_ignore(respect_ignore)
-        .git_global(respect_ignore)
-        .git_exclude(respect_ignore)
-        .filter_entry(|entry| {
-            entry.depth() == 0
-                || !(entry.file_type().is_some_and(|kind| kind.is_dir())
-                    && SKIPPED.iter().any(|name| entry.file_name() == *name))
-        });
-}
-
-/// Whether the rules leave out `path`, relative to `root`.
-pub fn ignored(root: &Path, path: &Path, is_dir: bool) -> bool {
-    if is_dir && path.iter().any(|part| SKIPPED.iter().any(|name| part == *name)) {
-        return true;
-    }
-    let folder = path.parent().unwrap_or(Path::new(""));
-    crate::workspace::ignore_matcher(root, folder)
-        .is_ok_and(|rules| rules.matched_path_or_any_parents(path, is_dir).is_ignore())
-}
-
-fn walk_with_ignore(root: &Path, respect_ignore: bool) -> Walk {
-    let mut builder = WalkBuilder::new(root);
-    workspace_rules(&mut builder, respect_ignore);
-    builder.sort_by_file_path(|a, b| a.cmp(b)).build()
-}
-
-fn relative_file(root: &Path, entry: &DirEntry) -> Option<String> {
-    if !entry.file_type()?.is_file() {
-        return None;
-    }
-    let path = entry.path().strip_prefix(root).ok()?.to_str()?;
-    if path.len() > MAX_PATH {
-        return None;
-    }
-    Some(path.to_owned())
-}
-
 fn validate(query: &str, limit: u16, max_limit: usize) -> Result<usize> {
     ensure!(query.len() <= MAX_QUERY, "search query is too long");
     ensure!(
@@ -383,31 +378,46 @@ pub fn quick_open(workspace: &Workspace, query: &str, limit: u16) -> Result<Resp
         query.strip_prefix("./").unwrap_or(query)
     }
     .to_lowercase();
+    let files = crate::files::list(workspace.path(), true);
+    let blocks: Vec<&[String]> = files.paths.chunks(4096).collect();
+    let (ranked, _) = crate::files::in_order(
+        &blocks,
+        &AtomicBool::new(false),
+        usize::MAX,
+        |paths| best_of(paths, &query, limit),
+        |_| 0,
+    );
+    let mut truncated = files.truncated;
+    let mut best = Vec::new();
+    for (matches, more) in ranked {
+        truncated |= more;
+        best.extend(matches);
+    }
+    best.sort_unstable();
+    truncated |= best.len() > limit;
+    best.truncate(limit);
+    let paths = best.into_iter().map(|(_, _, path)| path.to_owned()).collect();
+    Ok(Response::QuickOpenResults { paths, truncated })
+}
+
+/// The `limit` best matches among `paths`, and whether there were more.
+fn best_of<'a>(
+    paths: &'a [String],
+    query: &str,
+    limit: usize,
+) -> (Vec<(u8, usize, &'a str)>, bool) {
     let mut best = BinaryHeap::new();
-    let mut truncated = false;
-    for (index, entry) in walk_with_ignore(workspace.path(), true).enumerate() {
-        if index >= MAX_ENTRIES {
-            truncated = true;
-            break;
-        }
-        let entry = entry.context("walk workspace")?;
-        let Some(path) = relative_file(workspace.path(), &entry) else {
-            continue;
-        };
-        if let Some((rank, distance)) = score(&path, &query) {
-            best.push((rank, distance, path));
+    let mut more = false;
+    for path in paths {
+        if let Some((rank, distance)) = score(path, query) {
+            best.push((rank, distance, path.as_str()));
             if best.len() > limit {
                 best.pop();
-                truncated = true;
+                more = true;
             }
         }
     }
-    let paths = best
-        .into_sorted_vec()
-        .into_iter()
-        .map(|(_, _, path)| path)
-        .collect();
-    Ok(Response::QuickOpenResults { paths, truncated })
+    (best.into_vec(), more)
 }
 
 fn snippet(line: &str, byte_index: usize) -> String {
@@ -416,84 +426,96 @@ fn snippet(line: &str, byte_index: usize) -> String {
     line.chars().skip(start).take(SNIPPET_CHARS).collect()
 }
 
+/// Plain, case-sensitive search of the files on disk.
 pub fn workspace_search(workspace: &Workspace, query: &str, limit: u16) -> Result<Response> {
     let limit = validate(query, limit, MAX_LEGACY_RESULTS)?;
-    ensure!(!query.is_empty(), "search query cannot be empty");
-    let mut matches = Vec::new();
-    let mut total_bytes = 0;
-    let mut truncated = false;
-    'entries: for (index, entry) in walk_with_ignore(workspace.path(), true).enumerate() {
-        if index >= MAX_ENTRIES {
-            truncated = true;
-            break;
+    let matcher = Matcher::new(query, true, false, false)?;
+    let files = crate::files::list(workspace.path(), true);
+    let search = Search {
+        workspace,
+        matcher: &matcher,
+        buffers: &HashMap::new(),
+        limit,
+    };
+    let (matches, truncated) = search.run(&files.paths, &AtomicBool::new(false));
+    Ok(Response::WorkspaceSearchResults {
+        matches: matches
+            .into_iter()
+            .map(|found| SearchMatch {
+                path: found.path,
+                line: found.line,
+                column: found.column,
+                snippet: found.snippet,
+            })
+            .collect(),
+        truncated: truncated || files.truncated,
+    })
+}
+
+/// One search over a list of files, in their order.
+struct Search<'a> {
+    workspace: &'a Workspace,
+    matcher: &'a Matcher,
+    /// Open files: what is searched is their text in the editor.
+    buffers: &'a HashMap<String, BufferInspect>,
+    limit: usize,
+}
+
+impl Search<'_> {
+    /// The first matches in `paths`, and whether there may be more.
+    fn run(&self, paths: &[String], canceled: &AtomicBool) -> (Vec<WorkspaceSearchMatch>, bool) {
+        let (found, complete) = crate::files::in_order(
+            paths,
+            canceled,
+            // One more than fits tells "all of them" from "cut off".
+            self.limit + 1,
+            |path| self.file(path),
+            |(matches, _)| matches.len(),
+        );
+        let mut truncated = !complete;
+        let mut all = Vec::new();
+        for (matches, incomplete) in found {
+            truncated |= incomplete;
+            all.extend(matches);
         }
-        let entry = entry.context("walk workspace")?;
-        let Some(path) = relative_file(workspace.path(), &entry) else {
-            continue;
-        };
-        let Ok((text, count, incomplete)) = workspace.search_read(&path, MAX_BYTES - total_bytes)
-        else {
-            continue;
-        };
-        total_bytes += count;
-        truncated |= incomplete;
-        if total_bytes > MAX_BYTES {
-            break;
+        truncated |= all.len() > self.limit;
+        all.truncate(self.limit);
+        (all, truncated)
+    }
+
+    /// The matches in one file, and whether it was too large to read.
+    fn file(&self, path: &str) -> (Vec<WorkspaceSearchMatch>, bool) {
+        if let Some(buffer) = self.buffers.get(path) {
+            return (self.text(path, &buffer.text, Some(buffer.dirty)), false);
         }
-        let Some(text) = text else {
-            continue;
-        };
-        for (line_index, line) in text.lines().enumerate() {
-            for (byte_index, _) in line.match_indices(query) {
-                if matches.len() == limit {
-                    truncated = true;
-                    break 'entries;
-                }
-                matches.push(SearchMatch {
-                    path: path.clone(),
-                    line: (line_index + 1) as u64,
-                    column: (line[..byte_index].encode_utf16().count() + 1) as u64,
-                    snippet: snippet(line, byte_index),
-                });
-            }
+        match self.workspace.search_read(path, MAX_FILE) {
+            Ok((Some(text), _, _)) => (self.text(path, &text, None), false),
+            Ok((None, _, incomplete)) => (Vec::new(), incomplete),
+            // Gone since it was listed, or not ours to read.
+            Err(_) => (Vec::new(), false),
         }
     }
-    Ok(Response::WorkspaceSearchResults { matches, truncated })
-}
 
-struct SearchCursor<'a> {
-    matcher: &'a Matcher,
-    limit: usize,
-    canceled: &'a AtomicBool,
-    matches: Vec<WorkspaceSearchMatch>,
-    truncated: bool,
-}
-
-impl SearchCursor<'_> {
-    fn scan_text(&mut self, path: &str, text: &str, open_buffer: bool, dirty: bool) -> bool {
-        for (line_index, line) in text.lines().enumerate() {
-            if self.canceled.load(Ordering::Relaxed) {
-                return true;
-            }
-            for (start_byte, end_byte) in self.matcher.find_in_line(line) {
-                if self.matches.len() >= self.limit {
-                    self.truncated = true;
-                    return false;
+    /// `open` is whether the file is open in an editor, and has unsaved edits.
+    fn text(&self, path: &str, text: &str, open: Option<bool>) -> Vec<WorkspaceSearchMatch> {
+        let mut matches = Vec::new();
+        for (line_index, line) in self.matcher.lines(text) {
+            for (start, end) in self.matcher.find_in_line(line) {
+                if matches.len() > self.limit {
+                    return matches;
                 }
-                let column = (line[..start_byte].encode_utf16().count() + 1) as u64;
-                let match_len = line[start_byte..end_byte].encode_utf16().count() as u64;
-                self.matches.push(WorkspaceSearchMatch {
+                matches.push(WorkspaceSearchMatch {
                     path: path.to_owned(),
                     line: (line_index + 1) as u64,
-                    column,
-                    match_len,
-                    snippet: snippet(line, start_byte),
-                    open_buffer,
-                    dirty,
+                    column: (line[..start].encode_utf16().count() + 1) as u64,
+                    match_len: line[start..end].encode_utf16().count() as u64,
+                    snippet: snippet(line, start),
+                    open_buffer: open.is_some(),
+                    dirty: open.unwrap_or(false),
                 });
             }
         }
-        false
+        matches
     }
 }
 
@@ -515,102 +537,46 @@ pub fn workspace_search_query(
     let filter = PathFilter::new(options.include, options.exclude)?;
     let guard = registry.register(search_id.as_deref())?;
 
-    let mut cursor = SearchCursor {
+    let files = crate::files::list(workspace.path(), options.respect_ignore);
+    let mut paths: Vec<String> = files
+        .paths
+        .iter()
+        .filter(|path| filter.matches(path))
+        .cloned()
+        .collect();
+    // Unsaved files count too, also when they are new or ignored.
+    let mut unsaved: Vec<String> = buffers
+        .iter()
+        .filter(|(path, buffer)| {
+            buffer.dirty && filter.matches(path) && files.paths.binary_search(path).is_err()
+        })
+        .map(|(path, _)| path.clone())
+        .collect();
+    unsaved.sort_unstable();
+    paths.append(&mut unsaved);
+
+    let search = Search {
+        workspace,
         matcher: &matcher,
+        buffers,
         limit,
-        canceled: &guard.canceled,
-        matches: Vec::new(),
-        truncated: false,
     };
-    let mut visited = HashSet::new();
-    let mut total_bytes = 0usize;
-    let mut was_canceled = guard.canceled.load(Ordering::Relaxed);
-
-    if !was_canceled {
-        for (index, entry) in walk_with_ignore(workspace.path(), options.respect_ignore).enumerate()
-        {
-            if guard.canceled.load(Ordering::Relaxed) {
-                was_canceled = true;
-                break;
-            }
-            if index >= MAX_ENTRIES {
-                cursor.truncated = true;
-                break;
-            }
-            let entry = entry.context("walk workspace")?;
-            let Some(path) = relative_file(workspace.path(), &entry) else {
-                continue;
-            };
-            if !filter.matches(&path) {
-                continue;
-            }
-            visited.insert(path.clone());
-            if let Some(buffer) = buffers.get(&path) {
-                if cursor.scan_text(&path, &buffer.text, true, buffer.dirty) {
-                    was_canceled = true;
-                    break;
-                }
-                if cursor.matches.len() >= limit {
-                    break;
-                }
-                continue;
-            }
-            let Ok((text, count, incomplete)) =
-                workspace.search_read(&path, MAX_BYTES - total_bytes)
-            else {
-                continue;
-            };
-            total_bytes += count;
-            cursor.truncated |= incomplete;
-            if total_bytes > MAX_BYTES {
-                break;
-            }
-            let Some(text) = text else {
-                continue;
-            };
-            if cursor.scan_text(&path, &text, false, false) {
-                was_canceled = true;
-                break;
-            }
-            if cursor.matches.len() >= limit {
-                break;
-            }
-        }
-    }
-
-    if !was_canceled && cursor.matches.len() < limit {
-        let mut extra_buffers: Vec<_> = buffers
-            .iter()
-            .filter(|(path, buf)| !visited.contains(*path) && buf.dirty && filter.matches(path))
-            .collect();
-        extra_buffers.sort_by_key(|(a, _)| *a);
-        for (path, buffer) in extra_buffers {
-            if guard.canceled.load(Ordering::Relaxed) {
-                was_canceled = true;
-                break;
-            }
-            if cursor.scan_text(path, &buffer.text, true, buffer.dirty) {
-                was_canceled = true;
-                break;
-            }
-            if cursor.matches.len() >= limit {
-                break;
-            }
-        }
-    }
-
+    let (matches, truncated) = search.run(&paths, &guard.canceled);
+    let canceled = guard.canceled.load(Ordering::Relaxed);
     Ok(Response::WorkspaceSearchQueryResults {
         search_id,
-        matches: cursor.matches,
-        truncated: cursor.truncated,
-        canceled: was_canceled,
+        matches,
+        truncated: !canceled && (truncated || files.truncated),
+        canceled,
     })
 }
 
-/// Lists candidate workspace-relative paths matching `filter` (and optional explicit file subset).
+/// The files a replace has to look at: `selected_files` when given, else the
+/// files under `filter` that hold a match.
 pub fn collect_candidate_paths(
     workspace: &Workspace,
     buffers: &HashMap<String, BufferInspect>,
+    matcher: &Matcher,
     filter: &PathFilter,
     respect_ignore: bool,
     selected_files: Option<&[String]>,
@@ -627,27 +593,90 @@ pub fn collect_candidate_paths(
         return Ok((normalized, false));
     }
 
-    let mut paths = Vec::new();
-    let mut seen = HashSet::new();
-    let mut truncated = false;
-    for (index, entry) in walk_with_ignore(workspace.path(), respect_ignore).enumerate() {
-        if index >= MAX_ENTRIES {
-            truncated = true;
-            break;
-        }
-        let entry = entry.context("walk workspace")?;
-        let Some(path) = relative_file(workspace.path(), &entry) else {
-            continue;
-        };
-        if filter.matches(&path) && seen.insert(path.clone()) {
-            paths.push(path);
-        }
-    }
-    for (path, buf) in buffers {
-        if buf.dirty && filter.matches(path) && seen.insert(path.clone()) {
-            paths.push(path.clone());
-        }
-    }
+    let files = crate::files::list(workspace.path(), respect_ignore);
+    let mut paths: Vec<String> = files
+        .paths
+        .iter()
+        .filter(|path| filter.matches(path))
+        .cloned()
+        .collect();
+    paths.extend(
+        buffers
+            .iter()
+            .filter(|(path, buffer)| {
+                buffer.dirty && filter.matches(path) && files.paths.binary_search(path).is_err()
+            })
+            .map(|(path, _)| path.clone()),
+    );
     paths.sort();
-    Ok((paths, truncated))
+    let (matched, _) = crate::files::in_order(
+        &paths,
+        &AtomicBool::new(false),
+        usize::MAX,
+        |path| match buffers.get(path) {
+            Some(buffer) => (matcher.matches(&buffer.text), false),
+            None => match workspace.search_read(path, MAX_REPLACE_FILE) {
+                Ok((Some(text), _, _)) => (matcher.matches(&text), false),
+                Ok((None, _, incomplete)) => (false, incomplete),
+                Err(_) => (false, false),
+            },
+        },
+        |_| 0,
+    );
+    let skipped = matched.iter().any(|(_, incomplete)| *incomplete);
+    let matched = matched.into_iter().map(|(found, _)| found);
+    let paths = paths
+        .into_iter()
+        .zip(matched)
+        .filter_map(|(path, found)| found.then_some(path))
+        .collect();
+    Ok((paths, files.truncated || skipped))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a look at every line finds, which skipping lines must not change.
+    fn slow(matcher: &Matcher, text: &str) -> Vec<(usize, usize, usize)> {
+        text.lines()
+            .enumerate()
+            .flat_map(|(at, line)| {
+                matcher
+                    .find_in_line(line)
+                    .into_iter()
+                    .map(move |(start, end)| (at, start, end))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn skipping_lines_finds_what_looking_at_each_line_finds() {
+        let texts = [
+            "",
+            "\n",
+            "foo",
+            "foo\nbar\nfoo bar\n",
+            "one\r\nfoo\r\n\r\n  foo\r\n",
+            "ünï foo\n\n\nfoofoo\nend foo",
+            "a\n b\nc \n\nab",
+        ];
+        for pattern in [
+            "foo", "^foo", "foo$", "^$", "o+", "\\s+", "a\\s+b", "[^x]*", "\\bfoo\\b", "\\Afoo", "(?i)FOO", "b?",
+        ] {
+            let matcher = Matcher::new(pattern, true, false, true).unwrap();
+            for text in texts {
+                let fast: Vec<_> = matcher
+                    .lines(text)
+                    .flat_map(|(at, line)| {
+                        matcher
+                            .find_in_line(line)
+                            .into_iter()
+                            .map(move |(start, end)| (at, start, end))
+                    })
+                    .collect();
+                assert_eq!(fast, slow(&matcher, text), "{pattern:?} in {text:?}");
+            }
+        }
+    }
 }

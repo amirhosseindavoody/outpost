@@ -12,6 +12,9 @@ Every fixed size, count and timeout in outpost, in one place. The page each row 
 | Buffer (text editor) | up to 1 MiB; larger files open in the large file view | [Files and saving](files-and-saving.md#large-files) |
 | Large file page | up to 1 MiB per read | |
 | Large file search and line count | 64 MiB per step | |
+| Files searched, or listed for Quick Open | 1,000,000 | |
+| File searched | up to 16 MiB; larger ones are left out and the results say so | |
+| Results of one search | 500 | |
 | Large file edit | up to 4 MiB of text per edit | |
 | Large files open per connection | 16 | |
 | `fs_read_range` / `fs_write` | up to 1 MiB per call | |

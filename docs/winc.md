@@ -9,10 +9,10 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | Winc's choice | Take? | Why, and what it means in outpost |
 | --- | --- | --- |
 | Watch folders on the machine that holds them, batch the changes, and ask for a rescan when notices are lost | **Take, first** | Done. The daemon sits beside the files, so it watches them and pushes changes on the event stream. The tree, Source Control and open files follow it. See [the folder watch](behavior/files-and-saving.md#changes-made-outside-outpost). |
-| One search engine for every kind of search: a shared walker, several threads, a budget shared between them | **Take** | Outpost walks the whole tree for each Quick Open keystroke, reads one file at a time, and stops after 20,000 entries or 16 MiB of text. Large projects get incomplete results. |
-| `xtask bench`: startup, memory, scrolling and typing measured against numbers written down, failing when one is over | **Take** | Outpost measures none of them. Without numbers no speed claim can be checked. |
+| One search engine for every kind of search: a shared walker, several threads, a budget shared between them | **Take** | Done. Outpost walked the whole tree for each Quick Open keystroke and stopped after 20,000 entries or 16 MiB of text. Now every file is looked at, on several threads, from one list. |
+| `xtask bench`: startup, memory, scrolling and typing measured against numbers written down, failing when one is over | **Take** | Done for the daemon, in CI. The window's start and typing are still unmeasured. |
 | Logic with no interface in it: the editor, Vim, key table and search are separate from the window and tested alone | **Take, as we go** | `App.tsx` is 5,409 lines and `FileEditor.tsx` 2,579. New features go in their own modules with a plain interface, and each one that touches those files moves its part out. |
-| A limit of 1,500 lines per source file, checked by a tool | **Take, as a ratchet** | Files over the limit today may only shrink; new ones may not cross it. |
+| A limit of 1,500 lines per source file, checked by a tool | **Take, as a ratchet** | Done, in CI. Files over the limit today may only shrink; new ones may not cross it. |
 | Optional modules: Git, terminal, SSH, language servers and plugins can be off, and then do nothing | **Take** | One module table in outpost that the activity bar, palette, keys and daemon all read, so an unused part costs nothing and shows nothing. |
 | Languages and run configurations as data files | **Take** | Native Shell 0.11 lets an app register languages and highlighters. The roadmap still calls that blocked. |
 | Files opened only through one layer, enforced by the linter | **Take in part** | Outpost's daemon already checks paths through one workspace handle. A lint rule can keep new code on it. |
@@ -73,8 +73,8 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 45 | Git | Compare a commit with the working tree | lacks | Compares HEAD, index and working tree |
 | 46 | Git | Blame | lacks | |
 | 47 | Project | File tree | has | Follows changes on disk by itself |
-| 48 | Project | Quick Open | has | First 20,000 entries |
-| 49 | Project | Search that follows ignore files and `files.exclude` | part | Follows ignore files; stops at 16 MiB; no exclude setting |
+| 48 | Project | Quick Open | has | Up to 1,000,000 files |
+| 49 | Project | Search that follows ignore files and `files.exclude` | part | Follows ignore files; no exclude setting |
 | 50 | Project | Search in the sidebar or a dialog | part | Sidebar |
 | 51 | Project | Results as a list or a tree | part | List by file |
 | 52 | Terminal | Split panes | has | |
@@ -117,7 +117,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 89 | Platforms | Portable `data` folder beside the program | lacks | |
 | 90 | Platforms | Windows ARM64 | lacks | |
 | 91 | Platforms | Homebrew, winget, Scoop, Arch repository | lacks | |
-| 92 | Speed | Published startup, memory, scrolling and typing numbers | lacks | Nothing is measured today |
+| 92 | Speed | Published startup, memory, scrolling and typing numbers | part | The daemon's are measured in CI; the window's aren't |
 
 ## Out of reach without you
 
