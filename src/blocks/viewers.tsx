@@ -7,9 +7,10 @@ import { Image, Scroll, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
-import { Button, WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
+import { WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
 import { WorkspaceHost } from "outpost-native";
 import { archiveChildren, fsArchiveExtract, fsArchiveList, fsArchiveRead, fsHex, fsImage, fsTable, formatBytes, type ArchiveEntry, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
+import { createZoom, ZoomControls, ZoomPane } from "./ZoomPane";
 import { ANSI_OPENER, ARCHIVE_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, TABLE_OPENER } from "./openers";
 import { createFileTree } from "../state/fileTree";
 import { ExplorerBlock } from "../workspace/ExplorerBlock";
@@ -82,23 +83,18 @@ function Loading(props: { testID: string }) {
 export function ImageViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void }) {
   const view = signal<ImageView | null>(null);
   const failure = signal("");
-  const fit = signal(true);
-  const box = signal({ width: 0, height: 0 });
+  /** The size the drawn image has, for formats whose header is not read. */
+  const loaded = signal({ width: 0, height: 0 });
   effect(() => {
     const path = props.path;
     const mime = props.stat.mime ?? "image/png";
     view.set(null);
+    loaded.set({ width: 0, height: 0 });
     failure.set("");
     fsImage(path, mime).then((result) => view.set(result), (error) => failure.set(errorText(error)));
   });
-  const natural = () => ({ width: view()?.width ?? 0, height: view()?.height ?? 0 });
-  const shown = () => {
-    const n = natural();
-    if (!n.width || !n.height) return { width: Math.max(box().width - 40, 64), height: Math.max(box().height - 40, 64) };
-    if (!fit()) return n;
-    const scale = Math.min(1, (box().width - 40) / n.width, (box().height - 40) / n.height);
-    return { width: Math.max(1, Math.round(n.width * scale)), height: Math.max(1, Math.round(n.height * scale)) };
-  };
+  const natural = () => ({ width: view()?.width || loaded().width, height: view()?.height || loaded().height });
+  const zoom = createZoom(natural);
   const range = () => {
     const n = natural();
     const size = n.width && n.height ? `${n.width} × ${n.height} · ` : "";
@@ -108,23 +104,24 @@ export function ImageViewer(props: { path: string; stat: FileStat; onOpenWith?: 
   return (
     <View testID="image-viewer" style={{ flex: 1, minHeight: 0 }}>
       <ViewerBar testID="image-viewer-bar" mode="image" range={range()} onOpenWith={props.onOpenWith}>
-        <Button testID="image-viewer-fit" size="sm" variant="ghost" label={fit() ? "Actual size" : "Fit"} onPress={() => fit.set(!fit())} />
+        <ZoomControls zoom={zoom} testID="image-viewer" />
       </ViewerBar>
-      <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.accent }} onLayout={(e) => box.set({ width: e.bounds.size.width, height: e.bounds.size.height })}>
-        <If when={!failure()} else={<Failure testID="image-viewer-error" text={failure()} />}>
-          <If when={view()} else={<Loading testID="image-viewer-loading" />}>
-            <Scroll horizontal style={{ flex: 1 }} contentStyle={{ minWidth: "100%", minHeight: "100%", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <If when={!failure()} else={<Failure testID="image-viewer-error" text={failure()} />}>
+        <If when={view()} else={<Loading testID="image-viewer-loading" />}>
+          <ZoomPane zoom={zoom} picture={natural()} testID="image-viewer-pane">
+            {(size) => (
               <Image
                 testID="image-viewer-image"
                 src={view()!.uri}
+                onLoad={(e) => { if (!view()?.width) loaded.set({ width: e.size.width, height: e.size.height }); }}
                 onError={() => failure.set("This image cannot be drawn: it may be cut short or damaged. Open With shows its bytes.")}
                 accessibilityLabel={props.path}
-                style={{ ...shown(), borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border }}
+                style={size()}
               />
-            </Scroll>
-          </If>
+            )}
+          </ZoomPane>
         </If>
-      </View>
+      </If>
     </View>
   );
 }

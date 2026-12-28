@@ -5482,6 +5482,11 @@ test("opens images, binary files, tables and broken links in viewers", async () 
   await app.press("id:entry-data/dunes.txt");
   await app.waitFor("id:image-viewer-image");
   expect(app.texts().some((text) => text.startsWith("160 × 100"))).toBe(true);
+  expect(app.texts()).toContain("100%");
+  await app.press("id:image-viewer-zoom-in");
+  await app.waitUntil(() => app.texts().includes("150%"));
+  await app.press("id:image-viewer-zoom");
+  await app.waitUntil(() => app.texts().includes("100%"));
 
   await app.press("id:entry-data/firmware.bin");
   await app.waitFor("id:hex-viewer");

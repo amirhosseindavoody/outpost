@@ -59,7 +59,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 31 | Preview | Word documents | lacks | |
 | 32 | Preview | Spreadsheets | part | CSV and TSV; not Excel files |
 | 33 | Preview | Source one click away | has | |
-| 34 | Preview | Zoom, pan and fit for images, SVG and PDF | lacks | Actual size only |
+| 34 | Preview | Zoom, pan and fit for images, SVG and PDF | part | Images and SVG; no PDF yet |
 | 35 | Git | Several repositories in one folder | has | Up to four folders down, submodules included |
 | 36 | Git | Worktrees | has | |
 | 37 | Git | Side-by-side diffs with changed words | has | |

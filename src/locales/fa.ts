@@ -639,6 +639,8 @@ export const fa: Catalog = {
   "run.menu": "اجرا",
   "run.changeMenu": "تغییر",
   "run.openFile": "باز کردن پروندهٔ پیکربندی‌ها",
+  "zoom.out": "کوچک‌نمایی",
+  "zoom.in": "بزرگ‌نمایی",
   "run.new": "پیکربندی اجرای تازه",
   "run.change": "تغییر پیکربندی اجرا",
   "run.name": "نام",
