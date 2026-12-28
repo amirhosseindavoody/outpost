@@ -26,6 +26,14 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 
 **Cost:** two code paths (the app still falls back to polling for an older native module). See [the protocol](protocol.md#the-event-stream).
 
+## The host watches its own folders
+
+**Choice:** the daemon watches the workspace where it is stored and pushes what changed; the window reads again only that. Nothing in the window asks on a timer whether files changed.
+
+**Why:** a watch can't see another machine's writes, and polling over SSH costs a round trip each time. One thread per workspace also serves every window, package block and script at once.
+
+**Cost:** each watched folder takes a little kernel memory, so ignored folders are left out, and a file system that reports nothing still needs a check now and then. The idea comes from [Winc](https://github.com/DEEIX-AI/Winc), which watches WSL and SSH folders from inside the host.
+
 ## A strict protocol version
 
 **Choice:** the handshake refuses any version but its own.

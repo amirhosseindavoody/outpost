@@ -43,6 +43,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `blocks.rs` | The block registry: kinds, methods, schemas, `block_call`. |
 | `packages.rs` | Package manifests, switches per workspace, installs from Git, settings and requirements. |
 | `runtime.rs` | Package blocks as long-lived programs: start, calls, views, services that start with the workspace. |
+| `watch.rs` | The folder watch: what changed on disk, in batches, for the event streams and the bus. |
 | `bus.rs` | The workspace's event bus behind `events_poll`, `outpost events --topic` and package subscriptions. |
 | `commands.rs` | The client-command queue behind `outpost open`, `run` and `show`. |
 | `archive.rs` | Zip and tar archives read as folders. |

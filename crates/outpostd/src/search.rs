@@ -272,8 +272,13 @@ fn compile_globs(patterns: &[String]) -> Result<Option<GlobSet>> {
     Ok(Some(builder.build().context("compile glob filter")?))
 }
 
-fn walk_with_ignore(root: &Path, respect_ignore: bool) -> Walk {
-    WalkBuilder::new(root)
+/// Folders no search, file list or watch goes into, whatever the ignore rules.
+const SKIPPED: [&str; 6] = [".git", "node_modules", "vendor", "target", "build", "dist"];
+
+/// What counts as a workspace's files, in one place: search, Quick Open,
+/// replace and the watcher all walk by these rules.
+pub fn workspace_rules(builder: &mut WalkBuilder, respect_ignore: bool) {
+    builder
         .hidden(false)
         .parents(false)
         .require_git(false)
@@ -282,16 +287,27 @@ fn walk_with_ignore(root: &Path, respect_ignore: bool) -> Walk {
         .git_ignore(respect_ignore)
         .git_global(respect_ignore)
         .git_exclude(respect_ignore)
-        .sort_by_file_path(|a, b| a.cmp(b))
         .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            let excluded = [".git", "node_modules", "vendor", "target", "build", "dist"];
-            !(entry.file_type().is_some_and(|kind| kind.is_dir())
-                && excluded.iter().any(|name| entry.file_name() == *name))
-        })
-        .build()
+            entry.depth() == 0
+                || !(entry.file_type().is_some_and(|kind| kind.is_dir())
+                    && SKIPPED.iter().any(|name| entry.file_name() == *name))
+        });
+}
+
+/// Whether the rules leave out `path`, relative to `root`.
+pub fn ignored(root: &Path, path: &Path, is_dir: bool) -> bool {
+    if is_dir && path.iter().any(|part| SKIPPED.iter().any(|name| part == *name)) {
+        return true;
+    }
+    let folder = path.parent().unwrap_or(Path::new(""));
+    crate::workspace::ignore_matcher(root, folder)
+        .is_ok_and(|rules| rules.matched_path_or_any_parents(path, is_dir).is_ignore())
+}
+
+fn walk_with_ignore(root: &Path, respect_ignore: bool) -> Walk {
+    let mut builder = WalkBuilder::new(root);
+    workspace_rules(&mut builder, respect_ignore);
+    builder.sort_by_file_path(|a, b| a.cmp(b)).build()
 }
 
 fn relative_file(root: &Path, entry: &DirEntry) -> Option<String> {

@@ -5111,12 +5111,19 @@ exit 7
             Response::Buffer { .. }
         ));
     };
+    // The folder watch reports its first walk; nothing else may come.
+    let quiet = |stream: &mut StdioDaemon| {
+        let event = stream.event_where(Duration::from_millis(100), |event| {
+            (!matches!(event, StreamEvent::FilesWatched { .. })).then_some(event)
+        });
+        assert_eq!(event, None);
+    };
     open(&mut client, "test.json");
-    assert!(stream.event(Duration::from_millis(100)).is_none());
+    quiet(&mut stream);
 
     client.trust();
     open(&mut client, "test.py");
-    assert!(stream.event(Duration::from_millis(100)).is_none());
+    quiet(&mut stream);
     open(&mut client, "test.json");
     let downloading = stream
         .event_where(Duration::from_secs(2), |event| match event {

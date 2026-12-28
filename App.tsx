@@ -134,6 +134,8 @@ import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
 import { ActivityList } from "./src/workspace/ActivityList";
 import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
 import { createFileTree, type FileTree } from "./src/state/fileTree";
+import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
+import { watchWorkspaceEvents } from "./src/workspaceEvents";
 import {
   adjacentWorkspaceIndex,
   canRemoveWorktree,
@@ -427,7 +429,7 @@ function App() {
   const editor = createFileEditor(reportError, (path) => {
     const parent = path.split("/").slice(0, -1).join("/");
     if (tree()[parent]) void refreshFolder(parent).catch(reportError);
-    if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
+    if (gitStatus() !== null || sidebar() === "git") void runGit(() => loadGitStatus());
     if (path === ".outpost/commands.json" || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
   }, (path) => clientCommands.finishWait(path));
 
@@ -752,6 +754,27 @@ function App() {
     scheduleNextReconnect(0);
   }
 
+  // What the daemon's folder watch reports: read again only what changed.
+  const fileChanges = fileChangeQueue(async (change) => {
+    if (disposed || connectionState() !== "connected") return;
+    try {
+      const folders = foldersToList(change, ["", ...expanded()]);
+      if (folders.length) await relistFolders(folders);
+      for (const [id, tree] of explorerBlocks) if (!hostExplorers.get(id)?.target) await tree.follow(change);
+      const files = filesToCheck(change, editor.files().map((file) => file.path));
+      if (files.length) await editor.checkFiles(files);
+      if (touchesGit(change) && gitStatus() !== null) await loadGitStatus(change.git || change.rescan);
+    } catch (failure) {
+      // A folder that goes away between the report and the listing is no news.
+      if (!disposed && isDisconnectError(failure)) reportError(failure);
+    }
+  });
+  const stopFileChanges = watchWorkspaceEvents({ files: fileChanges.push });
+  cleanup(() => {
+    stopFileChanges();
+    fileChanges.dispose();
+  });
+
   async function applyConnectedWorkspace(opened: Workspace, isReconnect: boolean) {
     clearReconnectTimer();
     intentionalStop = false;
@@ -806,7 +829,7 @@ function App() {
     }
     await agents.load();
     if (sidebar() === "git" || gitStatus() !== null) {
-      void runGit(loadGitStatus);
+      void runGit(() => loadGitStatus());
     } else {
       void Promise.resolve().then(async () => {
         try {
@@ -1046,14 +1069,11 @@ function App() {
     editor.openBlock(blockId("diff", id), { title: diffTabLabel(spec), icon: "file-diff", detail: spec.path });
   }
 
-  async function loadGitStatus() {
+  async function loadGitStatus(commits = true) {
     const next: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus());
     gitStatus.set(next);
-    if (next.repo) {
-      void loadGraph(graphLimit()).catch(reportError);
-    } else {
-      clearGraph();
-    }
+    if (!next.repo) clearGraph();
+    else if (commits) void loadGraph(graphLimit()).catch(reportError);
     const tabs = diffTabs();
     if (!tabs.length) return;
     const refreshed: DiffTabItem[] = [];
@@ -1116,7 +1136,7 @@ function App() {
   function switchSidebar(tab: Sidebar) {
     sidebar.set(tab);
     sidebarVisible.set(true);
-    if (tab === "git") void runGit(loadGitStatus);
+    if (tab === "git") void runGit(() => loadGitStatus());
     if (tab === "search") searchFocusSeq.set(searchFocusSeq() + 1);
   }
 
@@ -1528,7 +1548,6 @@ function App() {
     });
   }
 
-  /** Lists the root and every open folder again; drops open folders that are gone. */
   /**
    * Lists folders in one daemon round trip. A host without the batched request
    * lists them one at a time. Folders that cannot be listed land in `failed`.
@@ -1561,9 +1580,14 @@ function App() {
     return { listed, failed };
   }
 
+  /** Lists the root and every open folder again; drops open folders that are gone. */
   async function refreshExplorer() {
+    await relistFolders(["", ...expanded()]);
+  }
+
+  async function relistFolders(paths: string[]) {
     // List every folder first, then update the tree once: one render, not one per folder.
-    const { listed, failed } = await listFolders(["", ...expanded()]);
+    const { listed, failed } = await listFolders(paths);
     if ("" in failed) throw failed[""];
     const gone = Object.keys(failed);
     batch(() => {
@@ -2696,7 +2720,7 @@ function App() {
         if (workspace()) void run(() => refreshExplorer());
         break;
       case "gitRefresh":
-        if (workspace()) void runGit(loadGitStatus);
+        if (workspace()) void runGit(() => loadGitStatus());
         break;
       case "workspaceNext":
         stepWorkspace(1);
@@ -3096,7 +3120,7 @@ function App() {
     "dashboard-open": () => openDashboard(),
     "ask-agent": () => askOpen.set(true),
     "insert-answer": () => insertAgentAnswer(),
-    "git-refresh": () => runGit(loadGitStatus),
+    "git-refresh": () => runGit(() => loadGitStatus()),
     "git-new-worktree": openWorktreeForm,
     "workspace-next": () => stepWorkspace(1),
     "workspace-previous": () => stepWorkspace(-1),
@@ -4264,7 +4288,7 @@ function App() {
                   onApplied={(_appliedFiles, buffers) => {
                     editor.applyBufferUpdates(buffers);
                     if (workspace()) void refreshExplorer().catch(reportError);
-                    if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
+                    if (gitStatus() !== null || sidebar() === "git") void runGit(() => loadGitStatus());
                   }}
                 />
               )}
@@ -5077,7 +5101,7 @@ function App() {
             </View>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "git" ? "flex" : "none" }}>
               <SourceControl status={gitStatus()} loading={gitLoading()} selectedDiffPath={activeDiffItem()?.spec.path ?? null}
-                onRefresh={() => runGit(loadGitStatus)} onSelectDiff={openDiff}
+                onRefresh={() => runGit(() => loadGitStatus())} onSelectDiff={openDiff}
                 onStage={stageEntry} onUnstage={unstageEntry}
                 onRevert={revertEntry} onRemoveUntracked={removeUntrackedEntry}
                 onCommit={commitChanges} onPull={pullRepo} onPush={pushRepo}
@@ -5205,7 +5229,7 @@ function App() {
                     onToolsReady={(actions) => { editorToolActions = actions; }}
                     onWorkspaceFilesMutated={() => {
                       if (workspace()) void refreshExplorer().catch(reportError);
-                      if (gitStatus() !== null || sidebar() === "git") void runGit(loadGitStatus);
+                      if (gitStatus() !== null || sidebar() === "git") void runGit(() => loadGitStatus());
                     }}
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}

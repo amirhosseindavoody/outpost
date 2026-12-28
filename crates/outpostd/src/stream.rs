@@ -9,6 +9,7 @@
 //! idle window sends no traffic at all.
 
 use crate::pty::Sessions;
+use crate::watch::{Coverage, Watched};
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, anyhow, ensure};
 use outpost_protocol::{Request, Response, StreamEvent, read_frame, write_frame};
@@ -16,7 +17,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -48,6 +49,7 @@ pub struct Shared<'a> {
     pub agents: &'a crate::agent::Agents,
     pub connection_id: u64,
     pub installs: crate::lsp::WorkspaceInstalls,
+    pub watched: Arc<Watched>,
 }
 
 impl Shared<'_> {
@@ -221,6 +223,8 @@ fn push(
     let mut agent_cursors = BTreeMap::new();
     let mut agent_generation = shared.agents.generation();
     let mut blocks_generation = crate::runtime::generation();
+    let mut files_generation = shared.watched.generation();
+    let mut coverage = Coverage::Starting;
     loop {
         let seen = crate::events::current();
         if closed.load(Ordering::SeqCst) {
@@ -306,6 +310,26 @@ fn push(
         if generation != blocks_generation {
             blocks_generation = generation;
             send(output, &event(StreamEvent::BlocksChanged { generation }))?;
+        }
+
+        let covered = shared.watched.coverage();
+        if covered != coverage {
+            coverage = covered;
+            let complete = covered == Coverage::Complete;
+            send(output, &event(StreamEvent::FilesWatched { complete }))?;
+        }
+        let (change, generation) = shared.watched.since(files_generation);
+        files_generation = generation;
+        if !change.is_empty() {
+            send(
+                output,
+                &event(StreamEvent::FilesChanged {
+                    files: change.files.into_iter().collect(),
+                    folders: change.folders.into_iter().collect(),
+                    git: change.git,
+                    rescan: change.rescan,
+                }),
+            )?;
         }
 
         let after = subscriptions(state)?.commands_after;

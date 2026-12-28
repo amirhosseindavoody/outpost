@@ -19,6 +19,7 @@ The workspace's files with Git colors, a filter box, a Markdown contents list fo
 
 ![Source Control with changes grouped by folder and the commit graph below](../images/sidebar-source-control.png)
 
+- **It follows the repository**: a file you save, a `git commit` in a terminal or an agent's edit shows here and in the explorer's colors without a refresh.
 - **Header**: refresh, and "…" for pull, push and history. The branch is in the status bar and in the commit box.
 - **Commit message**, and the check mark that commits (`Enter` does the same).
 - **Staged** and **Changes** sections, grouped by folder. Each file shows its status letter at the right; point at it for buttons that stage, unstage, revert, or delete an untracked file. Clicking a file opens its diff as a tab, where single hunks can be staged or reverted.

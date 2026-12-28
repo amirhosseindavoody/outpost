@@ -1,4 +1,4 @@
-# Protocol v55
+# Protocol v59
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":58}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":59}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `block_new` | `kind`, `args` | `block_result` with `value: {id}`: a new terminal (`rows`, `cols`) or agent session (`agent`, `prompt`, `model`, `cwd`). With `show: true` the daemon also posts a `show_block` client command, so the workspace's window shows it in the dock; with `beside` (a block id, such as the caller's own `OUTPOST_BLOCK`) the window opens it in a group to the right of that block when it shows that block. |
 | `block_call` | `id`, `method`, `args` | `block_result` with `value`, shaped as the method's output schema. Arguments are checked against the input schema first. |
 | `block_batch` | `calls`: up to 64 of `{id, method, args}` | `block_results` with `results`, one per call in order, each `{value}` or `{error}`. The calls run one after another, and one failing doesn't stop the rest. |
-| `events_poll` | `after` (a sequence number, 0 for the start), `topics` (names, or empty for all), `wait_ms` (at most 60000) | `bus_events` with `events` after `after` that match the topics, each `{seq, topic, data, at_ms}`, and `last`, the newest sequence number. With none yet it waits up to `wait_ms` for one. The workspace's bus keeps its last 1000 events. Topics: `file.saved` (`path`), `selection.changed` (`paths`), `agent.status` (`block`, `status`, `title`), `agent.touched` (`block`, `paths`), `terminal.activity` (`block`, `state`, `message`), `terminal.exit` (`block`), `block.opened` and `block.closed` (`block`, `kind`), `layout.changed`. Package blocks that subscribe get the same events on stdin. |
+| `events_poll` | `after` (a sequence number, 0 for the start), `topics` (names, or empty for all), `wait_ms` (at most 60000) | `bus_events` with `events` after `after` that match the topics, each `{seq, topic, data, at_ms}`, and `last`, the newest sequence number. With none yet it waits up to `wait_ms` for one. The workspace's bus keeps its last 1000 events. Topics: `file.saved` (`path`), `files.changed` (`files`, `folders`, `git`, `rescan`: anything that changed on disk, whoever changed it; at most the last 200 are kept), `selection.changed` (`paths`), `agent.status` (`block`, `status`, `title`), `agent.touched` (`block`, `paths`), `terminal.activity` (`block`, `state`, `message`), `terminal.exit` (`block`), `block.opened` and `block.closed` (`block`, `kind`), `layout.changed`. Package blocks that subscribe get the same events on stdin. |
 | `package_list` | none | `packages` with each package's `id`, `version`, `source` (`user` or `workspace`), `kinds`, and an `error` when its manifest doesn't load. |
 | `layout_get` | none | `layout` with the workspace's dock layout as a client last saved it, or `null`. |
 | `layout_set` | `layout` | `ok`. At most 1 MiB; kept in memory for every client of the workspace. |
@@ -175,10 +175,12 @@ Each `stream_event` has an `event` object whose `kind` is one of these:
 | `lsp_activity` | `generation` | A language server of this workspace sent a message or changed lifecycle state. The client refreshes diagnostics and server status. |
 | `lsp_install` | `status` with `server`, `version`, `stage`, and optional `error` | The latest stage of a managed install requested by this workspace. Stages are `downloading`, `verifying`, `extracting`, `ready`, and `failed`. A cache hit can start a server without an install event. The client refreshes diagnostics and server status. |
 | `blocks_changed` | `generation` | A package block started, stopped, or pushed a view, title or activity. The client calls `view` again on the package blocks it shows. |
+| `files_changed` | `files`, `folders`, `git`, `rescan` | Something changed on disk, whoever changed it: `files` written, created, moved or deleted, `folders` whose entries changed (the root is an empty string), and `git` when the repository's HEAD, index or refs changed. `rescan` means more changed than the lists say (over 400 paths, or notices were lost), so the client looks at everything it shows again. |
+| `files_watched` | `complete` | Whether `files_changed` covers the whole workspace. Sent once the first walk ends and when that changes. A client that hears nothing, or `false`, checks for changes itself. |
 | `client_commands` | `commands` | Client commands that this stream claimed, in the same shape as `client_command_poll`. |
 | `error` | `message` | The daemon could not use a client frame, for example a request type that is not a stream frame. The stream stays open. |
 
-The daemon wakes the stream when PTY output arrives, a PTY starts or exits, a language server speaks, or a client command is posted, and checks it at least once a second. Events coalesce: a burst of output arrives as a few larger `pty_output` frames, and several changes produce one `ptys_changed`. `stream_subscribe` needs an open workspace, and a `stream_*` frame on a connection that has not subscribed is an error. Closing either end ends the stream and its attachments.
+The daemon wakes the stream when PTY output arrives, a PTY starts or exits, a language server speaks, files change on disk, or a client command is posted, and checks it at least once a second. Events coalesce: a burst of output arrives as a few larger `pty_output` frames, and several changes produce one `ptys_changed`. `stream_subscribe` needs an open workspace, and a `stream_*` frame on a connection that has not subscribed is an error. Closing either end ends the stream and its attachments. The daemon watches a workspace's folders only while a stream or an `events_poll` for `files.changed` is connected, one watch for all of them, and leaves out what the ignore rules leave out. It gathers changes for 60 ms, so a checkout or a build arrives as a few events.
 
 ## Hosts in one window
 

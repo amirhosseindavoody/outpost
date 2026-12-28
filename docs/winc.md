@@ -1,0 +1,129 @@
+# Outpost and Winc, compared
+
+Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost was read at `8c9a986`, and rows change here as features land. Status comes from reading the code and docs, not from a side-by-side run, unless a row says so. Winc is GPL-3.0-or-later and outpost is MIT, so outpost takes ideas only: no Winc code, language files, icons or strings.
+
+**Status words:** *has* it, has *part* of it, *lacks* it. "Out of reach" says what it would take.
+
+## Design choices
+
+| Winc's choice | Take? | Why, and what it means in outpost |
+| --- | --- | --- |
+| Watch folders on the machine that holds them, batch the changes, and ask for a rescan when notices are lost | **Take, first** | Done. The daemon sits beside the files, so it watches them and pushes changes on the event stream. The tree, Source Control and open files follow it. See [the folder watch](behavior/files-and-saving.md#changes-made-outside-outpost). |
+| One search engine for every kind of search: a shared walker, several threads, a budget shared between them | **Take** | Outpost walks the whole tree for each Quick Open keystroke, reads one file at a time, and stops after 20,000 entries or 16 MiB of text. Large projects get incomplete results. |
+| `xtask bench`: startup, memory, scrolling and typing measured against numbers written down, failing when one is over | **Take** | Outpost measures none of them. Without numbers no speed claim can be checked. |
+| Logic with no interface in it: the editor, Vim, key table and search are separate from the window and tested alone | **Take, as we go** | `App.tsx` is 5,409 lines and `FileEditor.tsx` 2,579. New features go in their own modules with a plain interface, and each one that touches those files moves its part out. |
+| A limit of 1,500 lines per source file, checked by a tool | **Take, as a ratchet** | Files over the limit today may only shrink; new ones may not cross it. |
+| Optional modules: Git, terminal, SSH, language servers and plugins can be off, and then do nothing | **Take** | One module table in outpost that the activity bar, palette, keys and daemon all read, so an unused part costs nothing and shows nothing. |
+| Languages and run configurations as data files | **Take** | Native Shell 0.11 lets an app register languages and highlighters. The roadmap still calls that blocked. |
+| Files opened only through one layer, enforced by the linter | **Take in part** | Outpost's daemon already checks paths through one workspace handle. A lint rule can keep new code on it. |
+| Its own CPU-drawn toolkit | Leave | Outpost draws with Native Shell's native widgets. Replacing that is a new application. |
+| 19 crates | Leave | Outpost's Rust is about 53,000 lines against Winc's 695,000. Three crates with clear modules are enough. |
+| Remote paths disguised as local ones | Leave | Outpost's daemon already owns files on the host, so nothing needs disguising. |
+| A helper process per terminal | Leave | The daemon already owns terminals and keeps them alive. |
+| A separate plugin system | Leave | Packages of blocks do this already. Winc's missing pieces (themes, ZIP, updates) fit in them. |
+
+## Features in Winc's README
+
+| # | Area | Winc has | Outpost | Evidence, and what is missing |
+| --- | --- | --- | --- | --- |
+| 1 | Editing | Multiple cursors | has | Editor and palette commands |
+| 2 | Editing | Find and replace | has | Case, word, regex, selection, one-by-one review |
+| 3 | Editing | Split panes | has | Dock groups |
+| 4 | Editing | Native input methods | has | Native Shell's editor; not tested by hand here |
+| 5 | Editing | Smooth scrolling in gigabyte files | part | Large file view slides a 1 MiB window; no line numbers, colors or find previous |
+| 6 | Editing | Color picker on colors in code | lacks | |
+| 7 | Editing | Vim mode in the editor | lacks | 8 palette commands named after Vim, no modes or keys |
+| 8 | Editing | Vim keys in previews, file tree and Git log | lacks | |
+| 9 | Syntax | Highlighting for common languages | has | 55 or so built into Native Shell; Winc lists about 110 |
+| 10 | Syntax | Go to definition and usages with no language server | lacks | Both need a server |
+| 11 | LSP | Completions | has | |
+| 12 | LSP | Hover | has | |
+| 13 | LSP | Diagnostics | has | |
+| 14 | LSP | Inlay hints | lacks | |
+| 15 | LSP | Go to definition | has | |
+| 16 | LSP | Find references | has | |
+| 17 | LSP | Rename | has | |
+| 18 | LSP | Code actions | has | |
+| 19 | LSP | Server picked per project, with a confirmation | lacks | Workspace files may not set servers at all |
+| 20 | LSP | Server from the project's own environment | lacks | |
+| 21 | LSP | Allowed commands on save | lacks | Format on save only |
+| 22 | Formatting | rustfmt, Prettier, Black, Ruff, gofmt and others | part | Ruff, rustfmt, clang-format and TOML through servers; others need a package |
+| 23 | Preview | Markdown edited in the preview | lacks | Preview is read-only but for task boxes |
+| 24 | Preview | Outline | has | Contents list |
+| 25 | Preview | Math | has | |
+| 26 | Preview | Mermaid | has | |
+| 27 | Preview | Images | has | |
+| 28 | Preview | SVG | has | |
+| 29 | Preview | PDF | lacks | Opens as bytes |
+| 30 | Preview | LaTeX | lacks | |
+| 31 | Preview | Word documents | lacks | |
+| 32 | Preview | Spreadsheets | part | CSV and TSV; not Excel files |
+| 33 | Preview | Source one click away | has | |
+| 34 | Preview | Zoom, pan and fit for images, SVG and PDF | lacks | Actual size only |
+| 35 | Git | Several repositories in one folder | lacks | Only the repository around the workspace |
+| 36 | Git | Worktrees | has | |
+| 37 | Git | Side-by-side diffs with changed words | has | |
+| 38 | Git | All uncommitted changes in one tab | lacks | One tab per file |
+| 39 | Git | Staging area | has | |
+| 40 | Git | Checkbox commits | lacks | |
+| 41 | Git | Hunk staging | has | |
+| 42 | Git | Push | has | |
+| 43 | Git | Commit graph | has | |
+| 44 | Git | Branch tree | lacks | Branch names show on commits; no list, no switching |
+| 45 | Git | Compare a commit with the working tree | lacks | Compares HEAD, index and working tree |
+| 46 | Git | Blame | lacks | |
+| 47 | Project | File tree | has | Follows changes on disk by itself |
+| 48 | Project | Quick Open | has | First 20,000 entries |
+| 49 | Project | Search that follows ignore files and `files.exclude` | part | Follows ignore files; stops at 16 MiB; no exclude setting |
+| 50 | Project | Search in the sidebar or a dialog | part | Sidebar |
+| 51 | Project | Results as a list or a tree | part | List by file |
+| 52 | Terminal | Split panes | has | |
+| 53 | Terminal | Tab groups | part | Two panes in the panel; full groups only in the dock |
+| 54 | Terminal | Its own light or dark theme | part | Through a theme file, no switch |
+| 55 | Terminal | Project's Python environment | has | `.venv`, pipenv, poetry, mise, direnv |
+| 56 | Terminal | Saved run configurations | part | `.outpost/commands.json`, in the palette; no form, no environment |
+| 57 | Terminal | Run the current Python or shell file | lacks | |
+| 58 | Remote | Linux hosts over SSH | has | Edit, search, format, Git, terminals |
+| 59 | Remote | macOS hosts | lacks | The daemon reads Linux's `/proc` |
+| 60 | Remote | Windows hosts | lacks | The daemon needs Unix sockets and terminals |
+| 61 | Remote | WSL folders from Windows | part | Only if the distribution runs an SSH server |
+| 62 | Plugins | Commands | has | Packages |
+| 63 | Plugins | Themes | lacks | |
+| 64 | Plugins | Languages | part | Can borrow a built-in language's colors |
+| 65 | Plugins | Language servers | has | |
+| 66 | Plugins | Browse an official list, checked on download | lacks | Needs a list to exist: a file in the outpost repository would do |
+| 67 | Plugins | Install from a Git URL | has | |
+| 68 | Plugins | Install from a folder | part | Copy it in by hand |
+| 69 | Plugins | Install from a ZIP | lacks | |
+| 70 | Plugins | Several plugins in one source | lacks | |
+| 71 | Plugins | Update checks | lacks | Update by hand |
+| 72 | Interface | Light and dark themes | has | |
+| 73 | Interface | Themes from JSON | has | Needs a restart |
+| 74 | Interface | English, Simplified and Traditional Chinese | part | English, German, Persian |
+| 75 | Modules | Turn Git, terminal, SSH, LSP, plugins off | part | Servers and packages only |
+| 76 | Modules | First-launch setup page | lacks | |
+| 77 | Updates | Signed updates in the app | part | `outpost update` on Linux checks a SHA-256; nothing on Windows |
+| 78 | Updates | Release notes after an update | lacks | |
+| 79 | Touch | Tap, double-tap, swipe, drag, hold for a menu | part | What Native Shell gives; not tested |
+| 80 | Touch | Windows title bar and edges by touch | part | Native Shell's own title bar; not tested |
+| 81 | Command line | Open a folder, `file:line:column`, `--wait`, standard input | has | `outpost open`, `outpost show` |
+| 82 | Command line | Add a folder to the current window | lacks | Only from the palette |
+| 83 | Command line | `file line column` as separate words | lacks | |
+| 84 | Platforms | macOS app | lacks | |
+| 85 | Platforms | Linux app packages (AppImage, deb, rpm, Arch) | part | The deb has the CLI and daemon, not the window |
+| 86 | Platforms | Linux ARM64 | part | Daemon builds; not released or run |
+| 87 | Platforms | Windows installers (NSIS, MSI) | lacks | Portable ZIP and a PowerShell line |
+| 88 | Platforms | Windows portable ZIP | has | |
+| 89 | Platforms | Portable `data` folder beside the program | lacks | |
+| 90 | Platforms | Windows ARM64 | lacks | |
+| 91 | Platforms | Homebrew, winget, Scoop, Arch repository | lacks | |
+| 92 | Speed | Published startup, memory, scrolling and typing numbers | lacks | Nothing is measured today |
+
+## Out of reach without you
+
+| Feature | What it would take |
+| --- | --- |
+| Signed updates and signed Windows installers (77, 87) | A signing certificate in your name, and for updates a private key only you hold. The code around them can be built and tested unsigned. |
+| A macOS app people can open without a warning (84) | An Apple Developer account, a paid yearly membership in your name. An unsigned build can be made on GitHub's Mac runners. |
+| Homebrew, winget, Scoop, Arch repository (91) | Submissions under your name to other people's repositories. The files to submit can be prepared. |
+| Touch (79, 80) | A touchscreen to try it on. Code and simulated touches can be checked, the feel can't. |

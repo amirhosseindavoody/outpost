@@ -12,7 +12,7 @@ use outpost_protocol::{
     AgentEvent, LspInstallStatus, QueuedClientCommand, Request, StreamEvent, TerminalSize,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::thread;
@@ -24,6 +24,8 @@ const WAIT_LIMIT: Duration = Duration::from_secs(30);
 /// Structured agent events waiting for the UI. The daemon replays a session
 /// the first time a stream sees it, so this only has to hold one burst.
 const AGENT_EVENT_LIMIT: usize = 4000;
+/// Changed paths waiting for the UI before they become "look at everything".
+const CHANGED_PATHS_LIMIT: usize = 1000;
 
 /// Agents generation last returned to the UI. The wait blocks until it changes
 /// or new transcript events arrive, without a new argument on `workspace_next`.
@@ -55,6 +57,31 @@ struct Inbox {
     agents: u64,
     agent_events: VecDeque<AgentEvent>,
     blocks: u64,
+    files: Option<FileChanges>,
+    /// Whether the daemon watches every folder, when it said so anew.
+    files_watched: Option<bool>,
+}
+
+/// What changed on disk since the UI last asked, merged over every event.
+#[derive(Default, Serialize)]
+pub(crate) struct FileChanges {
+    files: BTreeSet<String>,
+    folders: BTreeSet<String>,
+    git: bool,
+    rescan: bool,
+}
+
+impl FileChanges {
+    fn add(&mut self, files: Vec<String>, folders: Vec<String>, git: bool, rescan: bool) {
+        self.files.extend(files);
+        self.folders.extend(folders);
+        self.git |= git;
+        self.rescan |= rescan || self.files.len() + self.folders.len() > CHANGED_PATHS_LIMIT;
+        if self.rescan {
+            self.files.clear();
+            self.folders.clear();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -86,6 +113,8 @@ pub(crate) struct WorkspaceEvents {
     pub agents: u64,
     pub agent_events: Vec<AgentEvent>,
     pub blocks: u64,
+    pub files: Option<FileChanges>,
+    pub files_watched: Option<bool>,
 }
 
 fn inbox() -> MutexGuard<'static, Inbox> {
@@ -238,6 +267,16 @@ fn file(inbox: &mut Inbox, event: StreamEvent) {
         }
         StreamEvent::AgentsChanged { generation } => inbox.agents = generation,
         StreamEvent::BlocksChanged { generation } => inbox.blocks = generation,
+        StreamEvent::FilesChanged {
+            files,
+            folders,
+            git,
+            rescan,
+        } => inbox
+            .files
+            .get_or_insert_default()
+            .add(files, folders, git, rescan),
+        StreamEvent::FilesWatched { complete } => inbox.files_watched = Some(complete),
         // A frame this window sent was rejected; the stream itself is fine.
         StreamEvent::Error { message } => eprintln!("outpost event stream: {message}"),
     }
@@ -401,6 +440,8 @@ pub(crate) fn workspace_next(
             || inbox.agents != agents_seen
             || inbox.blocks != blocks_seen
             || !inbox.agent_events.is_empty()
+            || inbox.files.is_some()
+            || inbox.files_watched.is_some()
             || !inbox.commands.is_empty()
     })?;
     if inbox.epoch != epoch {
@@ -412,6 +453,8 @@ pub(crate) fn workspace_next(
             agents: agents_seen,
             agent_events: Vec::new(),
             blocks: blocks_seen,
+            files: None,
+            files_watched: None,
         });
     }
     let agents = inbox.agents;
@@ -430,6 +473,8 @@ pub(crate) fn workspace_next(
             .into_iter()
             .collect(),
         blocks,
+        files: inbox.files.take(),
+        files_watched: inbox.files_watched.take(),
     })
 }
 
@@ -452,6 +497,26 @@ mod tests {
             eof: false,
             cwd: "/w".into(),
         }
+    }
+
+    #[test]
+    fn merges_file_changes_until_there_are_too_many() {
+        let mut inbox = Inbox::default();
+        let changed = |files: Vec<String>, git| StreamEvent::FilesChanged {
+            files,
+            folders: vec!["src".into()],
+            git,
+            rescan: false,
+        };
+        file(&mut inbox, changed(vec!["src/a".into(), "src/b".into()], false));
+        file(&mut inbox, changed(vec!["src/b".into()], true));
+        let change = inbox.files.take().unwrap();
+        assert_eq!((change.files.len(), change.folders.len()), (2, 1));
+        assert!(change.git && !change.rescan);
+        let many = (0..=super::CHANGED_PATHS_LIMIT).map(|at| format!("f{at}"));
+        file(&mut inbox, changed(many.collect(), false));
+        let change = inbox.files.take().unwrap();
+        assert!(change.rescan && change.files.is_empty() && change.folders.is_empty());
     }
 
     #[test]

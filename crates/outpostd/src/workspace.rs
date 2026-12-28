@@ -27,6 +27,33 @@ pub struct PageStamp {
 const ENTRY_LIMIT: usize = 4096;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
+/// The ignore rules that apply in `dir`, relative to `root`.
+pub fn ignore_matcher(root: &Path, dir: &Path) -> Result<ignore::gitignore::Gitignore> {
+    let mut builder = GitignoreBuilder::new(root);
+    let exclude = root.join(".git/info/exclude");
+    if exclude.is_file() {
+        let _ = builder.add(exclude);
+    }
+    let root_ignore = root.join(".gitignore");
+    if root_ignore.is_file() {
+        let _ = builder.add(root_ignore);
+    }
+    if dir != Path::new(".") && !dir.as_os_str().is_empty() {
+        let mut cursor = PathBuf::new();
+        for component in dir.components() {
+            if !matches!(component, Component::Normal(_)) {
+                continue;
+            }
+            cursor.push(component);
+            let file = root.join(&cursor).join(".gitignore");
+            if file.is_file() {
+                let _ = builder.add(file);
+            }
+        }
+    }
+    builder.build().context("read gitignore rules")
+}
+
 pub struct Workspace {
     path: PathBuf,
     dir: Dir,
@@ -319,7 +346,7 @@ impl Workspace {
 
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
         let path = file_path(path)?;
-        let matcher = self.ignore_matcher(path)?;
+        let matcher = ignore_matcher(&self.path, path)?;
         let mut entries = Vec::new();
         for (index, entry) in self
             .dir
@@ -362,32 +389,6 @@ impl Workspace {
                 .cmp(&(b.kind != EntryKind::Directory, &b.name))
         });
         Ok(entries)
-    }
-
-    fn ignore_matcher(&self, dir: &Path) -> Result<ignore::gitignore::Gitignore> {
-        let mut builder = GitignoreBuilder::new(&self.path);
-        let exclude = self.path.join(".git/info/exclude");
-        if exclude.is_file() {
-            let _ = builder.add(exclude);
-        }
-        let root_ignore = self.path.join(".gitignore");
-        if root_ignore.is_file() {
-            let _ = builder.add(root_ignore);
-        }
-        if dir != Path::new(".") && !dir.as_os_str().is_empty() {
-            let mut cursor = PathBuf::new();
-            for component in dir.components() {
-                if !matches!(component, Component::Normal(_)) {
-                    continue;
-                }
-                cursor.push(component);
-                let file = self.path.join(&cursor).join(".gitignore");
-                if file.is_file() {
-                    let _ = builder.add(file);
-                }
-            }
-        }
-        builder.build().context("read gitignore rules")
     }
 
     pub fn read(&self, path: &str) -> Result<String> {

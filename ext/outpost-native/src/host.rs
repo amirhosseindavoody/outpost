@@ -1746,9 +1746,9 @@ impl WorkspaceHost {
     }
 
     /// Wait up to `timeout_ms` for language server activity, a change to the
-    /// workspace PTY list, structured agent events, or client commands after
-    /// `commands_after`. Returns `{lsp, lsp_installs, ptys, commands, agents,
-    /// agent_events}`. Pass `lsp` and `ptys` back as seen. Agent events are
+    /// workspace PTY list, structured agent events, files that changed on disk,
+    /// or client commands after `commands_after`. Returns `{lsp, lsp_installs,
+    /// ptys, commands, agents, agent_events, files, files_watched}`. Pass `lsp` and `ptys` back as seen. Agent events are
     /// drained on each call; `agents` is the latest roster generation.
     pub async fn workspace_events_next(
         lsp_seen: u64,

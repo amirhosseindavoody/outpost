@@ -31,6 +31,10 @@ Per workspace root, shared by every connection to it:
 
 For the whole daemon: its configuration file, the package blocks it runs, the client-command queue (the last 256 commands that `outpost open`, `run` and `show` posted), and the event pulse.
 
+## Watching the workspace
+
+`watch.rs` reads inotify on one thread per workspace, shared by every event stream of it, and stops when the last one closes. It watches the folders the ignore rules leave in, plus the files in `.git` that say what is checked out and staged. What happened within 60 ms becomes one batch: files, folders whose entries changed, whether the repository moved, or `rescan` when notices were lost. A stream that falls behind gets the batches it missed as one, so a slow connection never queues work. The daemon runs Git with `GIT_OPTIONAL_LOCKS=0`, because a status that rewrote the index would wake the watch again.
+
 ## How it pushes changes
 
 PTY readers, language-server readers, agent sessions and the client-command queue all wake one shared pulse. Each subscribed connection wakes on it, collects what changed since its last pass, and writes events. The pass also runs once a second as a backstop. Bursts coalesce: lots of output becomes a few larger frames. See [the event stream](protocol.md#the-event-stream).

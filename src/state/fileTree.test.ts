@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import type { ExplorerEntry } from "../explorerOps";
 import { createFileTree, foldersBetween, within } from "./fileTree";
 
 const listing: Record<string, Array<{ name: string; kind: "file" | "directory" }>> = {
@@ -16,6 +17,32 @@ function tree(root: string) {
     onError: (failure) => { throw failure; },
   });
 }
+
+test("follows changes on disk in the folders it has listed", async () => {
+  let files: ExplorerEntry[] = [{ name: "a.ts", kind: "file" }];
+  let gone = false;
+  const listed: string[] = [];
+  const tree = createFileTree({
+    root: "",
+    list: async (path) => {
+      listed.push(path);
+      if (path === "src" && gone) throw new Error("no such folder");
+      return path === "" ? [{ name: "src", kind: "directory" }] : files;
+    },
+    view: () => ({ query: "", showHidden: true, showIgnored: true, foldersFirst: true, patterns: [] }),
+    hidden: () => false,
+    onError: (failure) => { throw failure; },
+  });
+  await tree.toggle("src");
+  files = [...files, { name: "b.ts", kind: "file" }];
+  listed.length = 0;
+  await tree.follow({ files: ["src/b.ts"], folders: ["src", "docs"], git: false, rescan: false });
+  expect(listed).toEqual(["src"]);
+  expect(tree.rows().map((row) => row.path)).toEqual(["src", "src/a.ts", "src/b.ts"]);
+  gone = true;
+  await tree.follow({ files: [], folders: ["src"], git: false, rescan: false });
+  expect(tree.expanded()).toEqual([]);
+});
 
 test("within and foldersBetween", () => {
   expect(within("", "a/b")).toBe(true);

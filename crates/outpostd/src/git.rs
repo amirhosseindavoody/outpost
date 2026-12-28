@@ -44,6 +44,8 @@ where
         .env_remove("GIT_CONFIG_PARAMETERS")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
+        // A status that rewrites the index would wake the folder watch again.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .arg("--literal-pathspecs")

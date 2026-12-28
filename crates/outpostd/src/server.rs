@@ -213,6 +213,7 @@ fn serve(
                 continue;
             };
             let installs = session.workspace_servers()?.installs();
+            let watched = crate::watch::attach(workspace.path());
             return crate::stream::run(
                 input,
                 output,
@@ -223,6 +224,7 @@ fn serve(
                     agents: &state.agents,
                     connection_id: session.connection_id,
                     installs,
+                    watched,
                 },
             );
         }
@@ -253,6 +255,7 @@ struct Session {
     lsp: Option<crate::lsp::WorkspaceServers>,
     proposals: crate::workspace_edit::Proposals,
     large: crate::large::LargeDocs,
+    watched: Option<Arc<crate::watch::Watched>>,
 }
 
 fn read_lsp_config(config: &Mutex<ConfigState>) -> Result<crate::lsp::Config> {
@@ -1162,8 +1165,14 @@ impl Session {
                         crate::bus::TOPICS.join(", ")
                     );
                 }
+                let root = self.workspace()?.path().to_owned();
+                if crate::bus::wants(&topics, "files.changed") && self.watched.is_none() {
+                    // Kept until the connection closes, so a follower that
+                    // polls again hears what happened in between.
+                    self.watched = Some(crate::watch::attach(&root));
+                }
                 let (events, last) = crate::bus::wait(
-                    self.workspace()?.path(),
+                    &root,
                     after,
                     &topics,
                     std::time::Duration::from_millis(u64::from(wait_ms.min(60_000))),

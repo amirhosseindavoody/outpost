@@ -50,6 +50,8 @@ mod textfile;
 #[cfg(unix)]
 mod trust;
 #[cfg(unix)]
+mod watch;
+#[cfg(unix)]
 mod workspace;
 #[cfg(unix)]
 mod workspace_edit;
