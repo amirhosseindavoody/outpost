@@ -393,7 +393,12 @@ impl Folders {
 
     /// Watches the files Git changes when it commits, stages or switches.
     fn watch_repository(&mut self) {
-        for git in git_folders(&self.root) {
+        let nested = crate::git::nested_repositories(&self.root);
+        let mut repositories = git_folders(&self.root);
+        for folder in nested {
+            repositories.extend(git_folders(&self.root.join(folder)));
+        }
+        for git in repositories {
             let mut pending = vec![git.join("refs"), git];
             while let Some(path) = pending.pop() {
                 if let Some(watch) = self.add(&path) {
@@ -476,7 +481,7 @@ impl Folders {
     }
 
     fn folder_event(&mut self, folder: &str, events: ReadFlags, name: &str, change: &mut Change) {
-        if folder.is_empty() && name == ".git" {
+        if name == ".git" {
             if events.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
                 self.watch_repository();
             }

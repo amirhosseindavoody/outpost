@@ -314,6 +314,7 @@ pub(crate) async fn background_request(
             | Response::WorkspaceSearchQueryResults { .. }
             | Response::WorkspaceReplacePreviewed { .. }
             | Response::WorkspaceReplaceApplied { .. }
+            | Response::Git { .. }
             | Response::GitStatus { .. }
             | Response::GitDiff { .. }
             | Response::GitLog { .. }

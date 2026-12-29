@@ -8,7 +8,7 @@ import { rtlLabel, t } from "./i18n";
 import { colors, fontSize, layout, space } from "./theme";
 import { Kbd, PanelFrame, PanelRow, Scrim } from "./ui";
 
-export type PaletteMode = "commands" | "themes" | "languages" | "displayLanguages" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
+export type PaletteMode = "commands" | "themes" | "languages" | "displayLanguages" | "branches" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
 export type Command = {
   id: string;
   label: string;
@@ -43,6 +43,7 @@ const title: Record<PaletteMode, string> = {
   themes: "Themes",
   languages: "Change Language Mode",
   displayLanguages: t("command.selectDisplayLanguage"),
+  branches: t("branches.title"),
   files: "Quick Open",
   search: "Search",
   documentSymbols: "Go to symbol in editor",
@@ -53,6 +54,7 @@ const prompt: Record<PaletteMode, string> = {
   themes: "Select a theme…",
   languages: "Select a language…",
   displayLanguages: t("command.selectDisplayLanguage"),
+  branches: t("branches.prompt"),
   files: "Open file by name or path:line:column…",
   search: "Search case-sensitive text in workspace…",
   documentSymbols: "Symbol name…",
@@ -63,6 +65,7 @@ const modeIcon: Record<PaletteMode, IconName> = {
   themes: "sparkles",
   languages: "code",
   displayLanguages: "map",
+  branches: "git-branch",
   files: "search",
   search: "search",
   documentSymbols: "code",
@@ -90,7 +93,8 @@ export function commandMatchesQuery(command: { label: string; english?: string }
 
 export function CommandPalette(props: {
   mode: PaletteMode;
-  commands: () => Command[];
+  /** The rows of the modes that list commands, for what is typed so far. */
+  commands: (query: string) => Command[];
   openPaths: string[];
   close: () => void;
   onOpen: (location: FileLocation) => void | Promise<void>;
@@ -153,8 +157,8 @@ export function CommandPalette(props: {
       docSymbolsPromise = null;
       lastDocMode = false;
     }
-    if (mode === "commands" || mode === "themes" || mode === "languages" || mode === "displayLanguages") {
-      results.set(props.commands().filter((command) => commandMatchesQuery(command, value)).map((command) => ({
+    if (mode === "commands" || mode === "themes" || mode === "languages" || mode === "displayLanguages" || mode === "branches") {
+      results.set(props.commands(value).filter((command) => commandMatchesQuery(command, value)).map((command) => ({
         key: command.id,
         label: command.label,
         detail: command.detail,

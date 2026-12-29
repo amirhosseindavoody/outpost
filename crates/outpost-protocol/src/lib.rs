@@ -6,12 +6,15 @@ use std::io::{self, Read, Write};
 pub mod agentguide;
 pub mod base64;
 pub mod blockcli;
+pub mod git;
 #[cfg(unix)]
 pub mod local;
 pub mod patch;
 pub mod window;
 
-pub const VERSION: u32 = 59;
+pub use git::*;
+
+pub const VERSION: u32 = 60;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -200,6 +203,16 @@ pub enum Request {
     WorkspaceTrustSet {
         choice: TrustChoice,
     },
+    /// Git requests added since protocol 60; see [`git::GitRequest`].
+    Git {
+        request: GitRequest,
+    },
+    /// A Git request about the repository in a folder of the workspace. Its
+    /// paths, and the answer's, stay relative to the workspace.
+    GitIn {
+        folder: String,
+        request: Box<Request>,
+    },
     GitStatus,
     GitDiff {
         path: String,
@@ -232,6 +245,9 @@ pub enum Request {
         limit: Option<u16>,
         #[serde(default)]
         skip: Option<u32>,
+        /// Only what this branch, tag or commit holds, instead of every branch.
+        #[serde(default)]
+        rev: Option<String>,
     },
     GitCommitShow {
         rev: String,
@@ -1686,97 +1702,6 @@ pub enum EntryKind {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitEntry {
-    pub path: String,
-    pub staged: char,
-    pub unstaged: char,
-    pub original_path: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum GitDiffRef {
-    Worktree,
-    Index,
-    Commit { rev: String },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GitHunkAction {
-    Stage,
-    Unstage,
-    Revert,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitLogEntry {
-    pub sha: String,
-    pub short_sha: String,
-    pub summary: String,
-    pub author: String,
-    pub date_unix: i64,
-    #[serde(default)]
-    pub refs: Vec<String>,
-}
-
-/// One history row: the commit's column and the strokes drawn on that row.
-///
-/// `lane` is the column of this commit's dot. `lanes` are ordered by column,
-/// then by `kind`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitGraphRow {
-    pub sha: String,
-    pub short_sha: String,
-    pub summary: String,
-    pub author: String,
-    pub date_unix: i64,
-    #[serde(default)]
-    pub refs: Vec<String>,
-    #[serde(default)]
-    pub parents: Vec<String>,
-    pub lane: u16,
-    pub lanes: Vec<GitGraphLane>,
-}
-
-/// One stroke on a history row.
-///
-/// `kind` matches the lane layout:
-/// `pass` (vertical line continues through this row),
-/// `start` (line begins at this row and goes down),
-/// `end` (line coming from above ends at the dot),
-/// `merge_in` (another lane from above converges into the dot),
-/// `fork_out` (connector from the dot to an extra parent's column).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitGraphLane {
-    pub column: u16,
-    pub color: u16,
-    pub kind: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitWorktree {
-    pub path: String,
-    pub head: String,
-    pub branch: Option<String>,
-    pub is_main: bool,
-    pub is_current: bool,
-    pub locked: bool,
-    pub prunable: bool,
-    pub dirty: u32,
-    pub ahead: u32,
-    pub behind: u32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitCommitFile {
-    pub path: String,
-    pub status: String,
-    #[serde(default)]
-    pub original_path: Option<String>,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
     Hello {
@@ -1881,6 +1806,9 @@ pub enum Response {
     WorkspaceConfig {
         path: String,
         json: String,
+    },
+    Git {
+        reply: GitReply,
     },
     GitStatus {
         repo: bool,
@@ -2350,6 +2278,7 @@ mod tests {
             Request::GitGraph {
                 limit: Some(200),
                 skip: Some(0),
+                rev: Some("main".into()),
             },
             Request::GitCommitShow { rev: "HEAD".into() },
             Request::GitDiffBetween {
@@ -2995,6 +2924,7 @@ mod tests {
         let request = Request::GitGraph {
             limit: None,
             skip: None,
+            rev: None,
         };
         let mut bytes = Vec::new();
         write_frame(&mut bytes, &request).unwrap();
@@ -3006,6 +2936,7 @@ mod tests {
             Request::GitGraph {
                 limit: None,
                 skip: None,
+                rev: None,
             }
         );
         let row: GitGraphRow = serde_json::from_str(

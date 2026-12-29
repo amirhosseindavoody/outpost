@@ -43,6 +43,10 @@ A file over 1 MiB opens in the **large file view**: one page of the file at a ti
 
 A diff tab (from Source Control, a commit, a conflict or an agent's change) shows the old and new text side by side or inline. The words beside the path choose what to compare. The buttons on the right step through the changes, edit the file in place, switch between one column and side by side, and open the file; "…" shows the file's history. From Source Control, single hunks can be staged, unstaged or reverted from the diff.
 
+A tab of changes shows every changed file of a comparison under one another: everything not committed (**Git: Open all changes** in the palette), one section of Source Control, one commit, or a commit and the working tree. A file's title folds it. The tab follows the files as they change. A patch over 3 MiB is cut after a whole file, and the files left out are named at the top.
+
+**Git: Show or hide who wrote each line** puts the author and the age of each line beside the text. Lines you have not committed say so, unsaved ones too.
+
 ## Package blocks on files
 
 A package's block kind can open files of its own types. The demo notes package (`docs/examples/packages/demo.notes`) opens `.note` files in its notes board, a block that pushes its own view:

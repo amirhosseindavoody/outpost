@@ -1,11 +1,13 @@
 import { Menu } from "nsh/desktop";
-import { PanelHeader } from "./ui";
+import { PanelHeader, Tick } from "./ui";
 import { Scroll, Text, View, signal } from "nsh";
 import { Button, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { FileIcon } from "./fileIcons";
+import { BranchTree } from "./git/BranchTree";
+import type { BranchesState } from "./git/branches";
 import { GitGraph } from "./GitGraph";
 import type { GitGraphRow } from "./gitReview";
-import { buildGitTree, sectionItems, type GitEntry, type GitSection, type GitStatusSnapshot, type GitTreeNode } from "./gitTree";
+import { buildGitTree, sectionItems, tickedAtFirst, type GitEntry, type GitSection, type GitStatusSnapshot, type GitTreeNode } from "./gitTree";
 import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { GRAPH_MAX, GRAPH_MIN, clampSize, readResizeSize } from "./panelSize";
@@ -16,6 +18,9 @@ const GRAPH_LIST_MIN = 80;
 
 export function SourceControl(props: {
   status: GitStatusSnapshot | null;
+  /** The repository shown, when the workspace has several. */
+  repository: string | null;
+  onPickRepository: () => void;
   loading: boolean;
   selectedDiffPath: string | null;
   onRefresh: () => void | Promise<void>;
@@ -25,9 +30,20 @@ export function SourceControl(props: {
   onRevert: (entry: GitEntry) => void | Promise<void>;
   onRemoveUntracked: (entry: GitEntry) => void | Promise<void>;
   onCommit: (message: string) => Promise<boolean>;
+  /** Commits are made of ticked files instead of what is staged. */
+  ticks: boolean;
+  onTicks: (on: boolean) => void;
+  onCommitPaths: (message: string, paths: string[]) => Promise<boolean>;
+  onOpenChanges: (section: GitSection) => void;
   onPull: () => void | Promise<void>;
   onPush: () => void | Promise<void>;
   onShowHistory: () => void;
+  branches: BranchesState;
+  /** The branch the graph is of, or null for every branch. */
+  graphBranch: string | null;
+  onGraphBranch: (name: string | null) => void;
+  onCompare: (sha: string) => void;
+  onError: (failure: unknown) => void;
   graphRows: GitGraphRow[];
   graphHasMore: boolean;
   graphLoading: boolean;
@@ -47,6 +63,12 @@ export function SourceControl(props: {
 
   const stagedCount = () => props.status ? sectionItems(props.status.entries, "staged").length : 0;
   const changesCount = () => props.status ? sectionItems(props.status.entries, "changes").length : 0;
+  /** Files ticked or unticked by hand; the rest follow `tickedAtFirst`. */
+  const ticked = signal<Record<string, boolean>>({});
+  const isTicked = (entry: GitEntry) => ticked()[entry.path] ?? tickedAtFirst(entry);
+  const tickedPaths = () => (props.status?.entries ?? []).filter(isTicked).map((entry) => entry.path);
+  const canCommit = () => Boolean(commitMessage().trim()) && !props.loading && (props.ticks ? tickedPaths().length : stagedCount()) > 0;
+  const allNodes = () => props.status ? buildGitTree(props.status.entries, "all", collapsedDirs()) : [];
   const stagedNodes = () => props.status ? buildGitTree(props.status.entries, "staged", collapsedDirs()) : [];
   const changeNodes = () => props.status ? buildGitTree(props.status.entries, "changes", collapsedDirs()) : [];
 
@@ -84,6 +106,8 @@ export function SourceControl(props: {
         rows={props.graphRows}
         hasMore={props.graphHasMore}
         loading={props.graphLoading}
+        branch={props.graphBranch}
+        onAllBranches={() => props.onGraphBranch(null)}
         selected={props.graphSelected}
         collapsed={collapsed}
         height={height}
@@ -101,14 +125,19 @@ export function SourceControl(props: {
       { label: t("sc.pull"), disabled: off, onSelect: () => { void props.onPull(); } },
       { label: t("sc.push"), disabled: off, onSelect: () => { void props.onPush(); } },
       { type: "separator" },
+      { label: t("sc.openChanges"), disabled: off || !props.status?.entries.length, onSelect: () => props.onOpenChanges("all") },
+      { label: t("sc.ticks"), checked: props.ticks, onSelect: () => props.onTicks(!props.ticks) },
+      { type: "separator" },
       { label: t("sc.showHistory"), disabled: off, onSelect: props.onShowHistory },
     ]);
   }
 
   async function submitCommit() {
     const message = commitMessage().trim();
-    if (!message || !stagedCount() || props.loading) return;
-    if (await props.onCommit(message)) commitMessage.set("");
+    if (!canCommit()) return;
+    if (!await (props.ticks ? props.onCommitPaths(message, tickedPaths()) : props.onCommit(message))) return;
+    commitMessage.set("");
+    ticked.set({});
   }
 
   function renderNode(section: GitSection, node: () => GitTreeNode) {
@@ -123,6 +152,11 @@ export function SourceControl(props: {
             paddingLeft: space.cozy + fileNode().depth * space.section, paddingRight: space.tight, borderRadius: radius.base,
             backgroundColor: props.selectedDiffPath === fileNode().path ? colors.selected : "transparent",
           }}>
+            <If when={section === "all"}>
+              <Tick testID={"sc-tick-" + fileNode().path} label={t("sc.include", { path: fileNode().path })}
+                checked={isTicked(fileNode().entry)} disabled={props.loading}
+                onChange={(checked) => ticked.set({ ...ticked(), [fileNode().path]: checked })} />
+            </If>
             <Button testID={"sc-open-" + fileNode().id} disabled={props.loading}
               onPress={() => props.onSelectDiff(fileNode().path)}
               style={{ flex: 1, minWidth: 0, minHeight: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.snug, borderRadius: radius.base }}
@@ -130,16 +164,18 @@ export function SourceControl(props: {
               <FileIcon name={fileNode().name} kind="file" size={layout.iconXs + 2} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text class="truncate" style={{ color: rowColor(), fontSize: fontSize.sm }}>{fileNode().name}</Text>
-                <If when={section === "staged" && renamedFrom()}>
+                <If when={section !== "changes" && renamedFrom()}>
                   <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>← {renamedFrom()}</Text>
                 </If>
               </View>
             </Button>
             <If when={section === "staged"} else={
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-                <IconButton onRowHover testID={"sc-stage-" + fileNode().path} icon="plus" label={"Stage " + fileNode().path} tooltip={t("sc.stage")}
-                  disabled={props.loading} size={layout.controlXs} iconSize={layout.iconXs}
-                  onPress={() => props.onStage(fileNode().path)} />
+                <If when={section === "changes"}>
+                  <IconButton onRowHover testID={"sc-stage-" + fileNode().path} icon="plus" label={"Stage " + fileNode().path} tooltip={t("sc.stage")}
+                    disabled={props.loading} size={layout.controlXs} iconSize={layout.iconXs}
+                    onPress={() => props.onStage(fileNode().path)} />
+                </If>
                 <IconButton onRowHover testID={"sc-revert-" + fileNode().path} icon={fileNode().untracked ? "trash-2" : "rotate-ccw"}
                   label={(fileNode().untracked ? "Delete untracked " : "Revert ") + fileNode().path}
                   tooltip={fileNode().untracked ? "Delete untracked file" : "Discard changes"}
@@ -182,6 +218,21 @@ export function SourceControl(props: {
     );
   }
 
+  /** A section's title: a press folds it, and its button shows its files in one tab. */
+  function sectionHeader(section: GitSection, title: string, count: () => number) {
+    return (
+      <Button class="group" testID={"sc-section-" + section} onPress={() => toggleSection(section)}
+        style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingLeft: space.cozy, paddingRight: space.tight, borderRadius: radius.base }}
+        hoverStyle={{ backgroundColor: colors.accent }}>
+        <Icon name={collapsedSections().has(section) ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
+        <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{title}</Text>
+        <IconButton onRowHover testID={"sc-open-changes-" + section} icon="file-diff" label={t("sc.openChanges")} disabled={props.loading}
+          size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenChanges(section)} />
+        <Text style={{ minWidth: 14, textAlign: "center", color: colors.subtle, fontSize: fontSize.label }}>{count()}</Text>
+      </Button>
+    );
+  }
+
   function changeList() {
     return (
       <View style={{ padding: space.cozy, gap: space.tight }}>
@@ -196,33 +247,33 @@ export function SourceControl(props: {
         <If when={props.status?.repo && !props.status.entries.length}>
           <Text testID="sc-clean" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.sm }}>Working tree clean</Text>
         </If>
-        <If when={stagedCount() > 0}>
-          <Button testID="sc-section-staged" onPress={() => toggleSection("staged")}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingHorizontal: space.cozy, borderRadius: radius.base }}
-            hoverStyle={{ backgroundColor: colors.accent }}>
-            <Icon name={collapsedSections().has("staged") ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
-            <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{t("sc.staged")}</Text>
-            <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{stagedCount()}</Text>
-          </Button>
+        <If when={props.ticks && props.status?.entries.length}>
+          {sectionHeader("all", t("sc.changes"), () => props.status?.entries.length ?? 0)}
+          <If when={!collapsedSections().has("all")}>
+            <Each of={allNodes()} key={(node) => node.id}>
+              {(node) => renderNode("all", node)}
+            </Each>
+          </If>
+        </If>
+        <If when={!props.ticks && stagedCount() > 0}>
+          {sectionHeader("staged", t("sc.staged"), stagedCount)}
           <If when={!collapsedSections().has("staged")}>
             <Each of={stagedNodes()} key={(node) => node.id}>
               {(node) => renderNode("staged", node)}
             </Each>
           </If>
         </If>
-        <If when={changesCount() > 0}>
-          <Button testID="sc-section-changes" onPress={() => toggleSection("changes")}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, paddingHorizontal: space.cozy, borderRadius: radius.base }}
-            hoverStyle={{ backgroundColor: colors.accent }}>
-            <Icon name={collapsedSections().has("changes") ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
-            <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{t("sc.changes")}</Text>
-            <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{changesCount()}</Text>
-          </Button>
+        <If when={!props.ticks && changesCount() > 0}>
+          {sectionHeader("changes", t("sc.changes"), changesCount)}
           <If when={!collapsedSections().has("changes")}>
             <Each of={changeNodes()} key={(node) => node.id}>
               {(node) => renderNode("changes", node)}
             </Each>
           </If>
+        </If>
+        <If when={props.status?.repo}>
+          <BranchTree branches={props.branches} selected={props.graphBranch} disabled={props.loading}
+            onSelect={props.onGraphBranch} onCompare={props.onCompare} onError={props.onError} />
         </If>
       </View>
     );
@@ -234,6 +285,15 @@ export function SourceControl(props: {
         <IconButton testID="sc-refresh" icon="refresh-cw" label={t("ui.refresh")} disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
         <IconButton testID="sc-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
       </PanelHeader>
+      <If when={props.repository}>
+        <Button testID="sc-repository" accessibilityLabel={t("repositories.pick")} hasPopup onPress={props.onPickRepository}
+          hoverStyle={{ backgroundColor: colors.accent }}
+          style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: layout.treeRowHeight, marginHorizontal: space.cozy, marginBottom: space.snug, paddingHorizontal: space.cozy, borderRadius: radius.base }}>
+          <Icon name="folder-open" size={layout.iconXs} color={colors.muted} />
+          <Text class="truncate" style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: fontSize.sm }}>{props.repository!}</Text>
+          <Icon name="chevron-down" size={layout.iconXs} color={colors.muted} />
+        </Button>
+      </If>
       <If when={props.status?.repo || !props.status}>
         <View style={{ paddingHorizontal: space.base, paddingBottom: space.cozy, gap: space.cozy }}>
           <If when={props.status?.repo}>
@@ -245,9 +305,9 @@ export function SourceControl(props: {
                 testID="sc-commit"
                 icon="check"
                 label="Commit"
-                tooltip="Commit staged changes"
-                disabled={props.loading || !stagedCount() || !commitMessage().trim()}
-                color={stagedCount() && commitMessage().trim() ? colors.foreground : colors.subtle}
+                tooltip={props.ticks ? t("sc.commitTicked", { count: tickedPaths().length }) : "Commit staged changes"}
+                disabled={!canCommit()}
+                color={canCommit() ? colors.foreground : colors.subtle}
                 size={layout.controlSm}
                 iconSize={layout.iconSm}
                 onPress={() => { void submitCommit(); }}

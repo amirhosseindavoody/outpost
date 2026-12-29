@@ -13,6 +13,7 @@ Everything in the [dock](#the-dock) has a dock id inside the window, and a block
 | a workspace path, such as `src/main.rs` | `editor:src/main.rs`, or the viewer's kind (`table:`, `image:`, `hex:`, `ansi:`, `archive:`) | A file, shown by the opener the [opener registry](openers.md) picks. |
 | `untitled:<n>` | `editor:untitled:<n>` | An untitled buffer. |
 | `block:settings` | `settings` | The settings form. |
+| `block:changes:<key>` | `changes` | Every changed file of a comparison: `all`, `staged`, `unstaged`, `commit:<sha>` or `against:<sha>`. |
 | `block:history` | `history` | Git history. |
 | `block:replace` | `replace` | The replace-in-files preview. |
 | `block:diff:<key>` | `diff:<key>` | A diff of one file. |
@@ -40,7 +41,7 @@ The registry describes the workspace as typed blocks with methods, so that a scr
 | `editor:<path>` (window) | `editor` | `describe`, `focus`, `close`, `text`, `selection`, `goto`, `save` |
 | `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:` (window) | the viewer's kind | `describe`, `focus`, `close` |
 | `explorer` (the sidebar's tree) and `explorer:<n>` (window) | `explorer` | `describe`, `focus`, `close`, `reveal`, `selection` |
-| `preview:<path>`, `diff:<key>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |
+| `preview:<path>`, `diff:<key>`, `changes:<key>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |
 
 Each method has a description and JSON Schemas for its input and output, and the daemon checks the input before it runs the method. Each block reports an **activity** when it knows one: `idle`, `working`, `blocked`, `error` or `done`.
 

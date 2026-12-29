@@ -1,3 +1,12 @@
+mod blame;
+mod branches;
+mod changes;
+mod nested;
+mod requests;
+
+pub(crate) use nested::find as nested_repositories;
+pub use requests::respond;
+
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{
@@ -595,12 +604,20 @@ fn require_work_tree(root: &Path) -> Result<()> {
     bail!("Git: {}", stderr.trim());
 }
 
-/// History graph for every ref, newest first.
+/// History graph for every ref, or for what `rev` holds, newest first.
 ///
 /// Lanes are computed from the newest commit through `skip + limit`. `skip`
 /// rows are dropped after that layout. One extra commit sets `has_more`.
-pub fn graph(root: &Path, limit: usize, skip: usize) -> Result<(Vec<GitGraphRow>, bool)> {
+pub fn graph(
+    root: &Path,
+    limit: usize,
+    skip: usize,
+    rev: Option<&str>,
+) -> Result<(Vec<GitGraphRow>, bool)> {
     require_work_tree(root)?;
+    if let Some(rev) = rev {
+        validate_rev(rev)?;
+    }
     let window = skip.saturating_add(limit);
     let fetch = window.saturating_add(1);
     let count = format!("-n{fetch}");
@@ -608,7 +625,7 @@ pub fn graph(root: &Path, limit: usize, skip: usize) -> Result<(Vec<GitGraphRow>
         root,
         [
             "log",
-            "--all",
+            rev.unwrap_or("--all"),
             "--topo-order",
             count.as_str(),
             "--format=%H%x1f%h%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e",
@@ -1137,7 +1154,13 @@ Add graph\n";
         assert!(parse_graph_record("\n").is_none());
     }
 
-    fn git(root: &Path, args: &[&str]) {
+    pub(super) fn write(root: &Path, name: &str, text: &str) {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    pub(super) fn git(root: &Path, args: &[&str]) {
         let output = std::process::Command::new("git")
             .args(["-c", "user.name=Dev", "-c", "user.email=dev@example.com"])
             .args(args)
@@ -1156,7 +1179,7 @@ Add graph\n";
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git(root, &["init", "-b", "main"]);
-        assert_eq!(graph(root, 10, 0).unwrap(), (vec![], false));
+        assert_eq!(graph(root, 10, 0, None).unwrap(), (vec![], false));
 
         std::fs::write(root.join("f"), "a\n").unwrap();
         git(root, &["add", "f"]);
@@ -1166,7 +1189,7 @@ Add graph\n";
         std::fs::write(root.join("f"), "c\n").unwrap();
         git(root, &["commit", "-am", "third"]);
 
-        let (rows, has_more) = graph(root, 2, 0).unwrap();
+        let (rows, has_more) = graph(root, 2, 0, None).unwrap();
         assert!(has_more);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].summary, "third");
@@ -1176,7 +1199,12 @@ Add graph\n";
         assert_eq!(rows[0].parents.len(), 1);
         assert!(!rows[0].refs.is_empty());
 
-        let (skipped, skipped_more) = graph(root, 1, 1).unwrap();
+        git(root, &["branch", "old", "HEAD~1"]);
+        let (old, _) = graph(root, 10, 0, Some("old")).unwrap();
+        assert_eq!(old[0].summary, "second");
+        assert!(graph(root, 10, 0, Some("--output=x")).is_err());
+
+        let (skipped, skipped_more) = graph(root, 1, 1, None).unwrap();
         assert!(skipped_more);
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].summary, "second");
@@ -1184,7 +1212,7 @@ Add graph\n";
         assert_eq!(skipped[0].lane, rows[1].lane);
         assert_eq!(skipped[0].lanes, rows[1].lanes);
 
-        let (tail, tail_more) = graph(root, 10, 2).unwrap();
+        let (tail, tail_more) = graph(root, 10, 2, None).unwrap();
         assert!(!tail_more);
         assert_eq!(tail.len(), 1);
         assert_eq!(tail[0].summary, "first");

@@ -21,7 +21,8 @@ export type GitDiffSnapshot = {
   truncated: boolean;
 };
 
-export type GitSection = "staged" | "changes";
+/** `all` is both halves in one list, for commits made of ticked files. */
+export type GitSection = "staged" | "changes" | "all";
 
 const STATUS_PRIORITY: Record<string, number> = {
   U: 5,
@@ -101,11 +102,18 @@ type DirBucket = {
   count: number;
 };
 
+/** New files wait to be ticked: they may be there by accident. */
+export function tickedAtFirst(entry: GitEntry): boolean {
+  return entry.staged !== "?";
+}
+
 export function sectionItems(entries: GitEntry[], section: GitSection): GitSectionItem[] {
   const items: GitSectionItem[] = [];
   for (const entry of entries) {
     const untracked = entry.staged === "?" && entry.unstaged === "?";
-    if (section === "staged") {
+    if (section === "all") {
+      items.push({ entry, status: untracked ? "?" : entry.unstaged === " " ? entry.staged : entry.unstaged, untracked });
+    } else if (section === "staged") {
       if (!untracked && entry.staged !== " ") {
         items.push({ entry, status: entry.staged, untracked: false });
       }

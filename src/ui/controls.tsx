@@ -2,7 +2,8 @@
 // (a spring under Natural), and a segmented control whose fills ease.
 
 import { Text, View } from "nsh";
-import { Button, Switch as BaseSwitch } from "nsh/base";
+import { Button, Checkbox, Switch as BaseSwitch } from "nsh/base";
+import { Icon } from "../Icon";
 import { rtlLabel } from "../i18n";
 import { colorTransition, colors, fontSize, radius, shadow, size, slideTransition, space } from "./tokens";
 
@@ -102,5 +103,30 @@ export function Segmented<T extends string>(props: {
         }}
       </Each>
     </View>
+  );
+}
+
+/** A small box to tick, for a row that has its own label. */
+export function Tick(props: { testID: string; label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <Checkbox
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      checked={props.checked}
+      disabled={props.disabled}
+      hitSlop={4}
+      onChange={({ checked }) => props.onChange(checked)}
+      indicatorStyle={{
+        width: 14,
+        height: 14,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        borderColor: props.checked ? colors.primary : colors.muted,
+        backgroundColor: props.checked ? colors.primary : "transparent",
+      }}
+      indicator={props.checked ? <Icon name="check" size={10} color={colors.background} /> : undefined}
+    />
   );
 }

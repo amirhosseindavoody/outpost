@@ -1334,133 +1334,27 @@ impl Session {
                     json: workspace.write_workspace_config(&json)?,
                 }
             }
-            Request::GitStatus => {
-                let status = crate::git::status(self.workspace()?)?;
-                Response::GitStatus {
-                    repo: status.repo,
-                    branch: status.branch,
-                    entries: status.entries,
-                }
-            }
-            Request::GitDiff { path } => {
-                let diff = crate::git::diff(self.workspace()?, &path)?;
-                Response::GitDiff {
-                    path: diff.path,
-                    old_text: diff.old_text,
-                    new_text: diff.new_text,
-                    old_exists: diff.old_exists,
-                    new_exists: diff.new_exists,
-                    binary: diff.binary,
-                    truncated: diff.truncated,
-                }
-            }
-            Request::GitStage { path } => {
-                crate::git::stage(self.workspace()?, &path)?;
-                Response::Ok
-            }
-            Request::GitUnstage { path } => {
-                crate::git::unstage(self.workspace()?, &path)?;
-                Response::Ok
-            }
-            Request::GitRevert { path } => {
-                crate::git::revert(self.workspace()?, &path)?;
-                Response::Ok
-            }
-            Request::GitRemoveUntracked { path } => {
-                crate::git::remove_untracked(self.workspace()?, &path)?;
-                Response::Ok
-            }
-            Request::GitCommit { message } => {
-                crate::git::commit(self.workspace()?, &message)?;
-                Response::Ok
-            }
-            Request::GitPull => Response::GitOp {
-                summary: crate::git::pull(self.workspace()?)?,
-            },
-            Request::GitPush => Response::GitOp {
-                summary: crate::git::push(self.workspace()?)?,
-            },
-            Request::GitWorktreeList => Response::GitWorktrees {
-                worktrees: crate::worktree::list(self.workspace()?)?,
-            },
-            Request::GitWorktreeAdd {
-                path,
-                branch,
-                create_branch,
-                base,
-            } => Response::GitWorktrees {
-                worktrees: crate::worktree::add(
-                    self.workspace()?,
-                    &path,
-                    &branch,
-                    create_branch,
-                    base.as_deref(),
-                )?,
-            },
-            Request::GitWorktreeRemove { path } => Response::GitWorktrees {
-                worktrees: crate::worktree::remove(self.workspace()?, &path)?,
-            },
-            Request::GitLog { path, limit } => {
-                let (entries, has_more) =
-                    crate::git::log(self.workspace()?, path.as_deref(), limit)?;
-                Response::GitLog { entries, has_more }
-            }
-            Request::GitGraph { limit, skip } => {
-                let limit = usize::from(limit.unwrap_or(200).clamp(1, 500));
-                let skip = usize::try_from(skip.unwrap_or(0)).unwrap_or(usize::MAX);
-                let (rows, has_more) = crate::git::graph(self.workspace()?.path(), limit, skip)?;
-                Response::GitGraph { rows, has_more }
-            }
-            Request::GitCommitShow { rev } => {
-                let (commit, message, files) = crate::git::commit_show(self.workspace()?, &rev)?;
-                Response::GitCommitDetails {
-                    commit,
-                    message,
-                    files,
-                }
-            }
-            Request::GitDiffBetween {
-                path,
-                base,
-                target,
-                context_path,
-            } => {
-                let diff = crate::git::diff_between(
-                    self.workspace()?,
-                    &path,
-                    base,
-                    target,
-                    context_path.as_deref(),
-                )?;
-                Response::GitDiff {
-                    path: diff.path,
-                    old_text: diff.old_text,
-                    new_text: diff.new_text,
-                    old_exists: diff.old_exists,
-                    new_exists: diff.new_exists,
-                    binary: diff.binary,
-                    truncated: diff.truncated,
-                }
-            }
-            Request::GitApplyHunk {
-                path,
-                patch,
-                action,
-            } => {
-                crate::git::apply_hunk(self.workspace()?, &path, &patch, action)?;
-                Response::Ok
-            }
-            Request::GitConflictStages { path } => {
-                let stages = crate::git::conflict_stages(self.workspace()?, &path)?;
-                Response::GitConflictContents {
-                    path: stages.path,
-                    conflicted: stages.conflicted,
-                    base: stages.base,
-                    current: stages.current,
-                    incoming: stages.incoming,
-                    binary: stages.binary,
-                    truncated: stages.truncated,
-                }
+            request @ (Request::Git { .. }
+            | Request::GitIn { .. }
+            | Request::GitStatus
+            | Request::GitDiff { .. }
+            | Request::GitStage { .. }
+            | Request::GitUnstage { .. }
+            | Request::GitRevert { .. }
+            | Request::GitRemoveUntracked { .. }
+            | Request::GitCommit { .. }
+            | Request::GitPull
+            | Request::GitPush
+            | Request::GitWorktreeList
+            | Request::GitWorktreeAdd { .. }
+            | Request::GitWorktreeRemove { .. }
+            | Request::GitLog { .. }
+            | Request::GitGraph { .. }
+            | Request::GitCommitShow { .. }
+            | Request::GitDiffBetween { .. }
+            | Request::GitApplyHunk { .. }
+            | Request::GitConflictStages { .. }) => {
+                crate::git::respond(self.workspace()?, request)?
             }
             Request::QuickOpen { query, limit } => {
                 crate::search::quick_open(self.workspace()?, &query, limit)?

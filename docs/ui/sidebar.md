@@ -20,11 +20,14 @@ The workspace's files with Git colors, a filter box, a Markdown contents list fo
 ![Source Control with changes grouped by folder and the commit graph below](../images/sidebar-source-control.png)
 
 - **It follows the repository**: a file you save, a `git commit` in a terminal or an agent's edit shows here and in the explorer's colors without a refresh.
-- **Header**: refresh, and "…" for pull, push and history. The branch is in the status bar and in the commit box.
+- **Header**: refresh, and "…" for pull, push, every change in one tab, and history. The branch is in the status bar, where a click switches it, and in the commit box.
+- **Repository**: when the workspace holds several, a row with the name of the one shown; press it to pick another. Each is found up to four folders down, submodules included. The explorer colors the changed files of all of them, and a file's diff, blame and history come from its own repository.
 - **Commit message**, and the check mark that commits (`Enter` does the same).
-- **Staged** and **Changes** sections, grouped by folder. Each file shows its status letter at the right; point at it for buttons that stage, unstage, revert, or delete an untracked file. Clicking a file opens its diff as a tab, where single hunks can be staged or reverted.
+- **Staged** and **Changes** sections, grouped by folder. Each file shows its status letter at the right; point at it for buttons that stage, unstage, revert, or delete an untracked file. Clicking a file opens its diff as a tab, where single hunks can be staged or reverted. Point at a section's title for the button that opens all of its files in one tab.
+- **Ticked files**: "…", **Choose files to commit by ticking them** shows one list with a box before each file instead of the two sections. A commit then holds the ticked files as they are on disk, and what is staged of other files stays staged. Changed files start ticked and new ones don't. The choice is `git.commitWith` in `client.json` (`ticked`, or `staged` when it is left out).
 - **Conflicts**: a conflicted file opens with the merge bar (previous and next conflict; take Current, Incoming, Both or Base). Save it, then stage it.
-- **Graph**: the commits of every branch, with branch and tag labels, at the bottom of the panel. Drag its top edge to resize it. Click a commit to see its files; open **History** for the full log in the dock.
+- **Branches**: folded until you press it. A tree of local branches, each remote and the tags, grouped by the parts of their names. Click a branch to see only its commits in the graph; point at it to switch, or right-click to compare it with the working tree.
+- **Graph**: the commits of every branch, with branch and tag labels, at the bottom of the panel. Drag its top edge to resize it. Click a commit to see its files; open **History** for the full log in the dock. Beside a commit's title, one button opens all of its files in one tab, and the other compares the commit with the working tree.
 
 ## Agents
 

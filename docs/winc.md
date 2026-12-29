@@ -60,18 +60,18 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 32 | Preview | Spreadsheets | part | CSV and TSV; not Excel files |
 | 33 | Preview | Source one click away | has | |
 | 34 | Preview | Zoom, pan and fit for images, SVG and PDF | lacks | Actual size only |
-| 35 | Git | Several repositories in one folder | lacks | Only the repository around the workspace |
+| 35 | Git | Several repositories in one folder | has | Up to four folders down, submodules included |
 | 36 | Git | Worktrees | has | |
 | 37 | Git | Side-by-side diffs with changed words | has | |
-| 38 | Git | All uncommitted changes in one tab | lacks | One tab per file |
+| 38 | Git | All uncommitted changes in one tab | has | Also one commit, or a commit and the working tree |
 | 39 | Git | Staging area | has | |
-| 40 | Git | Checkbox commits | lacks | |
+| 40 | Git | Checkbox commits | has | `git.commitWith` |
 | 41 | Git | Hunk staging | has | |
 | 42 | Git | Push | has | |
 | 43 | Git | Commit graph | has | |
-| 44 | Git | Branch tree | lacks | Branch names show on commits; no list, no switching |
-| 45 | Git | Compare a commit with the working tree | lacks | Compares HEAD, index and working tree |
-| 46 | Git | Blame | lacks | |
+| 44 | Git | Branch tree | has | Local, remotes and tags; also a switcher in the status bar |
+| 45 | Git | Compare a commit with the working tree | has | |
+| 46 | Git | Blame | has | Status bar, and a column beside the text |
 | 47 | Project | File tree | has | Follows changes on disk by itself |
 | 48 | Project | Quick Open | has | Up to 1,000,000 files |
 | 49 | Project | Search that follows ignore files and `files.exclude` | part | Follows ignore files; no exclude setting |

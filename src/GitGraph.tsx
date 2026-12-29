@@ -13,6 +13,9 @@ export function GitGraph(props: {
   hasMore: boolean;
   loading: boolean;
   selected: string | null;
+  /** The branch the graph is of, or null for every branch. */
+  branch: string | null;
+  onAllBranches: () => void;
   collapsed: boolean;
   height: number;
   onToggle: () => void;
@@ -43,7 +46,10 @@ export function GitGraph(props: {
       >
         <Icon name={props.collapsed ? "chevron-right" : "chevron-down"} size={layout.iconXs} color={colors.muted} />
         <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{t("sc.graph")}</Text>
-        <Text style={{ flex: 1, color: colors.subtle, fontSize: fontSize.label }}>{props.rows.length}</Text>
+        <Text class="truncate" testID="git-graph-of" style={{ flex: 1, minWidth: 0, color: colors.subtle, fontSize: fontSize.label }}>{props.branch ?? props.rows.length}</Text>
+        <If when={props.branch}>
+          <IconButton testID="git-graph-all" icon="x" label={t("branches.showAll")} disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onAllBranches} />
+        </If>
         <IconButton
           onRowHover
           testID="git-graph-refresh"
