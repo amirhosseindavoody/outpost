@@ -155,9 +155,13 @@ The install script checks `SHA256SUMS` before it copies files. The uninstall scr
 
 `outpost update` downloads the latest GitHub release for this computer. It checks the SHA256 sum. It replaces `outpost` and `outpostd` in the directory of the current binary. The replace uses a temporary file and `rename`, so one name never points at a partial file. `outpost update ssh <host>` also installs that `outpostd` on the host. It uses the same SSH install path as a normal daemon upgrade. It asks before it stops a running daemon.
 
-The Windows `outpost.exe` has no `update` command. To update it, close outpost and run the `install.ps1` line from the [README](../README.md#update) again.
+The window updates itself on Windows. A few seconds after it opens, and every six hours after that, it asks GitHub for the latest release; when there is a newer one, its version shows in the status bar. Pressing it shows the release notes and **Update and restart**, which downloads the zip, checks it, puts the new `outpost.exe` in place and keeps the old one as `outpost.exe.old` until the next start. On Linux the same notes show, with `outpost update` to run. **Check for updates** and **What's new** in the command palette do the same by hand, and `updates.check` in the settings turns the asking off. The first start of a new version shows its notes once.
 
 The download uses `curl` and honors the proxy variables that curl reads, such as `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Archives are unpacked with `tar`. On Windows that is the `tar.exe` that ships in `System32`, which reads zip files, so no Python is needed.
+
+### A portable copy on Windows
+
+Make a folder called `data` beside `outpost.exe` and that copy keeps its settings, window state and downloads there, so it can move with a USB stick or a synced folder. Without the folder they are kept in your user profile. Your SSH keys and configuration stay where SSH keeps them.
 
 Publish these files with the release:
 
