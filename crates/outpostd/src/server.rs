@@ -1447,27 +1447,16 @@ impl Session {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
                     crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
-                let answered = self.lsp()?.request(
+                let reply = self.lsp()?.request(
                     workspace,
                     &lsp_config,
                     path.clone(),
                     language,
                     text.clone(),
                     revision,
-                    feature,
-                    position,
-                )?;
-                let Response::LspResult { revision, servers } = answered else {
-                    bail!("a language request answers with a result");
-                };
-                let open = buffers
-                    .lock()
-                    .map_err(|_| anyhow!("buffer state unavailable"))?
-                    .snapshot_workspace(workspace)?;
-                let servers = crate::names::or_by_name(
-                    servers, workspace, &open, &path, &text, feature, position,
-                );
-                Response::LspResult { revision, servers }
+                    feature, position)?;
+                let asked = (path.as_str(), text.as_str(), feature, position);
+                crate::names::complete(reply, workspace, buffers, asked)?
             }
             Request::LspPrepareRename {
                 path,

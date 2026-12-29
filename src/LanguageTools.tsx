@@ -28,6 +28,7 @@ import { colors, font, fontSize, layout, radius, space } from "./theme";
 import type { Bounds } from "nsh/types";
 
 import type { SymbolPaletteItem } from "./CommandPalette";
+import { byName, locationsTitle } from "./lsp/byName";
 import { parseHoverMarkdown, type HoverSpan } from "./hoverMarkdown";
 import { editorLanguageHint, languageIdForHint, languageLabelFor, type LanguageContext } from "./languages";
 
@@ -561,9 +562,6 @@ export function createLanguageTools(
     return options?.trusted ? options.trusted() : true;
   }
 
-  /** The daemon looks these up by name where no language server may run or has an answer. */
-  const byName = (feature: Feature) => feature === "definition" || feature === "references";
-
   function isCurrent(path: string, revision: number, feature?: Feature) {
     const file = editor.active();
     return !disposed && editor.connected() && (toolsAllowed() || Boolean(feature && byName(feature))) && file?.path === path && file.revision === revision
@@ -571,8 +569,7 @@ export function createLanguageTools(
   }
 
   async function call(path: string, feature: Feature, position?: EditorPosition) {
-    if (!toolsAllowed() && !byName(feature)) return;
-    if (isVirtualBufferPath(path)) return;
+    if (isVirtualBufferPath(path) || (!toolsAllowed() && !byName(feature))) return;
     const id = fileLanguage(path) ?? (byName(feature) ? "plaintext" : null);
     if (!id || editor.selected() !== path) return;
     const file = await editor.synchronize(path);
@@ -1129,7 +1126,7 @@ export function createLanguageTools(
       }
       locationsFilter.set("");
       locationsPanel.set({
-        title: mode === "implementation" ? "Implementations" : reply.servers[0]?.name === "search by name" ? t("lsp.referencesByName") : "References",
+        title: locationsTitle(mode, reply.servers[0]?.name),
         items,
         emptyText: mode === "references" ? "No references found" : "No implementations found",
       });

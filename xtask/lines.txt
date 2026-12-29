@@ -7,6 +7,6 @@
 2023 crates/outpostd/src/server.rs
 2271 ext/outpost-native/src/host.rs
 1837 src/AgentManager.tsx
-2571 src/FileEditor.tsx
+2525 src/FileEditor.tsx
 2299 src/LanguageTools.tsx
 1567 src/TerminalPane.tsx

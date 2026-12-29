@@ -2,12 +2,14 @@
 //! the word under the cursor is looked up in the workspace's files of the same
 //! language. It knows how languages declare things, not what a name refers to.
 
-use crate::buffer::BufferInspect;
+use crate::buffer::{BufferInspect, Buffers};
 use crate::workspace::Workspace;
-use outpost_protocol::{LspFeature, LspPosition, LspServerResult};
+use anyhow::{Result, anyhow, bail};
+use outpost_protocol::{LspFeature, LspPosition, LspServerResult, Response};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 /// The name the answer comes under, where a language server's would be.
@@ -34,8 +36,27 @@ const BETWEEN: &str = "mut|const|async|static|inline|final|abstract|class|struct
 /// Words that look like a type or a call before a bracket, and are neither.
 const NOT_BEFORE: &str = "return|if|else|for|while|switch|case|new|await|yield|throw|in|of|not|and|or|assert|print|echo|import|from|use|using|raise|delete|typeof|goto";
 
+/// A language server's reply, or what a search by name finds where none could
+/// answer. `asked` is the file, its text, what was asked and where.
+pub fn complete(
+    reply: Response,
+    workspace: &Workspace,
+    buffers: &Mutex<Buffers>,
+    (path, text, feature, position): (&str, &str, LspFeature, Option<LspPosition>),
+) -> Result<Response> {
+    let Response::LspResult { revision, servers } = reply else {
+        bail!("a language request answers with a result");
+    };
+    let open = buffers
+        .lock()
+        .map_err(|_| anyhow!("buffer state unavailable"))?
+        .snapshot_workspace(workspace)?;
+    let servers = or_by_name(servers, workspace, &open, path, text, feature, position);
+    Ok(Response::LspResult { revision, servers })
+}
+
 /// `servers`, or when none of them could answer, what a search by name finds.
-pub fn or_by_name(
+fn or_by_name(
     servers: Vec<LspServerResult>,
     workspace: &Workspace,
     buffers: &HashMap<String, BufferInspect>,
