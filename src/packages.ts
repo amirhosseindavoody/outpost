@@ -1,11 +1,12 @@
 // Packages: what the daemon reports about the block kinds packages ship,
 // and what the window does with them. A package is a folder whose
-// outpost.json lists blocks and nothing else. Its kinds add palette
-// commands and keys (methods with `palette` and `key`), sidebar sections
+// outpost.json lists blocks, and themes, languages and highlighters that
+// nothing runs. Its kinds add palette commands and keys (methods with `palette` and `key`), sidebar sections
 // (view blocks placed in the sidebar), openers (kinds with `opens`),
 // languages and highlighters. Services (`autostart`) run on the daemon and
 // need nothing here.
-import type { EditorDecoration } from "nsh/base";
+import type { EditorDecoration, EditorToken } from "nsh/base";
+import type { ThemeSource } from "./themes";
 
 export type PackageShow = "view" | "terminal" | "none";
 
@@ -16,7 +17,8 @@ export type PackageMethod = {
   key?: string;
 };
 
-export type PackageLanguage = { id: string; extensions: string[]; filenames: string[]; mapsTo?: string };
+export type PackageToken = { match: string; token: EditorToken };
+export type PackageLanguage = { id: string; extensions: string[]; filenames: string[]; mapsTo?: string; tokens: PackageToken[] };
 export type PackageHighlighter = { id: string; pattern: string; scope?: string; color: string };
 export type PackageOpens = { extensions: string[]; globs: string[]; priority: number };
 
@@ -58,11 +60,19 @@ export type PackageEntry = {
   enabled: boolean;
   kinds: PackageKindSpec[];
   settings: PackageSetting[];
+  /** Theme files, by their path in the package. */
+  themes: ThemeSource[];
+  /** Languages and highlighters that belong to no block. */
+  languages: PackageLanguage[];
+  highlighters: PackageHighlighter[];
   requires: string[];
   missing: string[];
   installedFrom?: string;
   error?: string;
 };
+
+/** A package that a source or the official list has. */
+export type PackageOffer = { id: string; name: string; version: string; description: string };
 
 /** A package method listed in the command palette. */
 export type PackageCommand = {
@@ -117,7 +127,7 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-function parseList<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
+export function parseList<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
   if (!Array.isArray(value)) return [];
   const items: T[] = [];
   for (const item of value) {
@@ -135,9 +145,24 @@ function parseMethod(value: unknown): PackageMethod | null {
   return method;
 }
 
+function parseToken(value: unknown): PackageToken | null {
+  if (!isRecord(value) || typeof value.match !== "string" || typeof value.token !== "string") return null;
+  return { match: value.match, token: value.token as EditorToken };
+}
+
+function parseTheme(value: unknown): ThemeSource | null {
+  return isRecord(value) && typeof value.file === "string" && typeof value.text === "string" ? { file: value.file, text: value.text } : null;
+}
+
+export function parseOffer(value: unknown): PackageOffer | null {
+  if (!isRecord(value) || typeof value.id !== "string" || !value.id) return null;
+  const text = (field: unknown) => typeof field === "string" ? field : "";
+  return { id: value.id, name: text(value.name) || value.id, version: text(value.version), description: text(value.description) };
+}
+
 function parseLanguage(value: unknown): PackageLanguage | null {
   if (!isRecord(value) || typeof value.id !== "string" || !value.id) return null;
-  const language: PackageLanguage = { id: value.id, extensions: strings(value.extensions), filenames: strings(value.filenames) };
+  const language: PackageLanguage = { id: value.id, extensions: strings(value.extensions), filenames: strings(value.filenames), tokens: parseList(value.tokens, parseToken) };
   if (typeof value.mapsTo === "string" && value.mapsTo) language.mapsTo = value.mapsTo;
   return language;
 }
@@ -202,6 +227,9 @@ function parseEntry(value: unknown): PackageEntry | null {
     enabled: value.enabled !== false,
     kinds: parseList(value.kinds, parseKind),
     settings: parseList(value.settings, parseSetting),
+    themes: parseList(value.themes, parseTheme),
+    languages: parseList(value.languages, parseLanguage),
+    highlighters: parseList(value.highlighters, parseHighlighter),
     requires: strings(value.requires),
     missing: strings(value.missing),
   };
@@ -224,7 +252,7 @@ export function parsePackageList(raw: string): PackageEntry[] {
 
 /** What this window can do for a package, for `client:<feature>` requirements. */
 export const CLIENT_FEATURES: ReadonlySet<string> = new Set([
-  "view", "terminal", "sidebar", "palette", "keys", "opens", "languages", "highlighters", "settings", "events",
+  "view", "terminal", "sidebar", "palette", "keys", "opens", "languages", "highlighters", "settings", "events", "themes", "tokens",
 ]);
 
 /** The requirements neither the daemon nor this window meets. */
@@ -318,7 +346,13 @@ export function packageOpenerKinds(entries: readonly PackageEntry[], trusted: bo
 
 /** Languages from usable packages, trusted or not: they are data, not programs. */
 export function packageLanguages(entries: readonly PackageEntry[]): PackageLanguage[] {
-  return entries.filter(usablePackage).flatMap((entry) => entry.kinds.flatMap((kind) => kind.languages));
+  return entries.filter(usablePackage).flatMap((entry) => [...entry.languages, ...entry.kinds.flatMap((kind) => kind.languages)]);
+}
+
+/** Themes of usable packages, named as they are saved in the window's own themes folder. */
+export function packageThemes(entries: readonly PackageEntry[]): ThemeSource[] {
+  return entries.filter(usablePackage).flatMap((entry) =>
+    entry.themes.map((theme) => ({ file: `${entry.id}.${theme.file.replace(/^themes\//, "").replace(/[^A-Za-z0-9._-]+/g, "-")}`, text: theme.text })));
 }
 
 /** Kinds that fill `role`, as `<package>/<kind>`, from usable packages in a trusted workspace. */
@@ -449,7 +483,7 @@ export function compileHighlighters(
   const compiled: CompiledHighlighter[] = [];
   for (const entry of entries) {
     if (!usablePackage(entry)) continue;
-    for (const highlighter of entry.kinds.flatMap((kind) => kind.highlighters)) {
+    for (const highlighter of [...entry.highlighters, ...entry.kinds.flatMap((kind) => kind.highlighters)]) {
       const base = { packageId: entry.id, id: highlighter.id, scope: highlighter.scope };
       const color = resolveHighlighterColor(highlighter.color, tokens);
       if (!color) {
@@ -471,7 +505,7 @@ export function compileHighlighters(
   return compiled;
 }
 
-function lineStarts(text: string): number[] {
+export function lineStarts(text: string): number[] {
   const starts = [0];
   for (let index = 0; index < text.length; index += 1) {
     if (text.charCodeAt(index) === 10) starts.push(index + 1);
@@ -479,7 +513,7 @@ function lineStarts(text: string): number[] {
   return starts;
 }
 
-function positionAt(starts: readonly number[], index: number): { line: number; column: number } {
+export function positionAt(starts: readonly number[], index: number): { line: number; column: number } {
   let low = 0;
   let high = starts.length - 1;
   while (low < high) {
@@ -550,14 +584,6 @@ export function parsePackageSettings(raw: string): PackageSettingsState | null {
     }
   }
   return { id: parsed.id, values, secretsSet: strings(parsed.secrets_set) };
-}
-
-/** Whether `url` is a Git URL the daemon takes: https, ssh, or user@host:path. */
-export function isGitUrl(url: string): boolean {
-  const text = url.trim();
-  if (!text || text.startsWith("-") || /\s/.test(text)) return false;
-  if (/^(https|ssh):\/\/[^/]/.test(text)) return true;
-  return /^[^/:\s]+@[^/:\s]+:(?!\/\/).+$/.test(text);
 }
 
 /** "git on the host, and a window that supports sidebar" style text for what a package lacks. */

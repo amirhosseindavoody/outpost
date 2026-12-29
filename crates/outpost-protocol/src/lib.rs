@@ -6,6 +6,9 @@ use std::io::{self, Read, Write};
 pub mod agentguide;
 pub mod base64;
 pub mod blockcli;
+pub mod digest;
+mod packages;
+pub use packages::*;
 pub mod format;
 pub mod git;
 pub mod lsp;
@@ -627,16 +630,24 @@ pub enum Request {
         id: String,
         enabled: bool,
     },
-    /// Clone a package from a Git URL into the user packages folder.
+    /// Install packages for every workspace of this host. A source with
+    /// several answers `package_offers` until `only` names the ones wanted.
     InstallPackage {
-        url: String,
+        /// A Git URL, a folder or ZIP on this host, or `official:<id>`.
+        source: String,
         /// A branch or tag; the default branch when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         git_ref: Option<String>,
-        /// Replace a package with the same id that was installed from a URL.
+        /// Replace a package with the same id that was installed before.
         #[serde(default)]
         update: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        only: Vec<String>,
     },
+    /// The official packages. Answers `package_offers`.
+    PackageCatalog,
+    /// Installed packages with something newer at their source.
+    PackageUpdates,
     /// Remove a user package that was installed from a URL.
     UninstallPackage {
         id: String,
@@ -1185,182 +1196,6 @@ pub struct BusEvent {
     pub at_ms: u64,
 }
 
-/// A package found on the host (see `package_list`). `error` says why its
-/// manifest can't be used; `missing` lists the requirements the host can't
-/// meet. Its blocks run only when both are empty.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PackageInfo {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub description: String,
-    /// `workspace` or `user`.
-    pub source: String,
-    pub path: String,
-    /// Whether it is on for this workspace.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Its block kinds as the manifest lists them; each is
-    /// `<package id>/<kind>` in the block registry.
-    #[serde(default)]
-    pub kinds: Vec<PackageKind>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub settings: Vec<PackageSetting>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub requires: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub installed_from: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub missing: Vec<String>,
-}
-
-/// A package's `outpost.json`: what it is and the block kinds it ships.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageManifest {
-    pub outpost: u32,
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub requires: Vec<String>,
-    #[serde(default)]
-    pub settings: Vec<PackageSetting>,
-    pub blocks: Vec<PackageKind>,
-}
-
-/// How a block shows itself: a view it pushes, a program in a terminal, or
-/// nothing (a service that runs in the background).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PackageShow {
-    View,
-    Terminal,
-    None,
-}
-
-/// Where a view block shows: a tab in the dock, or a section of the sidebar.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PackagePlace {
-    #[default]
-    Dock,
-    Sidebar,
-}
-
-/// One block kind of a package.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageKind {
-    pub kind: String,
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    pub show: PackageShow,
-    #[serde(default)]
-    pub place: PackagePlace,
-    pub run: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub methods: Vec<PackageMethod>,
-    /// Event topics the block gets as `event` lines from its start.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub subscribe: Vec<String>,
-    /// One block of this kind starts with the workspace (a service).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub autostart: bool,
-    /// Files this kind opens, beside the built-in viewers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opens: Option<PackageOpens>,
-    /// Languages it adds to the editor, by file extension or name.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub languages: Vec<PackageLanguage>,
-    /// Patterns the editor colours.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub highlighters: Vec<PackageHighlighter>,
-    /// Roles it fills (see [`ROLES`]); a kind that `opens` files is a
-    /// viewer without saying so.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub roles: Vec<String>,
-    /// For a `formatter`: the file extensions (without the dot) whose
-    /// Format Document it answers.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub formats: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageMethod {
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_schema: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_schema: Option<serde_json::Value>,
-    /// Lists the method in the command palette under this title.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub palette: Option<String>,
-    /// A key that calls it, such as `mod+shift+n`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageOpens {
-    #[serde(default)]
-    pub extensions: Vec<String>,
-    #[serde(default)]
-    pub globs: Vec<String>,
-    /// Against the built-in viewers: the text editor is 0, tables 60, images 70.
-    #[serde(default)]
-    pub priority: i32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageLanguage {
-    pub id: String,
-    #[serde(default)]
-    pub extensions: Vec<String>,
-    #[serde(default)]
-    pub filenames: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", rename = "mapsTo")]
-    pub maps_to: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageHighlighter {
-    pub id: String,
-    pub pattern: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
-    pub color: String,
-}
-
-/// A setting the user fills in; a package's programs get it as
-/// `OUTPOST_SETTING_<KEY>` and in `start`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageSetting {
-    pub key: String,
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
-    /// `text`, `switch` or `secret`.
-    #[serde(rename = "type")]
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default: Option<serde_json::Value>,
-}
-
 /// One block instance: `<kind>:<key>`, a title, and what it is doing
 /// (idle, working, blocked, error or done) when it knows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1657,6 +1492,12 @@ pub enum Response {
     },
     Packages {
         packages: Vec<PackageInfo>,
+    },
+    PackageOffers {
+        offers: Vec<PackageOffer>,
+    },
+    PackageUpdates {
+        updates: Vec<PackageUpdate>,
     },
     BlockResults {
         results: Vec<BlockBatchResult>,
@@ -2355,10 +2196,13 @@ mod tests {
                 enabled: false,
             },
             Request::InstallPackage {
-                url: "https://example.com/notes.git".into(),
+                source: "https://example.com/notes.git".into(),
                 git_ref: Some("v1".into()),
                 update: false,
+                only: vec!["notes".into()],
             },
+            Request::PackageCatalog,
+            Request::PackageUpdates,
             Request::UninstallPackage { id: "notes".into() },
             Request::PackageSettings { id: "notes".into() },
             Request::SetPackageSettings {
@@ -3009,6 +2853,9 @@ mod tests {
                 formats: Vec::new(),
             }],
             settings: Vec::new(),
+            themes: Vec::new(),
+            languages: Vec::new(),
+            highlighters: Vec::new(),
             requires: Vec::new(),
             installed_from: None,
             error: None,

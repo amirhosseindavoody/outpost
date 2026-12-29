@@ -210,6 +210,13 @@ export function editorLanguageHint(path: string, ctx?: LanguageContext): string 
   return resolveLanguage(name, associations, ctx?.addedLanguages ?? []);
 }
 
+/** The added language a file is in: the one picked for it, else by its name. */
+export function addedLanguageFor(path: string, ctx: LanguageContext): AddedLanguage | undefined {
+  const name = basename(path);
+  const id = ctx.overrides?.[path] ?? associationId(name, ctx.associations);
+  return id ? ctx.addedLanguages.find((language) => language.id.toLowerCase() === cleanId(id)) : extensionMatch(name, ctx.addedLanguages);
+}
+
 /** Language id for a resolved hint or an ordinary file name. */
 export function languageIdForHint(hint: string): string | null {
   if (!hint || hint === "plaintext") return hint === "plaintext" ? "plaintext" : null;

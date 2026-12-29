@@ -20,7 +20,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 19 crates | Leave | Outpost's Rust is about 53,000 lines against Winc's 695,000. Three crates with clear modules are enough. |
 | Remote paths disguised as local ones | Leave | Outpost's daemon already owns files on the host, so nothing needs disguising. |
 | A helper process per terminal | Leave | The daemon already owns terminals and keeps them alive. |
-| A separate plugin system | Leave | Packages of blocks do this already. Winc's missing pieces (themes, ZIP, updates) fit in them. |
+| A separate plugin system | Leave | Packages of blocks do this already. Winc's other pieces (themes, ZIP, updates) went into them. |
 
 ## Features in Winc's README
 
@@ -88,15 +88,15 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 60 | Remote | Windows hosts | lacks | The daemon needs Unix sockets and terminals |
 | 61 | Remote | WSL folders from Windows | part | Only if the distribution runs an SSH server |
 | 62 | Plugins | Commands | has | Packages |
-| 63 | Plugins | Themes | lacks | |
-| 64 | Plugins | Languages | part | Can borrow a built-in language's colors |
+| 63 | Plugins | Themes | has | A package lists theme files |
+| 64 | Plugins | Languages | has | With rules for its own colors, or a built-in language's |
 | 65 | Plugins | Language servers | has | |
-| 66 | Plugins | Browse an official list, checked on download | lacks | Needs a list to exist: a file in the outpost repository would do |
+| 66 | Plugins | Browse an official list, checked on download | has | `packages/official.json`, checked by SHA-256 |
 | 67 | Plugins | Install from a Git URL | has | |
-| 68 | Plugins | Install from a folder | part | Copy it in by hand |
-| 69 | Plugins | Install from a ZIP | lacks | |
-| 70 | Plugins | Several plugins in one source | lacks | |
-| 71 | Plugins | Update checks | lacks | Update by hand |
+| 68 | Plugins | Install from a folder | has | On the workspace's host |
+| 69 | Plugins | Install from a ZIP | has | GitHub's source ZIPs too |
+| 70 | Plugins | Several plugins in one source | has | `packages/<folder>/`; you tick the ones you want |
+| 71 | Plugins | Update checks | has | By the list's versions, or the branch's commit |
 | 72 | Interface | Light and dark themes | has | |
 | 73 | Interface | Themes from JSON | has | Needs a restart |
 | 74 | Interface | English, Simplified and Traditional Chinese | has | And German and Persian |

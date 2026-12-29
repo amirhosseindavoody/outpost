@@ -264,76 +264,89 @@ pub(crate) async fn background_request(
     slot: &'static Mutex<Option<Client>>,
     request: Request,
 ) -> Result<String, String> {
-    blocking(move || {
-        let target = with_session(|session| Ok(session.target.clone()))?;
-        let mut connection = slot
-            .lock()
-            .map_err(|_| "Background connection lock failed")?;
-        if connection.is_none() {
-            match Client::connect(target) {
-                Ok(client) => *connection = Some(client),
-                Err(error) => {
-                    drop(connection);
-                    let message = format!("{error:#}");
-                    drop_all_connections(Some(message.clone()));
-                    return Err(format!("{DISCONNECT_PREFIX}{message}"));
-                }
-            }
-        }
-        let response = match connection
-            .as_mut()
-            .expect("background connection is open")
-            .request(request)
-        {
-            Ok(response) => response,
+    blocking(move || request_on(slot, request))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// A request on a connection of its own, for one that waits on the network:
+/// nothing else waits for it, not even the window closing the workspace.
+pub(crate) async fn lone_request(request: Request) -> Result<String, String> {
+    blocking(move || request_on(&Mutex::new(None), request))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn request_on(slot: &Mutex<Option<Client>>, request: Request) -> Result<String, String> {
+    let target = with_session(|session| Ok(session.target.clone()))?;
+    let mut connection = slot
+        .lock()
+        .map_err(|_| "Background connection lock failed")?;
+    if connection.is_none() {
+        match Client::connect(target) {
+            Ok(client) => *connection = Some(client),
             Err(error) => {
-                let (transport, message) = describe_request_error(error);
-                if transport {
-                    *connection = None;
-                    drop(connection);
-                    drop_all_connections(Some(message.clone()));
-                    return Err(format!("{DISCONNECT_PREFIX}{message}"));
-                }
-                return Err(message);
+                drop(connection);
+                let message = format!("{error:#}");
+                drop_all_connections(Some(message.clone()));
+                return Err(format!("{DISCONNECT_PREFIX}{message}"));
             }
-        };
-        match response {
-            Response::LspResult { .. }
-            | Response::LspPrepareRenameResult { .. }
-            | Response::LspCodeActionResolved { .. }
-            | Response::LspCommandExecuted { .. }
-            | Response::LspWorkspaceEditPreviewed { .. }
-            | Response::LspWorkspaceEditApplied { .. }
-            | Response::LspServerStatuses { .. }
-            | Response::LspServerLogEntries { .. }
-            | Response::LspWorkspaceDiagnostics { .. }
-            | Response::LspWorkspaceSymbolResults { .. }
-            | Response::LspResolvedMany { .. }
-            | Response::QuickOpenResults { .. }
-            | Response::WorkspaceSearchResults { .. }
-            | Response::WorkspaceSearchQueryResults { .. }
-            | Response::WorkspaceReplacePreviewed { .. }
-            | Response::WorkspaceReplaceApplied { .. }
-            | Response::Git { .. }
-            | Response::Formatted { .. }
-            | Response::LspSelection { .. }
-            | Response::GitStatus { .. }
-            | Response::GitDiff { .. }
-            | Response::GitLog { .. }
-            | Response::GitGraph { .. }
-            | Response::GitWorktrees { .. }
-            | Response::GitCommitDetails { .. }
-            | Response::GitConflictContents { .. } => {
-                serde_json::to_string(&response).map_err(|error| error.to_string())
-            }
-            Response::LspResolved { path } => Ok(path),
-            Response::GitOp { summary } => Ok(summary),
-            Response::Ok => Ok(String::new()),
-            _ => Err("Unexpected background response".into()),
         }
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    }
+    let response = match connection
+        .as_mut()
+        .expect("background connection is open")
+        .request(request)
+    {
+        Ok(response) => response,
+        Err(error) => {
+            let (transport, message) = describe_request_error(error);
+            if transport {
+                *connection = None;
+                drop(connection);
+                drop_all_connections(Some(message.clone()));
+                return Err(format!("{DISCONNECT_PREFIX}{message}"));
+            }
+            return Err(message);
+        }
+    };
+    match response {
+        Response::LspResult { .. }
+        | Response::LspPrepareRenameResult { .. }
+        | Response::LspCodeActionResolved { .. }
+        | Response::LspCommandExecuted { .. }
+        | Response::LspWorkspaceEditPreviewed { .. }
+        | Response::LspWorkspaceEditApplied { .. }
+        | Response::LspServerStatuses { .. }
+        | Response::LspServerLogEntries { .. }
+        | Response::LspWorkspaceDiagnostics { .. }
+        | Response::LspWorkspaceSymbolResults { .. }
+        | Response::LspResolvedMany { .. }
+        | Response::QuickOpenResults { .. }
+        | Response::WorkspaceSearchResults { .. }
+        | Response::WorkspaceSearchQueryResults { .. }
+        | Response::WorkspaceReplacePreviewed { .. }
+        | Response::WorkspaceReplaceApplied { .. }
+        | Response::Git { .. }
+        | Response::Formatted { .. }
+        | Response::LspSelection { .. }
+        | Response::Packages { .. }
+        | Response::PackageOffers { .. }
+        | Response::PackageUpdates { .. }
+        | Response::GitStatus { .. }
+        | Response::GitDiff { .. }
+        | Response::GitLog { .. }
+        | Response::GitGraph { .. }
+        | Response::GitWorktrees { .. }
+        | Response::GitCommitDetails { .. }
+        | Response::GitConflictContents { .. } => {
+            serde_json::to_string(&response).map_err(|error| error.to_string())
+        }
+        Response::LspResolved { path } => Ok(path),
+        Response::GitOp { summary } => Ok(summary),
+        Response::Ok => Ok(String::new()),
+        _ => Err("Unexpected background response".into()),
+    }
 }
 
 pub(crate) fn open_workspace(

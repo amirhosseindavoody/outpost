@@ -114,15 +114,19 @@ function Invoke-DebugCommand([IO.FileInfo] $script) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     # On Linux the script runs in its own session (setsid), so that a timeout
     # can kill every process it started by its process group.
-    $run = if ($IsLinux) {
-        @{ FilePath = 'setsid'; ArgumentList = @('bash', $script.FullName) }
+    $run = @{ FilePath = 'setsid'; ArgumentList = @('bash', $script.FullName) }
+    $stdout = Join-Path $dir 'stdout.txt'
+    $stderr = Join-Path $dir 'stderr.txt'
+    $process = if ($IsLinux) {
+        Start-Process @run -PassThru -NoNewWindow -WorkingDirectory $work `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     } else {
-        @{ FilePath = 'pwsh'; ArgumentList = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script.FullName) }
+        # cmd opens the files itself. With Start-Process's own redirection the
+        # wait below also waits for every program the command left running, such
+        # as the app it started, and the session would hang.
+        $line = '/d /s /c "pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" >"{1}" 2>"{2}""' -f $script.FullName, $stdout, $stderr
+        Start-Process cmd.exe -ArgumentList $line -PassThru -NoNewWindow -WorkingDirectory $work
     }
-    $process = Start-Process @run -PassThru -NoNewWindow `
-        -WorkingDirectory $work `
-        -RedirectStandardOutput (Join-Path $dir 'stdout.txt') `
-        -RedirectStandardError (Join-Path $dir 'stderr.txt')
     $null = $process.Handle  # keeps ExitCode readable after the process ends
     $timedOut = -not $process.WaitForExit($timeout * 1000)
     if ($timedOut) {

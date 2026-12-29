@@ -16,6 +16,10 @@ type Requests = {
     asks: { path: string; language: string; kinds: string[] };
     answers: { result: { skipped: string[] }; buffers: WorkspaceEditBufferUpdate[] };
   };
+  /** `packages`, or `offers` when the source has several and `only` names none. */
+  install_package: { asks: { source: string; git_ref?: string; update: boolean; only: string[] }; answers: { type: string; packages?: unknown[]; offers?: unknown[] } };
+  package_catalog: { asks: object; answers: { offers: unknown[] } };
+  package_updates: { asks: object; answers: { updates: Array<{ id: string; version?: string }> } };
   lsp_select: { asks: { answer: boolean | null }; answers: { selection: Selection } };
 };
 

@@ -854,6 +854,12 @@ impl WorkspaceHost {
         serde_json::to_string(&files).map_err(|error| error.to_string())
     }
 
+    /// Keeps a package's theme beside the user's own, so that this window
+    /// starts with it whatever host it opens.
+    pub fn save_theme_file(file: String, text: String) -> Result<(), String> {
+        write_theme_file_at(client_config_path().as_deref(), &file, &text)
+    }
+
     /// Validate and write the local desktop client configuration.
     pub async fn client_config_update(json: String) -> Result<String, String> {
         blocking(move || {
@@ -973,24 +979,7 @@ impl WorkspaceHost {
             .map_err(|error| error.to_string())?
     }
 
-    /// Clone a package from a Git URL into the daemon's user packages.
-    pub async fn install_package(
-        url: String,
-        git_ref: String,
-        update: bool,
-    ) -> Result<String, String> {
-        blocking(move || {
-            package_reply(Request::InstallPackage {
-                url,
-                git_ref: (!git_ref.is_empty()).then_some(git_ref),
-                update,
-            })
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Remove a package that was installed from a URL.
+    /// Remove a package that was installed.
     pub async fn uninstall_package(id: String) -> Result<String, String> {
         blocking(move || package_reply(Request::UninstallPackage { id }))
             .await
@@ -1564,7 +1553,12 @@ impl WorkspaceHost {
     /// one holds nothing up: `src/daemon.ts` has the types.
     pub async fn ask(request: String) -> Result<String, String> {
         let request = serde_json::from_str(&request).map_err(|error| error.to_string())?;
-        background_request(&LANGUAGE_CLIENT, request).await
+        match request {
+            Request::InstallPackage { .. } | Request::PackageCatalog | Request::PackageUpdates => {
+                lone_request(request).await
+            }
+            _ => background_request(&LANGUAGE_CLIENT, request).await,
+        }
     }
 
     /// List Git worktrees for the open repository, including dirty and upstream counts.

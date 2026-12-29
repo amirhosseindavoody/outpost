@@ -1,0 +1,26 @@
+{
+  "outpost": 1,
+  "name": "Linen",
+  "extends": "light",
+  "colors": {
+    "background": "#fbf8f2",
+    "surface": "#f4efe6",
+    "elevated": "#ffffff",
+    "accent": "#ece5d9",
+    "selected": "#e2d9ca",
+    "border": "#dfd6c7",
+    "foreground": "#33302a",
+    "muted": "#6d675d",
+    "subtle": "#7f786c",
+    "primary": "#3b6ea8",
+    "selection": "rgba(59, 110, 168, 0.22)",
+    "destructive": "#b3372a",
+    "success": "#3f7a43",
+    "warning": "#8a5a0f",
+    "info": "#2b6cb0",
+    "codeText": "#38342d",
+    "destructiveBg": "rgba(179, 55, 42, 0.10)",
+    "warningBg": "rgba(138, 90, 15, 0.10)",
+    "primaryBg": "rgba(59, 110, 168, 0.10)"
+  }
+}

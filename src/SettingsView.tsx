@@ -36,8 +36,8 @@ import {
   type LspUiEntry,
 } from "./settings";
 
-import { compileHighlighters, describeRequirements, flattenColorTokens, unmetRequirements, type PackageEntry } from "./packages";
-import { PackageInstallCard, PackageRowTools } from "./settings/PackageManager";
+import type { PackageEntry } from "./packages";
+import { PackagesPage } from "./settings/PackagesPage";
 import { rtlLabel, t } from "./i18n";
 import { agentSetupLine, parseAgentSetup, setupOn, type AgentSetup } from "./state/agentSetup";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
@@ -1222,98 +1222,8 @@ export function SettingsView(props: {
               </If>
 
               <If when={category() === "packages"}>
-                <View style={{ gap: space.cozy }}>
-                  <Text style={sectionHeaderStyle}>{t("settings.section.packages")}</Text>
-                  <Text testID="packages-trust-note" style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                    A package adds block kinds. Its blocks run only in trusted workspaces, and workspace packages show once the workspace is trusted.
-                  </Text>
-                  <View style={{ flexDirection: "row" }}>
-                    <Button
-                      testID="reload-packages"
-                      disabled={props.packagesBusy() || !props.hasWorkspace}
-                      onPress={() => props.onReloadPackages()}
-                      style={{ ...button, backgroundColor: colors.selected }}
-                    >
-                      <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Reload packages</Text>
-                    </Button>
-                  </View>
-                  <If when={!props.hasWorkspace}>
-                    <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Open a workspace to manage packages.</Text>
-                  </If>
-                  <If when={props.hasWorkspace && props.onPackagesChanged}>
-                    <PackageInstallCard host={props.daemonHost ?? "this computer"} disabled={props.packagesBusy()}
-                      onInstalled={(entries) => props.onPackagesChanged?.(entries)} />
-                  </If>
-                  <If when={props.hasWorkspace && props.packages().length === 0}>
-                    <Text testID="packages-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No packages</Text>
-                  </If>
-                  <If when={props.packages().length > 0}>
-                    <View style={cardStyle}>
-                      <Each of={props.packages()} key={(item) => `${item.source}:${item.id}`}>
-                        {(item, index) => {
-                          const problems = () => compileHighlighters(
-                            [{ ...item(), enabled: true, error: undefined }],
-                            flattenColorTokens(colors),
-                          ).filter((highlighter) => highlighter.error);
-                          const unmet = () => unmetRequirements(item());
-                          return (
-                            <View
-                              testID={"package-row-" + item().source + "-" + item().id}
-                              style={{
-                                opacity: unmet().length ? 0.6 : 1,
-                                flexDirection: "row",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: space.wide,
-                                paddingHorizontal: space.section,
-                                paddingVertical: space.comfy,
-                                borderTopWidth: index() === 0 ? 0 : 1,
-                                borderColor: colors.border,
-                              }}
-                            >
-                              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                                <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500 }}>{item().name}</Text>
-                                <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>
-                                  {`${item().id} · ${item().version} · ${item().source}`}
-                                </Text>
-                                <If when={item().description}>
-                                  <Text style={{ color: colors.subtle, fontSize: fontSize.sm }}>{item().description}</Text>
-                                </If>
-                                <If when={unmet().length > 0}>
-                                  <Text testID={"package-needs-" + item().id} style={{ color: colors.warning, fontSize: fontSize.sm }}>
-                                    {`Needs ${describeRequirements(unmet())}, so it can't run here.`}
-                                  </Text>
-                                </If>
-                                <If when={item().error}>
-                                  <Text testID={"package-error-" + item().id} style={{ color: colors.destructive, fontSize: fontSize.sm }}>{item().error}</Text>
-                                </If>
-                                <Each of={problems()} key={(problem) => problem.id}>
-                                  {(problem) => (
-                                    <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>
-                                      {`${problem().id}: ${problem().error}`}
-                                    </Text>
-                                  )}
-                                </Each>
-                                <If when={props.onPackagesChanged}>
-                                  <PackageRowTools entry={item()} disabled={props.packagesBusy()}
-                                    onChanged={(entries) => props.onPackagesChanged?.(entries)} />
-                                </If>
-                              </View>
-                              <SettingSwitch
-                                testID={"package-enabled-" + item().source + "-" + item().id}
-                                label={"Enable " + item().name}
-                                checked={item().enabled}
-                                onChange={(checked) => {
-                                  if (!props.packagesBusy()) props.onSetPackageEnabled(item().id, checked);
-                                }}
-                              />
-                            </View>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  </If>
-                </View>
+                <PackagesPage packages={props.packages()} busy={props.packagesBusy()} hasWorkspace={props.hasWorkspace} host={props.daemonHost ?? "this computer"}
+                  onEnable={props.onSetPackageEnabled} onReload={props.onReloadPackages} onChanged={(entries) => props.onPackagesChanged?.(entries)} />
               </If>
 
               <If when={scope() === "workspace" && category() === "explorer"}>

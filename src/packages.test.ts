@@ -5,7 +5,6 @@ import {
   describeRequirements,
   flattenColorTokens,
   highlighterDecorations,
-  isGitUrl,
   matchFileGlob,
   methodResultText,
   packageCommands,
@@ -102,7 +101,7 @@ test("palette commands, keys, sidebar sections and openers come from usable kind
   const all = [...BUILT_IN_OPENERS, ...openers];
   expect(chooseOpener({ path: "a/todo.note", kind: "text" }, all)?.id).toBe("pkg:dev.notes/board");
   expect(chooseOpener({ path: "data/x.csv", kind: "text" }, all)?.id).toBe(TABLE_OPENER);
-  expect(packageLanguages(entries)).toEqual([{ id: "note", extensions: [".note"], filenames: [], mapsTo: "markdown" }]);
+  expect(packageLanguages(entries)).toEqual([{ id: "note", extensions: [".note"], filenames: [], tokens: [], mapsTo: "markdown" }]);
   // Roles: listed ones, and viewer for a kind that opens files.
   expect(packageKindsWithRole(entries, true, "explorer")).toEqual([{ kind: "dev.notes/recent", title: "Recent notes" }]);
   expect(packageKindsWithRole(entries, true, "viewer").map((item) => item.kind)).toEqual(["dev.notes/board", "dev.notes/clock"]);
@@ -162,8 +161,4 @@ test("reads package settings and checks Git URLs", () => {
   expect(parsePackageSettings(JSON.stringify({ type: "package_settings", id: "dev.notes", values: { loud: true, n: 3 }, secrets_set: ["token"] })))
     .toEqual({ id: "dev.notes", values: { loud: true }, secretsSet: ["token"] });
   expect(parsePackageSettings("nope")).toBe(null);
-  expect(isGitUrl("https://github.com/you/tool.git")).toBe(true);
-  expect(isGitUrl("git@github.com:you/tool.git")).toBe(true);
-  expect(isGitUrl("file:///tmp/x")).toBe(false);
-  expect(isGitUrl("-u x")).toBe(false);
 });

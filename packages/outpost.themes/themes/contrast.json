@@ -1,0 +1,26 @@
+{
+  "outpost": 1,
+  "name": "High contrast",
+  "extends": "dark",
+  "colors": {
+    "background": "#000000",
+    "surface": "#000000",
+    "elevated": "#0a0a0a",
+    "accent": "#1c1c1c",
+    "selected": "#333333",
+    "border": "#8a8a8a",
+    "foreground": "#ffffff",
+    "muted": "#d0d0d0",
+    "subtle": "#b8b8b8",
+    "primary": "#5cb8ff",
+    "selection": "rgba(92, 184, 255, 0.45)",
+    "destructive": "#ff7a7a",
+    "success": "#6fe38b",
+    "warning": "#ffd75e",
+    "info": "#7cc7ff",
+    "codeText": "#ffffff",
+    "destructiveBg": "rgba(255, 122, 122, 0.22)",
+    "warningBg": "rgba(255, 215, 94, 0.22)",
+    "primaryBg": "rgba(92, 184, 255, 0.26)"
+  }
+}

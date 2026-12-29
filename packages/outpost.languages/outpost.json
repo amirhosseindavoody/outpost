@@ -1,0 +1,395 @@
+{
+  "outpost": 2,
+  "id": "outpost.languages",
+  "name": "More languages",
+  "version": "1.0.0",
+  "description": "Colors for Verilog-A, Verilog, VHDL, SPICE, Lua, R, Julia, MATLAB, Nix, Dockerfiles and Makefiles.",
+  "requires": [
+    "client:tokens"
+  ],
+  "languages": [
+    {
+      "id": "veriloga",
+      "extensions": [
+        ".va",
+        ".vams",
+        ".vah"
+      ],
+      "tokens": [
+        {
+          "match": "//.*|/\\*[\\s\\S]*?\\*/",
+          "token": "comment"
+        },
+        {
+          "match": "\"(?:[^\"\\\\\\n]|\\\\.)*\"",
+          "token": "string"
+        },
+        {
+          "match": "`\\w+",
+          "token": "attr"
+        },
+        {
+          "match": "\\b(?:module|endmodule|macromodule|analog|begin|end|if|else|for|while|repeat|case|casex|casez|endcase|default|generate|endgenerate|genvar|parameter|localparam|aliasparam|from|exclude|inf|inout|input|output|ground|branch|real|integer|string|electrical|voltage|current|thermal|discipline|enddiscipline|nature|endnature|function|endfunction|initial_step|final_step|initial|paramset|endparamset)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\$\\w+|\\b(?:V|I|Temp|Pwr|ddt|idt|idtmod|ddx|ddxs|absdelay|transition|slew|laplace_zp|laplace_zd|laplace_np|laplace_nd|zi_zp|last_crossing|cross|above|timer|white_noise|flicker_noise|noise_table|noise_table_log|ac_stim|analysis|limexp|ln|log|exp|sqrt|min|max|abs|pow|floor|ceil|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|hypot)\\b",
+          "token": "built"
+        },
+        {
+          "match": "\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+|[TGMKkmunpfa])?\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "verilog",
+      "extensions": [
+        ".v",
+        ".vh",
+        ".sv",
+        ".svh"
+      ],
+      "tokens": [
+        {
+          "match": "//.*|/\\*[\\s\\S]*?\\*/",
+          "token": "comment"
+        },
+        {
+          "match": "\"(?:[^\"\\\\\\n]|\\\\.)*\"",
+          "token": "string"
+        },
+        {
+          "match": "`\\w+",
+          "token": "attr"
+        },
+        {
+          "match": "\\b(?:module|endmodule|input|output|inout|wire|reg|logic|bit|byte|int|integer|real|time|assign|always|always_ff|always_comb|always_latch|initial|begin|end|if|else|case|casex|casez|endcase|default|for|while|repeat|forever|posedge|negedge|or|parameter|localparam|generate|endgenerate|genvar|function|endfunction|task|endtask|return|typedef|enum|struct|packed|union|interface|endinterface|modport|package|endpackage|import|export|class|endclass|extends|virtual|static|automatic|signed|unsigned|assert|property|sequence|covergroup|unique|priority)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\$\\w+",
+          "token": "built"
+        },
+        {
+          "match": "\\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+|\\b(?:0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "vhdl",
+      "extensions": [
+        ".vhd",
+        ".vhdl"
+      ],
+      "tokens": [
+        {
+          "match": "--.*",
+          "token": "comment"
+        },
+        {
+          "match": "\"[^\"\\n]*\"|'.'",
+          "token": "string"
+        },
+        {
+          "match": "\\b(?:library|LIBRARY|use|USE|entity|ENTITY|is|IS|port|PORT|generic|GENERIC|architecture|ARCHITECTURE|of|OF|begin|BEGIN|end|END|signal|SIGNAL|constant|CONSTANT|variable|VARIABLE|type|TYPE|subtype|SUBTYPE|process|PROCESS|if|IF|then|THEN|else|ELSE|elsif|ELSIF|case|CASE|when|WHEN|for|FOR|generate|GENERATE|loop|LOOP|while|WHILE|wait|WAIT|until|UNTIL|in|IN|out|OUT|inout|INOUT|buffer|BUFFER|downto|DOWNTO|to|TO|map|MAP|component|COMPONENT|function|FUNCTION|procedure|PROCEDURE|return|RETURN|package|PACKAGE|body|BODY|all|ALL|not|NOT|and|AND|or|OR|xor|XOR|nand|NAND|nor|NOR|others|OTHERS|null|NULL|array|ARRAY|record|RECORD|range|RANGE|report|REPORT|assert|ASSERT|after|AFTER)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\b(?:std_logic|std_logic_vector|signed|unsigned|integer|natural|positive|boolean|bit|bit_vector|time|real|string|STD_LOGIC|STD_LOGIC_VECTOR)\\b",
+          "token": "built"
+        },
+        {
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "spice",
+      "extensions": [
+        ".cir",
+        ".sp",
+        ".spi",
+        ".spice",
+        ".ckt",
+        ".scs"
+      ],
+      "tokens": [
+        {
+          "match": "^\\*.*|\\$ .*|;.*|//.*",
+          "token": "comment"
+        },
+        {
+          "match": "\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*'",
+          "token": "string"
+        },
+        {
+          "match": "^\\s*\\.\\w+|^(?:simulator|parameters|subckt|ends|model|include|section|endsection|library|endlibrary|global|save)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\b\\w+(?=\\s*=)",
+          "token": "attr"
+        },
+        {
+          "match": "(?<![\\w.])[-+]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?(?:meg|mil|[tgkmunpfa])?(?:[a-zA-Z]*)\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "lua",
+      "extensions": [
+        ".lua"
+      ],
+      "tokens": [
+        {
+          "match": "--\\[\\[[\\s\\S]*?\\]\\]|--.*",
+          "token": "comment"
+        },
+        {
+          "match": "\\[\\[[\\s\\S]*?\\]\\]|\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*'",
+          "token": "string"
+        },
+        {
+          "match": "\\b(?:and|break|do|else|elseif|end|for|function|goto|if|in|local|not|or|repeat|return|then|until|while)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\b(?:true|false|nil|self)\\b",
+          "token": "number"
+        },
+        {
+          "match": "\\b(?:print|pairs|ipairs|type|tostring|tonumber|require|pcall|error|assert|setmetatable|getmetatable|string|table|math|io|os|coroutine)\\b",
+          "token": "built"
+        },
+        {
+          "match": "(?<=\\bfunction\\s+)[\\w.:]+",
+          "token": "title"
+        },
+        {
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "r",
+      "extensions": [
+        ".r",
+        ".rprofile"
+      ],
+      "tokens": [
+        {
+          "match": "#.*",
+          "token": "comment"
+        },
+        {
+          "match": "\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*'",
+          "token": "string"
+        },
+        {
+          "match": "\\b(?:if|else|repeat|while|function|for|in|next|break|return)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\b(?:TRUE|FALSE|NULL|NA|NaN|Inf|NA_integer_|NA_real_|NA_character_)\\b",
+          "token": "number"
+        },
+        {
+          "match": "\\b(?:library|require|c|list|data.frame|matrix|vector|factor|print|paste|paste0|cat|apply|lapply|sapply|mapply|mean|median|sd|var|sum|length|nrow|ncol|seq|rep|names|summary|lm|glm|plot)\\b",
+          "token": "built"
+        },
+        {
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "julia",
+      "extensions": [
+        ".jl"
+      ],
+      "tokens": [
+        {
+          "match": "#=[\\s\\S]*?=#|#.*",
+          "token": "comment"
+        },
+        {
+          "match": "\"\"\"[\\s\\S]*?\"\"\"|\"(?:[^\"\\\\\\n]|\\\\.)*\"",
+          "token": "string"
+        },
+        {
+          "match": "\\b(?:function|end|if|else|elseif|for|while|do|begin|let|quote|module|baremodule|using|import|export|struct|mutable|abstract|primitive|type|where|return|break|continue|try|catch|finally|macro|const|local|global|in|isa)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "@\\w+",
+          "token": "attr"
+        },
+        {
+          "match": "\\b(?:true|false|nothing|missing|Inf|NaN|pi)\\b",
+          "token": "number"
+        },
+        {
+          "match": "(?<=\\bfunction\\s+)[\\w.!]+",
+          "token": "title"
+        },
+        {
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "matlab",
+      "extensions": [
+        ".m"
+      ],
+      "tokens": [
+        {
+          "match": "^\\s*%\\{[\\s\\S]*?^\\s*%\\}|%.*",
+          "token": "comment"
+        },
+        {
+          "match": "(?<![\\w)\\]}.'])'(?:[^'\\n]|'')*'|\"[^\"\\n]*\"",
+          "token": "string"
+        },
+        {
+          "match": "\\b(?:function|end|if|elseif|else|for|while|switch|case|otherwise|return|break|continue|try|catch|parfor|global|persistent|classdef|properties|methods|events)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\b(?:true|false|pi|inf|Inf|nan|NaN|eps)\\b",
+          "token": "number"
+        },
+        {
+          "match": "\\b(?:zeros|ones|eye|rand|randn|size|length|numel|plot|figure|hold|xlabel|ylabel|title|legend|disp|fprintf|sprintf|sum|mean|std|max|min|abs|sqrt|exp|log|find|any|all|reshape|linspace)\\b",
+          "token": "built"
+        },
+        {
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "nix",
+      "extensions": [
+        ".nix"
+      ],
+      "tokens": [
+        {
+          "match": "#.*|/\\*[\\s\\S]*?\\*/",
+          "token": "comment"
+        },
+        {
+          "match": "''[\\s\\S]*?''|\"(?:[^\"\\\\\\n]|\\\\.)*\"",
+          "token": "string"
+        },
+        {
+          "match": "\\b(?:let|in|with|rec|inherit|if|then|else|assert|or)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\b(?:true|false|null)\\b",
+          "token": "number"
+        },
+        {
+          "match": "\\b(?:import|builtins|map|toString|derivation|fetchTarball)\\b",
+          "token": "built"
+        },
+        {
+          "match": "[\\w.-]+(?=\\s*=(?!=))",
+          "token": "attr"
+        },
+        {
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b",
+          "token": "number"
+        }
+      ],
+      "filenames": []
+    },
+    {
+      "id": "dockerfile",
+      "extensions": [
+        ".dockerfile"
+      ],
+      "filenames": [
+        "Dockerfile",
+        "Containerfile"
+      ],
+      "tokens": [
+        {
+          "match": "^\\s*#.*",
+          "token": "comment"
+        },
+        {
+          "match": "\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*'",
+          "token": "string"
+        },
+        {
+          "match": "^\\s*(?:FROM|RUN|CMD|LABEL|EXPOSE|ENV|ADD|COPY|ENTRYPOINT|VOLUME|USER|WORKDIR|ARG|ONBUILD|STOPSIGNAL|HEALTHCHECK|SHELL)\\b|\\bAS\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "\\$\\{?\\w+\\}?",
+          "token": "built"
+        },
+        {
+          "match": "(?<=\\s)--[\\w-]+",
+          "token": "attr"
+        }
+      ]
+    },
+    {
+      "id": "makefile",
+      "extensions": [
+        ".mk",
+        ".mak"
+      ],
+      "filenames": [
+        "Makefile",
+        "makefile",
+        "GNUmakefile"
+      ],
+      "tokens": [
+        {
+          "match": "#.*",
+          "token": "comment"
+        },
+        {
+          "match": "\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*'",
+          "token": "string"
+        },
+        {
+          "match": "^(?:include|-include|ifeq|ifneq|ifdef|ifndef|else|endif|define|endef|export|override|\\.PHONY)\\b",
+          "token": "keyword"
+        },
+        {
+          "match": "^[\\w./%$(){} -]+(?=:(?!=))",
+          "token": "title"
+        },
+        {
+          "match": "\\$\\([^)]*\\)|\\$\\{[^}]*\\}|\\$[@<^?*+]",
+          "token": "built"
+        },
+        {
+          "match": "^[\\w.]+(?=\\s*[:?+]?=)",
+          "token": "attr"
+        }
+      ]
+    }
+  ]
+}
