@@ -1,14 +1,14 @@
-// Listing packages, turning them on or off, installing them from a Git URL
-// and changing their settings. The daemon clones into its user packages
+// Listing packages, turning them on or off, installing and updating them
+// and changing their settings. The daemon keeps them in its user packages
 // folder, so an installed package runs on the daemon's host in every
 // workspace where it is on; the Settings view asks before it installs.
 import { WorkspaceHost } from "outpost-native";
-import { parsePackageList, parsePackageSettings, type PackageEntry, type PackageSettingsState } from "../packages";
+import { ask } from "../daemon";
+import { parseList, parseOffer, parsePackageList, parsePackageSettings, type PackageEntry, type PackageOffer, type PackageSettingsState } from "../packages";
 
 type Native = {
   listPackages?: () => Promise<string>;
   setPackageEnabled?: (id: string, enabled: boolean) => Promise<string>;
-  installPackage?: (url: string, gitRef: string, update: boolean) => Promise<string>;
   uninstallPackage?: (id: string) => Promise<string>;
   packageSettings?: (id: string) => Promise<string>;
   setPackageSettings?: (id: string, values: string) => Promise<string>;
@@ -31,14 +31,32 @@ export async function setPackageEnabled(id: string, enabled: boolean): Promise<P
   return parsePackageList(await fn(id, enabled));
 }
 
-export function packageInstallAvailable(): boolean {
-  return typeof native().installPackage === "function";
+/** What installing gave: the new list, or the packages of a source that has several. */
+export type Installed = { packages: PackageEntry[] } | { offers: PackageOffer[] };
+
+/**
+ * Installs from a Git URL, a folder or ZIP on the workspace's host,
+ * `official:<id>`, or `installed:<id>` to update one from where it came.
+ */
+export async function installPackage(source: string, options: { gitRef?: string; update?: boolean; only?: string[] } = {}): Promise<Installed> {
+  const reply = await ask("install_package", {
+    source: source.trim(),
+    ...(options.gitRef?.trim() ? { git_ref: options.gitRef.trim() } : {}),
+    update: options.update ?? false,
+    only: options.only ?? [],
+  });
+  return reply.type === "package_offers" ? { offers: parseList(reply.offers, parseOffer) } : { packages: parsePackageList(JSON.stringify(reply)) };
 }
 
-export async function installPackage(url: string, gitRef: string, update: boolean): Promise<PackageEntry[]> {
-  const fn = native().installPackage;
-  if (typeof fn !== "function") throw new Error("This outpost cannot install packages");
-  return parsePackageList(await fn(url.trim(), gitRef.trim(), update));
+/** The packages of the official list. */
+export async function officialPackages(): Promise<PackageOffer[]> {
+  return parseList((await ask("package_catalog", {})).offers, parseOffer);
+}
+
+/** Installed packages with something newer at their source: id to version, empty when only a commit is newer. */
+export async function packageUpdates(): Promise<Record<string, string>> {
+  const { updates } = await ask("package_updates", {});
+  return Object.fromEntries((Array.isArray(updates) ? updates : []).map((update) => [update.id, update.version ?? ""]));
 }
 
 export async function uninstallPackage(id: string): Promise<PackageEntry[]> {

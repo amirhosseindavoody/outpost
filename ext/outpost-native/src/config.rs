@@ -669,6 +669,31 @@ pub(crate) fn read_theme_files_at(
     Ok(files)
 }
 
+/// Writes `themes/<file>` next to the client configuration.
+pub(crate) fn write_theme_file_at(
+    config_path: Option<&Path>,
+    file: &str,
+    text: &str,
+) -> Result<(), String> {
+    let plain = file.len() <= 255
+        && file.ends_with(".json")
+        && !file.starts_with('.')
+        && file.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte));
+    if !plain || text.len() > CONFIG_LIMIT {
+        return Err(format!("{file} can't be saved as a theme"));
+    }
+    let dir = config_path
+        .and_then(Path::parent)
+        .ok_or("Client configuration path is unavailable")?
+        .join("themes");
+    fs::create_dir_all(&dir).map_err(|error| format!("Create {}: {error}", dir.display()))?;
+    let path = dir.join(file);
+    let temp = dir.join(format!("{file}.{}.tmp", std::process::id()));
+    fs::write(&temp, text)
+        .and_then(|()| fs::rename(&temp, &path))
+        .map_err(|error| format!("Write {}: {error}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -759,6 +784,10 @@ mod tests {
             use std::os::unix::fs::symlink;
             symlink("ocean.json", themes.join("link.json")).unwrap();
         }
+        assert!(super::write_theme_file_at(Some(&path), "../up.json", "{}").is_err());
+        super::write_theme_file_at(Some(&path), "me.pack.night.json", "{}").unwrap();
+        assert!(read_theme_files_at(Some(&path)).unwrap().iter().any(|theme| theme.file == "me.pack.night.json"));
+        fs::remove_file(path.parent().unwrap().join("themes/me.pack.night.json")).unwrap();
         let files = read_theme_files_at(Some(&path)).unwrap();
         let names: Vec<&str> = files.iter().map(|file| file.file.as_str()).collect();
         assert_eq!(names, ["bad.json", "ocean.json"]);

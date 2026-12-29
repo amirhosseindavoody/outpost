@@ -1,0 +1,16 @@
+{
+  "outpost": 2,
+  "id": "outpost.themes",
+  "name": "Four themes",
+  "version": "1.0.0",
+  "description": "Harbor and Ember are dark, Linen is light, and High contrast is black and white with strong edges.",
+  "requires": [
+    "client:themes"
+  ],
+  "themes": [
+    "themes/harbor.json",
+    "themes/ember.json",
+    "themes/linen.json",
+    "themes/contrast.json"
+  ]
+}

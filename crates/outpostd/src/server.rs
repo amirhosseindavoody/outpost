@@ -1964,52 +1964,14 @@ impl Session {
                     result: status.result,
                 }
             }
-            Request::SetPackageEnabled { id, enabled } => {
-                let workspace = self.workspace()?;
-                crate::packages::set_enabled(workspace.path(), &id, enabled)?;
-                crate::runtime::sync_packages(workspace.path());
-                Response::Packages {
-                    packages: crate::packages::infos(workspace.path()),
-                }
-            }
-            Request::InstallPackage {
-                url,
-                git_ref,
-                update,
-            } => {
-                let workspace = self.workspace()?;
-                let id = crate::packages::install(workspace.path(), &url, git_ref.as_deref(), update)?;
-                // An update replaces the program: its running blocks stop.
-                crate::runtime::stop_package(&id);
-                crate::runtime::sync_packages(workspace.path());
-                Response::Packages {
-                    packages: crate::packages::infos(workspace.path()),
-                }
-            }
-            Request::UninstallPackage { id } => {
-                let workspace = self.workspace()?;
-                crate::runtime::stop_package(&id);
-                crate::packages::uninstall(&id)?;
-                Response::Packages {
-                    packages: crate::packages::infos(workspace.path()),
-                }
-            }
-            Request::PackageSettings { id } => {
-                let (values, secrets_set) = crate::packages::settings(self.workspace()?.path(), &id)?;
-                Response::PackageSettings {
-                    id,
-                    values,
-                    secrets_set,
-                }
-            }
-            Request::SetPackageSettings { id, values } => {
-                let (values, secrets_set) =
-                    crate::packages::set_settings(self.workspace()?.path(), &id, values)?;
-                Response::PackageSettings {
-                    id,
-                    values,
-                    secrets_set,
-                }
+            Request::SetPackageEnabled { .. }
+            | Request::InstallPackage { .. }
+            | Request::PackageCatalog
+            | Request::PackageUpdates
+            | Request::UninstallPackage { .. }
+            | Request::PackageSettings { .. }
+            | Request::SetPackageSettings { .. } => {
+                crate::packages::serve(self.workspace()?.path(), request)?
             }
             Request::StreamSubscribe
             | Request::StreamPtyAttach { .. }

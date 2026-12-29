@@ -1,6 +1,6 @@
 # Packages
 
-A **package** is a folder whose `outpost.json` lists block kinds, and nothing else. Each kind becomes part of the [block registry](blocks.md#the-block-registry) as `<package id>/<kind>`, and each block of it runs as its own program on the workspace's host. That program keeps its own state, pushes what it wants to show whenever it likes, answers calls on its methods, and calls other blocks the same way an agent does. Outpost needs no new code to host it.
+A **package** is a folder whose `outpost.json` lists block kinds, and themes, languages and highlighters, which are data that nothing runs. Each kind becomes part of the [block registry](blocks.md#the-block-registry) as `<package id>/<kind>`, and each block of it runs as its own program on the workspace's host. That program keeps its own state, pushes what it wants to show whenever it likes, answers calls on its methods, and calls other blocks the same way an agent does. Outpost needs no new code to host it.
 
 Packages are the only way to add to outpost. Everything an add-on used to contribute is something a block kind says about itself:
 
@@ -12,7 +12,8 @@ Packages are the only way to add to outpost. Everything an add-on used to contri
 | A key | has a method with `"key": "mod+shift+n"`. |
 | Something that reacts to events | shows `none`, has `"autostart": true`, and `subscribe`s to topics. |
 | A viewer for a file type | has `"opens": {"extensions", "globs", "priority"}`. |
-| Languages and highlighters | lists `languages` and `highlighters`. |
+| Languages and highlighters | lists `languages` and `highlighters`. A package with nothing to run lists them beside `blocks` instead (see [Data without a program](#data-without-a-program)). |
+| Themes | (the package lists `themes`.) |
 | A formatter | has the `formatter` role, a `format` method and `formats` (extensions without the dot). See `docs/examples/packages/demo.format`. |
 | A language server | has the `language` role, shows `none`, runs the server, and lists the `languages` it serves. |
 | A built-in job, such as the explorer behind Reveal in Explorer | lists the [roles](blocks.md#roles) it fills, such as `"roles": ["explorer"]`, and has the methods the role needs. |
@@ -59,7 +60,30 @@ Package blocks run only in trusted workspaces, because their programs run in the
 - `opens` makes the kind a viewer: opening a matching file starts a block with `params.path` set, ranked against the built-in viewers by `priority` (the text editor is 0, tables 60, images 70). Open With lists it too.
 - `languages` (`id`, `extensions` like `.wgsl`, `filenames`, `mapsTo`) and `highlighters` (`id`, `pattern`, `scope` glob, `color` as a theme token or `#rrggbb`) are data for the editor.
 - `settings` (`key`, `title`, `description`, `type` of `text`, `switch` or `secret`, `default`) show as a form under the package in **Settings ▸ Packages**. The program gets them in `start` too, secrets left out.
-- `requires` lists `protocol:<n>`, `program:<name>`, `os:<name>` or `client:<feature>` (`view`, `terminal`, `sidebar`, `palette`, `keys`, `opens`, `languages`, `highlighters`, `settings`, `events`). A package whose requirements aren't met doesn't run, and Settings greys it out with what is missing.
+- `requires` lists `protocol:<n>`, `program:<name>`, `os:<name>` or `client:<feature>` (`view`, `terminal`, `sidebar`, `palette`, `keys`, `opens`, `languages`, `highlighters`, `settings`, `events`, `themes`, `tokens`). A package whose requirements aren't met doesn't run, and Settings greys it out with what is missing.
+
+### Data without a program
+
+A package may leave out `blocks` and list data at the top of its manifest:
+
+```json
+{
+  "outpost": 2, "id": "me.look", "name": "My look", "version": "1.0.0",
+  "themes": ["themes/night.json"],
+  "languages": [
+    { "id": "ini", "extensions": [".ini"], "filenames": [],
+      "tokens": [
+        { "match": "[;#].*", "token": "comment" },
+        { "match": "^\\[.*\\]", "token": "title" },
+        { "match": "^[\\w.]+(?=\\s*=)", "token": "attr" }
+      ] }
+  ],
+  "highlighters": [{ "id": "todo", "pattern": "TODO", "color": "warning" }]
+}
+```
+
+- `themes` are [theme files](settings.md#themes-and-display-language) inside the package, up to 32 of at most 64 KB. **Select Theme** lists them. Picking one saves it in the window's own themes folder, so it stays when the window opens another host.
+- A language's `tokens` color its text when no built-in language fits (`mapsTo` borrows a built-in one's colors instead). Each is a JavaScript pattern and what it colors: `comment`, `keyword`, `string`, `number`, `title`, `attr`, `built` or `deletion`. The leftmost match wins, and of two at one place the rule listed first. `^` and `$` match at line ends, and a pattern may span lines. Files over 512 KB stay plain.
 
 `docs/examples/packages/dev.outpost.counter` and `docs/examples/packages/demo.notes` are complete packages. Copy one into `<config dir>/packages/` (or a workspace's `.outpost/packages/`) to try it: **Open Counter** in the palette starts a counter in the dock, and Demo Notes adds a Notes section to the sidebar, opens `.note` files in its board, and runs a clock in a terminal. `demo.format` formats `.note` and `.txt` files. `demo.tree` is a whole file explorer built only on the public API (`files.list`, `workspace.open`, `file.saved`), and with `{"roles": {"explorer": "demo.tree/tree"}}` it takes over Reveal in Explorer.
 
@@ -116,15 +140,32 @@ A button, or a list or tree row with a `method`, calls that method with its `arg
 
 ## Turning packages on and off, installing and settings
 
-**Settings ▸ Packages** lists every package of the host and, once it is trusted, of the workspace. Each can be turned on or off for this workspace; turning one off stops its blocks. **Install from Git** asks first, then the daemon:
+**Settings ▸ Packages** lists every package of the host and, once it is trusted, of the workspace. Each can be turned on or off for this workspace; turning one off stops its blocks.
 
-- clones the URL (https, ssh or `user@host:path`) shallowly, with no submodules and no hooks, in at most 2 minutes; `file:` and `ext:` transports are refused;
-- reads the id from its `outpost.json`, checks the manifest and moves it into the host's packages folder, dropping `.git` and recording the URL and commit;
-- refuses an id that is already there, unless you update a package that was itself installed from a URL (its running blocks stop and start again);
-- turns it on for the current workspace.
+**Browse** shows the official packages. The list is `packages/official.json` in outpost's repository, and each entry names a commit and the SHA-256 of the package's files. Installing one fetches only its folder at that commit, and nothing is installed when the files don't match. `OUTPOST_PACKAGE_LIST`, set for the daemon, names another list: an https URL or a file on the host.
 
-Remove deletes only packages installed this way, with their settings. Settings are kept on the daemon's host in `package-settings/<id>.json`, readable by the daemon's user only. Secrets are never sent back to the window: the form only shows whether each one is set. From a terminal: `outpost api packages`, `outpost api install <url> [<ref>] [--update]`, `outpost api uninstall <id>`, `outpost api enable <id>`, `outpost api disable <id>` and `outpost api settings <id> [json]`.
+**+** adds packages from elsewhere:
+
+| Source | |
+| --- | --- |
+| A Git URL (https, ssh or `user@host:path`), with an optional branch or tag | Cloned shallowly, with no submodules and no hooks, in at most 2 minutes. `file:` and `ext:` transports are refused. |
+| A folder on the workspace's host | Copied without its `.git`. |
+| A ZIP on the workspace's host | Unpacked. One folder around everything, as in GitHub's source ZIPs, is stepped into. Links and paths that leave the archive are refused. |
+
+A source is one package, or several in `packages/<folder>/` (its `packages` folder is a source too). When there are several, you tick the ones to install. An install takes at most 20,000 files and 256 MB.
+
+Outpost asks first. Then the daemon checks the manifest, moves the package into the host's packages folder with a note of where it came from, and turns it on for the current workspace. An id that is already there is refused, unless you update it; a package you put there by hand is never replaced.
+
+An arrow on a package's row says that there is something newer: another version in the official list, or another commit on the branch it was cloned from. Pressing it installs that in its place and keeps the settings; blocks that run stop and start again. A folder or ZIP is updated by installing the new copy.
+
+Remove deletes only packages installed this way, with their settings. Settings are kept on the daemon's host in `package-settings/<id>.json`, readable by the daemon's user only. Secrets are never sent back to the window: the form only shows whether each one is set.
+
+From a terminal: `outpost api packages`, `outpost api offers` (the official list), `outpost api install <source> [<ref>] [--update] [--only <id,id>]` (`official:<id>` and `installed:<id>` are sources too), `outpost api updates`, `outpost api uninstall <id>`, `outpost api enable <id>`, `outpost api disable <id>` and `outpost api settings <id> [json]`.
+
+### Changing an official package
+
+The official packages are folders in `packages/`. After a change, raise the package's `version` and commit, then run `cargo xtask packages --update`, which lists the new version at that commit, and commit the list. CI runs `cargo xtask packages`, which fails when a package changed and its version didn't. Merge such a change with a merge commit, so that the listed commit stays in the history.
 
 ## Limits
 
-At most 32 package blocks run in one workspace. A line is at most 1 MiB, and the daemon keeps a block's last 200 log lines. A package lists at most 32 block kinds of at most 64 methods each, and at most 64 settings. The old `extension.json` format is not read: a manifest has `"outpost": 2` and unknown fields are refused.
+At most 32 package blocks run in one workspace. A line is at most 1 MiB, and the daemon keeps a block's last 200 log lines. A package lists at most 32 block kinds of at most 64 methods each, at most 64 settings, and at most 64 token rules a language. The old `extension.json` format is not read: a manifest has `"outpost": 2` and unknown fields are refused.

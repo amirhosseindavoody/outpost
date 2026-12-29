@@ -15,7 +15,8 @@ pub const USAGE: &str = "Usage: outpost block kinds [--json]
        outpost block send <id> <text> [--submit]
        outpost block wait <id> [--for <states>] [--quiet <seconds>] [--timeout <seconds>]
        outpost api list [--role <role>] | roles | describe <kind> | packages
-       outpost api install <git-url> [<ref>] [--update] | uninstall <id>
+       outpost api install <git-url | folder | zip | official:id | installed:id> [<ref>] [--update] [--only <id,id>]
+       outpost api uninstall <id> | offers | updates
        outpost api enable <id> | disable <id> | settings <id> [json-values]
        outpost layout";
 
@@ -38,6 +39,18 @@ fn packages_reply(response: Response, json: bool) -> Result<String, String> {
         Response::Packages { packages } => Ok(packages
             .iter()
             .map(|package| format!("{}\t{}\t{}", package.id, package.version, if package.enabled { "on" } else { "off" }))
+            .collect::<Vec<_>>()
+            .join("\n")),
+        Response::PackageOffers { offers } if json => pretty(&offers),
+        Response::PackageOffers { offers } => Ok(offers
+            .iter()
+            .map(|offer| format!("{}\t{}\t{}", offer.id, offer.version, if offer.description.is_empty() { &offer.name } else { &offer.description }))
+            .collect::<Vec<_>>()
+            .join("\n")),
+        Response::PackageUpdates { updates } if json => pretty(&updates),
+        Response::PackageUpdates { updates } => Ok(updates
+            .iter()
+            .map(|update| format!("{}\t{}", update.id, update.version.as_deref().unwrap_or("newer")))
             .collect::<Vec<_>>()
             .join("\n")),
         _ => Err("unexpected package response".into()),
@@ -81,7 +94,7 @@ pub fn run(
 }
 
 /// The options that take a value, and the flags, of the block commands.
-const VALUE_OPTIONS: &[&str] = &["--for", "--quiet", "--timeout", "--role"];
+const VALUE_OPTIONS: &[&str] = &["--for", "--quiet", "--timeout", "--role", "--only"];
 const FLAGS: &[&str] = &["--json", "--raw", "--show", "--submit", "--beside", "--update"];
 
 /// `run`, with the clock's pause and the environment passed in, for tests.
@@ -117,6 +130,11 @@ pub fn run_with(
     let json = flags.contains(&"--json");
     let raw = flags.contains(&"--raw");
     let update = flags.contains(&"--update");
+    let only: Vec<String> = options
+        .iter()
+        .filter(|(name, _)| *name == "--only")
+        .flat_map(|(_, ids)| ids.split(',').map(str::to_owned))
+        .collect();
     if flags.contains(&"--beside") && beside.is_none() {
         beside = Some(env("OUTPOST_BLOCK").filter(|id| !id.is_empty()).ok_or(
             "--beside needs an id, or OUTPOST_BLOCK set in a terminal or session outpost started",
@@ -272,10 +290,15 @@ pub fn run_with(
                 .join("\n")),
             _ => Err("unexpected package response".into()),
         },
-        ("api", [install, url, rest @ ..]) if *install == "install" && rest.len() <= 1 => {
+        ("api", [install, source, rest @ ..]) if *install == "install" && rest.len() <= 1 => {
             let git_ref = rest.first().map(|name| name.to_string());
-            packages_reply(send(Request::InstallPackage { url: url.to_string(), git_ref, update })?, json)
+            let reply = send(Request::InstallPackage { source: source.to_string(), git_ref, update, only })?;
+            let several = matches!(&reply, Response::PackageOffers { .. }) && !json;
+            let list = packages_reply(reply, json)?;
+            Ok(if several { format!("{source} has several packages. Name the ones to install with --only <id,id>:\n{list}") } else { list })
         }
+        ("api", [offers]) if *offers == "offers" => packages_reply(send(Request::PackageCatalog)?, json),
+        ("api", [updates]) if *updates == "updates" => packages_reply(send(Request::PackageUpdates)?, json),
         ("api", [word, id]) if matches!(word.as_str(), "uninstall" | "enable" | "disable") => {
             let request = match word.as_str() {
                 "uninstall" => Request::UninstallPackage { id: id.to_string() },
