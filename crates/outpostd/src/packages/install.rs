@@ -188,6 +188,9 @@ fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<String> {
         format!("protocol.file.allow={files}"),
         "-c".into(),
         "protocol.ext.allow=never".into(),
+        // Files as the package has them, which is what the list's digest is of.
+        "-c".into(),
+        "core.autocrlf=false".into(),
     ];
     argv.extend(args.iter().map(|arg| (*arg).to_owned()));
     let env = [("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
