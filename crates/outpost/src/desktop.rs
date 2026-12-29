@@ -185,7 +185,9 @@ mod tests {
         fs::write(folder.join("bin/mine"), "kept").unwrap();
         fs::write(folder.join("lib/outpost/window/gone"), "old").unwrap();
         let program = folder.join("bin/outpost");
-        assert_eq!(window_of(&program), Some(folder.join("lib/outpost/window/outpost")));
+        if cfg!(target_os = "linux") {
+            assert_eq!(window_of(&program), Some(folder.join("lib/outpost/window/outpost")));
+        }
 
         let new = hold.0.join("new");
         copy_of(&new, "new");

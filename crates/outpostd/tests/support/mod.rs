@@ -17,6 +17,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+/// A folder of the test's own, by its real path: macOS's temporary folder is
+/// reached through a link, and the daemon tells where that leads.
+pub fn folder() -> TempDir {
+    tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+}
+
 pub struct Daemon {
     pub temp: TempDir,
     pub process: Child,
@@ -24,7 +30,7 @@ pub struct Daemon {
 
 impl Daemon {
     pub fn start(shell: Option<&Path>) -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = folder();
         let config = match shell {
             Some(shell) => {
                 serde_json::json!({ "terminal": { "shell": shell, "args": ["configured"] } })
@@ -53,7 +59,7 @@ impl Daemon {
 
     /// Only for ignored live tests. Leave HOME and the real download tools in use.
     pub fn start_live(config: serde_json::Value) -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = folder();
         fs::write(temp.path().join("config.json"), config.to_string()).unwrap();
         let mut command = Self::command(temp.path());
         command.env_remove("XDG_CACHE_HOME");

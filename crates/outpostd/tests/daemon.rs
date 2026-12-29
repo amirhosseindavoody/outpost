@@ -21,7 +21,7 @@ use support::{Daemon, StdioDaemon};
 
 #[test]
 fn configured_agent_sessions_survive_disconnect_and_replay_in_the_same_workspace() {
-    let project = tempfile::tempdir().unwrap();
+    let project = support::folder();
     let daemon = Daemon::start_with_config(
         project,
         serde_json::json!({
@@ -144,7 +144,7 @@ fn configured_agent_sessions_survive_disconnect_and_replay_in_the_same_workspace
 
 #[test]
 fn agent_exit_status_stays_visible_until_the_session_closes() {
-    let project = tempfile::tempdir().unwrap();
+    let project = support::folder();
     let daemon = Daemon::start_with_config(
         project,
         serde_json::json!({
@@ -219,7 +219,7 @@ fn agent_exit_status_stays_visible_until_the_session_closes() {
 
 #[test]
 fn terminals_reach_the_window_with_the_outpost_command() {
-    let project = tempfile::tempdir().unwrap();
+    let project = support::folder();
     let daemon = Daemon::start_with_config(
         project,
         serde_json::json!({
@@ -995,7 +995,7 @@ fn draft_discovery_is_scoped_to_workspace_and_choices_check_revision() {
 
 #[test]
 fn language_servers_route_requests_and_synchronize_revisions() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let script = temp.path().join("fake server.py");
     let starts = temp.path().join("starts");
     fs::write(&script, r#"
@@ -1317,7 +1317,7 @@ while True:
 
 #[test]
 fn rename_code_actions_and_transactional_workspace_edits() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let script = temp.path().join("fake-lsp-edits.py");
     let apply_log = temp.path().join("apply.log");
     fs::write(
@@ -1806,7 +1806,7 @@ while True:
 
 #[test]
 fn language_server_status_logs_and_lifecycle_controls() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let script = temp.path().join("fake-lsp-lifecycle.py");
     let events = temp.path().join("events.log");
     fs::write(
@@ -3333,7 +3333,7 @@ fn git_conflict_stages_exposes_base_current_and_incoming() {
 
 #[test]
 fn daemon_configuration_update_and_reload_without_restart() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let shell_one = temp.path().join("shell-one.sh");
     let shell_two = temp.path().join("shell-two.sh");
     fs::write(&shell_one, "#!/bin/sh\nprintf 'SHELL_ONE:%s\\n' \"$1\"\n").unwrap();
@@ -3455,7 +3455,7 @@ fn daemon_configuration_update_and_reload_without_restart() {
 
 #[test]
 fn daemon_reload_restarts_changed_language_servers() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let script = temp.path().join("lsp.py");
     fs::write(
         &script,
@@ -4231,7 +4231,7 @@ fn untitled_drafts_persist_across_restart_and_never_collide_with_files() {
 #[test]
 fn stdio_replays_large_pty_scrollback_and_persists_across_reconnect() {
     let daemon = Daemon::start_with_config(
-        tempfile::tempdir().unwrap(),
+        support::folder(),
         serde_json::json!({
             "terminal": { "shell": "/bin/sh", "args": [] }
         }),
@@ -4528,7 +4528,7 @@ fn buffer_encoding_line_endings_reload_and_read_only() {
 
 #[test]
 fn workspace_trust_gates_language_servers_and_activates_a_venv() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let config = serde_json::json!({"lsp": {"servers": [
         {"name": "fake", "command": "/bin/true", "args": [], "languages": ["python"], "features": ["diagnostics"]}
     ]}});
@@ -4960,7 +4960,7 @@ done
 
 #[test]
 fn connections_on_the_same_workspace_share_language_servers() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let script = temp.path().join("server.py");
     fs::write(
         &script,
@@ -5087,7 +5087,7 @@ fn buffer_patches_send_only_the_changed_span() {
 fn managed_lsp_prefetches_on_open_and_reports_install_failure() {
     use outpost_protocol::{LspInstallStage, StreamEvent};
 
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let bin = temp.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let curl = bin.join("curl");
@@ -5180,7 +5180,7 @@ exit 7
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn managed_lsp_starts_the_cached_executable() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let install = temp.path().join("cache/outpost/lsp/json/0.1.0");
     fs::create_dir_all(&install).unwrap();
     let binary = install.join("light-json-lsp");

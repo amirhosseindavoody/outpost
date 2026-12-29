@@ -103,7 +103,7 @@ jobs:
           merge-multiple: true
           path: daemons
       - name: Test the daemon and the client on macOS
-        run: cargo test --locked -p outpostd -p outpost -p outpost-protocol
+        run: cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol
       - name: Install Native Shell
         run: cargo install nsh-cli --version 0.11.1 --locked
       - name: Build the app and its disk image
@@ -154,7 +154,7 @@ jobs:
         run: |
           cargo build --locked --release --target ${{ matrix.arch }}-pc-windows-msvc -p outpostd
           Copy-Item target/${{ matrix.arch }}-pc-windows-msvc/release/outpostd.exe windows/target/${{ matrix.arch }}-pc-windows-msvc/release/
-          cargo test --locked -p outpostd -p outpost -p outpost-protocol
+          cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol
       - uses: actions/upload-artifact@v6
         with:
           name: windows-exe-${{ matrix.arch }}

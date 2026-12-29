@@ -78,7 +78,7 @@ fn hover(client: &mut StdioDaemon) -> Vec<(String, String)> {
 
 #[test]
 fn a_projects_server_runs_once_it_is_allowed_and_keeps_running() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let usual = temp.path().join("usual-server");
     program(&usual);
     let daemon = Daemon::start_with_config(
@@ -129,7 +129,7 @@ fn a_projects_server_runs_once_it_is_allowed_and_keeps_running() {
 
 #[test]
 fn language_servers_turned_off_do_not_run_until_they_are_on_again() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let usual = temp.path().join("usual-server");
     program(&usual);
     let config = |on: bool| {

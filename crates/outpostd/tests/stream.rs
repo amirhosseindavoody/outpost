@@ -445,7 +445,7 @@ fn stream_reports_files_that_change_outside_the_daemon() {
 
 #[test]
 fn stream_signals_language_server_activity_for_its_workspace() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let script = temp.path().join("server.py");
     fs::write(
         &script,

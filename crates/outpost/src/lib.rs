@@ -1172,12 +1172,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn connect_existing_socket_errors_when_absent_and_reloads_when_listening() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("outpost-cli-test-{}-{unique}", std::process::id()));
+        // A socket's path has room for about a hundred bytes, and macOS's
+        // temporary folder takes half of them.
+        let dir = std::env::temp_dir().join(format!("op-cli{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("outpostd.sock");
         assert!(
@@ -1261,12 +1259,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn distinguishes_daemon_errors_from_transport_drops() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("outpost-err-test-{}-{unique}", std::process::id()));
+        // A socket's path has room for about a hundred bytes, and macOS's
+        // temporary folder takes half of them.
+        let dir = std::env::temp_dir().join(format!("op-err{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("outpostd.sock");
 
