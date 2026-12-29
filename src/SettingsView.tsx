@@ -234,6 +234,7 @@ export function SettingsView(props: {
   const localAssociations = signal("");
   const localAnimation = signal<AnimationStyle>("snappy");
   const localPanes = signal<PaneStyle>("comfortable");
+  const localUpdates = signal(true);
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
   const kbRecording = signal(false);
@@ -286,6 +287,7 @@ export function SettingsView(props: {
     const look = isPlainObject(doc.appearance) ? doc.appearance : {};
     localAnimation.set(parseAnimationStyle(look.animation));
     localPanes.set(parsePaneStyle(look.panes));
+    localUpdates.set(!(isPlainObject(doc.updates) && doc.updates.check === false));
     userBindings.set(parseKeybindings(doc.keybindings));
   }
 
@@ -404,6 +406,8 @@ export function SettingsView(props: {
       setOrDelete(look, "animation", localAnimation() === "snappy" ? undefined : localAnimation());
       setOrDelete(look, "panes", localPanes() === "comfortable" ? undefined : localPanes());
       pruneEmptySection(doc, "appearance");
+      setOrDelete(ensureNestedObject(doc, "updates"), "check", localUpdates() ? undefined : false);
+      pruneEmptySection(doc, "updates");
 
       const bindings = userBindings();
       if (bindings.length > 0) doc.keybindings = bindings;
@@ -831,6 +835,9 @@ export function SettingsView(props: {
                         ]}
                         onChange={(value) => localPanes.set(value)}
                       />
+                    </SettingRow>
+                    <SettingRow label={t("settings.label.updates")} description={t("settings.description.updates")}>
+                      <SettingSwitch testID="settings-local-updates" label={t("settings.label.updates")} checked={localUpdates()} onChange={(checked) => localUpdates.set(checked)} />
                     </SettingRow>
                   </View>
                 </View>

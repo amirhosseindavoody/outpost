@@ -29,13 +29,15 @@ struct Manifest {
 }
 
 /// Unpacks the embedded assets once per build into
-/// `%LOCALAPPDATA%\outpost\assets\<hash>` and returns that folder. nsh reads
-/// `asset:/` files (icons, fonts) only from a directory.
-fn unpack_assets() -> Result<PathBuf, String> {
-    let base = env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(env::temp_dir)
-        .join("outpost")
+/// `%LOCALAPPDATA%\outpost\assets\<hash>`, or `data\assets\<hash>` beside the
+/// program, and returns that folder. nsh reads `asset:/` files (icons, fonts)
+/// only from a directory.
+fn unpack_assets(data: Option<&Path>) -> Result<PathBuf, String> {
+    let base = data
+        .map(Path::to_owned)
+        .unwrap_or_else(|| {
+            env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(env::temp_dir).join("outpost")
+        })
         .join("assets");
     let dir = base.join(ASSETS_HASH);
     if dir.is_dir() {
@@ -115,6 +117,13 @@ fn run() -> Result<ExitCode, String> {
         }
         _ => {}
     }
+    let data = env::current_exe().ok().and_then(|program| outpost::portable::data_folder(&program));
+    if let Some(data) = &data {
+        for (name, folder) in outpost::portable::variables(data, |name| env::var_os(name).is_some()) {
+            // SAFETY: nothing has started a thread yet.
+            unsafe { env::set_var(name, folder) };
+        }
+    }
     if !args.is_empty() {
         outpost_native::set_target(
             outpost::Target::from_arguments(&args).map_err(|error| format!("{error:#}"))?,
@@ -124,7 +133,7 @@ fn run() -> Result<ExitCode, String> {
     // SAFETY: the pinned Native Shell CLI compiled this app's embedded bytecode.
     let mut bundle = unsafe { Bundle::bytecode(BYTECODE.to_vec()) }.with_app_id(Some(&manifest.id));
     bundle.main_window = Some(MainWindowOptions::from_json(&manifest.window)?);
-    let assets = unpack_assets().map_err(|error| format!("Cannot unpack outpost's assets: {error}"))?;
+    let assets = unpack_assets(data.as_deref()).map_err(|error| format!("Cannot unpack outpost's assets: {error}"))?;
     let options = AppOptions {
         asset_base: Some(AssetBase::Directory(assets)),
         appearance: appearance(manifest.appearance.as_deref()),
