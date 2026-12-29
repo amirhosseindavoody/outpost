@@ -26,7 +26,7 @@ export interface CommandSlot {
   slot: CommandSlotName;
 }
 
-export type CommandSlotName = "devcontainer" | "editorActions" | "emacs" | "vim" | "packages" | "workspaceCommands";
+export type CommandSlotName = "devcontainer" | "editorActions" | "emacs" | "packages" | "workspaceCommands";
 
 export type CommandHandler = () => void | Promise<void>;
 
@@ -58,7 +58,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "editor-macro-stop", label: "Stop macro recording", group: "Editor", icon: "code" },
   { id: "editor-macro-play", label: "Play macro", group: "Editor", icon: "code" },
   { slot: "emacs" },
-  { slot: "vim" },
+  { id: "toggle-vim", label: "Vim: Turn Vim keys on or off", labelKey: "command.vim", group: "Editor", icon: "code" },
   { id: "editor-toggle-whitespace", label: "Toggle whitespace", group: "Editor", icon: "eye" },
   { id: "editor-toggle-guides", label: "Toggle indent guides", group: "Editor", icon: "code" },
   { id: "editor-toggle-active-line", label: "Toggle current line highlight", group: "Editor", icon: "code" },

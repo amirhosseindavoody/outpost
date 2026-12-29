@@ -3,6 +3,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
+import { KeyScroll } from "../vim/places";
 import { WorkingDots, colors, font, fontSize, layout, space } from "../ui";
 
 export function errorText(failure: unknown): string {
@@ -80,7 +81,7 @@ export function Grid(props: { testID: string; columns: string[]; rows: string[][
             )}
           </Each>
         </View>
-        <Scroll style={{ flex: 1, minHeight: 0 }}>
+        <KeyScroll style={{ flex: 1, minHeight: 0 }}>
           <Each of={props.rows.map((row, index) => ({ row, index }))} key={(item) => String(props.first + item.index)}>
             {(item) => (
               <View testID={props.testID + "-row-" + (props.first + item().index)} style={{ flexDirection: "row", borderBottomWidth: 1, borderColor: colors.border }}>
@@ -95,7 +96,7 @@ export function Grid(props: { testID: string; columns: string[]; rows: string[][
               </View>
             )}
           </Each>
-        </Scroll>
+        </KeyScroll>
       </View>
     </Scroll>
   );

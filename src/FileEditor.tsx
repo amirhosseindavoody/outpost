@@ -28,6 +28,7 @@ import {
   type PersistedSearchOptions,
 } from "./editorSearch";
 import { remapMovedPath } from "./explorerOps";
+import { openEditorMenu } from "./editor/contextMenu";
 import { LargeFileView, openLargeFile, type LargeFile } from "./LargeFile";
 import {
   BUILT_IN_OPENERS,
@@ -84,6 +85,8 @@ import {
   type EditorSplitSide,
   type PersistedEditorLayout,
 } from "./dockLayout";
+import type { VimMode } from "./vim/mode";
+import { hoverAtCaret } from "./vim/windowCommands";
 import { Breadcrumbs } from "./editor/Breadcrumbs";
 import type { ColorTools } from "./editor/ColorPanel";
 import { isUntitledPath, bufferLabel, tabLabel, type TextEncoding, type LineEnding } from "./editor/labels";
@@ -1761,6 +1764,8 @@ export function FileEditor(props: {
     renameSymbol: () => Promise<void>;
     showCodeActions: () => Promise<void>;
     organizeImports: () => Promise<string | undefined>;
+    problemLines: (path: string) => number[];
+    showHover: () => Promise<void>;
   }) => void;
   onWorkspaceFilesMutated?: (paths: string[]) => void;
   onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
@@ -1774,6 +1779,7 @@ export function FileEditor(props: {
   onFileAdded?: (path: string) => void;
   languageToolsEnabled?: () => boolean;
   colorTools?: ColorTools;
+  vim?: VimMode;
   dashboardOpen?: () => boolean;
   /** Draws a block tab's content (settings, a diff, history...). */
   renderBlock?: (id: string) => JSX.Element;
@@ -1804,6 +1810,8 @@ export function FileEditor(props: {
     renameSymbol: () => tools.startRename(),
     showCodeActions: () => tools.triggerCodeActions(),
     organizeImports: () => tools.organizeImports(),
+    problemLines: (path) => tools.items(path).map((item) => item.range.start.line),
+    showHover: () => hoverAtCaret(editor, tools),
   });
   const form = signal<"new" | "save-as" | null>(null);
   const formSource = signal<{ path: string | null; closeAfter: boolean }>({ path: null, closeAfter: false });
@@ -2051,35 +2059,6 @@ export function FileEditor(props: {
     } finally {
       if (links.length) editor.refs.get(path)?.insert(links.join("\n"));
     }
-  }
-
-  function openEditorMenu(path: string, position: { line: number; column: number }, at: Point) {
-    void Menu.popup([
-      { label: "Fold", onSelect: () => editor.runCommand("fold", path) },
-      { label: "Unfold", onSelect: () => editor.runCommand("unfold", path) },
-      { label: "Toggle Line Comment", onSelect: () => editor.runCommand("toggleComment", path) },
-      { label: "Add Cursor Above", onSelect: () => editor.runCommand("addCaretAbove", path) },
-      { label: "Add Cursor Below", onSelect: () => editor.runCommand("addCaretBelow", path) },
-      { label: "Select Next Occurrence", onSelect: () => editor.runCommand("selectNextOccurrence", path) },
-      { type: "separator" },
-      { label: "Find in File...", onSelect: () => { void editor.openFind("find"); } },
-      { label: "Replace in File...", onSelect: () => { void editor.openFind("replace"); } },
-      { label: "Query Replace...", onSelect: () => { void editor.openFind("queryReplace"); } },
-      { type: "separator" },
-      { label: t("command.goToDefinition"), onSelect: () => { void tools.goToDefinitionAt(path, position); } },
-      { label: "Find References", onSelect: () => { void tools.findLocations("references", path, position); } },
-      { label: "Go to Implementation", onSelect: () => { void tools.findLocations("implementation", path, position); } },
-      { type: "separator" },
-      ...(props.colorTools?.canChange(path, position) ? [{ label: t("color.change"), onSelect: () => perform(props.colorTools!.pick(path, position)) }] : []),
-      { label: "Rename Symbol...", onSelect: () => { void tools.startRename(path, position); } },
-      { label: t("lsp.codeActionsMenu"), onSelect: () => { void tools.requestCodeActionsAt(path, position, { origin: at, size: { width: 1, height: 1 } }); } },
-      { type: "separator" },
-      { label: "Go to Symbol in Editor...", onSelect: () => props.onOpenPalette?.("documentSymbols") },
-      { label: "Go to Symbol in Workspace...", onSelect: () => props.onOpenPalette?.("workspaceSymbols") },
-      { type: "separator" },
-      { label: "Back", disabled: !editor.nav.canGoBack(), onSelect: () => perform(editor.goBack()) },
-      { label: "Forward", disabled: !editor.nav.canGoForward(), onSelect: () => perform(editor.goForward()) },
-    ], at).catch(props.onError);
   }
 
   return (
@@ -2446,6 +2425,7 @@ export function FileEditor(props: {
                   <View style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>
                     <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}
                       onMouseUp={(event) => { if (event.button === "left") void props.colorTools?.pressed(panel.id, event.position).catch(props.onError); }}>
+                      {props.vim?.keys(panel.id, props.onFocusChange)}
                       <Editor
                         testID={isSelected() ? "file-view" : "file-view-" + panel.id}
                         ref={(ref) => {
@@ -2472,8 +2452,9 @@ export function FileEditor(props: {
                         onFocus={() => {
                           if (editor.selected() !== panel.id) editor.select(panel.id);
                           props.onFocusChange?.(true);
+                          props.vim?.focused(panel.id);
                         }}
-                        onBlur={() => props.onFocusChange?.(false)}
+                        onBlur={() => props.onFocusChange?.(props.vim?.blurred(panel.id) ?? false)}
                         diagnostics={tools.items(panel.id)}
                         decorations={editorDecorations(panel.id, file()!.value)}
                         search={isSelected() && editor.findOpen() && editor.findQuery() ? { query: editor.findQuery(), ...editor.findOptions() } : undefined}
@@ -2500,9 +2481,10 @@ export function FileEditor(props: {
                           const head = selections[selections.length - 1]?.head;
                           if (head) editor.recordCursor(panel.id, head.line + 1, head.column + 1);
                           tools.onSelectionChange(panel.id, selections);
+                          props.vim?.selected(panel.id, selections);
                           if (isSelected() && editor.findOpen()) void editor.refreshCurrentMatchText();
                         }}
-                        onContextMenu={(event) => openEditorMenu(panel.id, event.position, { x: event.x, y: event.y })}
+                        onContextMenu={(event) => openEditorMenu({ editor, tools, colorTools: props.colorTools, perform, onOpenPalette: props.onOpenPalette, onError: props.onError }, panel.id, event.position, { x: event.x, y: event.y })}
                         onChange={({ value }) => {
                           const previous = editor.files().find((entry) => entry.path === panel.id)?.value ?? "";
                           editor.edit(panel.id, value);
@@ -2512,6 +2494,7 @@ export function FileEditor(props: {
                       />
                     </View>
                   </View>
+                  {props.vim?.line(panel.id)}
                 </View>
               </If>
             );

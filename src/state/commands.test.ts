@@ -33,6 +33,6 @@ describe("command registry", () => {
     expect(list[3].disabled).toBe(true);
     void list[0].run();
     expect(ran).toEqual(["settings"]);
-    expect(COMMANDS.filter((entry) => "slot" in entry).length).toBe(6);
+    expect(COMMANDS.filter((entry) => "slot" in entry).length).toBe(5);
   });
 });

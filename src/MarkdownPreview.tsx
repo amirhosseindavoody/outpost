@@ -5,6 +5,7 @@ import type { FileLocation } from "./terminal/locations";
 import { fsImage, fsStat, type FileStat } from "./blocks/fs";
 import { IconButton } from "./Icon";
 import { t } from "./i18n";
+import { KeyScroll } from "./vim/places";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import { isDarkColor } from "./themes";
 
@@ -423,7 +424,7 @@ export function MarkdownPreview(props: {
 
   return (
     <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
-      <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: space.group, gap: space.comfy }}>
+      <KeyScroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: space.group, gap: space.comfy }}>
         {notice() ? (
           <View testID="markdown-notice" style={{
             paddingHorizontal: space.comfy,
@@ -465,7 +466,7 @@ export function MarkdownPreview(props: {
             rule: { borderColor: colors.border },
           }}
         />
-      </Scroll>
+      </KeyScroll>
     </View>
   );
 }
