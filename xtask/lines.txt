@@ -5,7 +5,7 @@
 2344 crates/outpostd/src/lsp.rs
 1620 crates/outpostd/src/packages.rs
 2054 crates/outpostd/src/server.rs
-2283 ext/outpost-native/src/host.rs
+2273 ext/outpost-native/src/host.rs
 1837 src/AgentManager.tsx
 2553 src/FileEditor.tsx
 2299 src/LanguageTools.tsx

@@ -26,7 +26,7 @@ export function readHints(result: unknown): Hint[] {
     const parts = typeof item?.label === "string" ? [item.label]
       : Array.isArray(item?.label) ? item.label.map((part: { value?: unknown } | null) => part?.value) : [];
     const text = parts.filter((part: unknown) => typeof part === "string").join("").replace(/\s+/g, " ");
-    if (!Number.isInteger(line) || !Number.isInteger(character) || !text.trim()) continue;
+    if (!Number.isInteger(line) || !Number.isInteger(character) || !text.trim() || /^: ?Unknown$/.test(text)) continue;
     hints.push({
       line,
       column: character,

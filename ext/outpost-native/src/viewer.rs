@@ -104,7 +104,7 @@ fn check_whole(bytes: &[u8], mime: &str) -> Result<(), String> {
 fn svg(bytes: &[u8]) -> Result<ImageView, String> {
     let options = usvg::Options {
         fontdb: crate::mermaid::fonts(),
-        font_family: "sans-serif".into(),
+        font_family: crate::mermaid::default_family(),
         ..Default::default()
     };
     let tree = usvg::Tree::from_data(bytes, &options)
@@ -333,5 +333,19 @@ mod tests {
         );
         assert!(image(b"\x89PNG\r\n\x1a\n", "image/png").is_err());
         assert!(image(b"<svg", "image/svg+xml").is_err());
+    }
+
+    #[test]
+    fn draws_svg_text_that_names_no_font() {
+        let draw = |text: &str| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="30"><text x="5" y="20">{text}</text></svg>"#
+            );
+            image(svg.as_bytes(), "image/svg+xml").unwrap().uri
+        };
+        // A computer with no fonts at all draws nothing, which is right.
+        if crate::mermaid::fonts().faces().next().is_some() {
+            assert_ne!(draw("Outpost"), draw(""));
+        }
     }
 }

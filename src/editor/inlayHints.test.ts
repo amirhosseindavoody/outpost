@@ -8,6 +8,7 @@ test("reads both shapes of a label and leaves out what it can't place", () => {
     { position: { line: 2, character: 4 }, label: [{ value: "count" }, { value: ":" }], paddingRight: true },
     { position: { line: 0, character: 1 }, label: ": int", kind: 1 },
     { position: { line: 0, character: 9 }, label: "  " },
+    { position: { line: 0, character: 3 }, label: ": Unknown" },
     { label: "lost" },
     null,
   ])).toEqual([

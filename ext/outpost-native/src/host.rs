@@ -1115,19 +1115,8 @@ impl WorkspaceHost {
         line: Option<u32>,
         character: Option<u32>,
     ) -> Result<String, String> {
-        let feature = match feature.as_str() {
-            "diagnostics" => LspFeature::Diagnostics,
-            "hover" => LspFeature::Hover,
-            "completion" => LspFeature::Completion,
-            "signature_help" => LspFeature::SignatureHelp,
-            "definition" => LspFeature::Definition,
-            "references" => LspFeature::References,
-            "implementation" => LspFeature::Implementation,
-            "document_symbols" => LspFeature::DocumentSymbols,
-            "formatting" => LspFeature::Formatting,
-            "inlay_hints" => LspFeature::InlayHints,
-            _ => return Err("Unknown language server feature".into()),
-        };
+        let feature: LspFeature = serde_json::from_value(feature.into())
+            .map_err(|_| "Unknown language server feature")?;
         let position = line
             .zip(character)
             .map(|(line, character)| LspPosition { line, character });
