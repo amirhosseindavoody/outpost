@@ -31,7 +31,7 @@ if [ -z "$from" ] || [ -z "$prefix" ]; then
 fi
 
 cd "$from"
-sha256sum -c SHA256SUMS >/dev/null
+if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS >/dev/null; else shasum -a 256 -c SHA256SUMS >/dev/null; fi
 version=$(tr -d '\r\n' < VERSION)
 case $version in
   ""|*[!A-Za-z0-9._-]*)

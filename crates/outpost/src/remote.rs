@@ -1,4 +1,4 @@
-//! Automatic installation of the Linux daemon over OpenSSH.
+//! Automatic installation of the daemon on a Linux or macOS computer.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::env;
@@ -15,47 +15,76 @@ fn expected_version() -> String {
     )
 }
 
+// What the scripts below say differently on Linux and macOS.
 // The lock owner is verified against its open descriptor as inode numbers can
 // overlap between filesystems. Only the owner of outpostd.lock is considered.
-const PROBE: &str = r#"
+macro_rules! host_words {
+    () => {
+        r#"
 set -eu
 os=$(uname -s)
-[ "$os" = Linux ] || { echo "unsupported remote operating system $os" >&2; exit 1; }
+case "$os" in
+Linux)
+  [ -r /proc/locks ] || { echo "Cannot inspect Linux daemon locks" >&2; exit 1; }
+  owner_of() { stat -c %u "$1"; }
+  mode_of() { stat -c %a "$1"; }
+  holder_of() {
+    inode=$(stat -c %i "$1")
+    for candidate in $(awk -v inode="$inode" '{split($6, a, ":"); if (a[3] == inode && $5 > 0) print $5}' /proc/locks); do
+      for fd in /proc/$candidate/fd/*; do
+        if [ "$fd" -ef "$1" ]; then echo "$candidate"; return; fi
+      done
+    done
+  }
+  version_of() { "/proc/$1/exe" --version 2>/dev/null || true; }
+  start_of() { sed 's/^.*) //' "/proc/$1/stat" | awk '{print $20}'; }
+  ;;
+Darwin)
+  owner_of() { stat -f %u "$1"; }
+  mode_of() { stat -f %Lp "$1"; }
+  holder_of() { lsof -t "$1" 2>/dev/null | head -n 1; }
+  version_of() { "$(ps -o comm= -p "$1")" --version 2>/dev/null || true; }
+  start_of() { date -j -f '%a %b %e %T %Y' "$(LC_ALL=C ps -o lstart= -p "$1")" +%s; }
+  ;;
+*) echo "unsupported remote operating system $os" >&2; exit 1;;
+esac
+runtime=${OUTPOST_RUNTIME_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/outpost}}
+if [ -z "$runtime" ]; then runtime=/tmp/outpost-$(id -u); fi
+lock=$runtime/outpostd.lock
+case "$runtime" in /*) ;; *) echo "runtime directory must be absolute" >&2; exit 1;; esac
+check_runtime() {
+  if [ -e "$runtime" ] || [ -L "$runtime" ]; then
+    [ ! -L "$runtime" ] && [ -d "$runtime" ] || { echo "runtime directory must be a directory, not a symlink" >&2; exit 1; }
+    [ "$(owner_of "$runtime")" = "$(id -u)" ] && [ $((0$(mode_of "$runtime") & 077)) -eq 0 ] || { echo "runtime directory must be private and owned by the daemon user" >&2; exit 1; }
+  fi
+  [ ! -L "$lock" ] || { echo "daemon lock must not be a symlink" >&2; exit 1; }
+}
+"#
+    };
+}
+
+const PROBE: &str = concat!(
+    host_words!(),
+    r#"
 arch=$(uname -m)
 bin="$HOME/.local/share/outpost/bin/outpostd"
 if [ ! -x "$bin" ]; then bin=$(command -v outpostd || true); fi
 version=missing
 if [ -n "$bin" ] && [ -x "$bin" ]; then version=$("$bin" --version 2>/dev/null || true); fi
-runtime=${OUTPOST_RUNTIME_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/outpost}}
-if [ -z "$runtime" ]; then runtime=/tmp/outpost-$(id -u); fi
-lock=$runtime/outpostd.lock
-case "$runtime" in /*) ;; *) echo "runtime directory must be absolute" >&2; exit 1;; esac
-if [ -e "$runtime" ] || [ -L "$runtime" ]; then
-  [ ! -L "$runtime" ] && [ -d "$runtime" ] || { echo "runtime directory must be a directory, not a symlink" >&2; exit 1; }
-  owner=$(stat -c %u "$runtime")
-  mode=$(stat -c %a "$runtime")
-  [ "$owner" = "$(id -u)" ] && [ $((0$mode & 077)) -eq 0 ] || { echo "runtime directory must be private and owned by the daemon user" >&2; exit 1; }
-fi
-[ ! -L "$lock" ] || { echo "daemon lock must not be a symlink" >&2; exit 1; }
+check_runtime
 pid=
 running=missing
 start=
-[ -r /proc/locks ] || { echo "Cannot inspect Linux daemon locks" >&2; exit 1; }
 if [ -f "$lock" ]; then
-  inode=$(stat -c %i "$lock")
-  for candidate in $(awk -v inode="$inode" '{split($6, a, ":"); if (a[3] == inode && $5 > 0) print $5}' /proc/locks); do
-    for fd in /proc/$candidate/fd/*; do
-      if [ "$fd" -ef "$lock" ]; then
-        pid=$candidate
-        running=$(/proc/$pid/exe --version 2>/dev/null || true)
-        start=$(sed 's/^.*) //' "/proc/$pid/stat" | awk '{print $20}')
-        break 2
-      fi
-    done
-  done
+  pid=$(holder_of "$lock")
+  if [ -n "$pid" ]; then
+    running=$(version_of "$pid")
+    start=$(start_of "$pid")
+  fi
 fi
 printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$os" "$arch" "$bin" "$version" "$pid" "$running" "$start"
-"#;
+"#
+);
 
 const CREATE_TEMP: &str = r#"
 set -eu
@@ -64,8 +93,9 @@ mkdir -p "$HOME/.local/share/outpost/bin"
 mktemp "$HOME/.local/share/outpost/bin/.outpostd.XXXXXXXX"
 "#;
 
-const INSTALL: &str = r#"
-set -eu
+const INSTALL: &str = concat!(
+    host_words!(),
+    r#"
 tmp=$1
 expected=$2
 approved_pid=$3
@@ -76,40 +106,23 @@ trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
 chmod 700 "$tmp"
 actual=$("$tmp" --version)
 [ "$actual" = "$expected" ] || { echo "Uploaded daemon version is $actual, expected $expected" >&2; exit 1; }
-runtime=${OUTPOST_RUNTIME_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/outpost}}
-if [ -z "$runtime" ]; then runtime=/tmp/outpost-$(id -u); fi
-lock=$runtime/outpostd.lock
 umask 077
-case "$runtime" in /*) ;; *) echo "runtime directory must be absolute" >&2; exit 1;; esac
 if [ ! -e "$runtime" ] && [ ! -L "$runtime" ]; then mkdir -m 700 -- "$runtime" || [ -d "$runtime" ]; fi
-if [ -e "$runtime" ] || [ -L "$runtime" ]; then
-  [ ! -L "$runtime" ] && [ -d "$runtime" ] || { echo "runtime directory must be a directory, not a symlink" >&2; exit 1; }
-  owner=$(stat -c %u "$runtime")
-  mode=$(stat -c %a "$runtime")
-  [ "$owner" = "$(id -u)" ] && [ $((0$mode & 077)) -eq 0 ] || { echo "runtime directory must be private and owned by the daemon user" >&2; exit 1; }
-fi
-[ ! -L "$lock" ] || { echo "daemon lock must not be a symlink" >&2; exit 1; }
-[ -r /proc/locks ] || { echo "Cannot inspect Linux daemon locks" >&2; exit 1; }
+check_runtime
 if [ -f "$lock" ]; then
-  inode=$(stat -c %i "$lock")
-  for candidate in $(awk -v inode="$inode" '{split($6, a, ":"); if (a[3] == inode && $5 > 0) print $5}' /proc/locks); do
-    for fd in /proc/$candidate/fd/*; do
-      if [ "$fd" -ef "$lock" ]; then
-        version=$(/proc/$candidate/exe --version 2>/dev/null || true)
-        start=$(sed 's/^.*) //' "/proc/$candidate/stat" | awk '{print $20}')
-        [ "$candidate" = "$approved_pid" ] && [ "$version" = "$approved_version" ] && [ "$start" = "$approved_start" ] || { echo "Running daemon changed; confirmation required" >&2; exit 1; }
-        kill "$candidate"
-        for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-          if ! awk -v inode="$inode" -v pid="$candidate" 'BEGIN {found=0} {split($6, a, ":"); if (a[3] == inode && $5 == pid) found=1} END {exit !found}' /proc/locks; then break; fi
-          sleep 0.1
-        done
-        break 2
-      fi
+  running=$(holder_of "$lock")
+  if [ -n "$running" ]; then
+    [ "$running" = "$approved_pid" ] && [ "$(version_of "$running")" = "$approved_version" ] && [ "$(start_of "$running")" = "$approved_start" ] || { echo "Running daemon changed; confirmation required" >&2; exit 1; }
+    kill "$running"
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      [ "$(holder_of "$lock")" = "$running" ] || break
+      sleep 0.1
     done
-  done
+  fi
 fi
 "$tmp" --install-into "$lock" "$tmp" "$HOME/.local/share/outpost/bin/outpostd"
-"#;
+"#
+);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunningDaemon {
@@ -125,35 +138,59 @@ pub enum Preparation {
 }
 
 struct Probe {
-    architecture: Architecture,
+    platform: Platform,
     installed_version: String,
     running: Option<RunningDaemon>,
 }
 
+/// What a daemon has to be built for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Architecture {
-    X86_64,
-    Aarch64,
+struct Platform {
+    mac: bool,
+    arm: bool,
 }
 
-impl Architecture {
-    fn from_uname(value: &str) -> Result<Self> {
-        match value {
-            "x86_64" | "amd64" => Ok(Self::X86_64),
-            "aarch64" | "arm64" => Ok(Self::Aarch64),
-            _ => bail!("unsupported Linux architecture {value}"),
-        }
+impl Platform {
+    fn from_uname(system: &str, machine: &str) -> Result<Self> {
+        Ok(Self {
+            mac: match system {
+                "Linux" => false,
+                "Darwin" => true,
+                _ => bail!("unsupported remote operating system {system}"),
+            },
+            arm: match machine {
+                "x86_64" | "amd64" => false,
+                "aarch64" | "arm64" => true,
+                _ => bail!("unsupported processor {machine}"),
+            },
+        })
     }
-    fn name(self) -> &'static str {
-        match self {
-            Self::X86_64 => "x86_64",
-            Self::Aarch64 => "aarch64",
-        }
+
+    fn arch(self) -> &'static str {
+        if self.arm { "aarch64" } else { "x86_64" }
     }
-    fn machine(self) -> u16 {
-        match self {
-            Self::X86_64 => 62,
-            Self::Aarch64 => 183,
+
+    /// Its part of a file's name.
+    fn name(self) -> String {
+        format!("{}-{}", if self.mac { "macos" } else { "linux" }, self.arch())
+    }
+
+    /// The Rust target of its daemon in a release.
+    fn triple(self) -> String {
+        format!("{}-{}", self.arch(), if self.mac { "apple-darwin" } else { "unknown-linux-musl" })
+    }
+
+    /// Whether `path` is a 64-bit program for it, by the start of the file.
+    fn runs(self, path: &Path) -> bool {
+        let mut header = [0; 20];
+        if File::open(path).and_then(|mut file| file.read_exact(&mut header)).is_err() {
+            return false;
+        }
+        let word = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
+        if self.mac {
+            header[..4] == [0xcf, 0xfa, 0xed, 0xfe] && (word(4), word(6)) == (if self.arm { 12 } else { 7 }, 0x100)
+        } else {
+            header[..6] == [0x7f, b'E', b'L', b'F', 2, 1] && word(18) == if self.arm { 183 } else { 62 }
         }
     }
 }
@@ -161,12 +198,7 @@ impl Architecture {
 fn parse_probe(output: &str) -> Result<Probe> {
     let lines: Vec<_> = output.lines().collect();
     ensure!(lines.len() == 7, "invalid remote daemon probe response");
-    ensure!(
-        lines[0] == "Linux",
-        "unsupported remote operating system {}",
-        lines[0]
-    );
-    let architecture = Architecture::from_uname(lines[1])?;
+    let platform = Platform::from_uname(lines[0], lines[1])?;
     let running = if lines[4].is_empty() {
         None
     } else {
@@ -179,7 +211,7 @@ fn parse_probe(output: &str) -> Result<Probe> {
         })
     };
     Ok(Probe {
-        architecture,
+        platform,
         installed_version: lines[3].into(),
         running,
     })
@@ -198,9 +230,9 @@ fn run(host: &str, script: &str) -> Result<String> {
     String::from_utf8(output.stdout).context("remote output is not UTF-8")
 }
 
-/// The daemon to install on a Linux computer: one that came with this program,
+/// The daemon to install on a computer: one that came with this program,
 /// was put in the cache, or belongs to this version's release.
-fn artifact(architecture: Architecture) -> Result<PathBuf> {
+fn artifact(platform: Platform) -> Result<PathBuf> {
     let mut kept = None;
     let mut candidates = Vec::new();
     if let Some(path) = env::var_os("OUTPOST_DAEMON_ARTIFACT") {
@@ -212,35 +244,35 @@ fn artifact(architecture: Architecture) -> Result<PathBuf> {
     if let Some(cache) = env::var_os("XDG_CACHE_HOME").or_else(|| {
         env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache").into_os_string())
     }) {
-        let path = PathBuf::from(cache).join("outpost").join(daemon_cache_name(architecture));
+        let path = PathBuf::from(cache).join("outpost").join(daemon_cache_name(platform));
         kept = Some(path.clone());
         candidates.push(path);
     }
     if let Ok(exe) = env::current_exe() {
         candidates.push(exe.with_file_name("outpostd"));
     }
-    candidates.extend(crate::desktop::companion(&format!("outpostd-linux-{}", architecture.name())));
+    candidates.extend(crate::desktop::companion(&format!("outpostd-{}", platform.name())));
     for path in candidates {
-        if valid_elf(&path, architecture) {
+        if platform.runs(&path) {
             return Ok(path);
         }
     }
-    let missing = match kept.map(|path| download(architecture, path)) {
+    let missing = match kept.map(|path| download(platform, path)) {
         Some(Ok(path)) => return Ok(path),
         Some(Err(error)) => format!(" ({error:#})"),
         None => String::new(),
     };
     bail!(
-        "no compatible Linux {} daemon found{missing}; set OUTPOST_DAEMON_ARTIFACT to a matching outpostd binary or place it in the outpost cache",
-        architecture.name()
+        "no compatible {} daemon found{missing}; set OUTPOST_DAEMON_ARTIFACT to a matching outpostd binary or place it in the outpost cache",
+        platform.name()
     )
 }
 
-/// Fetches this version's daemon for `architecture` to `path`.
-fn download(architecture: Architecture, path: PathBuf) -> Result<PathBuf> {
+/// Fetches this version's daemon for `platform` to `path`.
+fn download(platform: Platform, path: PathBuf) -> Result<PathBuf> {
     let folder = path.parent().context("the cache has no folder")?.join(format!("daemon-{}", std::process::id()));
     std::fs::create_dir_all(&folder)?;
-    let result = crate::update::download_daemon(architecture.name(), &folder)
+    let result = crate::update::download_daemon(&platform.triple(), &folder)
         .and_then(|daemon| Ok(std::fs::rename(daemon, &path)?));
     let _ = std::fs::remove_dir_all(&folder);
     result.map(|()| path)
@@ -248,27 +280,15 @@ fn download(architecture: Architecture, path: PathBuf) -> Result<PathBuf> {
 
 /// The Linux daemon for containers on this computer.
 pub(crate) fn container_artifact() -> Result<PathBuf> {
-    artifact(if cfg!(target_arch = "aarch64") { Architecture::Aarch64 } else { Architecture::X86_64 })
+    artifact(Platform { mac: false, arm: cfg!(target_arch = "aarch64") })
 }
 
-fn daemon_cache_name(architecture: Architecture) -> String {
+fn daemon_cache_name(platform: Platform) -> String {
     format!(
-        "outpostd-{}-linux-{}",
+        "outpostd-{}-{}",
         env!("CARGO_PKG_VERSION"),
-        architecture.name()
+        platform.name()
     )
-}
-
-fn valid_elf(path: &Path, architecture: Architecture) -> bool {
-    let mut header = [0; 20];
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
-    if file.read_exact(&mut header).is_err() {
-        return false;
-    }
-    header[..6] == [0x7f, b'E', b'L', b'F', 2, 1]
-        && u16::from_le_bytes([header[18], header[19]]) == architecture.machine()
 }
 
 fn quote(value: &str) -> String {
@@ -302,7 +322,7 @@ pub fn prepare(host: &str, approved: Option<&RunningDaemon>) -> Result<Preparati
     {
         return Ok(Preparation::ConfirmationRequired(running.clone()));
     }
-    let binary = artifact(probe.architecture)?;
+    let binary = artifact(probe.platform)?;
     upload_and_install(host, &binary, &expected_version(), approved)?;
     Ok(Preparation::Ready)
 }
@@ -339,13 +359,10 @@ pub fn install_daemon(
     Ok(Preparation::Ready)
 }
 
-/// CPU name of the remote Linux host: `x86_64` or `aarch64`.
-pub fn remote_arch(host: &str) -> Result<String> {
+/// The Rust target of `host`'s daemon.
+pub fn remote_triple(host: &str) -> Result<String> {
     super::Target::ssh(host, ".".into())?;
-    Ok(parse_probe(&run(host, PROBE)?)?
-        .architecture
-        .name()
-        .to_owned())
+    Ok(parse_probe(&run(host, PROBE)?)?.platform.triple())
 }
 
 fn valid_remote_version(value: &str) -> bool {
@@ -407,6 +424,8 @@ fn upload_and_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LINUX: Platform = Platform { mac: false, arm: false };
     #[cfg(target_os = "linux")]
     use std::process::Command;
 
@@ -421,7 +440,7 @@ mod tests {
             "Linux\nx86_64\n/usr/bin/outpostd\noutpostd 0.0.1\n123\noutpostd 0.0.1\n456\n",
         )
         .unwrap();
-        assert_eq!(probe.architecture, Architecture::X86_64);
+        assert_eq!(probe.platform, LINUX);
         assert_eq!(probe.running.unwrap().pid, 123);
         assert!(
             parse_probe("Linux\nx86_64\n\nmissing\n\nmissing\n\n")
@@ -429,7 +448,9 @@ mod tests {
                 .running
                 .is_none()
         );
-        assert!(parse_probe("Darwin\narm64\n\nmissing\n\nmissing\n\n").is_err());
+        let mac = parse_probe("Darwin\narm64\n\nmissing\n\nmissing\n\n").unwrap().platform;
+        assert_eq!((mac.name().as_str(), mac.triple().as_str()), ("macos-aarch64", "aarch64-apple-darwin"));
+        assert!(parse_probe("FreeBSD\namd64\n\nmissing\n\nmissing\n\n").is_err());
         assert!(parse_probe("Linux\nriscv64\n\nmissing\n\nmissing\n\n").is_err());
     }
     #[test]
@@ -437,24 +458,29 @@ mod tests {
         assert_eq!(quote("a'b"), "'a'\\''b'");
     }
     #[test]
-    fn accepts_only_matching_linux_elf() {
+    fn accepts_only_programs_for_the_host() {
         let path = env::temp_dir().join(format!("outpost-elf-{}", std::process::id()));
         let mut header = [0; 20];
         header[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1]);
         header[18..20].copy_from_slice(&62u16.to_le_bytes());
         std::fs::write(&path, header).unwrap();
-        assert!(valid_elf(&path, Architecture::X86_64));
-        assert!(!valid_elf(&path, Architecture::Aarch64));
+        assert!(LINUX.runs(&path));
+        assert!(!Platform { mac: false, arm: true }.runs(&path));
+        header[..8].copy_from_slice(&[0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1]);
+        std::fs::write(&path, header).unwrap();
+        assert!(Platform { mac: true, arm: true }.runs(&path));
+        assert!(!Platform { mac: true, arm: false }.runs(&path));
+        assert!(!LINUX.runs(&path));
         std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn daemon_cache_name_matches_linux_arch() {
         assert_eq!(
-            daemon_cache_name(Architecture::Aarch64),
+            daemon_cache_name(Platform { mac: false, arm: true }),
             format!("outpostd-{}-linux-aarch64", env!("CARGO_PKG_VERSION"))
         );
         assert_eq!(
-            daemon_cache_name(Architecture::X86_64),
+            daemon_cache_name(LINUX),
             format!("outpostd-{}-linux-x86_64", env!("CARGO_PKG_VERSION"))
         );
     }

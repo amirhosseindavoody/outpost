@@ -78,17 +78,17 @@ pub fn upgrade_remote(
     version: &str,
     approved: Option<&crate::remote::RunningDaemon>,
 ) -> Result<RemoteUpgrade> {
-    let remote_triple = gnu_linux_triple(&crate::remote::remote_arch(host)?)?;
+    let remote_triple = crate::remote::remote_triple(host)?;
     let local_triple = host_triple()?;
     let hold;
     let daemon_path;
     let expected;
-    if remote_triple == local_triple {
+    if remote_triple == local_triple.replace("-gnu", "-musl") {
         daemon_path = bin_dir.join("outpostd");
         expected = resolve_daemon_version(&daemon_path, version)?;
         hold = None;
     } else {
-        let downloaded = download_release(manifest_url, remote_triple)?;
+        let downloaded = download_release(manifest_url, &remote_triple)?;
         let cleanup = Cleanup(temp_dir("remote-daemon")?);
         let path = cleanup.0.join("outpostd");
         fs::write(&path, bytes_named(&downloaded.files, "outpostd")?)
@@ -144,16 +144,15 @@ pub(crate) fn download_named(manifest_url: &str, prefix: &str, suffix: &str, fol
     Ok((selected.version, path))
 }
 
-/// Downloads the Linux daemon of this version for `arch` into `folder`.
-pub(crate) fn download_daemon(arch: &str, folder: &Path) -> Result<PathBuf> {
+/// Downloads this version's daemon for `triple` into `folder`.
+pub(crate) fn download_daemon(triple: &str, folder: &Path) -> Result<PathBuf> {
     let repository = github_latest_page(RELEASE_MANIFEST).context("no release page")?;
-    let triple = format!("{arch}-unknown-linux-musl");
     let suffix = format!("-{triple}.tar.gz");
     let assets = github_release_assets(repository, &format!("v{}", crate::RELEASE), "outpost-", &suffix);
     let selected = select_release(&assets, "outpost-", &suffix)?;
     let archive = folder.join(&selected.archive_name);
     fetch(&selected, &archive)?;
-    let files = unpack(&archive, &selected.archive_name, &triple, &selected.version)?;
+    let files = unpack(&archive, &selected.archive_name, triple, &selected.version)?;
     let daemon = folder.join("outpostd");
     fs::write(&daemon, bytes_named(&files, "outpostd")?)?;
     set_executable(&daemon)?;
@@ -432,7 +431,7 @@ fn payload_names(triple: &str) -> Result<&'static [&'static str]> {
     if triple.ends_with("-pc-windows-msvc") {
         // The daemon beside it goes to the SSH hosts, and has to match.
         Ok(&["outpost.exe", "outpostd"])
-    } else if triple.contains("linux") {
+    } else if triple.contains("linux") || triple.ends_with("-apple-darwin") {
         Ok(&["outpost", "outpostd"])
     } else {
         bail!("unsupported release target {triple}")
@@ -709,6 +708,8 @@ fn platform_triple(os: &str, arch: &str, abi: &str) -> Result<&'static str> {
         ("linux", "x86_64", "musl") => Ok("x86_64-unknown-linux-musl"),
         ("linux", "aarch64", "gnu") => Ok("aarch64-unknown-linux-gnu"),
         ("linux", "aarch64", "musl") => Ok("aarch64-unknown-linux-musl"),
+        ("macos", "x86_64", _) => Ok("x86_64-apple-darwin"),
+        ("macos", "aarch64", _) => Ok("aarch64-apple-darwin"),
         ("windows", "x86_64", _) => Ok("x86_64-pc-windows-msvc"),
         ("windows", "aarch64", _) => Ok("aarch64-pc-windows-msvc"),
         _ => bail!("This platform has no release archive ({os}, {arch}, {abi})."),
@@ -724,14 +725,6 @@ fn target_abi() -> &'static str {
         "gnu"
     } else {
         "other"
-    }
-}
-
-fn gnu_linux_triple(arch: &str) -> Result<&'static str> {
-    match arch {
-        "x86_64" => Ok("x86_64-unknown-linux-gnu"),
-        "aarch64" => Ok("aarch64-unknown-linux-gnu"),
-        _ => bail!("unsupported Linux architecture {arch}"),
     }
 }
 
@@ -909,8 +902,6 @@ mod tests {
             format!("outpostd 0.5.0 (protocol {})", outpost_protocol::VERSION)
         );
         assert!(daemon_version_line("").is_err());
-        assert!(gnu_linux_triple("x86_64").is_ok());
-        assert!(gnu_linux_triple("riscv64").is_err());
         assert_eq!(
             platform_triple("windows", "x86_64", "msvc").unwrap(),
             "x86_64-pc-windows-msvc"

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds outpost.app for the processor of this Mac, and a disk image with it.
+# Builds outpost.app for the processor of this Mac, a disk image with it, and a
+# tar.gz with the command line and the daemon alone.
 #
 #   scripts/package-mac-app.sh [out folder]      default: dist
 #
@@ -50,3 +51,14 @@ rm -f "$dist/$name"
 hdiutil create -quiet -volname outpost -srcfolder "$image" -format UDZO "$dist/$name"
 (cd "$dist" && shasum -a 256 "$name" > "$name.sha256")
 echo "$dist/$name"
+
+# The command line and the daemon alone, for a Mac that others reach over SSH.
+case $arch in arm64) triple=aarch64-apple-darwin ;; *) triple=$arch-apple-darwin ;; esac
+name=outpost-$version-$triple
+mkdir "$work/$name"
+cp "$app/Contents/Resources/bin/outpost" "$app/Contents/Resources/bin/outpostd" "$root/scripts/install.sh" "$root/scripts/uninstall.sh" "$work/$name/"
+printf '%s\n' "$version" > "$work/$name/VERSION"
+(cd "$work/$name" && shasum -a 256 outpost outpostd VERSION install.sh uninstall.sh > SHA256SUMS)
+tar -C "$work" -czf "$dist/$name.tar.gz" "$name"
+(cd "$dist" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+echo "$dist/$name.tar.gz"

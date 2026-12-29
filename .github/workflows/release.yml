@@ -171,6 +171,8 @@ jobs:
             "outpost-desktop-$version-1-aarch64.pkg.tar.zst" \
             "outpost-desktop-$version-macos-arm64.dmg" \
             "outpost-desktop-$version-macos-x86_64.dmg" \
+            "outpost-$version-aarch64-apple-darwin.tar.gz" \
+            "outpost-$version-x86_64-apple-darwin.tar.gz" \
             "outpost-$version-x86_64-pc-windows-msvc.zip" \
             "outpost-$version-aarch64-pc-windows-msvc.zip" \
             "outpost-$version-x86_64-pc-windows-msvc-setup.exe" \
