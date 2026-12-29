@@ -48,9 +48,13 @@ $public = (Get-Content -Raw "$key.pub").Trim()
 wsl -d $distro -u root -- sh -c "grep -qxF '$public' /root/.ssh/authorized_keys 2>/dev/null || echo '$public' >>/root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys"
 
 # sshd -D keeps the WSL2 instance alive; WSL forwards its port to localhost.
+# It starts through the task scheduler, because a child of this command would
+# hold its output open and the session would wait for it.
 $running = wsl -d $distro -u root -- sh -c 'pgrep -x sshd >/dev/null && echo yes'
 if ($running -ne 'yes') {
-    Start-Process wsl -WindowStyle Hidden -ArgumentList '-d', $distro, '-u', 'root', '--', '/usr/sbin/sshd', '-D', '-e'
+    $action = New-ScheduledTaskAction -Execute (Get-Command wsl).Source -Argument "-d $distro -u root -- /usr/sbin/sshd -D -e"
+    Register-ScheduledTask -TaskName "$distro-sshd" -Action $action -User $env:USERNAME -RunLevel Highest -Force | Out-Null
+    Start-ScheduledTask -TaskName "$distro-sshd"
     Start-Sleep -Seconds 3
 }
 
