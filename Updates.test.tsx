@@ -52,6 +52,24 @@ test("on Linux the copy that was replaced opens again once the window has closed
   expect(done).toEqual(["install", "open"]);
 });
 
+test("the palette puts the command where terminals find it, except on Windows", async () => {
+  const over = { "Releases.installCommand": () => JSON.stringify({ path: "/home/dev/.local/bin/outpost", folder: "/home/dev/.local/bin", found: false }) };
+  for (const platform of ["linux", "windows"] as const) {
+    const app = await open("./App.tsx", { platform, width: 1100, height: 720, modules: host(over, JSON.stringify({ updates: { check: false } })) });
+    await app.waitFor("id:entry-README.md");
+    await app.press("id:top-command-trigger");
+    await app.waitFor("id:palette-query");
+    await app.type("id:palette-query", "install outpost");
+    if (platform === "windows") {
+      await app.wait(300);
+      expect(app.shows("id:palette-install-command")).toBe(false);
+      continue;
+    }
+    await app.press("id:palette-install-command");
+    await app.waitUntil(() => app.texts().some((line) => line.includes("so that terminals find it")));
+  }
+});
+
 test("the first start after an update shows what is new", async () => {
   const app = await open("./App.tsx", { platform: "linux", width: 1100, height: 720, modules: host({ "Releases.justUpdated": true }) });
   await app.waitUntil(() => app.shows("What's new in outpost 0.11.0") && app.shows("New here."));

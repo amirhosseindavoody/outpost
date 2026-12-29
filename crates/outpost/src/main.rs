@@ -403,7 +403,7 @@ fn update_bin_dir() -> Result<PathBuf> {
 fn handle_update(args: &[String]) -> Result<()> {
     let host = Target::daemon_target_from_arguments_for("update", args)?;
     let manifest = manifest_url()?;
-    let program = env::current_exe()?;
+    let program = outpost::desktop::this_program()?;
     if env::var_os("OUTPOST_UPDATE_BIN_DIR").is_none() && outpost::desktop::window_of(&program).is_some() {
         let version = outpost::desktop::update(&manifest, &program)?;
         println!("Updated outpost and its window to {version}. Open it again to use it.");
@@ -449,7 +449,7 @@ fn launch(target: Option<Target>) -> Result<()> {
 }
 
 fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<()> {
-    let program = env::current_exe()?;
+    let program = outpost::desktop::this_program()?;
     let checkout = env::var_os("OUTPOST_APP_DIR").map(PathBuf::from);
     let window = outpost::desktop::window_of(&program).filter(|_| checkout.is_none());
     let mut command = match &window {

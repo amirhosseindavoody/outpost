@@ -37,6 +37,12 @@ impl Releases {
         open_after()
     }
 
+    /// Lets terminals find `outpost`, and says where it is and whether they
+    /// look there.
+    pub fn install_command() -> Result<String, String> {
+        install_command()
+    }
+
     /// Whether this is the first start since an update. Asking remembers the version.
     pub fn just_updated() -> bool {
         just_updated()
@@ -56,7 +62,7 @@ fn copy() -> Option<PathBuf> {
     if cfg!(windows) {
         return None;
     }
-    desktop::program_of(&env::current_exe().ok()?)
+    desktop::program_of(&desktop::this_program().ok()?)
 }
 
 /// The program that an update replaces on Windows, where the client is one file.
@@ -113,6 +119,20 @@ fn install() -> Result<(), String> {
 fn open_after() -> Result<bool, String> {
     let Some(program) = copy() else { return Ok(false) };
     desktop::open_after(&program, std::process::id()).map(|()| true).map_err(|error| format!("{error:#}"))
+}
+
+#[cfg(unix)]
+fn install_command() -> Result<String, String> {
+    let program = copy().ok_or("This window came with no command line.")?;
+    let link = desktop::install_command(&program).map_err(|error| format!("{error:#}"))?;
+    // A Mac app isn't told of the shell's PATH, which has this one.
+    let found = link.parent().is_some_and(|folder| desktop::on_path(folder) || folder == std::path::Path::new("/usr/local/bin"));
+    Ok(json!({ "path": link, "folder": link.parent(), "found": found }).to_string())
+}
+
+#[cfg(windows)]
+fn install_command() -> Result<String, String> {
+    Err("The installer puts outpost on PATH.".to_owned())
 }
 
 #[cfg(windows)]

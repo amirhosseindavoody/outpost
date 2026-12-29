@@ -46,10 +46,56 @@ pub fn program_of(window: &Path) -> Option<PathBuf> {
     (window_of(&program)? == window).then_some(program)
 }
 
+/// The running program. macOS tells of the link that it was started by, which
+/// lies beside none of the others.
+pub fn this_program() -> std::io::Result<PathBuf> {
+    let program = env::current_exe()?;
+    if cfg!(target_os = "macos") { fs::canonicalize(program) } else { Ok(program) }
+}
+
+/// Links `outpost` from a folder where terminals look for programs, for the
+/// downloads that no installer puts there. Returns the link, or the program
+/// itself where terminals find it already.
+#[cfg(unix)]
+pub fn install_command(program: &Path) -> Result<PathBuf> {
+    let target = match image_of(program) {
+        Some(image) => image,
+        None if program.parent().is_some_and(on_path) => return Ok(program.to_path_buf()),
+        None => program.to_path_buf(),
+    };
+    let own = PathBuf::from(env::var_os("HOME").context("HOME is not set")?).join(".local/bin");
+    let everyone = Path::new("/usr/local/bin");
+    if cfg!(target_os = "macos") && let Ok(link) = link_command(&target, everyone) {
+        return Ok(link);
+    }
+    fs::create_dir_all(&own).with_context(|| format!("create {}", own.display()))?;
+    link_command(&target, &own)
+}
+
+/// Whether terminals look for programs in `folder`, as far as this program knows.
+pub fn on_path(folder: &Path) -> bool {
+    env::var_os("PATH").is_some_and(|path| env::split_paths(&path).any(|known| known == folder))
+}
+
+#[cfg(unix)]
+fn link_command(target: &Path, folder: &Path) -> Result<PathBuf> {
+    let link = folder.join("outpost");
+    let there = fs::symlink_metadata(&link);
+    ensure!(
+        there.is_err() || there.is_ok_and(|file| file.is_symlink()),
+        "{} is another copy of outpost. Remove it first",
+        link.display()
+    );
+    let new = folder.join(format!(".outpost-{}", std::process::id()));
+    std::os::unix::fs::symlink(target, &new).with_context(|| format!("write in {}", folder.display()))?;
+    fs::rename(&new, &link).with_context(|| format!("write {}", link.display()))?;
+    Ok(link)
+}
+
 /// The program `name` that came with the running one: beside it, or in the
 /// Resources of the Mac app whose window is running.
 pub fn companion(name: &str) -> Option<PathBuf> {
-    let program = env::current_exe().ok()?;
+    let program = this_program().ok()?;
     [program.with_file_name(name), program.with_file_name("../Resources/bin").join(name)]
         .into_iter()
         .find(|path| path.is_file())
@@ -345,6 +391,20 @@ mod tests {
         }
         let left: Vec<_> = fs::read_dir(hold.0.join("here")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
         assert!(!left.iter().any(|name| name.to_string_lossy().starts_with(".outpost-update")), "{left:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_command_follows_the_copy_that_made_it_last() {
+        let hold = Cleanup(temp_dir("link-command").unwrap());
+        for copy in ["one", "two"] {
+            let link = link_command(&hold.0.join(copy), &hold.0).unwrap();
+            assert_eq!(fs::read_link(&link).unwrap(), hold.0.join(copy));
+        }
+        fs::remove_file(hold.0.join("outpost")).unwrap();
+        fs::write(hold.0.join("outpost"), "a program").unwrap();
+        assert!(link_command(&hold.0.join("one"), &hold.0).is_err());
+        assert_eq!(fs::read_to_string(hold.0.join("outpost")).unwrap(), "a program");
     }
 
     #[cfg(target_os = "linux")]

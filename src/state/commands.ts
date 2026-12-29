@@ -151,6 +151,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "git-history", label: "Git: Show history", group: "Git", icon: "history" },
   { id: "git-file-history", label: "Git: Show file history", group: "Git", icon: "history" },
   { id: "check-updates", label: "Updates: Look for a new version", labelKey: "command.checkUpdates", group: "Preferences", icon: "download" },
+  { id: "install-command", label: "Terminal command: Install outpost", labelKey: "command.installCommand", group: "Preferences", icon: "terminal" },
   { id: "whats-new", label: "Updates: Show what's new in this version", labelKey: "command.whatsNew", group: "Preferences", icon: "info" },
   { id: "welcome", label: "Preferences: Set up theme, language and parts", labelKey: "command.welcome", group: "Preferences", icon: "sparkles" },
 ];
