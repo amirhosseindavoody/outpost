@@ -669,6 +669,7 @@ pub fn prepare_workspace_replace(
     let (candidates, mut truncated) = crate::search::collect_candidate_paths(
         workspace,
         &snapshot,
+        &matcher,
         &filter,
         respect_ignore,
         files,
@@ -693,8 +694,9 @@ pub fn prepare_workspace_replace(
             scanned_bytes += buf.text.len();
             buf.text.clone()
         } else {
+            let left = MAX_REPLACE_BYTES.saturating_sub(scanned_bytes);
             let Ok((maybe_text, count, incomplete)) =
-                workspace.search_read(&path, MAX_REPLACE_BYTES.saturating_sub(scanned_bytes))
+                workspace.search_read(&path, left.min(BUFFER_LIMIT))
             else {
                 continue;
             };

@@ -50,6 +50,19 @@ On a host that has only `outpostd` (one the Windows client or an SSH connection 
 
 Save named SSH targets in `remotes.json`, such as `{"lab": "dev@host:~/project"}`. Connect to a saved target with `outpost ssh lab`.
 
+## Speed and size checks
+
+```sh
+cargo xtask bench            # builds the daemon with optimizations and measures it against budgets
+cargo xtask bench --files N  # the same with another number of source files (default 50,000)
+cargo xtask lines            # checks that no source file is longer than its limit
+cargo xtask lines --update   # lowers the limits of files that got shorter
+```
+
+`bench` makes a workspace of its own under `target/`, starts a daemon with folders of its own, and prints each number beside its budget: starting, Quick Open, search, how fast a window hears of a changed file, a terminal's echo, a 256 MB file, and memory. CI runs it on every pull request and fails when a number is over. The budgets, in `xtask/src/bench.rs`, are about three times what a four-core GitHub runner measured, so they catch something that became several times slower. If a change can affect speed, put the numbers from before and after in its pull request.
+
+`lines` keeps source files under 1,500 lines. The files that were longer when the limit came are listed in `xtask/lines.txt` with the length they had: they may shrink and may not grow. Tests don't count.
+
 ## Config and state files
 
 | Purpose | Host | Default path | Env override |

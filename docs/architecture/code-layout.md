@@ -14,6 +14,7 @@
 │   ├── outpost-protocol/    frames, requests, responses, events, block CLI
 │   ├── outpostd/            the daemon
 │   └── outpost/             the CLI and the client library
+├── xtask/                   `cargo xtask`: benchmarks against budgets, the limit on file length
 ├── ext/outpost-native/      the Rust module the TSX app calls
 ├── ci/live/                 live runs that drive the real app on a debug runner
 ├── scripts/                 install, package and debug-runner scripts
@@ -36,6 +37,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `large.rs` | Files over 1 MiB: a piece table on disk plus a journal. |
 | `pty.rs`, `shell.rs` | Terminals, the shell to start, and the environment it gets. |
 | `git.rs`, `graph.rs`, `worktree.rs` | Git status, diffs, hunks, the commit graph and worktrees. |
+| `files.rs` | The workspace's file list and its ignore rules, and work on many files over several threads. |
 | `search.rs`, `workspace_edit.rs` | Quick open, search and replace, and multi-file edits with rollback. |
 | `lsp.rs`, `lsp/` | Language server processes, installs and their lifecycle. |
 | `agent/` | Agent sessions: ACP, Codex and Claude JSON lines, processes, the mock agent. |

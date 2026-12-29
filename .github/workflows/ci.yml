@@ -41,8 +41,12 @@ jobs:
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo clippy --locked --manifest-path ext/outpost-native/Cargo.toml --all-targets -- -D warnings
+      - name: Check the length of source files
+        run: cargo xtask lines
       - name: Test the workspace
-        run: cargo test --locked
+        run: cargo test --locked --workspace
+      - name: Measure the daemon against its budgets
+        run: cargo xtask bench
       - name: Test the native bridge
         run: cargo test --locked --manifest-path ext/outpost-native/Cargo.toml
       - name: Check and test the app
