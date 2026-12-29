@@ -49,6 +49,7 @@ These pages are grouped by the question they answer. Each page is short and link
 - [Sidebar views](ui/sidebar.md): Explorer, Source Control, Agents, Search and Tours.
 - [The dock](ui/dock.md): tabs, groups, splits and drag to dock.
 - [Editor and viewers](ui/editor-and-viewers.md)
+- [Vim keys](ui/vim.md)
 - [Explorer](ui/explorer.md)
 - [Terminal panel and terminal blocks](ui/terminal.md)
 - [Agent Manager](ui/agent-manager.md)

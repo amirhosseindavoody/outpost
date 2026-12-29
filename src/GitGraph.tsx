@@ -1,10 +1,11 @@
-import { Scroll, Text, View, signal } from "nsh";
+import { Scroll, Text, View, signal, type ScrollRef } from "nsh";
 import { Button } from "nsh/base";
 import { GRAPH_DOT_SIZE, GRAPH_ROW_HEIGHT, graphSegments, graphWidth } from "./gitGraphLayout";
 import { formatGitDate, type GitGraphRow } from "./gitReview";
 import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
+import { takeKeys, type Place } from "./vim/places";
 
 const AUTHOR_MIN_WIDTH = 360;
 
@@ -26,6 +27,22 @@ export function GitGraph(props: {
   const paneWidth = signal(0);
   const laneWidth = () => graphWidth(props.rows);
   const showAuthor = () => paneWidth() >= AUTHOR_MIN_WIDTH;
+
+  // The row Vim's keys are on; Enter or `o` opens it.
+  const cursor = signal<string | null>(null);
+  let list: ScrollRef | undefined;
+  const goTo = (index: number) => {
+    const at = Math.max(0, Math.min(props.rows.length - 1, index));
+    cursor.set(props.rows[at]?.sha ?? null);
+    list?.scrollTo({ y: Math.max(0, at * GRAPH_ROW_HEIGHT - props.height / 2), animated: false });
+  };
+  const at = () => props.rows.findIndex((row) => row.sha === (cursor() ?? props.selected));
+  const place: Place = {
+    move: (steps) => goTo(at() < 0 ? 0 : at() + steps),
+    half: (direction) => goTo(at() + direction * Math.round(props.height / GRAPH_ROW_HEIGHT / 2)),
+    edge: (end) => goTo(end ? props.rows.length - 1 : 0),
+    open: () => { const sha = cursor(); if (sha) props.onSelect(sha); },
+  };
 
   return (
     <View style={{ flexShrink: 0 }}>
@@ -64,6 +81,8 @@ export function GitGraph(props: {
       <If when={!props.collapsed}>
         <Scroll
           testID="git-graph-list"
+          ref={(ref) => { list = ref; }}
+          onMouseUp={() => takeKeys(place)}
           style={{ height: props.height }}
           onLayout={({ bounds }) => {
             const next = Math.round(bounds.size.width);
@@ -86,7 +105,7 @@ export function GitGraph(props: {
                     testID={"git-graph-row-" + row().short_sha}
                     selected={active()}
                     disabled={props.loading}
-                    onPress={() => props.onSelect(row().sha)}
+                    onPress={() => { cursor.set(row().sha); props.onSelect(row().sha); }}
                     hoverStyle={{ backgroundColor: colors.accent }}
                     selectedStyle={{ backgroundColor: colors.selected }}
                     style={{
@@ -96,7 +115,7 @@ export function GitGraph(props: {
                       gap: space.snug,
                       paddingRight: space.cozy,
                       borderRadius: radius.base,
-                      backgroundColor: active() ? colors.selected : "transparent",
+                      backgroundColor: active() ? colors.selected : cursor() === row().sha ? colors.accent : "transparent",
                     }}
                   >
                     <View style={{ width: laneWidth(), height: GRAPH_ROW_HEIGHT, position: "relative", flexShrink: 0, overflow: "hidden" }}>

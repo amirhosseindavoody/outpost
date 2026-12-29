@@ -2,6 +2,7 @@ import { View, effect, signal, untracked, type JSX } from "nsh";
 import { IconButton } from "../Icon";
 import { t } from "../i18n";
 import { Button, colors, layout, space } from "../ui";
+import { takeKeys, zoomPlace } from "../vim/places";
 import { fitView, moveBy, stepScale, wheelScale, zoomAt, type Size, type ZoomView } from "./zoom";
 
 /**
@@ -51,6 +52,7 @@ export function ZoomControls(props: { zoom: Zoom; testID: string }) {
 /** The pane a zoomed picture is in. `children` gets the picture's size on screen. */
 export function ZoomPane(props: { zoom: Zoom; picture: Size; testID: string; children: (size: () => Size) => JSX.Element }) {
   let last: { x: number; y: number } | null = null;
+  const place = zoomPlace(props.zoom, () => props.picture.height);
   const size = () => ({
     width: Math.max(1, Math.round(props.picture.width * props.zoom.view().scale)),
     height: Math.max(1, Math.round(props.picture.height * props.zoom.view().scale)),
@@ -69,6 +71,7 @@ export function ZoomPane(props: { zoom: Zoom; picture: Size; testID: string; chi
           zoom.move(-(side ? e.delta.y : e.delta.x) * lines, side ? 0 : -e.delta.y * lines);
         }
       }}
+      onMouseUp={() => takeKeys(place)}
       onPinch={(e) => props.zoom.zoom(props.zoom.view().scale * (1 + e.delta), e.position)}
       onMouseMove={(e) => {
         const held = e.pressedButton === "left" || e.pressedButton === "middle";
