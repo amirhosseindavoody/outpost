@@ -39,6 +39,18 @@ test("parts that are turned off leave the window", async () => {
   expect(app.shows("id:palette-terminal")).toBe(false);
 });
 
+test("without the terminal nothing offers to run a command", async () => {
+  let reads = 0;
+  const commands = { "WorkspaceHost.read": async (path: string) => path.endsWith("commands.json") && ++reads ? '[{"id":"hi","title":"Say hi","command":"echo hi"}]' : "" };
+  const on = await configured("{}", commands);
+  await on.app.waitFor("id:dashboard-run-hi");
+  reads = 1;
+  const off = await configured('{"modules":{"terminal":false}}', commands);
+  await off.app.waitUntil(() => reads > 1);
+  await off.app.waitFor("id:dashboard");
+  expect(off.app.shows("id:dashboard-commands")).toBe(false);
+});
+
 test("the first launch asks for a theme, a language and the parts", async () => {
   const { app, saved } = await configured("{}", { "WorkspaceHost.firstLaunch": true });
   await app.waitFor("id:welcome");

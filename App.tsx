@@ -437,6 +437,7 @@ function App() {
       await terminalActions.runLine(line);
     },
   });
+  const runnable = () => (modules().terminal ? runs.list() : []);
   const repositories = createRepositories();
   /** Every changed file, whichever repository it is in. */
   const changedEntries = () => [...(gitStatus()?.entries ?? []), ...repositories.elsewhere()];
@@ -2817,7 +2818,7 @@ function App() {
           icon: "command" as const,
           run: () => runPackageCommand(item),
         }))],
-      workspaceCommands: runs.list().map((item) => {
+      workspaceCommands: runnable().map((item) => {
           const trusted = workspaceTrust()?.choice === "trusted";
           return {
             id: workspaceCommandActionId(item.id),
@@ -4898,7 +4899,7 @@ function App() {
                       <Dashboard
                         name={activeWorkspaceName()}
                         recent={recentFiles()}
-                        commands={runs.list()}
+                        commands={runnable()}
                         tours={tours.list()}
                         trusted={workspaceTrust()?.choice === "trusted"}
                         closable={editor.files().length > 0}

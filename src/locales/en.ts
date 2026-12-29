@@ -673,7 +673,7 @@ export const en: Catalog = {
   "module.lsp.about": "Errors, completion and going to definitions.",
   "module.packages": "Packages",
   "module.packages.about": "Blocks, languages and formatters that packages add.",
-  "module.onHost": "Turned off for every window on this folder's host.",
+  "module.onHost": "Off means off for every window on this folder's host.",
   "module.sshOff": "SSH is turned off in Settings, Parts",
   "run.new": "New run configuration",
   "run.change": "Change the run configuration",
