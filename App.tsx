@@ -155,7 +155,7 @@ import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
 import { Welcome } from "./src/welcome/Welcome";
 import { isAbsolutePath } from "./src/absolutePath";
 import { endsHold, holdMenu } from "./src/ui/holdMenu";
-import { WslChoices, distributionOf } from "./src/workspace/WslChoices";
+import { WorkspaceForm } from "./src/workspace/WorkspaceForm";
 import { createFormatter } from "./src/format";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
 import { trustState, type WorkspaceTrustState } from "./src/state/trust";
@@ -3951,30 +3951,8 @@ function App() {
                   </If>
                 </View>
                 <If when={workspaceForm()}>
-                  <View style={{ paddingTop: space.cozy, gap: space.cozy, borderTopWidth: 1, borderColor: colors.border }}>
-                    <Input testID="workspace-name" value={workspaceName()} placeholder="Name"
-                      autoCorrect={false}
-                      onChange={({ value }) => workspaceName.set(value)}
-                      onSubmit={saveWorkspaceForm}
-                      style={styles.compactInput} />
-                    <Input testID="workspace-target" value={workspaceTargetInput()} placeholder="Path or user@host:path"
-                      autoCorrect={false} autoCapitalize="none"
-                      onChange={({ value }) => workspaceTargetInput.set(value)}
-                      onSubmit={saveWorkspaceForm}
-                      style={styles.compactInput} />
-                    <WslChoices onPick={(target) => {
-                      workspaceTargetInput.set(target);
-                      if (!workspaceName().trim()) workspaceName.set(distributionOf(target) ?? "");
-                    }} />
-                    <View style={{ flexDirection: "row", gap: space.cozy }}>
-                      <Button testID="workspace-save" onPress={saveWorkspaceForm} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
-                        <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Save</Text>
-                      </Button>
-                      <Button testID="workspace-cancel" onPress={() => workspaceForm.set(false)} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base }}>
-                        <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Cancel</Text>
-                      </Button>
-                    </View>
-                  </View>
+                  <WorkspaceForm name={workspaceName} target={workspaceTargetInput} inputStyle={styles.compactInput}
+                    onSave={saveWorkspaceForm} onCancel={() => workspaceForm.set(false)} />
                 </If>
               </Appear>
             </Popover>
