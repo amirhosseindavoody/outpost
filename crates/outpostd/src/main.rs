@@ -1,6 +1,7 @@
 // See clippy.toml: only modules that keep outpost's own files write by path.
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[allow(clippy::disallowed_methods, reason = "writes the record of agent sessions")]
 mod agent;
 mod agent_setup;
 mod archive;
@@ -31,6 +32,7 @@ mod program;
 mod pty;
 mod runtime;
 mod search;
+#[allow(clippy::disallowed_methods, reason = "writes the socket")]
 mod server;
 mod shell;
 mod stream;
@@ -56,8 +58,8 @@ fn main() -> anyhow::Result<()> {
         return result;
     }
     match args.as_slice() {
-        [] => server::listen(),
-        [flag] if flag == "--socket" => server::listen(),
+        [] => listen(),
+        [flag] if flag == "--socket" => listen(),
         [flag] if flag == "--stdio" => server::stdio(),
         [flag] if flag == "--version" => {
             println!(
@@ -75,4 +77,12 @@ fn main() -> anyhow::Result<()> {
         }
         _ => anyhow::bail!("usage: outpostd [--socket | --stdio | --version]"),
     }
+}
+
+fn listen() -> anyhow::Result<()> {
+    if let Some(path) = outpost_protocol::local::login_path() {
+        // SAFETY: no other thread of the daemon runs yet that reads the environment.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+    server::listen()
 }

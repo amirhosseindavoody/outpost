@@ -1,5 +1,3 @@
-#![allow(clippy::disallowed_methods, reason = "writes the socket")]
-
 use crate::{
     buffer::Buffers,
     shell::{ConfigState, Shell},
@@ -89,10 +87,6 @@ pub fn listen() -> Result<()> {
         Err(fs::TryLockError::Error(error)) => return Err(error.into()),
     }
     crate::host::note_holder(&dir)?;
-    if let Some(path) = local::login_path() {
-        // SAFETY: no other thread of the daemon runs yet that reads the environment.
-        unsafe { std::env::set_var("PATH", path) };
-    }
 
     let config = Arc::new(Mutex::new(ConfigState::load()?));
     let buffers = Arc::new(Mutex::new(Buffers::new()?));
