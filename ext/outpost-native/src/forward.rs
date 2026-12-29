@@ -62,6 +62,13 @@ pub(crate) fn forward(port: u16) -> Result<String, String> {
                     .into(),
             );
         }
+        // WSL shares this computer's localhost.
+        Target::Ssh { ref host, .. } if outpost::hosts::distribution(host).is_some() => Forwarded {
+            port,
+            local_port: port,
+            url: format!("http://localhost:{port}/"),
+            tunnel: false,
+        },
         Target::Ssh { host, .. } => {
             let mut forwards = FORWARDS.lock().map_err(|_| "Port forwards lock failed")?;
             let map = forwards.get_or_insert_with(HashMap::new);

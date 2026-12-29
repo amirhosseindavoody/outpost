@@ -1,4 +1,5 @@
 /** Bounded terminal scrollback search and the saved view of a shell. */
+import { isAbsolutePath } from "./absolutePath";
 
 export const SCROLLBACK_MAX_CHARS = 64 * 1024;
 export const SCROLLBACK_MAX_LINES = 4000;
@@ -26,6 +27,8 @@ export type ResumeCommand = { command: string; cwd: string };
 
 /** The shell line that runs a resume command in its directory. */
 export function resumeLine(resume: ResumeCommand): string {
+  // PowerShell doubles a quote and, before version 7, has no `&&`.
+  if (/^[A-Za-z]:/.test(resume.cwd)) return `cd '${resume.cwd.replace(/'/g, "''")}'; ${resume.command}\r`;
   const quoted = "'" + resume.cwd.replace(/'/g, "'\\''") + "'";
   return resume.cwd ? `cd -- ${quoted} && ${resume.command}\r` : `${resume.command}\r`;
 }
@@ -36,7 +39,7 @@ function sanitizeResume(value: unknown): ResumeCommand | undefined {
   const command = typeof record.command === "string" ? record.command.trim() : "";
   const cwd = typeof record.cwd === "string" ? record.cwd : "";
   if (!command || command.length > 1024 || /[\u0000-\u001f\u007f]/.test(command)) return;
-  if (cwd && (!cwd.startsWith("/") || cwd.length > 1024 || /[\u0000-\u001f\u007f]/.test(cwd))) return;
+  if (cwd && (!isAbsolutePath(cwd) || cwd.length > 1024 || /[\u0000-\u001f\u007f]/.test(cwd))) return;
   return { command, cwd };
 }
 

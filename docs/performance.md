@@ -1,0 +1,23 @@
+# How fast outpost is
+
+Measured from outside, by what is on the screen, with the packaged Linux app on December 29, 2026. The computer was a cloud machine with four processor cores and **no graphics card**, so every frame was drawn by the processor; a computer with a screen of its own is quicker.
+
+| What | Measured | Budget in CI |
+| --- | --- | --- |
+| Start to a drawn window | 148 ms | 3000 ms |
+| Start to the folder's files on screen | 197 ms | 4000 ms |
+| Opening a 1 GB file | 99 ms | 3000 ms |
+| Key press to the letter on screen | 12.8 ms | 80 ms |
+| Wheel to the moved text on screen | 8.9 ms | 80 ms |
+| Memory of the window, a folder open | 109 MB | 260 MB |
+| Memory of the window, a 100 MB file open too | 131 MB | 330 MB |
+
+Each time is the middle one of several tries: three starts, forty letters, forty turns of the wheel. The first start after the computer was switched on takes longer, since the program is read from the disk. Memory is the window's own share; the daemon that serves the folder has [budgets of its own](building.md#speed-and-size-checks), such as listing 50,000 files and searching them.
+
+Measure it yourself with the tar.gz of the Linux app:
+
+```sh
+scripts/measure-window.py outpost-desktop-<version>-linux-x86_64/bin/outpost --check
+```
+
+It opens the app on a display of its own (`Xvfb`) with an empty home folder, so your settings and your open windows are left alone. The budgets are loose, because CI computers are shared and slow: they catch a change that makes the window several times slower, not a few percent.

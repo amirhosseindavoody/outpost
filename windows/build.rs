@@ -48,6 +48,22 @@ fn main() {
 
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("assets.rs");
     fs::write(out, table).expect("write assets.rs");
+
+    // The program's own picture, name and version, as Explorer shows them.
+    if env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        println!("cargo:rerun-if-changed=../assets/app/outpost.ico");
+        println!("cargo:rerun-if-changed=../nsh.json");
+        let manifest = fs::read_to_string("../nsh.json").expect("read nsh.json");
+        let version = manifest.split("\"version\": \"").nth(1).and_then(|rest| rest.split('"').next()).expect("version");
+        winresource::WindowsResource::new()
+            .set_icon("../assets/app/outpost.ico")
+            .set("ProductName", "outpost")
+            .set("FileDescription", "outpost")
+            .set("FileVersion", version)
+            .set("ProductVersion", version)
+            .compile()
+            .expect("compile the program's resources");
+    }
 }
 
 /// Every file under `dir`, as a `/`-separated path relative to `root`.

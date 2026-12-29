@@ -44,7 +44,7 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 
 ## Budgets for speed
 
-**Choice:** `cargo xtask bench` measures the daemon and fails over a written budget, in CI too.
+**Choice:** `cargo xtask bench` measures the daemon and `scripts/measure-window.py` the window, and both fail over a written budget, in CI too. The window is measured by its pixels: from a key press to the letter on screen. See [how fast outpost is](../performance.md).
 
 **Why:** "fast" that nobody measures stops being true without anyone noticing.
 

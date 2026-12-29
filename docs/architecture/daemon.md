@@ -1,6 +1,6 @@
 # The daemon
 
-`outpostd` owns everything about a workspace that should survive a closed window. It runs only on Linux, as the user who owns the code.
+`outpostd` owns everything about a workspace that should survive a closed window. It runs on Linux, macOS and Windows, as the user who owns the code. What differs between them is in `crates/outpostd/src/host.rs`: private files, programs, process groups and how a path is written. On Windows a terminal is a ConPTY with PowerShell (or `terminal.shell`), and the daemon can't tell which folder its shell moved to: links in it are looked up from the workspace's root.
 
 ## Starting and finding it
 

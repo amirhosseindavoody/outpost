@@ -55,7 +55,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `documents.rs` | PDF pages (`documents/pdf.rs`, with poppler), LaTeX (`latex.rs`), Word (`word.rs`) and spreadsheets (`sheet.rs`), sent as pictures, Markdown and rows. |
 | `packages.rs` | Packages: the switches per workspace, settings and requirements. `packages/check.rs` reads manifests, and `packages/install.rs` installs from the official list, Git, a folder or a ZIP. |
 | `runtime.rs` | Package blocks as long-lived programs: start, calls, views, services that start with the workspace. |
-| `watch.rs` | The folder watch: what changed on disk, in batches, for the event streams and the bus. |
+| `watch.rs` | The folder watch: what changed on disk, read from inotify on Linux and FSEvents on macOS, in batches, for the event streams and the bus. |
 | `bus.rs` | The workspace's event bus behind `events_poll`, `outpost events --topic` and package subscriptions. |
 | `formatters.rs` | Formatting with Prettier, Black and other programs, a table of them and how each runs. |
 | `commands.rs` | The client-command queue behind `outpost open`, `run` and `show`. |

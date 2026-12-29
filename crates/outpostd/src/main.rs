@@ -1,70 +1,43 @@
-#[cfg(unix)]
 mod agent;
-#[cfg(unix)]
 mod agent_setup;
 mod archive;
-#[cfg(unix)]
 mod blocks;
-#[cfg(unix)]
 mod buffer;
-#[cfg(unix)]
 mod checkpoint;
-#[cfg(unix)]
 mod bus;
-#[cfg(unix)]
 mod cli;
-#[cfg(unix)]
 mod commands;
-#[cfg(unix)]
 mod documents;
-#[cfg(unix)]
 mod events;
 mod exclude;
-#[cfg(unix)]
 mod files;
-#[cfg(unix)]
 mod formatters;
 mod git;
-#[cfg(unix)]
 mod graph;
-#[cfg(unix)]
+mod host;
 mod install;
-#[cfg(unix)]
 mod large;
-#[cfg(unix)]
 mod lsp;
-#[cfg(unix)]
 mod memory;
 mod names;
-#[cfg(unix)]
 mod packages;
 mod ports;
-#[cfg(unix)]
+#[cfg(all(test, unix))]
+#[path = "../tests/support/program.rs"]
+mod program;
 mod pty;
-#[cfg(unix)]
 mod runtime;
-#[cfg(unix)]
 mod search;
-#[cfg(unix)]
 mod server;
-#[cfg(unix)]
 mod shell;
-#[cfg(unix)]
 mod stream;
-#[cfg(unix)]
 mod textfile;
-#[cfg(unix)]
 mod trust;
-#[cfg(unix)]
 mod watch;
-#[cfg(unix)]
 mod workspace;
-#[cfg(unix)]
 mod workspace_edit;
-#[cfg(unix)]
 mod worktree;
 
-#[cfg(unix)]
 fn main() -> anyhow::Result<()> {
     use std::env;
     let args = env::args().skip(1).collect::<Vec<_>>();
@@ -99,10 +72,4 @@ fn main() -> anyhow::Result<()> {
         }
         _ => anyhow::bail!("usage: outpostd [--socket | --stdio | --version]"),
     }
-}
-
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("outpostd requires a Unix host. Use outpost over SSH from Windows.");
-    std::process::exit(1);
 }

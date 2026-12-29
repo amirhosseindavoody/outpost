@@ -4,8 +4,8 @@ outpost is three programs that talk one protocol:
 
 | Program | Runs on | Job |
 | --- | --- | --- |
-| `outpost` desktop app | Your machine (Linux, or Windows as the portable `outpost.exe`) | Draws the window with [Native Shell](https://nsh.dev). Holds no project state of its own beyond layout and drafts it can rebuild. |
-| `outpostd` daemon | The machine with the code (Linux only) | Owns the workspace: files, buffers, terminals, Git, language servers, agent sessions, package blocks and the block registry. |
+| `outpost` desktop app | Your machine (Linux, macOS or Windows) | Draws the window with [Native Shell](https://nsh.dev). Holds no project state of its own beyond layout and drafts it can rebuild. |
+| `outpostd` daemon | The machine with the code (Linux, macOS or Windows) | Owns the workspace: files, buffers, terminals, Git, language servers, agent sessions, package blocks and the block registry. |
 | `outpost` CLI | Either machine, and inside every terminal the daemon starts | Opens the app, controls the daemon, and drives a running window or its blocks from a script. |
 
 ```mermaid

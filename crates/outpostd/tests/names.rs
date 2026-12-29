@@ -11,7 +11,7 @@ use std::fs;
 #[test]
 fn definitions_and_usages_come_by_name_without_a_server_and_from_the_open_text() {
     let daemon = Daemon::start_with_config(
-        tempfile::tempdir().unwrap(),
+        support::folder(),
         serde_json::json!({"lsp": {"servers": []}}),
     );
     let root = daemon.workspace().canonicalize().unwrap();

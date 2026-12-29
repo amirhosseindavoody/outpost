@@ -1,11 +1,17 @@
 //! Shared launcher arguments and synchronous daemon client.
 
+pub mod desktop;
 pub mod devcontainer;
+pub mod hosts;
+#[cfg(all(test, unix))]
+#[path = "../../outpostd/tests/support/program.rs"]
+mod program;
 pub mod portable;
 pub mod release;
 pub mod remote;
 pub mod remotes;
 pub mod update;
+mod windows_host;
 
 /// The release version shared by the client, the daemon and the Windows app.
 pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -254,8 +260,8 @@ impl Target {
             Self::Local(path) => path,
         };
         let path = if let Ok(suffix) = path.strip_prefix("~") {
-            let home = env::var_os("HOME").context("HOME is required to expand ~")?;
-            PathBuf::from(home).join(suffix)
+            let home = env::home_dir().context("the home folder is needed to expand ~")?;
+            home.join(suffix)
         } else if path.is_absolute() {
             path
         } else {
@@ -266,6 +272,15 @@ impl Target {
 }
 
 fn remote_parts(value: &str) -> Option<(&str, &str)> {
+    // `wsl:<distribution>:<path>`, unless what follows is a path already.
+    if let Some(rest) = value.strip_prefix("wsl:")
+        && let Some(colon) = rest.find(':')
+        && colon > 0
+        && !rest[..colon].contains(['/', '\\', '~'])
+    {
+        let (host, path) = value.split_at("wsl:".len() + colon);
+        return Some((host, &path[1..]));
+    }
     let first_colon = value.find(':')?;
     let delimiter = match value[..first_colon].find('[') {
         Some(open) => value[open..].find("]:")? + open + 1,
@@ -313,13 +328,15 @@ impl Client {
                 Self::local()?,
                 path.to_str().context("workspace path must be UTF-8")?,
             ),
-            Target::Ssh { host, path } => (Self::ssh(host)?, path.as_str()),
+            Target::Ssh { host, path } => (Self::connect_daemon_ssh(host)?, path.as_str()),
             Target::Container { container, path } => {
                 let user = container_remote_user();
                 (Self::container(container, user.as_deref())?, path.as_str())
             }
         };
-        client.handshake(&target)?;
+        if target.ssh_host().is_none() {
+            client.handshake(&target)?;
+        }
         let Response::Opened { root } = client.request(Request::Open { path: path.into() })? else {
             bail!("unexpected workspace response")
         };
@@ -327,7 +344,6 @@ impl Client {
         Ok(client)
     }
 
-    #[cfg(unix)]
     pub fn try_connect_existing_local() -> Result<Option<Self>> {
         let socket = outpost_protocol::local::runtime_dir()
             .context("resolve outpostd runtime directory")?
@@ -335,23 +351,14 @@ impl Client {
         Self::try_connect_existing_socket(&socket)
     }
 
-    #[cfg(unix)]
     pub fn connect_existing_local() -> Result<Self> {
         Self::try_connect_existing_local()?.context("outpostd is not running")
     }
 
-    #[cfg(unix)]
     fn try_connect_existing_socket(socket: &std::path::Path) -> Result<Option<Self>> {
-        let stream = match std::os::unix::net::UnixStream::connect(socket) {
+        let stream = match outpost_protocol::local::Stream::connect(socket) {
             Ok(stream) => stream,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-                ) =>
-            {
-                return Ok(None);
-            }
+            Err(error) if outpost_protocol::local::nobody(&error) => return Ok(None),
             Err(error) => return Err(error).context("connect to running outpostd"),
         };
         let mut client = Self::socket(stream)?;
@@ -359,19 +366,9 @@ impl Client {
         Ok(Some(client))
     }
 
-    #[cfg(all(unix, test))]
+    #[cfg(all(test, unix))]
     fn connect_existing_socket(socket: &std::path::Path) -> Result<Self> {
         Self::try_connect_existing_socket(socket)?.context("outpostd is not running")
-    }
-
-    #[cfg(not(unix))]
-    pub fn try_connect_existing_local() -> Result<Option<Self>> {
-        bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
-    }
-
-    #[cfg(not(unix))]
-    pub fn connect_existing_local() -> Result<Self> {
-        bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
     }
 
     pub fn connect_daemon_local() -> Result<Self> {
@@ -381,11 +378,19 @@ impl Client {
     }
 
     pub fn connect_daemon_ssh(host: &str) -> Result<Self> {
-        let mut client = Self::ssh(host)?;
-        client.handshake(&Target::Ssh {
+        let target = Target::Ssh {
             host: host.into(),
             path: ".".into(),
-        })?;
+        };
+        let mut client = Self::ssh(host)?;
+        match client.handshake(&target) {
+            // The host may run Windows, which nothing asked it about yet.
+            Err(_) if !hosts::known_windows(host) && hosts::is_windows(host) => {
+                client = Self::ssh(host)?;
+                client.handshake(&target)?;
+            }
+            told => told?,
+        }
         Ok(client)
     }
 
@@ -434,8 +439,7 @@ impl Client {
         }
     }
 
-    #[cfg(unix)]
-    fn socket(stream: std::os::unix::net::UnixStream) -> Result<Self> {
+    fn socket(stream: outpost_protocol::local::Stream) -> Result<Self> {
         let closer = stream.try_clone()?;
         let mut client = Self::new(stream.try_clone()?, stream, None);
         client.shutdown = Some(Box::new(move || {
@@ -444,13 +448,9 @@ impl Client {
         Ok(client)
     }
 
-    #[cfg(unix)]
     fn local() -> Result<Self> {
         let daemon = env::var_os("OUTPOST_DAEMON")
-            .or_else(|| {
-                let sibling = env::current_exe().ok()?.with_file_name("outpostd");
-                sibling.is_file().then(|| sibling.into_os_string())
-            })
+            .or_else(|| desktop::own_daemon().map(PathBuf::into_os_string))
             .unwrap_or_else(|| "outpostd".into());
         let stream = outpost_protocol::local::connect_or_start(&daemon).context(
             "connect to or start outpostd (build it alongside outpost or set OUTPOST_DAEMON)",
@@ -458,36 +458,20 @@ impl Client {
         Self::socket(stream)
     }
 
-    #[cfg(not(unix))]
-    fn local() -> Result<Self> {
-        bail!(
-            "local workspaces require a Unix daemon; use outpost ssh [user@]host:path from Windows"
-        )
-    }
-
     fn ssh(host: &str) -> Result<Self> {
-        let mut command = Command::new("ssh");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let destination = ssh_destination(host);
+        let mut command = if hosts::known_windows(host) {
+            hosts::remote(host, windows_host::STDIO)
+        } else {
+            hosts::shell(
+                host,
+                r#"if [ -x "$HOME/.local/share/outpost/bin/outpostd" ]; then exec "$HOME/.local/share/outpost/bin/outpostd" --stdio; else exec outpostd --stdio; fi"#,
+            )
+        };
         let mut child = command
-            .args([
-                "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "--",
-                &destination,
-                r#"sh -c 'if [ -x "$HOME/.local/share/outpost/bin/outpostd" ]; then exec "$HOME/.local/share/outpost/bin/outpostd" --stdio; else exec outpostd --stdio; fi'"#,
-            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .context("launch OpenSSH client")?;
+            .with_context(|| format!("start {}", if hosts::distribution(host).is_some() { "wsl.exe" } else { "the OpenSSH client" }))?;
         let input = child.stdout.take().unwrap();
         let output = child.stdin.take().unwrap();
         Ok(Self::new(input, output, Some(child)))
@@ -666,7 +650,6 @@ impl Client {
     }
 }
 
-#[cfg(unix)]
 pub fn stop_local_daemon() -> Result<bool> {
     let Some(mut client) = Client::try_connect_existing_local()? else {
         return Ok(false);
@@ -677,21 +660,10 @@ pub fn stop_local_daemon() -> Result<bool> {
     Ok(true)
 }
 
-#[cfg(not(unix))]
-pub fn stop_local_daemon() -> Result<bool> {
-    bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
-}
-
-#[cfg(unix)]
 pub fn restart_local_daemon() -> Result<DaemonStatusInfo> {
     let _ = stop_local_daemon()?;
     let mut client = Client::connect_daemon_local()?;
     client.daemon_status()
-}
-
-#[cfg(not(unix))]
-pub fn restart_local_daemon() -> Result<DaemonStatusInfo> {
-    bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
 }
 
 pub fn stop_ssh_daemon(host: &str) -> Result<bool> {
@@ -893,6 +865,10 @@ fn container_daemon_binary() -> Result<PathBuf> {
         );
         return Ok(path);
     }
+    // Containers run Linux, whatever this computer runs.
+    if !cfg!(target_os = "linux") {
+        return remote::container_artifact();
+    }
     let sibling = env::current_exe()
         .context("find the current executable")?
         .with_file_name("outpostd");
@@ -1044,6 +1020,15 @@ mod tests {
         assert!(Target::daemon_target_from_arguments(&["ssh".into(), "-bad".into()]).is_err());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_is_no_host() {
+        for path in [r"C:\work", "C:/work", "D:"] {
+            assert_eq!(Target::parse(path).unwrap(), Target::Local(path.into()));
+        }
+        assert_eq!(Target::parse("lab:C:/work").unwrap(), Target::Ssh { host: "lab".into(), path: "C:/work".into() });
+    }
+
     #[test]
     fn parses_container_targets_without_changing_ssh_or_local_forms() {
         assert_eq!(
@@ -1190,12 +1175,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn connect_existing_socket_errors_when_absent_and_reloads_when_listening() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("outpost-cli-test-{}-{unique}", std::process::id()));
+        // A socket's path has room for about a hundred bytes, and macOS's
+        // temporary folder takes half of them.
+        let dir = std::env::temp_dir().join(format!("op-cli{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("outpostd.sock");
         assert!(
@@ -1279,12 +1262,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn distinguishes_daemon_errors_from_transport_drops() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("outpost-err-test-{}-{unique}", std::process::id()));
+        // A socket's path has room for about a hundred bytes, and macOS's
+        // temporary folder takes half of them.
+        let dir = std::env::temp_dir().join(format!("op-err{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("outpostd.sock");
 
@@ -1351,7 +1332,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn installs_container_daemon_only_when_missing_or_stale() {
-        use std::os::unix::fs::PermissionsExt;
 
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1370,10 +1350,7 @@ mod tests {
             .replace("__LOG__", log_path.to_str().unwrap())
             .replace("__MODE__", mode_path.to_str().unwrap())
             .replace("__VERSION__", version);
-        std::fs::write(&script, body).unwrap();
-        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&script, permissions).unwrap();
+        crate::program::write_program(&script, &body);
 
         devcontainer::with_docker_program(&script, || {
             let run = |mode: &str| {

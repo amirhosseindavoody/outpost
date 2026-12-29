@@ -1,11 +1,9 @@
+use crate::host::{Careful, Private};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::env;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -44,7 +42,7 @@ fn default_eol() -> String {
 /// Draft files are named by [`Checkpoints::path`]: 64 lowercase hex digits plus `.json`.
 /// The same directory also holds the client's `state.json`, which is not a draft.
 fn is_draft_checkpoint_name(name: &std::ffi::OsStr) -> bool {
-    let bytes = name.as_bytes();
+    let bytes = name.as_encoded_bytes();
     let Some(hex) = bytes.strip_suffix(b".json") else {
         return false;
     };
@@ -60,37 +58,13 @@ pub struct Checkpoints {
 
 impl Checkpoints {
     pub fn new() -> Result<Self> {
-        let state = env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join(".local/state"))
-            })
-            .context("XDG_STATE_HOME or HOME is required for draft recovery")?;
-        fs::create_dir_all(&state).context("create state directory")?;
-        let dir = state.join("outpost");
-        match DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error).context("create private draft directory"),
-        }
-        let metadata = fs::symlink_metadata(&dir)?;
-        ensure!(
-            metadata.is_dir()
-                && metadata.uid() == rustix::process::geteuid().as_raw()
-                && metadata.mode() & 0o077 == 0,
-            "{} must be a private directory owned by the daemon user",
-            dir.display()
-        );
+        let dir = crate::host::state_dir()?;
         Ok(Self { dir })
     }
 
     fn path(&self, root: &Path, untitled: bool, path: &str) -> PathBuf {
         let mut hash = Sha256::new();
-        hash.update(root.as_os_str().as_bytes());
+        hash.update(root.as_os_str().as_encoded_bytes());
         hash.update([u8::from(untitled)]);
         hash.update(path.as_bytes());
         let name: String = hash
@@ -105,12 +79,7 @@ impl Checkpoints {
     fn read(&self, file_path: &Path) -> Result<Option<Draft>> {
         let file = match OpenOptions::new()
             .read(true)
-            .custom_flags(
-                (rustix::fs::OFlags::NOFOLLOW
-                    | rustix::fs::OFlags::NONBLOCK
-                    | rustix::fs::OFlags::NOCTTY)
-                    .bits() as i32,
-            )
+            .no_follow()
             .open(file_path)
         {
             Ok(file) => file,
@@ -185,7 +154,7 @@ impl Checkpoints {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .private()
             .open(&temp)?;
         let result = (|| -> Result<()> {
             file.write_all(&bytes)?;

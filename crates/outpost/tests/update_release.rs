@@ -15,7 +15,7 @@ fn scratch(label: &str) -> PathBuf {
 }
 
 fn file_url(path: &Path) -> String {
-    let text = path.display().to_string();
+    let text = path.display().to_string().replace('\\', "/");
     assert!(!text.contains('"'), "{text}");
     format!("file://{text}")
 }
@@ -61,24 +61,61 @@ with socketserver.TCPServer(("127.0.0.1", 0), Quiet) as httpd:
         line.push(byte[0]);
         assert!(line.len() < 16, "bad server port");
     }
-    let port = String::from_utf8(line).unwrap().parse().unwrap();
+    let port = String::from_utf8(line).unwrap().trim().parse().unwrap();
     (Server(child), port)
+}
+
+/// A program's name in this computer's releases.
+fn program(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Packs `files`, by name and content, as releases for this computer are.
+fn pack(archive: &Path, folder: &str, files: &[(&str, &[u8])]) {
+    let script = r#"
+import io, sys, tarfile, zipfile
+path, folder, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+files = [(name.split("=", 1)[0], bytes.fromhex(name.split("=", 1)[1])) for name in names]
+if path.endswith(".zip"):
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, body in files:
+            archive.writestr(name, body)
+else:
+    with tarfile.open(path, "w:gz") as archive:
+        for name, body in files:
+            info = tarfile.TarInfo(folder + name)
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+"#;
+    let files = files.iter().map(|(name, body)| {
+        let body: String = body.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{name}={body}")
+    });
+    let status = Command::new("python3")
+        .args(["-c", script, archive.to_str().unwrap(), folder])
+        .args(files)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn archive_name(version: &str, triple: &str) -> String {
+    let kind = if triple.contains("windows") { "zip" } else { "tar.gz" };
+    format!("outpost-{version}-{triple}.{kind}")
 }
 
 fn write_archive(dir: &Path, version: &str, triple: &str, client: &[u8], daemon: &[u8]) -> String {
     let folder = format!("outpost-{version}-{triple}");
-    let stage = dir.join(&folder);
-    fs::create_dir_all(&stage).unwrap();
-    fs::write(stage.join("outpost"), client).unwrap();
-    fs::write(stage.join("outpostd"), daemon).unwrap();
-    fs::write(stage.join("VERSION"), format!("{version}\n")).unwrap();
-    let archive_name = format!("{folder}.tar.gz");
-    let status = Command::new("tar")
-        .current_dir(dir)
-        .args(["-czf", &archive_name, &folder])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    let archive_name = archive_name(version, triple);
+    let number = format!("{version}\n");
+    let mut files = vec![("VERSION", number.as_bytes())];
+    let (outpost, outpostd) = (program("outpost"), program("outpostd"));
+    files.extend([(outpost.as_str(), client), (outpostd.as_str(), daemon)]);
+    if cfg!(windows) {
+        // The daemon for Linux hosts comes with it.
+        files.push(("outpostd", b"linux-daemon"));
+    }
+    pack(&dir.join(&archive_name), &format!("{folder}/"), &files);
     let sum = Command::new("sha256sum")
         .arg(&archive_name)
         .current_dir(dir)
@@ -111,8 +148,8 @@ fn update_command_installs_a_local_http_release() {
     let (server, port) = serve(&root);
     let manifest = manifest(&root, &archive, &format!("http://127.0.0.1:{port}"));
     let bin = scratch("bin");
-    fs::write(bin.join("outpost"), b"old-client").unwrap();
-    fs::write(bin.join("outpostd"), b"old-daemon").unwrap();
+    fs::write(bin.join(program("outpost")), b"old-client").unwrap();
+    fs::write(bin.join(program("outpostd")), b"old-daemon").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_outpost"))
         .arg("update")
         .env("OUTPOST_UPDATE_MANIFEST", &manifest)
@@ -128,10 +165,10 @@ fn update_command_installs_a_local_http_release() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Updated outpost 0.9.1"), "{stdout}");
-    assert_eq!(fs::read(bin.join("outpost")).unwrap(), b"new-client");
-    assert_eq!(fs::read(bin.join("outpostd")).unwrap(), b"new-daemon");
-    assert!(!bin.join(".outpost.new").exists());
-    assert!(!bin.join(".outpostd.new").exists());
+    assert_eq!(fs::read(bin.join(program("outpost"))).unwrap(), b"new-client");
+    assert_eq!(fs::read(bin.join(program("outpostd"))).unwrap(), b"new-daemon");
+    assert!(!bin.join(format!(".{}.new", program("outpost"))).exists());
+    assert!(!bin.join(format!(".{}.new", program("outpostd"))).exists());
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&bin);
 }
@@ -147,14 +184,14 @@ fn update_rejects_a_bad_checksum_and_keeps_the_old_binaries() {
     fs::write(&archive, bytes).unwrap();
     let manifest = manifest(&root, &archive_name, &file_url(&root));
     let bin = scratch("sum-bin");
-    fs::write(bin.join("outpost"), b"old-client").unwrap();
-    fs::write(bin.join("outpostd"), b"old-daemon").unwrap();
+    fs::write(bin.join(program("outpost")), b"old-client").unwrap();
+    fs::write(bin.join(program("outpostd")), b"old-daemon").unwrap();
     let error = outpost::update::apply_release(&file_url(&manifest), &bin, triple).unwrap_err();
     let text = format!("{error:#}");
     assert!(text.contains("SHA256"), "{text}");
-    assert_eq!(fs::read(bin.join("outpost")).unwrap(), b"old-client");
-    assert_eq!(fs::read(bin.join("outpostd")).unwrap(), b"old-daemon");
-    assert!(!bin.join(".outpost.new").exists());
+    assert_eq!(fs::read(bin.join(program("outpost"))).unwrap(), b"old-client");
+    assert_eq!(fs::read(bin.join(program("outpostd"))).unwrap(), b"old-daemon");
+    assert!(!bin.join(format!(".{}.new", program("outpost"))).exists());
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&bin);
 }
@@ -164,19 +201,10 @@ fn update_rejects_an_archive_that_escapes_its_directory() {
     let triple = outpost::update::host_triple().unwrap();
     let root = scratch("escape");
     let escape = format!("outpost-escape-{}", std::process::id());
-    let archive_name = format!("outpost-9.9.9-{triple}.tar.gz");
+    let archive_name = archive_name("9.9.9", triple);
     let archive = root.join(&archive_name);
     let member = format!("../{escape}");
-    let status = Command::new("python3")
-        .args([
-            "-c",
-            "import io, sys, tarfile\npayload = b'escaped'\nwith tarfile.open(sys.argv[1], 'w:gz') as tar:\n    info = tarfile.TarInfo(sys.argv[2])\n    info.size = len(payload)\n    tar.addfile(info, io.BytesIO(payload))\n",
-            archive.to_str().unwrap(),
-            &member,
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    pack(&archive, "", &[(&member, b"escaped")]);
     let sum = Command::new("sha256sum")
         .arg(&archive_name)
         .current_dir(&root)
@@ -206,7 +234,7 @@ fn update_installs_a_windows_zip_for_that_target() {
     let status = Command::new("python3")
         .args([
             "-c",
-            "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z:\n    z.writestr('outpost.exe', b'MZ-new')\n    z.writestr('VERSION', '0.9.3\\n')\n",
+            "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z:\n    z.writestr('outpost.exe', b'MZ-new')\n    z.writestr('outpostd.exe', b'MZ-daemon')\n    z.writestr('outpostd', b'ELF-new')\n    z.writestr('VERSION', '0.9.3\\n')\n",
             archive.to_str().unwrap(),
         ])
         .status()
@@ -229,6 +257,9 @@ fn update_installs_a_windows_zip_for_that_target() {
     let updated = outpost::update::apply_release(&file_url(&manifest), &bin, triple).unwrap();
     assert_eq!(updated.version, "0.9.3");
     assert_eq!(fs::read(bin.join("outpost.exe")).unwrap(), b"MZ-new");
+    // The daemons for this computer and for SSH hosts have to be of the same version.
+    assert_eq!(fs::read(bin.join("outpostd.exe")).unwrap(), b"MZ-daemon");
+    assert_eq!(fs::read(bin.join("outpostd")).unwrap(), b"ELF-new");
     assert!(!bin.join(".outpost.exe.new").exists());
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&bin);

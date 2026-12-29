@@ -147,6 +147,8 @@ export function formatWorkspaceTarget(target: string): string {
     const split = rest.indexOf(":");
     if (split > 0) return `container ${rest.slice(0, split)} · ${rest.slice(split + 1)}`;
   }
+  const wsl = /^wsl:([^:/~]+):(.+)$/.exec(target);
+  if (wsl) return `${wsl[1]} (WSL) · ${wsl[2]}`;
   const match = /^([^/\s]+):(.+)$/.exec(target);
   if (match && !/^[A-Za-z]$/.test(match[1])) {
     return `${match[1]} · ${match[2]}`;

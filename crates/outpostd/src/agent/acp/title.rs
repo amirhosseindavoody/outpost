@@ -162,7 +162,7 @@ fn workspace_path(path: &str, root: &Path, cwd: &Path) -> String {
     if relative.as_os_str().is_empty() {
         ".".into()
     } else {
-        clip(&relative.to_string_lossy(), 440)
+        clip(&crate::host::lossy(relative), 440)
     }
 }
 

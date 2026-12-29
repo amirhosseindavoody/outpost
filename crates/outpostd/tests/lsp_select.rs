@@ -10,7 +10,6 @@ use outpost_protocol::{
 };
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
@@ -39,8 +38,7 @@ while True:
 
 fn program(path: &Path) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, SERVER).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_program(path, SERVER);
 }
 
 fn selection(client: &mut StdioDaemon, answer: Option<bool>) -> LspSelection {
@@ -78,7 +76,7 @@ fn hover(client: &mut StdioDaemon) -> Vec<(String, String)> {
 
 #[test]
 fn a_projects_server_runs_once_it_is_allowed_and_keeps_running() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let usual = temp.path().join("usual-server");
     program(&usual);
     let daemon = Daemon::start_with_config(
@@ -129,7 +127,7 @@ fn a_projects_server_runs_once_it_is_allowed_and_keeps_running() {
 
 #[test]
 fn language_servers_turned_off_do_not_run_until_they_are_on_again() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let usual = temp.path().join("usual-server");
     program(&usual);
     let config = |on: bool| {

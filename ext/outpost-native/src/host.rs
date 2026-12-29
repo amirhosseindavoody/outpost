@@ -1,6 +1,7 @@
 //! The `WorkspaceHost` module the UI calls. Methods stay thin and delegate to
 //! the connection, configuration, stream and dev container modules.
 
+use crate::arguments::{blank_to_none, parse_agent_backend};
 use crate::config::*;
 use crate::connection::*;
 use crate::devcontainer::*;
@@ -15,7 +16,7 @@ use outpost::{
     stop_local_daemon, stop_ssh_daemon,
 };
 use outpost_protocol::{
-    AgentBackend, BufferRefreshAction, BufferRevision, GitDiffRef, GitHunkAction, LspFeature,
+    BufferRefreshAction, BufferRevision, GitDiffRef, GitHunkAction, LspFeature,
     LspPosition, LspServerAction, Request, Response, TerminalSize,
 };
 use serde::Serialize;
@@ -824,6 +825,11 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// The WSL distributions of this computer, for opening a folder in one.
+    pub async fn wsl_distributions() -> Result<Vec<String>, String> {
+        blocking(outpost::hosts::distributions).await.map_err(|error| error.to_string())
     }
 
     /// Whether outpost has never run here: neither its settings nor its state
@@ -2232,29 +2238,5 @@ impl WorkspaceHost {
         })
         .await
         .map_err(|error| error.to_string())?
-    }
-}
-
-fn blank_to_none(value: Option<String>) -> Option<String> {
-    value.and_then(|text| {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
-        }
-    })
-}
-
-fn parse_agent_backend(value: Option<String>) -> Result<Option<AgentBackend>, String> {
-    let Some(value) = blank_to_none(value) else {
-        return Ok(None);
-    };
-    match value.as_str() {
-        "acp" => Ok(Some(AgentBackend::Acp)),
-        "cursor" => Ok(Some(AgentBackend::Cursor)),
-        "codex" => Ok(Some(AgentBackend::Codex)),
-        "claude" => Ok(Some(AgentBackend::Claude)),
-        other => Err(format!("Unsupported agent backend: {other}")),
     }
 }

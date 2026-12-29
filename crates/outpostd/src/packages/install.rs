@@ -147,7 +147,7 @@ fn inside(path: &str) -> bool {
 
 fn official() -> Result<Vec<Listed>> {
     let place = std::env::var("OUTPOST_PACKAGE_LIST").unwrap_or_else(|_| OFFICIAL_LIST.to_owned());
-    if place.starts_with('/') {
+    if Path::new(&place).is_absolute() {
         let text = fs::read_to_string(&place).with_context(|| format!("read {place}"))?;
         return parse_list(&text);
     }
@@ -188,6 +188,9 @@ fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<String> {
         format!("protocol.file.allow={files}"),
         "-c".into(),
         "protocol.ext.allow=never".into(),
+        // Files as the package has them, which is what the list's digest is of.
+        "-c".into(),
+        "core.autocrlf=false".into(),
     ];
     argv.extend(args.iter().map(|arg| (*arg).to_owned()));
     let env = [("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
@@ -366,9 +369,9 @@ fn fetch(staging: &Path, source: &str, git_ref: Option<&str>) -> Result<InstallR
 /// An absolute path, or one in the home folder.
 fn local_path(source: &str) -> Option<PathBuf> {
     if let Some(rest) = source.strip_prefix("~/") {
-        return Some(PathBuf::from(std::env::var_os("HOME")?).join(rest));
+        return Some(crate::host::home()?.join(rest));
     }
-    source.starts_with('/').then(|| PathBuf::from(source))
+    Path::new(source).is_absolute().then(|| PathBuf::from(source))
 }
 
 fn clone(staging: &Path, url: &str, git_ref: Option<&str>, record: &mut InstallRecord) -> Result<()> {
@@ -393,11 +396,10 @@ fn fetch_listed(staging: &Path, listed: &Listed) -> Result<(Vec<Found>, InstallR
         &["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", &listed.commit],
         INSTALL_TIMEOUT,
     )?;
-    git(
-        staging,
-        &["checkout", "--quiet", "FETCH_HEAD", "--", &listed.path],
-        INSTALL_TIMEOUT,
-    )?;
+    // The files come with this checkout, all at once. Git for Windows fails to
+    // read those that `checkout <commit> -- <path>` gets one by one.
+    git(staging, &["sparse-checkout", "set", "--no-cone", &format!("/{}/", listed.path)], COMMAND_TIMEOUT)?;
+    git(staging, &["checkout", "--quiet", "--detach", "FETCH_HEAD"], INSTALL_TIMEOUT)?;
     let dir = staging.join(&listed.path);
     ensure!(
         digest(&dir)?.eq_ignore_ascii_case(&listed.sha256),
@@ -544,7 +546,10 @@ fn copy_folder(from: &Path, to: &Path, left: &mut Budget) -> Result<()> {
             copy_folder(&entry.path(), &target, left)?;
         } else if kind.is_symlink() {
             left.take(0)?;
+            #[cfg(unix)]
             std::os::unix::fs::symlink(fs::read_link(entry.path())?, &target)?;
+            #[cfg(windows)]
+            anyhow::bail!("{} is a link", entry.path().display());
         } else if kind.is_file() {
             left.take(entry.metadata()?.len())?;
             fs::copy(entry.path(), &target)?;
@@ -554,7 +559,6 @@ fn copy_folder(from: &Path, to: &Path, left: &mut Budget) -> Result<()> {
 }
 
 fn unzip(path: &Path, to: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(path)?))?;
     let mut left = Budget::default();
     for index in 0..archive.len() {
@@ -579,7 +583,7 @@ fn unzip(path: &Path, to: &Path) -> Result<()> {
         let copied = io::copy(&mut io::Read::take(&mut entry, size + 1), &mut file)?;
         ensure!(copied == size, "{} is not the size the archive says", entry.name());
         if entry.unix_mode().is_some_and(|mode| mode & 0o111 != 0) {
-            file.set_permissions(fs::Permissions::from_mode(0o755))?;
+            crate::host::make_program(&target)?;
         }
     }
     Ok(())

@@ -1,12 +1,11 @@
+use crate::host::{Careful, Private};
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};
 use outpost_protocol::{PtyStatus, Response};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
-use rustix::fs::OFlags;
 use serde::Deserialize;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -136,21 +135,12 @@ pub struct ConfigState {
 /// Directory that holds daemon configuration, workspace trust, and user extensions.
 ///
 /// When `OUTPOST_CONFIG` is set this is the directory that contains that file.
-/// Otherwise it is `$XDG_CONFIG_HOME/outpost` or `$HOME/.config/outpost`.
+/// Otherwise it is `$XDG_CONFIG_HOME/outpost`, `$HOME/.config/outpost` or `%APPDATA%\outpost`.
 pub fn config_dir() -> Option<PathBuf> {
     if let Some(config) = env::var_os("OUTPOST_CONFIG") {
         return Path::new(&config).parent().map(Path::to_path_buf);
     }
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|home| home.is_absolute())
-                .map(|home| home.join(".config"))
-        })
-        .map(|dir| dir.join("outpost"))
+    crate::host::config_home().map(|dir| dir.join("outpost"))
 }
 
 impl ConfigState {
@@ -229,7 +219,7 @@ impl ConfigState {
             .context("configuration path must have a parent directory")?;
         fs::DirBuilder::new()
             .recursive(true)
-            .mode(0o700)
+            .private()
             .create(parent)
             .with_context(|| format!("create {}", parent.display()))?;
         let temp = parent.join(format!(
@@ -240,8 +230,8 @@ impl ConfigState {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
-            .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+            .private()
+            .no_follow()
             .open(&temp)
             .with_context(|| format!("create {}", temp.display()))?;
         let result = (|| -> Result<()> {
@@ -281,7 +271,7 @@ impl ConfigState {
         }
         let file = fs::OpenOptions::new()
             .read(true)
-            .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::NOFOLLOW).bits() as i32)
+            .no_follow()
             .open(path)
             .with_context(|| format!("read {}", path.display()))?;
         let mut bytes = Vec::new();
@@ -478,10 +468,7 @@ impl Shell {
         if let Some(program) = &config.terminal.shell {
             programs.push((program.clone(), config.terminal.args.as_slice()));
         }
-        if let Ok(program) = env::var("SHELL") {
-            programs.push((program, &[]));
-        }
-        programs.push(("/bin/sh".to_owned(), &[]));
+        programs.extend(crate::host::shells().into_iter().map(|program| (program, &[][..])));
         Self::spawn_programs(workspace, programs, rows, cols, extra_env)
     }
 
@@ -747,6 +734,13 @@ impl Shell {
                 && let Ok(path) = fs::read_link(format!("/proc/{pid}/cwd"))
             {
                 self.cwd = path;
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(pid) = self.child.process_id()
+                && let Ok(told) = std::process::Command::new("lsof").args(["-a", "-d", "cwd", "-Fn", "-p", &pid.to_string()]).output()
+                && let Some(path) = String::from_utf8_lossy(&told.stdout).lines().find_map(|line| line.strip_prefix('n'))
+            {
+                self.cwd = path.into();
             }
         }
         Ok(())

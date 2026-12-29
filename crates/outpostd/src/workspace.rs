@@ -1,19 +1,17 @@
 use anyhow::{Context, Result, ensure};
 use cap_std::{
     ambient_authority,
-    fs::{Dir, OpenOptions, OpenOptionsExt, Permissions, PermissionsExt},
+    fs::{Dir, OpenOptions, Permissions},
 };
 use ignore::gitignore::GitignoreBuilder;
 use outpost_protocol::{
     ContentKind, Entry, EntryKind, FS_RANGE_LIMIT, FS_SNIFF_BYTES, FsKind, FsStat, sniff,
 };
-use rustix::fs::OFlags;
 use std::io::{self, Read, Write};
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
-use std::{env, fs};
+use std::fs;
 
 const FILE_LIMIT: usize = 1024 * 1024;
 
@@ -66,10 +64,10 @@ impl Workspace {
             input.to_owned()
         } else {
             let home =
-                env::var_os("HOME").context("HOME is required for a relative workspace path")?;
-            PathBuf::from(home).join(input.strip_prefix("~").unwrap_or(input))
+                crate::host::home().context("HOME is required for a relative workspace path")?;
+            home.join(input.strip_prefix("~").unwrap_or(input))
         };
-        let path = fs::canonicalize(&path)
+        let path = crate::host::canonicalize(&path)
             .with_context(|| format!("open workspace {}", path.display()))?;
         let dir = Dir::open_ambient_dir(&path, ambient_authority())
             .with_context(|| format!("open workspace directory {}", path.display()))?;
@@ -85,9 +83,7 @@ impl Workspace {
     pub fn search_read(&self, path: &str, limit: usize) -> Result<(Option<String>, usize, bool)> {
         let file = self.dir.open_with(
             file_path(path)?,
-            OpenOptions::new()
-                .read(true)
-                .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+            &crate::host::reading(),
         )?;
         let metadata = file.metadata()?;
         ensure!(metadata.is_file(), "only regular files can be searched");
@@ -114,16 +110,13 @@ impl Workspace {
         } else {
             cwd.join(path)
         };
-        let resolved = fs::canonicalize(&candidate)
+        let resolved = crate::host::canonicalize(&candidate)
             .with_context(|| format!("resolve {}", candidate.display()))?;
         let relative = resolved
             .strip_prefix(&self.path)
             .context("terminal path is outside the workspace")?;
         ensure!(resolved.is_file(), "terminal path is not a regular file");
-        Ok(relative
-            .to_str()
-            .context("terminal path must be UTF-8")?
-            .to_owned())
+        crate::host::text(relative)
     }
 
     pub fn buffer_path(&self, path: &str) -> Result<String> {
@@ -138,16 +131,21 @@ impl Workspace {
             .canonicalize(parent)
             .context("resolve buffer parent directory")?;
         let path = parent.join(name);
+        // Except on Linux, resolving a path opens it, and opening a named pipe
+        // waits for a writer.
+        if let Ok(metadata) = self.dir.metadata(&path) {
+            ensure!(
+                metadata.is_file() || metadata.is_dir(),
+                "only regular files can be edited"
+            );
+        }
         let path = match self.dir.canonicalize(&path) {
             Ok(existing) => existing,
             Err(error) if error.kind() == io::ErrorKind::NotFound => path,
             Err(error) => return Err(error).context("resolve buffer path"),
         };
         let path = path.strip_prefix(".").unwrap_or(&path);
-        Ok(path
-            .to_str()
-            .context("buffer path must be UTF-8")?
-            .to_owned())
+        crate::host::text(path)
     }
 
     pub fn buffer_read(&self, path: &str) -> Result<Option<crate::textfile::DiskText>> {
@@ -162,7 +160,7 @@ impl Workspace {
         match self.dir.metadata(path) {
             Ok(metadata) => {
                 ensure!(metadata.is_file(), "only regular files can be edited");
-                let read_only = metadata.permissions().mode() & 0o200 == 0;
+                let read_only = crate::host::is_read_only(&metadata.permissions());
                 let bytes = self.read_bytes(path)?;
                 let mut decoded = crate::textfile::decode_bytes(&bytes, encoding)?;
                 decoded.read_only = read_only;
@@ -179,9 +177,7 @@ impl Workspace {
             .dir
             .open_with(
                 path,
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+                &crate::host::reading(),
             )
             .with_context(|| format!("open {}", path.display()))?;
         let metadata = file.metadata()?;
@@ -203,14 +199,12 @@ impl Workspace {
             .dir
             .open_with(
                 file_path(path)?,
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+                &crate::host::reading(),
             )
             .with_context(|| format!("open {path}"))?;
         let metadata = file.metadata()?;
         ensure!(metadata.is_file(), "only regular files can be read");
-        let read_only = metadata.permissions().mode() & 0o200 == 0;
+        let read_only = crate::host::is_read_only(&metadata.permissions());
         let (mtime_secs, mtime_nanos) = mtime_parts(metadata.modified())?;
         let stamp = PageStamp {
             size: metadata.len(),
@@ -255,7 +249,7 @@ impl Workspace {
             "only regular files can be saved"
         );
         ensure!(
-            metadata.permissions().mode() & 0o200 != 0,
+            !crate::host::is_read_only(&metadata.permissions()),
             "file is read-only"
         );
         let parent = rel.parent().unwrap_or(Path::new(""));
@@ -373,8 +367,8 @@ impl Workspace {
             } else {
                 path.join(&name)
             };
-            let excluded = exclude.as_ref().zip(child.to_str());
-            if excluded.is_some_and(|(exclude, child)| exclude.leaves_out(child)) {
+            let excluded = exclude.as_ref().zip(crate::host::text(&child).ok());
+            if excluded.is_some_and(|(exclude, child)| exclude.leaves_out(&child)) {
                 continue;
             }
             let ignored = matcher
@@ -399,9 +393,7 @@ impl Workspace {
             .dir
             .open_with(
                 path,
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+                &crate::host::reading(),
             )
             .with_context(|| format!("open {}", path.display()))?;
         let metadata = file.metadata()?;
@@ -499,9 +491,7 @@ impl Workspace {
             .dir
             .open_with(
                 rel,
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+                &crate::host::reading(),
             )
             .with_context(|| format!("open {}", rel.display()))?;
         let metadata = file.metadata()?;
@@ -530,9 +520,7 @@ impl Workspace {
             .dir
             .open_with(
                 rel,
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+                &crate::host::reading(),
             )
             .with_context(|| format!("open {}", rel.display()))?;
         ensure!(file.metadata()?.is_file(), "only regular files can be read");
@@ -554,10 +542,7 @@ impl Workspace {
             self.ensure_parent_dirs(&rel)?;
         }
         let (parent, name) = self.entry_parent(&rel)?;
-        let mut options = OpenOptions::new();
-        options
-            .write(true)
-            .custom_flags(OFlags::NOFOLLOW.bits() as i32);
+        let mut options = crate::host::changing();
         if create {
             options.create_new(true);
         }
@@ -593,7 +578,7 @@ impl Workspace {
                 .dir
                 .read_link_contents(path)
                 .with_context(|| format!("read symlink {}", path.display()))?;
-            let mut bytes = target.into_os_string().into_vec();
+            let mut bytes = target.into_os_string().into_encoded_bytes();
             let truncated = bytes.len() > limit;
             if truncated {
                 bytes.truncate(limit);
@@ -605,9 +590,7 @@ impl Workspace {
             .dir
             .open_with(
                 path,
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+                &crate::host::reading(),
             )
             .with_context(|| format!("open {}", path.display()))?;
         let mut bytes = Vec::new();
@@ -620,10 +603,7 @@ impl Workspace {
     }
 
     pub fn workspace_config_path(&self) -> String {
-        self.path
-            .join(".outpost/settings.json")
-            .to_string_lossy()
-            .into_owned()
+        crate::host::lossy(&self.path.join(".outpost/settings.json"))
     }
 
     pub fn read_workspace_config(&self) -> Result<String> {
@@ -660,9 +640,7 @@ impl Workspace {
         let file = dir
             .open_with(
                 "settings.json",
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+                &crate::host::reading(),
             )
             .context("open .outpost/settings.json")?;
         let mut bytes = Vec::new();
@@ -826,7 +804,7 @@ impl Workspace {
         let mut suffix: Vec<String> = Vec::new();
         let mut cursor = candidate;
         loop {
-            match fs::canonicalize(cursor) {
+            match crate::host::canonicalize(cursor) {
                 Ok(existing) => {
                     let base = existing
                         .strip_prefix(&self.path)
@@ -888,9 +866,7 @@ impl Workspace {
             .dir
             .open_with(
                 rel,
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32),
+                &crate::host::reading(),
             )
             .with_context(|| format!("open {path}"))?;
         let mut bytes = Vec::new();
@@ -930,7 +906,7 @@ impl Workspace {
                     self.dir
                         .create_dir(&current)
                         .with_context(|| format!("create directory {}", current.display()))?;
-                    created.push(current.to_string_lossy().into_owned());
+                    created.push(crate::host::lossy(&current));
                 }
                 Err(error) => return Err(error).context("inspect parent directory"),
             }
@@ -1038,12 +1014,7 @@ impl Workspace {
         );
         let (source, source_name) = self.entry_parent(&from)?;
         let (target, target_name) = self.entry_parent(&to)?;
-        let flags = if overwrite {
-            rustix::fs::RenameFlags::empty()
-        } else {
-            rustix::fs::RenameFlags::NOREPLACE
-        };
-        rustix::fs::renameat_with(&source, source_name, &target, target_name, flags)
+        crate::host::move_entry((&source, &source_name), (&target, &target_name), overwrite)
             .context("rename workspace entry")?;
         Ok(true)
     }
@@ -1226,6 +1197,7 @@ fn validate_workspace_config(json: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn edge_case_fixtures_are_sniffed_as_documented() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/fixtures/edge-cases");
@@ -1274,6 +1246,7 @@ mod tests {
         assert_eq!(dangling.symlink_target.as_deref(), Some("missing.txt"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn stat_sniffs_content_over_the_file_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -1321,6 +1294,7 @@ mod tests {
         assert!(workspace.stat("../etc/passwd").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn write_range_creates_then_appends_and_stays_in_the_workspace() {
         let dir = tempfile::tempdir().unwrap();

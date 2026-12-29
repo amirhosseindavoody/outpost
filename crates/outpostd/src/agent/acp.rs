@@ -121,9 +121,9 @@ fn help_has_flag(help: &str, flag: &str) -> bool {
 }
 
 fn gemini_help(program: &str) -> Option<String> {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
-    let mut child = Command::new(program)
+    let mut child = crate::host::command(program)
         .arg("--help")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -139,13 +139,13 @@ fn gemini_help(program: &str) -> Option<String> {
         match child.try_wait() {
             Ok(Some(_)) => break true,
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
+                let _ = crate::host::stop(&mut child);
                 let _ = child.wait();
                 break false;
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
             Err(_) => {
-                let _ = child.kill();
+                let _ = crate::host::stop(&mut child);
                 let _ = child.wait();
                 break false;
             }

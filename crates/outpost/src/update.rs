@@ -48,7 +48,7 @@ struct Downloaded {
     files: Vec<(String, Vec<u8>)>,
 }
 
-struct Cleanup(PathBuf);
+pub(crate) struct Cleanup(pub(crate) PathBuf);
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
@@ -78,17 +78,17 @@ pub fn upgrade_remote(
     version: &str,
     approved: Option<&crate::remote::RunningDaemon>,
 ) -> Result<RemoteUpgrade> {
-    let remote_triple = gnu_linux_triple(&crate::remote::remote_arch(host)?)?;
+    let remote_triple = crate::remote::remote_triple(host)?;
     let local_triple = host_triple()?;
     let hold;
     let daemon_path;
     let expected;
-    if remote_triple == local_triple {
+    if remote_triple == local_triple.replace("-gnu", "-musl") {
         daemon_path = bin_dir.join("outpostd");
         expected = resolve_daemon_version(&daemon_path, version)?;
         hold = None;
     } else {
-        let downloaded = download_release(manifest_url, remote_triple)?;
+        let downloaded = download_release(manifest_url, &remote_triple)?;
         let cleanup = Cleanup(temp_dir("remote-daemon")?);
         let path = cleanup.0.join("outpostd");
         fs::write(&path, bytes_named(&downloaded.files, "outpostd")?)
@@ -118,7 +118,53 @@ fn map_preparation(preparation: crate::remote::Preparation) -> RemoteUpgrade {
 }
 
 fn download_release(manifest_url: &str, triple: &str) -> Result<Downloaded> {
-    let selected = select_release(&release_assets(manifest_url, triple)?, triple)?;
+    let suffix = format!("-{triple}{}", archive_suffix(triple));
+    let selected = select_release(&release_assets(manifest_url, "outpost-", &suffix)?, "outpost-", &suffix)?;
+    let cleanup = Cleanup(temp_dir("asset")?);
+    let archive_path = cleanup.0.join(&selected.archive_name);
+    fetch(&selected, &archive_path)?;
+    let files = unpack(
+        &archive_path,
+        &selected.archive_name,
+        triple,
+        &selected.version,
+    )?;
+    Ok(Downloaded {
+        version: selected.version,
+        files,
+    })
+}
+
+/// Downloads the release file named `<prefix><version><suffix>` into `folder`,
+/// checks it, and returns the version and where it is.
+pub(crate) fn download_named(manifest_url: &str, prefix: &str, suffix: &str, folder: &Path) -> Result<(String, PathBuf)> {
+    let selected = select_release(&release_assets(manifest_url, prefix, suffix)?, prefix, suffix)?;
+    let path = folder.join(&selected.archive_name);
+    fetch(&selected, &path)?;
+    Ok((selected.version, path))
+}
+
+/// Downloads this version's daemon for `triple` into `folder`.
+pub(crate) fn download_daemon(triple: &str, folder: &Path) -> Result<PathBuf> {
+    let repository = github_latest_page(RELEASE_MANIFEST).context("no release page")?;
+    let (suffix, name) = if triple.ends_with("windows-msvc") {
+        (format!("-{triple}.zip"), "outpostd.exe")
+    } else {
+        (format!("-{triple}.tar.gz"), "outpostd")
+    };
+    let assets = github_release_assets(repository, &format!("v{}", crate::RELEASE), "outpost-", &suffix);
+    let selected = select_release(&assets, "outpost-", &suffix)?;
+    let archive = folder.join(&selected.archive_name);
+    fetch(&selected, &archive)?;
+    let files = unpack(&archive, &selected.archive_name, triple, &selected.version)?;
+    let daemon = folder.join(name);
+    fs::write(&daemon, bytes_named(&files, name)?)?;
+    set_executable(&daemon)?;
+    Ok(daemon)
+}
+
+/// Downloads an archive to `to` and checks it against its sum, and its signature.
+fn fetch(selected: &Selected, to: &Path) -> Result<()> {
     let archive_bytes = read_url(&selected.archive_url)?;
     ensure!(
         archive_bytes.len() <= MAX_ASSET,
@@ -126,9 +172,6 @@ fn download_release(manifest_url: &str, triple: &str) -> Result<Downloaded> {
     );
     let checksum = String::from_utf8(read_url(&selected.checksum_url)?)
         .context("checksum file is not UTF-8")?;
-    let cleanup = Cleanup(temp_dir("asset")?);
-    let archive_path = cleanup.0.join(&selected.archive_name);
-    fs::write(&archive_path, &archive_bytes).context("write the release archive")?;
     let digest = sha256(&archive_bytes);
     ensure!(
         checksum_accepts(&checksum, &selected.archive_name, &digest),
@@ -140,16 +183,7 @@ fn download_release(manifest_url: &str, triple: &str) -> Result<Downloaded> {
             .with_context(|| format!("{} has no signature", selected.archive_name))?;
         release::check_signature(&selected.archive_name, &digest, &String::from_utf8_lossy(&signature))?;
     }
-    let files = unpack(
-        &archive_path,
-        &selected.archive_name,
-        triple,
-        &selected.version,
-    )?;
-    Ok(Downloaded {
-        version: selected.version,
-        files,
-    })
+    fs::write(to, &archive_bytes).context("write the release archive")
 }
 
 pub(crate) fn read_url(url: &str) -> Result<Vec<u8>> {
@@ -196,11 +230,11 @@ pub(crate) fn read_url(url: &str) -> Result<Vec<u8>> {
 /// Lists the assets of the release that `manifest_url` names. A GitHub
 /// `/releases/latest` page is resolved by its redirect, and the asset URLs
 /// are built from the tag, so no API call is made.
-fn release_assets(manifest_url: &str, triple: &str) -> Result<Vec<ReleaseAsset>> {
+fn release_assets(manifest_url: &str, prefix: &str, suffix: &str) -> Result<Vec<ReleaseAsset>> {
     if let Some(repo_url) = github_latest_page(manifest_url) {
         let tag_url = effective_url(manifest_url)?;
         let tag = tag_from_release_url(repo_url, &tag_url)?;
-        return Ok(github_release_assets(repo_url, &tag, triple));
+        return Ok(github_release_assets(repo_url, &tag, prefix, suffix));
     }
     let manifest =
         String::from_utf8(read_url(manifest_url)?).context("release manifest is not UTF-8")?;
@@ -234,9 +268,9 @@ pub(crate) fn tag_from_release_url(repo_url: &str, url: &str) -> Result<String> 
     Ok(tag.to_owned())
 }
 
-fn github_release_assets(repo_url: &str, tag: &str, triple: &str) -> Vec<ReleaseAsset> {
+fn github_release_assets(repo_url: &str, tag: &str, prefix: &str, suffix: &str) -> Vec<ReleaseAsset> {
     let version = tag.trim_start_matches('v');
-    let archive = format!("outpost-{version}-{triple}{}", archive_suffix(triple));
+    let archive = format!("{prefix}{version}{suffix}");
     let checksum = format!("{archive}.sha256");
     [archive, checksum]
         .into_iter()
@@ -318,26 +352,25 @@ fn parse_assets(manifest: &str) -> Result<Vec<ReleaseAsset>> {
     Ok(parsed)
 }
 
-fn select_release(assets: &[ReleaseAsset], triple: &str) -> Result<Selected> {
-    let suffix = format!("-{triple}{}", archive_suffix(triple));
+fn select_release(assets: &[ReleaseAsset], prefix: &str, suffix: &str) -> Result<Selected> {
     let mut found = None;
     for asset in assets {
-        if asset.name.starts_with("outpost-")
-            && asset.name.ends_with(&suffix)
+        if asset.name.starts_with(prefix)
+            && asset.name.ends_with(suffix)
             && safe_asset_name(&asset.name)
         {
             ensure!(
                 found.is_none(),
-                "The release lists more than one archive for {triple}."
+                "The release lists more than one file named {prefix}*{suffix}."
             );
             found = Some(asset);
         }
     }
-    let archive = found.with_context(|| format!("The release has no archive for {triple}."))?;
+    let archive = found.with_context(|| format!("The release has no file named {prefix}*{suffix}."))?;
     let version = archive
         .name
-        .strip_prefix("outpost-")
-        .and_then(|rest| rest.strip_suffix(&suffix))
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(suffix))
         .context("cannot read the version from the archive name")?;
     ensure!(safe_package_version(version), "archive version is not safe");
     let checksum_name = format!("{}.sha256", archive.name);
@@ -375,7 +408,7 @@ fn unpack(
 ) -> Result<Vec<(String, Vec<u8>)>> {
     let cleanup = Cleanup(temp_dir("unpack")?);
     if asset_name.ends_with(".zip") || asset_name.ends_with(".tar.gz") {
-        extract(archive, &cleanup.0)?;
+        extract(archive, &cleanup.0, 64)?;
     } else {
         bail!("unsupported archive {asset_name}");
     }
@@ -400,22 +433,20 @@ fn unpack(
 
 fn payload_names(triple: &str) -> Result<&'static [&'static str]> {
     if triple.ends_with("-pc-windows-msvc") {
-        Ok(&["outpost.exe"])
-    } else if triple.contains("linux") {
+        // The daemons beside it, for this computer and for SSH hosts, have to match.
+        Ok(&["outpost.exe", "outpostd.exe", "outpostd"])
+    } else if triple.contains("linux") || triple.ends_with("-apple-darwin") {
         Ok(&["outpost", "outpostd"])
     } else {
         bail!("unsupported release target {triple}")
     }
 }
 
-/// Unpacks a release archive with the system `tar`. Windows 10 and later
-/// ship bsdtar, which also reads the zip archive of the Windows client, so
-/// no other tool is needed there.
 /// Unpacks a release archive. Windows' own `tar` (bsdtar) reads both zip and
 /// tar.gz, so no Python is needed there. GNU tar can't read zip, so other
 /// hosts use `unzip` for a zip, which only happens when they install a
 /// Windows build for testing.
-fn extract(archive: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn extract(archive: &Path, dest: &Path, most: usize) -> Result<()> {
     let zip_elsewhere = !cfg!(windows)
         && archive
             .extension()
@@ -464,7 +495,7 @@ fn extract(archive: &Path, dest: &Path) -> Result<()> {
     let text = String::from_utf8(listed.stdout).context("archive list is not UTF-8")?;
     let members: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
     ensure!(!members.is_empty(), "archive is empty");
-    ensure!(members.len() <= 64, "archive has too many files");
+    ensure!(members.len() <= most, "archive has too many files");
     for member in members {
         ensure!(member_is_safe(member), "archive path is not safe: {member}");
     }
@@ -597,7 +628,7 @@ fn write_temp(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn set_executable(path: &Path) -> Result<()> {
+pub(crate) fn set_executable(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -681,7 +712,10 @@ fn platform_triple(os: &str, arch: &str, abi: &str) -> Result<&'static str> {
         ("linux", "x86_64", "musl") => Ok("x86_64-unknown-linux-musl"),
         ("linux", "aarch64", "gnu") => Ok("aarch64-unknown-linux-gnu"),
         ("linux", "aarch64", "musl") => Ok("aarch64-unknown-linux-musl"),
+        ("macos", "x86_64", _) => Ok("x86_64-apple-darwin"),
+        ("macos", "aarch64", _) => Ok("aarch64-apple-darwin"),
         ("windows", "x86_64", _) => Ok("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64", _) => Ok("aarch64-pc-windows-msvc"),
         _ => bail!("This platform has no release archive ({os}, {arch}, {abi})."),
     }
 }
@@ -695,14 +729,6 @@ fn target_abi() -> &'static str {
         "gnu"
     } else {
         "other"
-    }
-}
-
-fn gnu_linux_triple(arch: &str) -> Result<&'static str> {
-    match arch {
-        "x86_64" => Ok("x86_64-unknown-linux-gnu"),
-        "aarch64" => Ok("aarch64-unknown-linux-gnu"),
-        _ => bail!("unsupported Linux architecture {arch}"),
     }
 }
 
@@ -733,7 +759,7 @@ fn is_hex64(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn temp_dir(label: &str) -> Result<PathBuf> {
+pub(crate) fn temp_dir(label: &str) -> Result<PathBuf> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("read the clock")?
@@ -765,17 +791,17 @@ mod tests {
             asset("outpost-1.2.3-x86_64-pc-windows-msvc.zip.sha256"),
             asset("outpost_1.2.3_amd64.deb"),
         ];
-        let gnu = select_release(&assets, "x86_64-unknown-linux-gnu").unwrap();
+        let gnu = select_release(&assets, "outpost-", "-x86_64-unknown-linux-gnu.tar.gz").unwrap();
         assert_eq!(gnu.version, "1.2.3");
         assert_eq!(
             gnu.archive_name,
             "outpost-1.2.3-x86_64-unknown-linux-gnu.tar.gz"
         );
-        let arm = select_release(&assets, "aarch64-unknown-linux-gnu").unwrap();
+        let arm = select_release(&assets, "outpost-", "-aarch64-unknown-linux-gnu.tar.gz").unwrap();
         assert!(arm.archive_name.contains("aarch64"));
-        let windows = select_release(&assets, "x86_64-pc-windows-msvc").unwrap();
+        let windows = select_release(&assets, "outpost-", "-x86_64-pc-windows-msvc.zip").unwrap();
         assert!(windows.archive_name.ends_with(".zip"));
-        assert!(select_release(&assets, "x86_64-unknown-linux-musl").is_err());
+        assert!(select_release(&assets, "outpost-", "-x86_64-unknown-linux-musl.tar.gz").is_err());
     }
 
     #[test]
@@ -785,7 +811,7 @@ mod tests {
             asset(name),
             asset("outpost-0.5.0-aarch64-unknown-linux-musl.tar.gz.sha256"),
         ];
-        let selected = select_release(&assets, "aarch64-unknown-linux-musl").unwrap();
+        let selected = select_release(&assets, "outpost-", "-aarch64-unknown-linux-musl.tar.gz").unwrap();
         assert_eq!(selected.version, "0.5.0");
         assert_eq!(selected.archive_name, name);
         assert_eq!(
@@ -808,8 +834,8 @@ mod tests {
         assert!(tag_from_release_url(repo, &format!("{repo}/releases/tag/0.6.0")).is_err());
         assert!(tag_from_release_url(repo, &format!("{repo}/releases/tag/v0.6.0%2F..")).is_err());
 
-        let assets = github_release_assets(repo, &tag, "x86_64-pc-windows-msvc");
-        let selected = select_release(&assets, "x86_64-pc-windows-msvc").unwrap();
+        let assets = github_release_assets(repo, &tag, "outpost-", "-x86_64-pc-windows-msvc.zip");
+        let selected = select_release(&assets, "outpost-", "-x86_64-pc-windows-msvc.zip").unwrap();
         assert_eq!(selected.version, "0.6.0");
         assert_eq!(
             selected.archive_url,
@@ -866,7 +892,7 @@ mod tests {
         assert!(packed.success());
         let dest = work.0.join("out");
         fs::create_dir_all(&dest).unwrap();
-        extract(&archive, &dest).unwrap();
+        extract(&archive, &dest, 64).unwrap();
         assert_eq!(
             fs::read(dest.join("outpost-1.2.3-x86_64-unknown-linux-gnu/outpost")).unwrap(),
             b"cli"
@@ -880,8 +906,6 @@ mod tests {
             format!("outpostd 0.5.0 (protocol {})", outpost_protocol::VERSION)
         );
         assert!(daemon_version_line("").is_err());
-        assert!(gnu_linux_triple("x86_64").is_ok());
-        assert!(gnu_linux_triple("riscv64").is_err());
         assert_eq!(
             platform_triple("windows", "x86_64", "msvc").unwrap(),
             "x86_64-pc-windows-msvc"

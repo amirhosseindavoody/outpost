@@ -7,7 +7,9 @@ mod install;
 mod lifecycle;
 mod manifest;
 mod select;
+mod uri;
 
+pub(crate) use uri::{decode_file_uri, file_uri};
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 pub use install::WorkspaceInstalls;
@@ -26,7 +28,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Command, Stdio};
+use std::process::{Child, ChildStderr, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -174,7 +176,7 @@ impl std::error::Error for TransportError {}
 impl Drop for Server {
     fn drop(&mut self) {
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
+            let _ = crate::host::stop(&mut self.child);
         }
         let _ = self.child.wait();
     }
@@ -1128,7 +1130,7 @@ impl Server {
             !config.name.is_empty() && !config.command.is_empty(),
             "server name and command are required"
         );
-        let mut child = Command::new(&launch.program)
+        let mut child = crate::host::command(&launch.program)
             .args(&launch.args)
             .args(&config.args)
             .current_dir(root)
@@ -1743,49 +1745,6 @@ impl Server {
     }
 }
 
-pub(crate) fn decode_file_uri(uri: &str) -> Result<PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    let rest = uri
-        .strip_prefix("file://")
-        .context("only local file URIs can be opened")?;
-    let path = if rest.starts_with('/') {
-        rest
-    } else {
-        rest.strip_prefix("localhost/")
-            .context("file URI has a nonlocal host")?
-    };
-    ensure!(
-        !path.contains(['?', '#']),
-        "file URI contains a query or fragment"
-    );
-    let path = if path.starts_with('/') {
-        path.to_owned()
-    } else {
-        format!("/{path}")
-    };
-    let mut bytes = Vec::with_capacity(path.len());
-    let raw = path.as_bytes();
-    let mut at = 0;
-    while at < raw.len() {
-        if raw[at] == b'%' {
-            ensure!(at + 2 < raw.len(), "incomplete file URI escape");
-            let high = (raw[at + 1] as char)
-                .to_digit(16)
-                .context("invalid file URI escape")?;
-            let low = (raw[at + 2] as char)
-                .to_digit(16)
-                .context("invalid file URI escape")?;
-            bytes.push((high * 16 + low) as u8);
-            at += 3;
-        } else {
-            bytes.push(raw[at]);
-            at += 1;
-        }
-    }
-    ensure!(!bytes.contains(&0), "file URI contains a NUL byte");
-    Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
-}
-
 pub fn resolve_uri(workspace: &Workspace, uri: &str) -> Result<String> {
     let path = decode_file_uri(uri)?;
     let text = path.to_str().context("file URI path must be UTF-8")?;
@@ -1814,21 +1773,6 @@ fn command_exists(path: &Path) -> bool {
     } else {
         path.to_str().and_then(install::find_on_path).is_some()
     }
-}
-
-pub fn file_uri(path: &Path) -> Result<String> {
-    use std::os::unix::ffi::OsStrExt;
-    ensure!(path.is_absolute(), "language server path must be absolute");
-    let mut uri = String::from("file://");
-    for &byte in path.as_os_str().as_bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
-            uri.push(char::from(byte));
-        } else {
-            use std::fmt::Write;
-            write!(uri, "%{byte:02X}")?;
-        }
-    }
-    Ok(uri)
 }
 
 fn read_message(reader: &mut impl BufRead) -> Result<Value> {

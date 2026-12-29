@@ -46,7 +46,7 @@ While the window connects, it shows **Opening workspace…**; if the connection 
 
 ## On Windows
 
-The Windows client is the same window with the system title bar. It always works on a Linux host over SSH, so the status bar shows the host's name (here `linux`, a WSL distribution) where a local window shows only a laptop symbol.
+The Windows client is the same window with the system title bar. It opens folders of the computer itself, of a WSL distribution and of SSH hosts. For the last two the status bar shows the host's name (here `linux`, a WSL distribution) where a local window shows only a laptop symbol.
 
 ![The Windows client showing the dashboard of a workspace on an SSH host](../images/windows-ssh-dashboard.png)
 

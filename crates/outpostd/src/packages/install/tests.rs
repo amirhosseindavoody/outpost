@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use crate::packages::write_private;
 use std::process::Command;
 
@@ -100,6 +101,7 @@ fn rewrite(place: &Place) {
     unsafe { std::env::set_var("GIT_CONFIG_GLOBAL", config) };
 }
 
+#[cfg(unix)]
 #[test]
 fn a_folder_is_copied_and_a_second_install_needs_update() {
     let place = Place::new("folder");
@@ -149,6 +151,7 @@ fn a_source_with_several_packages_is_asked_again_with_the_ones_wanted() {
     assert_eq!(ids(place.install(&inner, false, &["me.one"])), ["me.one"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_zip_is_unpacked_with_github_s_folder_around_it() {
     use std::io::Write;

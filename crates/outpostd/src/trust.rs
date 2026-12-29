@@ -303,9 +303,7 @@ fn find_on_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
         return None;
     }
     let path_var = path_var?;
-    env::split_paths(path_var)
-        .map(|dir| dir.join(program))
-        .find(|path| path.is_file())
+    env::split_paths(path_var).find_map(|dir| crate::host::program(&dir.join(program)))
 }
 
 fn run_on_path(
@@ -417,10 +415,9 @@ fn read_map() -> BTreeMap<String, TrustChoice> {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn scratch(name: &str) -> PathBuf {
         let path = env::temp_dir().join(format!("outpost-trust-{name}-{}", std::process::id()));
@@ -471,10 +468,7 @@ mod tests {
     }
 
     fn write_exe(path: &Path, body: &str) {
-        fs::write(path, body).unwrap();
-        let mut permissions = fs::metadata(path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).unwrap();
+        crate::program::write_program(path, body);
     }
 
     fn env_value<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {

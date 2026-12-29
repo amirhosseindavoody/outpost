@@ -1,3 +1,7 @@
+//! The scripts that pack the downloads, which run on Linux and macOS.
+
+#![cfg(unix)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -281,11 +285,13 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
     fs::create_dir_all(&root).unwrap();
     let exe = root.join("outpost.exe");
     fs::write(&exe, b"MZ-fake-client").unwrap();
+    fs::write(root.join("outpostd.exe"), b"MZ-fake-daemon").unwrap();
     let daemon = root.join("outpostd");
     fs::write(&daemon, b"\x7fELF-fake-daemon").unwrap();
     let dist = root.join("dist");
     let output = Command::new("sh")
         .arg(repo_root().join("scripts/package-windows.sh"))
+        .env_remove("OUTPOST_ALL_FORMATS")
         .env("OUTPOST_WINDOWS_EXE", &exe)
         .env("OUTPOST_WINDOWS_DAEMON", &daemon)
         .env("OUTPOST_PACKAGE_DIST", &dist)
@@ -297,7 +303,8 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
         String::from_utf8_lossy(&output.stderr)
     );
     let zip = String::from_utf8(output.stdout).unwrap();
-    let zip = zip.trim();
+    // Installers follow on lines of their own where their tools are.
+    let zip = zip.lines().next().unwrap_or_default();
     assert!(
         zip.ends_with(&format!("outpost-{VERSION}-x86_64-pc-windows-msvc.zip")),
         "{zip}"
@@ -312,7 +319,8 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
         .unwrap();
     let names = String::from_utf8(names.stdout).unwrap();
     assert!(names.contains("outpost.exe"), "{names}");
-    // The client installs this daemon on the Linux host it connects to.
+    // One daemon for this computer, and one for the Linux hosts it connects to.
+    assert!(names.lines().any(|name| name == "outpostd.exe"), "{names}");
     assert!(names.lines().any(|name| name == "outpostd"), "{names}");
     assert!(names.contains("VERSION"), "{names}");
     let version = Command::new("python3")

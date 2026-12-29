@@ -368,16 +368,11 @@ fn score(path: &str, query: &str) -> Option<(u8, usize)> {
 
 pub fn quick_open(workspace: &Workspace, query: &str, limit: u16) -> Result<Response> {
     let limit = validate(query, limit, MAX_LEGACY_RESULTS)?;
-    let query = if Path::new(query).is_absolute() {
-        Path::new(query)
-            .strip_prefix(workspace.path())
-            .ok()
-            .and_then(Path::to_str)
-            .unwrap_or(query)
-    } else {
-        query.strip_prefix("./").unwrap_or(query)
-    }
-    .to_lowercase();
+    let query = crate::host::lossy(Path::new(query));
+    let absolute = Path::new(&query).strip_prefix(workspace.path()).ok().map(crate::host::lossy);
+    let query = absolute
+        .unwrap_or_else(|| query.strip_prefix("./").unwrap_or(&query).to_owned())
+        .to_lowercase();
     let files = crate::files::list(workspace.path(), true);
     let blocks: Vec<&[String]> = files.paths.chunks(4096).collect();
     let (ranked, _) = crate::files::in_order(

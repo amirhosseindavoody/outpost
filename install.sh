@@ -1,15 +1,15 @@
 #!/bin/sh
-# Install the latest outpost release on Linux.
+# Install the latest outpost command line and daemon on Linux or macOS.
 #
 #   curl -fsSL https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.sh | sh
 #
-# It downloads the static (musl) archive for this machine from GitHub Releases,
+# It downloads the archive for this machine from GitHub Releases,
 # checks it against its .sha256 file, and installs `outpost` and `outpostd` into
 # $PREFIX/bin (default ~/.local/bin) with the archive's own install.sh.
 #
 # Settings, as environment variables:
 #   OUTPOST_VERSION  a release tag such as v0.6.0 (default: the latest release)
-#   OUTPOST_LIBC     musl (default) or gnu
+#   OUTPOST_LIBC     musl (default) or gnu, on Linux
 #   PREFIX           install prefix (default: ~/.local)
 set -eu
 
@@ -33,12 +33,14 @@ else
 fi
 
 case $(uname -s) in
-  Linux) ;;
-  *) fail "this script installs the Linux release. On Windows, use install.ps1. There is no macOS release." ;;
+  Linux) system=unknown-linux-$libc ;;
+  Darwin) system=apple-darwin ;;
+  *) fail "this script installs the Linux and macOS releases. On Windows, use install.ps1." ;;
 esac
 case $(uname -m) in
   x86_64 | amd64) arch=x86_64 ;;
-  *) fail "there is no release for $(uname -m) yet, only x86_64. Build from source instead: see docs/building.md." ;;
+  aarch64 | arm64) arch=aarch64 ;;
+  *) fail "there is no release for $(uname -m) yet. Build from source instead: see docs/building.md." ;;
 esac
 case $libc in
   musl | gnu) ;;
@@ -61,13 +63,13 @@ case ${tag#v} in
 esac
 version=${tag#v}
 
-name="outpost-$version-$arch-unknown-linux-$libc"
+name="outpost-$version-$arch-$system"
 base="https://github.com/$repo/releases/download/$tag"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
-echo "Downloading outpost $version ($arch, $libc)..." >&2
+echo "Downloading outpost $version ($arch-$system)..." >&2
 curl -fsSL --retry 3 -o "$tmp/$name.tar.gz" "$base/$name.tar.gz" \
   || fail "could not download $base/$name.tar.gz."
 curl -fsSL --retry 3 -o "$tmp/$name.tar.gz.sha256" "$base/$name.tar.gz.sha256" \

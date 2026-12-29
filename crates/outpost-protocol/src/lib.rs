@@ -16,7 +16,6 @@ pub use packages::*;
 pub mod format;
 pub mod git;
 pub mod lsp;
-#[cfg(unix)]
 pub mod local;
 pub mod patch;
 pub mod window;

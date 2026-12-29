@@ -23,7 +23,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, DirBuilder, File};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -290,7 +289,7 @@ fn relative_to_root(path: &str, cwd: &Path, root: &Path) -> Option<String> {
         }
     }
     let relative = clean.strip_prefix(root).ok()?;
-    let text = relative.to_str()?.to_owned();
+    let text = crate::host::text(relative).ok()?;
     (!text.is_empty()).then_some(text)
 }
 
@@ -355,7 +354,7 @@ impl Agents {
     pub(crate) fn open() -> Result<Self> {
         // Created on the first session. An empty daemon must not add a sibling
         // next to draft checkpoints under the state directory.
-        let dir = crate::large::state_dir()?.join("agents");
+        let dir = crate::host::state_dir()?.join("agents");
         let generation = Arc::new(AtomicU64::new(1));
         let agents = Self {
             inner: Mutex::new(Inner {
@@ -922,18 +921,15 @@ impl Session {
         side_of: Option<String>,
         generation: Arc<AtomicU64>,
     ) -> Result<Arc<Self>> {
+        use crate::host::Private;
         DirBuilder::new()
             .recursive(true)
-            .mode(0o700)
+            .private()
             .create(&dir)
             .with_context(|| format!("create {}", dir.display()))?;
         let events_file = process::create_private_file(&dir.join("events.jsonl"))?;
         let now = now_ms();
-        let cwd = launch
-            .cwd
-            .to_str()
-            .context("working folder must be UTF-8")?
-            .to_owned();
+        let cwd = crate::host::text(&launch.cwd)?;
         let info = AgentSessionInfo {
             id: id.clone(),
             agent: name.to_owned(),
@@ -1742,7 +1738,7 @@ pub(crate) fn resolve_cwd(workspace: &Workspace, cwd: Option<&str>) -> Result<Pa
             }
         }
     };
-    let resolved = fs::canonicalize(&candidate)
+    let resolved = crate::host::canonicalize(&candidate)
         .with_context(|| format!("open working folder {}", candidate.display()))?;
     ensure!(
         resolved == root || resolved.starts_with(root),

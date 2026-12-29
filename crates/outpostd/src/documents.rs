@@ -20,11 +20,9 @@ const LARGEST: u64 = 200 * 1024 * 1024;
 /// `path` of the workspace at `root` as a real file, links followed, which
 /// must stay inside it.
 fn real_file(root: &Path, path: &str) -> Result<PathBuf> {
-    let file = root
-        .join(path)
-        .canonicalize()
+    let file = crate::host::canonicalize(root.join(path))
         .with_context(|| format!("no file {path}"))?;
-    ensure!(file.starts_with(root.canonicalize()?), "{path} leads outside the workspace");
+    ensure!(file.starts_with(crate::host::canonicalize(root)?), "{path} leads outside the workspace");
     let meta = fs::metadata(&file)?;
     ensure!(meta.is_file(), "{path} is not a file");
     ensure!(

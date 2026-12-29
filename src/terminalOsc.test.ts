@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { OSC52_MAX_BYTES, parseOsc7577, parseOsc7Path, scanTerminalOsc } from "./terminalOsc";
+import { OSC52_MAX_BYTES, parseOsc7577, parseOsc7Path, sanitizeOscTitle, scanTerminalOsc } from "./terminalOsc";
 
 function encodeBase64(text: string): string {
   const bytes = new TextEncoder().encode(text);
@@ -26,6 +26,7 @@ test("reads OSC titles, clipboard copies, and file URLs", () => {
     { type: "clipboard", text: "hello" },
   ]);
   expect(parseOsc7Path("file://host/home/dev/my%20proj")).toBe("/home/dev/my proj");
+  expect(parseOsc7Path("file://host/C:/work/my%20proj")).toBe("C:/work/my proj");
   const cwd = scanTerminalOsc("", "\x1b]7;file://localhost/home/dev/project/src\x07");
   expect(cwd.actions).toEqual([{ type: "cwd", path: "/home/dev/project/src" }]);
 });
@@ -71,4 +72,10 @@ test("OSC 7577 registers and clears a program's resume command", () => {
   expect(parseOsc7577("cwd=relative;ls")).toBe(undefined);
   expect(parseOsc7577("echo a\u0007b")).toBe(undefined);
   expect(parseOsc7577("x".repeat(2000))).toBe(undefined);
+});
+
+test("a console Windows named after its program shows the program's name", () => {
+  expect(sanitizeOscTitle("Administrator: C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe("pwsh");
+  expect(sanitizeOscTitle("C:\\Windows\\system32\\cmd.exe")).toBe("cmd");
+  expect(sanitizeOscTitle("C:\\Windows\\system32\\cmd.exe - ping example.com")).toBe("C:\\Windows\\system32\\cmd.exe - ping example.com");
 });

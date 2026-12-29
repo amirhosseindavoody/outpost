@@ -47,12 +47,6 @@ fn places(home: &Path) -> Vec<Place> {
     ]
 }
 
-pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-}
-
 fn has_skill(path: &Path) -> bool {
     fs::read_to_string(path).is_ok_and(|text| text.contains(SKILL_MARK))
 }
@@ -94,7 +88,7 @@ fn read_json(path: &Path) -> Result<Option<Value>, String> {
 /// keeping its permissions; never readable by others on the way.
 fn write_json(path: &Path, value: &Value) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())? + "\n";
-    let target = match fs::canonicalize(path) {
+    let target = match crate::host::canonicalize(path) {
         Ok(real) => real,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             if fs::symlink_metadata(path).is_ok() {
@@ -115,11 +109,11 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
         .unwrap_or_default();
     let temp = dir.join(format!(".{name}.outpost-{}", std::process::id()));
     let result = (|| -> io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
+        use crate::host::Private;
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .private()
             .open(&temp)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
@@ -289,6 +283,7 @@ pub fn remove(home: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     fn temp_home(name: &str) -> PathBuf {
@@ -369,6 +364,7 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_linked_private_settings_file_stays_linked_and_private() {
         let home = temp_home("link");
@@ -396,6 +392,7 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
     }
 
+    #[cfg(unix)]
     #[test]
     fn bad_json_and_dangling_links_are_left_alone() {
         let home = temp_home("bad");

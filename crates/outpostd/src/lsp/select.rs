@@ -363,6 +363,7 @@ mod tests {
         assert_eq!(asked, ["python basedpyright", "yaml yaml"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_environment_is_the_projects_own_program() {
         use std::os::unix::fs::PermissionsExt;

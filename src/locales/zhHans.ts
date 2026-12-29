@@ -692,6 +692,7 @@ export const zhHans: Catalog = {
   "command.whatsNew": "更新：显示此版本的新内容",
   "preview.edit": "在此编辑",
   "preview.read": "返回阅读",
+  "workspace.openInWsl": "{name} (WSL) 中的文件夹",
   "servers.ask": "此项目指定了语言服务器（{choice}）。要使用吗？",
   "servers.own": "项目自带的",
   "servers.use": "使用",

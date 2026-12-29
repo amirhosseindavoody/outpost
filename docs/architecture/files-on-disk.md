@@ -2,7 +2,7 @@
 
 outpost keeps your settings and its state in a handful of files. Files on **your machine** belong to the desktop app; files on the **workspace host** belong to the daemon. For a local workspace both are the same machine.
 
-`$XDG_CONFIG_HOME` defaults to `~/.config`, `$XDG_STATE_HOME` to `~/.local/state` and `$XDG_CACHE_HOME` to `~/.cache`.
+`$XDG_CONFIG_HOME` defaults to `~/.config`, `$XDG_STATE_HOME` to `~/.local/state` and `$XDG_CACHE_HOME` to `~/.cache`. On Windows they default to `%APPDATA%`, `%LOCALAPPDATA%` and `%LOCALAPPDATA%`, and the daemon's socket, lock and process id are in `%LOCALAPPDATA%\outpost\run`.
 
 ## On your machine (desktop app)
 

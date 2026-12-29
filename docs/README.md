@@ -9,6 +9,7 @@ These pages are grouped by the question they answer. Each page is short and link
 ## Start here
 
 - [Install and run](../README.md#install): the release files and the first command to run.
+- [How fast outpost is](performance.md): starting, typing, scrolling and memory, measured.
 - [Build from source](building.md): Native Shell, the Rust workspace and the desktop app.
 - [The window at a glance](ui/README.md): what each part of the screen is called.
 

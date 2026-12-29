@@ -55,21 +55,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y
           libgtk-4-dev clang pkgconf dbus-x11
           xvfb x11-utils x11-xserver-utils xdotool wmctrl openbox dmz-cursor-theme imagemagick ffmpeg
-      - name: Restore Native Shell
-        id: nsh
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cargo/bin/nsh
-          key: nsh-cli-0.11.1-${{ runner.os }}
-      - name: Install Native Shell
-        if: steps.nsh.outputs.cache-hit != 'true'
-        run: cargo install nsh-cli --version 0.11.1 --locked
-      - name: Keep Native Shell for the next run, also if this one fails
-        if: steps.nsh.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cargo/bin/nsh
-          key: nsh-cli-0.11.1-${{ runner.os }}
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
       - name: Build outpost
         run: cargo build --locked
       - name: Start the virtual display

@@ -132,7 +132,7 @@ fn user_text(events: &[AgentEvent]) -> Vec<String> {
 
 #[test]
 fn agent_commands_are_checked_on_the_daemon_host() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let executable = workspace.join("executable-agent");
     let non_executable = workspace.join("non-executable-agent");
@@ -169,7 +169,7 @@ fn agent_commands_are_checked_on_the_daemon_host() {
 #[test]
 fn copilot_default_uses_recorded_acp_sessions() {
     // Copilot 1.0.127 capture. The model used a local test provider.
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let bin = temp.path().join("bin");
     fs::create_dir(&bin).unwrap();
     fs::write(
@@ -178,9 +178,7 @@ fn copilot_default_uses_recorded_acp_sessions() {
     )
     .unwrap();
     let program = bin.join("copilot");
-    fs::write(
-        &program,
-        r#"#!/usr/bin/python3
+    support::write_program(&program, r#"#!/usr/bin/python3
 import json, pathlib, sys
 
 root = pathlib.Path(__file__).parent
@@ -203,10 +201,7 @@ for line in sys.stdin:
         response = recorded["unauthenticated"]
     response["id"] = request["id"]
     print(json.dumps(response), flush=True)
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+"#);
     let mut daemon = Daemon::start_with_config(temp, serde_json::json!({}));
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
@@ -299,7 +294,7 @@ for line in sys.stdin:
 
 #[test]
 fn acp_mock_approves_a_tool_replays_and_accepts_a_follow_up() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -431,7 +426,7 @@ fn acp_mock_approves_a_tool_replays_and_accepts_a_follow_up() {
 
 #[test]
 fn acp_mock_cancel_then_follow_up() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -470,7 +465,7 @@ fn acp_mock_cancel_then_follow_up() {
 
 #[test]
 fn cursor_stream_json_skips_duplicate_flushes_and_resumes() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -512,7 +507,7 @@ fn cursor_stream_json_skips_duplicate_flushes_and_resumes() {
 
 #[test]
 fn cursor_stream_json_cancel_stops_a_slow_turn() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -536,7 +531,7 @@ fn cursor_stream_json_cancel_stops_a_slow_turn() {
 
 #[test]
 fn structured_sessions_survive_a_daemon_restart() {
-    let mut daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let mut daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -598,7 +593,7 @@ fn acp_restores_the_saved_id_when_the_daemon_restarts() {
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!(capability));
-        let mut daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), config);
+        let mut daemon = Daemon::start_with_config(support::folder(), config);
         let workspace = daemon.workspace();
         let mut client = daemon.stdio();
         client.open(&workspace);
@@ -633,7 +628,7 @@ fn acp_restores_the_saved_id_when_the_daemon_restarts() {
 
 #[test]
 fn restart_stops_an_approval_and_allows_a_follow_up() {
-    let mut daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let mut daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -668,7 +663,7 @@ fn restart_stops_an_approval_and_allows_a_follow_up() {
 
 #[test]
 fn jsonl_restores_the_saved_id_when_the_daemon_restarts() {
-    let mut daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let mut daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -696,7 +691,7 @@ fn jsonl_restores_the_saved_id_when_the_daemon_restarts() {
 
 #[test]
 fn one_shot_agent_finishes_after_its_process_exits() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -721,21 +716,16 @@ fn one_shot_agent_finishes_after_its_process_exits() {
 
 #[test]
 fn codex_replays_context_if_the_interrupted_process_holds_the_thread() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let command = temp.path().join("mock-codex");
-    fs::write(
-        &command,
-        r#"#!/usr/bin/python3
+    support::write_program(&command, r#"#!/usr/bin/python3
 import json, sys
 if sys.argv[1:3] == ["exec", "resume"]:
     sys.exit("Error: thread/resume failed: thread already has an active writer")
 print(json.dumps({"type": "thread.started", "thread_id": "test-thread"}))
 print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": sys.argv[-1]}}))
 print(json.dumps({"type": "turn.completed"}))
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+"#);
     let config = serde_json::json!({
         "agents": [{"name": "Mock Codex", "command": command, "backend": "codex"}]
     });
@@ -770,7 +760,7 @@ print(json.dumps({"type": "turn.completed"}))
 
 #[test]
 fn terminal_agent_spawn_still_works_beside_structured_sessions() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -803,7 +793,7 @@ fn terminal_agent_spawn_still_works_beside_structured_sessions() {
 
 #[test]
 fn unknown_agent_and_missing_binary_do_not_leave_a_session() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -835,7 +825,7 @@ fn unknown_agent_and_missing_binary_do_not_leave_a_session() {
 
 #[test]
 fn stream_pushes_agent_events() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut stream = daemon.stdio();
     stream.subscribe(&workspace);
@@ -892,16 +882,13 @@ for raw in sys.stdin:
         break
 "#
     );
-    fs::write(&program, script).unwrap();
-    let mut permissions = fs::metadata(&program).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&program, permissions).unwrap();
+    support::write_program(&program, &script);
     program
 }
 
 #[test]
 fn cursor_acp_trusts_a_trusted_workspace_and_keeps_one_error() {
-    let bin = tempfile::tempdir().unwrap();
+    let bin = support::folder();
     let program = write_cursor_trust_agent(bin.path());
     let log = bin.path().join("argv.txt");
     let config = serde_json::json!({
@@ -911,7 +898,7 @@ fn cursor_acp_trusts_a_trusted_workspace_and_keeps_one_error() {
             "backend": "acp"
         }]
     });
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), config);
+    let daemon = Daemon::start_with_config(support::folder(), config);
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -978,7 +965,7 @@ fn ids(sessions: &[AgentSessionInfo]) -> Vec<String> {
 
 #[test]
 fn each_workspace_lists_all_of_its_agents_and_no_others() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let first = daemon.workspace();
     fs::create_dir(first.join("api")).unwrap();
     let second = first.parent().unwrap().join("second project");
@@ -1043,7 +1030,7 @@ fn listed_all(client: &mut StdioDaemon) -> Vec<AgentWorkspaceSessions> {
 
 #[test]
 fn every_workspace_lists_together_on_request() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let first = daemon.workspace();
     let second = first.parent().unwrap().join("second project");
     fs::create_dir(&second).unwrap();
@@ -1176,7 +1163,7 @@ fn prompt_and_wait(client: &mut StdioDaemon, id: &str, text: &str) -> Vec<AgentE
 
 #[test]
 fn a_fork_copies_the_conversation_and_continues_on_its_own() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);
@@ -1271,7 +1258,7 @@ fn a_fork_copies_the_conversation_and_continues_on_its_own() {
 
 #[test]
 fn a_side_question_answers_without_changing_the_main_conversation() {
-    let daemon = Daemon::start_with_config(tempfile::tempdir().unwrap(), mock_config());
+    let daemon = Daemon::start_with_config(support::folder(), mock_config());
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
     client.open(&workspace);

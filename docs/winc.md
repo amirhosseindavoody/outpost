@@ -10,7 +10,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | --- | --- | --- |
 | Watch folders on the machine that holds them, batch the changes, and ask for a rescan when notices are lost | **Take, first** | Done. The daemon sits beside the files, so it watches them and pushes changes on the event stream. The tree, Source Control and open files follow it. See [the folder watch](behavior/files-and-saving.md#changes-made-outside-outpost). |
 | One search engine for every kind of search: a shared walker, several threads, a budget shared between them | **Take** | Done. Outpost walked the whole tree for each Quick Open keystroke and stopped after 20,000 entries or 16 MiB of text. Now every file is looked at, on several threads, from one list. |
-| `xtask bench`: startup, memory, scrolling and typing measured against numbers written down, failing when one is over | **Take** | Done for the daemon, in CI. The window's start and typing are still unmeasured. |
+| `xtask bench`: startup, memory, scrolling and typing measured against numbers written down, failing when one is over | **Take** | Done, in CI: the daemon with `cargo xtask bench`, the window with `scripts/measure-window.py`. |
 | Logic with no interface in it: the editor, Vim, key table and search are separate from the window and tested alone | **Take, as we go** | `App.tsx` is 5,409 lines and `FileEditor.tsx` 2,579. New features go in their own modules with a plain interface, and each one that touches those files moves its part out. |
 | A limit of 1,500 lines per source file, checked by a tool | **Take, as a ratchet** | Done, in CI. Files over the limit today may only shrink; new ones may not cross it. |
 | Optional modules: Git, terminal, SSH, language servers and plugins can be off, and then do nothing | **Take** | One module table in outpost that the activity bar, palette, keys and daemon all read, so an unused part costs nothing and shows nothing. |
@@ -84,9 +84,9 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 56 | Terminal | Saved run configurations | has | `.outpost/commands.json`, with a form, a folder and environment variables |
 | 57 | Terminal | Run the current Python or shell file | has | The ▷ button above the text, or the palette |
 | 58 | Remote | Linux hosts over SSH | has | Edit, search, format, Git, terminals |
-| 59 | Remote | macOS hosts | lacks | The daemon reads Linux's `/proc` |
-| 60 | Remote | Windows hosts | lacks | The daemon needs Unix sockets and terminals |
-| 61 | Remote | WSL folders from Windows | part | Only if the distribution runs an SSH server |
+| 59 | Remote | macOS hosts | has | Tested on GitHub's Macs, not from another computer yet |
+| 60 | Remote | Windows hosts | part | Built, and being tried |
+| 61 | Remote | WSL folders from Windows | has | `wsl:<distribution>:<path>`, no SSH server needed |
 | 62 | Plugins | Commands | has | Packages |
 | 63 | Plugins | Themes | has | A package lists theme files |
 | 64 | Plugins | Languages | has | With rules for its own colors, or a built-in language's |
@@ -102,7 +102,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 74 | Interface | English, Simplified and Traditional Chinese | has | And German and Persian |
 | 75 | Modules | Turn Git, terminal, SSH, LSP, plugins off | has | Settings, Parts; agents too |
 | 76 | Modules | First-launch setup page | has | Theme, language and parts |
-| 77 | Updates | Signed updates in the app | part | `outpost update` on Linux checks a SHA-256; nothing on Windows |
+| 77 | Updates | Signed updates in the app | part | In the window on Windows, `outpost update` on Linux; signatures are checked once you [make a key](building.md#signed-updates-needs-your-key) |
 | 78 | Updates | Release notes after an update | has | |
 | 79 | Touch | Tap, double-tap, swipe, drag, hold for a menu | has | Tested with simulated fingers, not on a touchscreen |
 | 80 | Touch | Windows title bar and edges by touch | has | Windows draws the title bar and edges itself; not tried on a touchscreen |
@@ -110,14 +110,14 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 82 | Command line | Add a folder to the current window | has | `outpost open <folder>`, or `outpost -a <folder>` |
 | 83 | Command line | `file line column` as separate words | has | |
 | 84 | Platforms | macOS app | lacks | |
-| 85 | Platforms | Linux app packages (AppImage, deb, rpm, Arch) | part | The deb has the CLI and daemon, not the window |
+| 85 | Platforms | Linux app packages (AppImage, deb, rpm, Arch) | has | From the next release on |
 | 86 | Platforms | Linux ARM64 | part | Daemon builds; not released or run |
-| 87 | Platforms | Windows installers (NSIS, MSI) | lacks | Portable ZIP and a PowerShell line |
+| 87 | Platforms | Windows installers (NSIS, MSI) | has | From the next release on; unsigned |
 | 88 | Platforms | Windows portable ZIP | has | |
 | 89 | Platforms | Portable `data` folder beside the program | has | [Make the folder](building.md#a-portable-copy-on-windows) |
 | 90 | Platforms | Windows ARM64 | lacks | |
-| 91 | Platforms | Homebrew, winget, Scoop, Arch repository | lacks | |
-| 92 | Speed | Published startup, memory, scrolling and typing numbers | part | The daemon's are measured in CI; the window's aren't |
+| 91 | Platforms | Homebrew, winget, Scoop, Arch repository | part | The files to hand in are written with each release; handing them in is yours |
+| 92 | Speed | Published startup, memory, scrolling and typing numbers | has | [How fast outpost is](performance.md) |
 
 ## Out of reach without you
 

@@ -24,7 +24,7 @@ struct Editor {
 impl Editor {
     /// Opens a workspace whose server has the given `textDocumentSync.save`.
     fn new(save: Value, files: &[(&str, &str)]) -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = support::folder();
         let script = temp.path().join("server.py");
         fs::write(&script, SERVER).unwrap();
         let daemon = Daemon::start_with_config(

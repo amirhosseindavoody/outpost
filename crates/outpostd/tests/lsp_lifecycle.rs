@@ -8,7 +8,6 @@ use outpost_protocol::{
 };
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -18,7 +17,7 @@ use support::{Daemon, StdioDaemon};
 const FAKE: &str = include_str!("support/fake_lsp.py");
 
 fn fake_daemon() -> Daemon {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let script = temp.path().join("fake-lsp.py");
     fs::write(&script, FAKE).unwrap();
     Daemon::start_with_config(
@@ -571,7 +570,7 @@ fn diagnostics_drive_quick_fixes_and_definitions_resolve_workspace_locations() {
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn managed_servers_route_hover_and_formatting_from_the_cache() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let cache = temp.path().join("cache/outpost/lsp");
     let clangd = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         "clangd/23.1.0/LLVM-23.1.0-Linux-ARM64/bin/clangd"
@@ -596,8 +595,7 @@ fn managed_servers_route_hover_and_formatting_from_the_cache() {
     ] {
         let path = cache.join(executable);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, FAKE).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        support::write_program(&path, FAKE);
     }
     let daemon = Daemon::start_with_config(temp, json!({}));
     let root = daemon.workspace();

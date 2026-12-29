@@ -56,6 +56,7 @@ Save named SSH targets in `remotes.json`, such as `{"lab": "dev@host:~/project"}
 ```sh
 cargo xtask bench            # builds the daemon with optimizations and measures it against budgets
 cargo xtask bench --files N  # the same with another number of source files (default 50,000)
+scripts/measure-window.py <outpost>  # measures the packaged Linux window; see performance.md
 cargo xtask lines            # checks that no source file is longer than its limit
 cargo xtask lines --update   # lowers the limits of files that got shorter
 ```
@@ -105,14 +106,16 @@ JSON and JSONC use standalone [light-json-lsp](https://github.com/libkakashi/lig
 
 ## Portable Windows client
 
-On Windows, use Native Shell 0.11.1 and the MSVC Rust toolchain. Build the embedded client to connect to a Linux daemon over OpenSSH.
+On Windows, use Native Shell 0.11.1 and the MSVC Rust toolchain. Build the embedded client, and the daemon for folders of the computer itself.
 
 1. Run these commands from your Windows checkout:
 
 ```powershell
 nsh build --release -o .nsh/out/windows-portable-bundle
 cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path windows/Cargo.toml
-.\windows\target\x86_64-pc-windows-msvc\release\outpost.exe ssh user@host:/path/to/project
+cargo build --locked --release -p outpostd
+Copy-Item target\release\outpostd.exe windows\target\x86_64-pc-windows-msvc\release\
+.\windows\target\x86_64-pc-windows-msvc\release\outpost.exe C:\path\to\project
 ```
 
 ### Build the Windows client on Linux
@@ -140,7 +143,7 @@ The client embeds the app bundle's assets (icons and fonts). `windows/build.rs` 
 
 `scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When the Rust target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` is installed, the script also builds static musl binaries for that target. It does not need `musl-gcc` for that build. The aarch64 build links with `ld.lld` and the musl C library shipped with Rust. It does not build the desktop app. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.
 
-The archive does not contain the desktop app. The desktop app still needs Native Shell and the source directory. This repository does not build a macOS archive.
+The archive does not contain the desktop app; the scripts in the next section package that.
 
 1. Run `scripts/package.sh`.
 2. Read each archive path that the script prints.
@@ -151,13 +154,35 @@ The archive does not contain the desktop app. The desktop app still needs Native
 
 The install script checks `SHA256SUMS` before it copies files. The uninstall script removes only `bin/outpost` and `bin/outpostd`. It does not remove settings or session state. A `.deb` package installs both binaries in `/usr/bin`. Remove that package with `dpkg -r outpost`. Set `OUTPOST_APP_DIR` to the app directory before you start the desktop app.
 
+## Desktop app downloads
+
+| Script | Runs on | Makes |
+| --- | --- | --- |
+| `scripts/package-linux-app.sh` | Linux, for its own processor | tar.gz, .deb, .rpm, Arch package, AppImage |
+| `scripts/package-mac-app.sh` | macOS, for its own processor | a disk image with `outpost.app` |
+| `scripts/package-windows.sh` | Linux, from an `outpost.exe` that Windows built | zip, setup program (NSIS), MSI (x86_64) |
+
+The first two run `nsh package` for the window and add the command line and the daemon. In every Linux format the files have one shape: `bin/outpost`, `bin/outpostd` and `lib/outpost/window/`, under `/usr` in a package. `outpost` looks for the window beside itself, so the same program opens it from all of them; see `crates/outpost/src/desktop.rs`. An AppImage is gone from the disk once it closes, while the daemon goes on, so the daemon is copied to `~/.local/share/outpost/<version>` first.
+
+`OUTPOST_ALL_FORMATS=1` makes a missing tool an error instead of a format left out. The tools are `dpkg-deb`, `rpmbuild` (package `rpm`), `zstd`, `mksquashfs` (`squashfs-tools`), and for Windows `makensis` (`nsis`), `wixl` and `msitools`.
+
+`.github/workflows/app-packages.yml` builds all of them on x86_64 and ARM64, installs the .deb, opens the window from it, from the AppImage and from the Mac disk image, runs the daemon's tests on macOS, and measures the Linux window (see [how fast outpost is](performance.md)). It runs for a pull request that touches the packaging, and the release workflow calls it.
+
+`scripts/store-files.sh <dist> <out>` writes a Homebrew cask, a Scoop manifest, winget manifests and an Arch PKGBUILD for a release. The release workflow keeps them as the artifact `store-files`. Handing them in is the maintainer's to do, since each store wants to know who publishes under a name.
+
+macOS opens an app without a warning only when it is signed with a Developer ID certificate and notarized by Apple, which needs a paid Apple Developer account. Set `OUTPOST_MAC_SIGN` to the certificate's name to sign with it; notarizing is a step to add then.
+
 ## Update a published release
 
 `outpost update` downloads the latest GitHub release for this computer. It checks the SHA256 sum. It replaces `outpost` and `outpostd` in the directory of the current binary. The replace uses a temporary file and `rename`, so one name never points at a partial file. `outpost update ssh <host>` also installs that `outpostd` on the host. It uses the same SSH install path as a normal daemon upgrade. It asks before it stops a running daemon.
 
 The window updates itself on Windows. A few seconds after it opens, and every six hours after that, it asks GitHub for the latest release; when there is a newer one, its version shows in the status bar. Pressing it shows the release notes and **Update and restart**, which downloads the zip, checks it, puts the new `outpost.exe` in place and keeps the old one as `outpost.exe.old` until the next start. On Linux the same notes show, with `outpost update` to run. **Check for updates** and **What's new** in the command palette do the same by hand, and `updates.check` in the settings turns the asking off. The first start of a new version shows its notes once.
 
-The download uses `curl` and honors the proxy variables that curl reads, such as `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Archives are unpacked with `tar`. On Windows that is the `tar.exe` that ships in `System32`, which reads zip files, so no Python is needed.
+Downloads use `curl` and honor the proxy variables that curl reads, such as `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Archives are unpacked with `tar`. On Windows that is the `tar.exe` that ships in `System32`, which reads zip files, so no Python is needed.
+
+### A portable copy on Windows
+
+Make a folder called `data` beside `outpost.exe` and that copy keeps its settings, window state and downloads there, so it can move with a USB stick or a synced folder. Without the folder they are kept in your user profile. Your SSH keys and configuration stay where SSH keeps them.
 
 ### A portable copy on Windows
 
@@ -167,23 +192,28 @@ Publish these files with the release:
 
 - `outpost-<version>-<target>.tar.gz` and `outpost-<version>-<target>.tar.gz.sha256`
 - `outpost_<version>_<arch>.deb` for Debian and Ubuntu
-- `outpost-<version>-x86_64-pc-windows-msvc.zip` and its `.sha256` file for the portable Windows client
+- `outpost-<version>-<target>.zip`, `-setup.exe` and `.msi` for Windows
+- the `outpost-desktop-…` files for Linux and macOS
+
+Each has a `.sha256` file beside it.
 
 `<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`. `.github/workflows/ci.yml` builds and tests every push to `main` and every pull request.
 
-`.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It builds the glibc and musl tar.gz files and the .deb on Linux, and `outpost.exe` on Windows. Then it zips the Windows client, checks every `.sha256` file, and creates the tag and the GitHub release with all the files. It builds x86_64 only; an ARM64 build would be a new job.
+`.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It builds the tar.gz files and the .deb on Linux, and the desktop apps with the workflow above. Then it makes the Windows zip and installers, checks that every file is there and matches its `.sha256` file, and creates the tag and the GitHub release with all of them.
 
 After the release is out, the same run records the intro video of the new version and publishes the website with it. See [The intro video](intro-video.md).
 
-### Release signing (not set up)
+### Signed updates (needs your key)
 
-A SHA256 file proves that a download is complete, not who built it: anyone who can replace the archive can replace its `.sha256` file too. Signing would close that gap. It needs these steps, and the keys are the maintainer's to create and keep:
+A SHA256 file proves that a download is complete, not who built it: anyone who can replace the archive can replace its `.sha256` file too. A signature closes that gap. The code for it is in place and waits for a key, which is the maintainer's to create and keep:
 
-1. Create a signing key outside the repository, for example a [minisign](https://jedisct1.github.io/minisign/) or Sigstore cosign key pair, and store the private key and its password as GitHub Actions secrets.
-2. Publish the public key in this repository and build it into `outpost`, so `outpost update` can check a signature without trusting the download server.
-3. Sign each release file in the `publish` job of `release.yml` and publish the signatures next to the `.sha256` files.
-4. Make `outpost update` download the signature and refuse a file whose signature does not match the built-in key.
-5. For Windows, sign `outpost.exe` with an Authenticode code-signing certificate so SmartScreen shows a known publisher and Smart App Control runs it. Smart App Control blocks an unsigned `outpost.exe` that Windows has no reputation for, which is every new build. See [Sign the Windows client](#sign-the-windows-client).
+1. Run `cargo xtask update-key ~/outpost-update-key` on your own computer. It writes the private key to that file, outside the repository, and the public key to `crates/outpost/update-key.pub`.
+2. Add the text of the private key file as the repository secret `OUTPOST_UPDATE_KEY`, and keep a copy somewhere safe.
+3. Commit `crates/outpost/update-key.pub`.
+
+From then on the release workflow signs each archive (an Ed25519 signature of its name and SHA256, in a `.sig` file beside it) and stops when the secret is missing. A version built with the public key takes no update without a matching signature, both in the window and in `outpost update`. While `update-key.pub` is empty, updates are checked against the `.sha256` file alone. If the private key is lost, people have to install once more by hand, from a version with a new key.
+
+This says nothing to Windows itself: SmartScreen and Smart App Control look for an Authenticode certificate, which is the next section.
 
 ### Sign the Windows client
 

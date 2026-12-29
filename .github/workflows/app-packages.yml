@@ -1,0 +1,163 @@
+name: App downloads
+
+# Builds the desktop app for Linux, macOS and Windows on both processors, and
+# opens what it built. The release workflow calls it; a pull request runs it
+# when it touches how the downloads are made.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/app-packages.yml
+      - assets/app/**
+      - crates/outpost/src/desktop.rs
+      - crates/outpostd/src/watch/**
+      - packaging/**
+      - scripts/package*.sh
+      - windows/**
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  OUTPOST_ALL_FORMATS: "1"
+
+jobs:
+  linux:
+    name: Linux on ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: app-packages
+          cache-on-failure: true
+      - name: Install what the build needs
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang lld pkgconf musl-tools rpm zstd squashfs-tools xvfb xauth dbus libxtst6 desktop-file-utils
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
+      - name: Build the downloads
+        run: scripts/package-linux-app.sh dist
+      - name: Install the Debian package and open the window
+        run: |
+          desktop-file-validate --no-hints "$(dpkg-deb --fsys-tarfile dist/*.deb | tar -xO ./usr/share/applications/com.amirhosseindavoody.outpost.desktop > /tmp/outpost.desktop; echo /tmp/outpost.desktop)"
+          sudo apt-get install -y ./dist/*.deb
+          outpost --version
+          sh scripts/try-app.sh outpost "$PWD"
+      - name: Open the AppImage
+        run: |
+          sudo apt-get remove -y outpost-desktop
+          APPIMAGE_EXTRACT_AND_RUN=1 sh scripts/try-app.sh "$(ls "$PWD"/dist/*.AppImage)" "$PWD"
+      - name: Measure the window against its budgets
+        run: |
+          tar -C /tmp -xzf dist/outpost-desktop-*-linux-${{ matrix.arch }}.tar.gz
+          python3 scripts/measure-window.py /tmp/outpost-desktop-*/bin/outpost --check
+      # The daemon that goes to hosts with this processor, from any system.
+      - name: Set the daemon apart
+        run: |
+          mkdir daemon
+          cp "target/${{ matrix.arch }}-unknown-linux-musl/release/outpostd" "daemon/outpostd-linux-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: daemon-${{ matrix.arch }}
+          path: daemon/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: app-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS on ${{ matrix.arch }}
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: app-packages
+          cache-on-failure: true
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: daemon-*
+          merge-multiple: true
+          path: daemons
+      - name: Test the daemon and the client on macOS
+        run: cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
+      - name: Build the app and its disk image
+        env:
+          OUTPOST_LINUX_DAEMONS: ${{ github.workspace }}/daemons
+        run: scripts/package-mac-app.sh dist
+      - name: Open the app from the disk image
+        run: |
+          hdiutil attach -quiet -mountpoint /tmp/outpost-image dist/*.dmg
+          cp -R /tmp/outpost-image/outpost.app /tmp/
+          hdiutil detach -quiet /tmp/outpost-image
+          /tmp/outpost.app/Contents/Resources/bin/outpost --version
+          sh scripts/try-app.sh /tmp/outpost.app/Contents/Resources/bin/outpost "$PWD"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: app-macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows on ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: windows-latest }
+          - { arch: aarch64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            windows
+          key: app-packages
+          cache-on-failure: true
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
+      - name: Build the app bundle
+        run: nsh build --release -o .nsh/out/windows-portable-bundle
+      - name: Build the Windows client
+        run: cargo build --locked --release --target ${{ matrix.arch }}-pc-windows-msvc --manifest-path windows/Cargo.toml
+      - name: Build and test the daemon
+        run: |
+          cargo build --locked --release --target ${{ matrix.arch }}-pc-windows-msvc -p outpostd
+          Copy-Item target/${{ matrix.arch }}-pc-windows-msvc/release/outpostd.exe windows/target/${{ matrix.arch }}-pc-windows-msvc/release/
+          cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-exe-${{ matrix.arch }}
+          path: |
+            windows/target/${{ matrix.arch }}-pc-windows-msvc/release/outpost.exe
+            windows/target/${{ matrix.arch }}-pc-windows-msvc/release/outpostd.exe
+          if-no-files-found: error

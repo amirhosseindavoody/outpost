@@ -3,15 +3,13 @@ use crate::{
     shell::{ConfigState, Shell},
     workspace::Workspace,
 };
+use crate::host::{Careful, Private};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use outpost_protocol::{Listing, Request, Response, VERSION, local, read_frame, write_frame};
-use rustix::fs::{FlockOperation, OFlags};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
@@ -80,14 +78,15 @@ pub fn listen() -> Result<()> {
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o600)
-        .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+        .private()
+        .no_follow()
         .open(dir.join("outpostd.lock"))?;
-    match rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+    match lock.try_lock() {
         Ok(()) => {}
-        Err(rustix::io::Errno::WOULDBLOCK) => return Ok(()),
-        Err(error) => return Err(error.into()),
+        Err(fs::TryLockError::WouldBlock) => return Ok(()),
+        Err(fs::TryLockError::Error(error)) => return Err(error.into()),
     }
+    crate::host::note_holder(&dir)?;
 
     let config = Arc::new(Mutex::new(ConfigState::load()?));
     let buffers = Arc::new(Mutex::new(Buffers::new()?));
@@ -95,18 +94,10 @@ pub fn listen() -> Result<()> {
         eprintln!("outpost command for terminals unavailable: {error:#}");
     }
     let path = dir.join("outpostd.sock");
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_socket() => fs::remove_file(&path)?,
-        Ok(_) => bail!("refusing to replace {}", path.display()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    let mut signals = signal_hook::iterator::Signals::new([
-        signal_hook::consts::SIGINT,
-        signal_hook::consts::SIGTERM,
-    ])?;
-    let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    crate::host::clear_socket(&path)?;
+    let listener =
+        local::Listener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
+    crate::host::close_socket_to_others(&path)?;
     let state = Arc::new(ServerState {
         started_at: Instant::now(),
         active_sessions: AtomicUsize::new(0),
@@ -122,12 +113,10 @@ pub fn listen() -> Result<()> {
         layouts: Mutex::new(HashMap::new()),
     });
     let signal_state = Arc::clone(&state);
-    thread::spawn(move || {
-        if signals.forever().next().is_some() {
-            signal_state.shutdown();
-            std::process::exit(0);
-        }
-    });
+    crate::host::on_end(move || {
+        signal_state.shutdown();
+        std::process::exit(0);
+    })?;
     for connection in listener.incoming() {
         let stream = match connection {
             Ok(stream) => stream,
@@ -264,7 +253,7 @@ fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<R
     Ok(Response::WorkspaceTrust {
         choice,
         environment: report.kind.to_owned(),
-        environment_path: report.path.as_ref().map(|path| path.display().to_string()),
+        environment_path: report.path.as_deref().map(crate::host::lossy),
         applied: choice == outpost_protocol::TrustChoice::Trusted && report.applicable,
     })
 }
@@ -277,11 +266,8 @@ fn agent_command_visible(
     if command.is_empty() || command.contains('\0') {
         return false;
     }
-    let executable = |path: &std::path::Path| {
-        let path = cwd.join(path);
-        path.is_file() && rustix::fs::access(&path, rustix::fs::Access::EXEC_OK).is_ok()
-    };
-    if command.contains('/') {
+    let executable = |path: &std::path::Path| crate::host::program(&cwd.join(path)).is_some();
+    if command.contains(std::path::is_separator) {
         return executable(std::path::Path::new(command));
     }
     path_env
@@ -784,7 +770,7 @@ impl Session {
                 let command = match method {
                     "open" => {
                         let path = text("path");
-                        let absolute = if path.starts_with('/') {
+                        let absolute = if std::path::Path::new(&path).is_absolute() {
                             path
                         } else {
                             format!("{}/{}", root.trim_end_matches('/'), path)
@@ -1213,7 +1199,7 @@ impl Session {
             Request::DaemonStop => Response::Ok,
             Request::AgentSetup { action } => {
                 use outpost_protocol::AgentSetupAction;
-                let home = crate::agent_setup::home()
+                let home = crate::host::home()
                     .context("the daemon has no HOME to find agents' settings in")?;
                 let changed = match action {
                     AgentSetupAction::Status => Vec::new(),
@@ -1753,20 +1739,11 @@ impl Session {
                     data,
                     dropped,
                     eof,
-                    cwd: shell
-                        .cwd()?
-                        .to_str()
-                        .context("terminal cwd must be UTF-8")?
-                        .to_owned(),
+                    cwd: crate::host::text(shell.cwd()?)?,
                 }
             }
             Request::TerminalCwd { id } => Response::TerminalCwd {
-                path: self
-                    .shell(id)?
-                    .cwd()?
-                    .to_str()
-                    .context("terminal cwd must be UTF-8")?
-                    .to_owned(),
+                path: crate::host::text(self.shell(id)?.cwd()?)?,
             },
             Request::TerminalResolve { id, path } => {
                 let cwd = self.shell(id)?.cwd()?.to_owned();

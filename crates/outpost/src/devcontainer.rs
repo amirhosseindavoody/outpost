@@ -1385,7 +1385,6 @@ mod tests {
     #[cfg(unix)]
     mod lifecycle {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         const LIFECYCLE_JSON: &str = r#"{
   "name": "demo",
@@ -1593,10 +1592,7 @@ mod tests {
                     .replace("__HASH__", &hash)
                     .replace("__TAG__", &tag)
                     .replace("__MARKER__", MARKER_PATH);
-                fs::write(&script, body).unwrap();
-                let mut permissions = fs::metadata(&script).unwrap().permissions();
-                permissions.set_mode(0o755);
-                fs::set_permissions(&script, permissions).unwrap();
+                crate::program::write_program(&script, &body);
                 Self {
                     scratch,
                     root: canonical.to_str().unwrap().to_owned(),
