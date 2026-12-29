@@ -1,0 +1,210 @@
+//! The Linux desktop app as a download: one folder holds the command line, the
+//! daemon and the window, and `usr/` in a package or an AppImage has the same
+//! shape:
+//!
+//! ```text
+//! bin/outpost  bin/outpostd  lib/outpost/window/outpost  share/…
+//! ```
+//!
+//! A Mac app has them where macOS wants them:
+//!
+//! ```text
+//! Contents/MacOS/outpost (the window)
+//! Contents/Resources/bin/outpost, outpostd, outpostd-linux-<processor>
+//! ```
+
+use crate::update::{Cleanup, download_named, extract, set_executable};
+use anyhow::{Context, Result, bail, ensure};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const WINDOW: &str = "lib/outpost/window";
+/// The folders of a copy that belong to outpost alone, and the programs.
+const PARTS: [&str; 3] = ["bin/outpostd", "lib/outpost", "bin/outpost"];
+
+/// The window that came with the command line `program`, if one did.
+pub fn window_of(program: &Path) -> Option<PathBuf> {
+    let folder = folder_of(program)?;
+    let window = if cfg!(target_os = "macos") {
+        folder.parent()?.join("MacOS/outpost")
+    } else {
+        folder.join(WINDOW).join("outpost")
+    };
+    (window != program && window.is_file()).then_some(window)
+}
+
+/// The program `name` that came with the running one: beside it, or in the
+/// Resources of the Mac app whose window is running.
+pub fn companion(name: &str) -> Option<PathBuf> {
+    let program = env::current_exe().ok()?;
+    [program.with_file_name(name), program.with_file_name("../Resources/bin").join(name)]
+        .into_iter()
+        .find(|path| path.is_file())
+}
+
+fn folder_of(program: &Path) -> Option<&Path> {
+    program.parent()?.parent()
+}
+
+/// The AppImage file that `program` runs from. The variable alone doesn't say
+/// so: a terminal opened from an AppImage has it too.
+fn image_of(program: &Path) -> Option<PathBuf> {
+    let mounted = env::var_os("APPDIR").map(PathBuf::from)?;
+    let image = env::var_os("APPIMAGE").map(PathBuf::from)?;
+    (program.starts_with(mounted) && image.is_file()).then_some(image)
+}
+
+/// The daemon to start beside `program`. An AppImage is gone from the disk
+/// when its window closes and the daemon carries on, so it gets a copy.
+pub fn daemon_of(program: &Path) -> Result<Option<PathBuf>> {
+    let daemon = program.with_file_name("outpostd");
+    if !daemon.is_file() {
+        return Ok(None);
+    }
+    if image_of(program).is_none() {
+        return Ok(Some(daemon));
+    }
+    let data = env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .context("HOME is not set")?;
+    keep_daemon(&daemon, &data.join("outpost").join(crate::RELEASE)).map(Some)
+}
+
+fn keep_daemon(daemon: &Path, folder: &Path) -> Result<PathBuf> {
+    let copy = folder.join("outpostd");
+    let size = |path: &Path| fs::metadata(path).map(|file| file.len()).ok();
+    if size(&copy) != size(daemon) {
+        fs::create_dir_all(folder).with_context(|| format!("create {}", folder.display()))?;
+        let part = folder.join(format!("outpostd.{}", std::process::id()));
+        fs::copy(daemon, &part).with_context(|| format!("copy outpostd to {}", folder.display()))?;
+        set_executable(&part)?;
+        fs::rename(&part, &copy)?;
+    }
+    Ok(copy)
+}
+
+/// Replaces the copy that `program` is part of with the latest release, and
+/// returns its version.
+pub fn update(manifest: &str, program: &Path) -> Result<String> {
+    let arch = env::consts::ARCH;
+    if let Some(image) = image_of(program) {
+        let beside = image.parent().context("the AppImage has no folder")?;
+        let hold = Cleanup(new_folder(beside)?);
+        let (version, new) = download_named(manifest, "outpost-desktop-", &format!("-linux-{arch}.AppImage"), &hold.0)?;
+        set_executable(&new)?;
+        fs::rename(&new, &image).with_context(|| format!("replace {}", image.display()))?;
+        return Ok(version);
+    }
+    let folder = folder_of(program).context("find outpost's folder")?;
+    if cfg!(target_os = "macos") {
+        bail!("Open the new disk image from https://github.com/amirhosseindavoody/outpost/releases/latest and drag outpost to Applications");
+    }
+    if folder == Path::new("/usr") {
+        bail!("outpost was installed as a package. Install the new package from https://github.com/amirhosseindavoody/outpost/releases/latest");
+    }
+    // Beside what it replaces, so that putting it in place is a rename.
+    let hold = Cleanup(new_folder(folder)?);
+    let (version, archive) = download_named(manifest, "outpost-desktop-", &format!("-linux-{arch}.tar.gz"), &hold.0)?;
+    let unpacked = hold.0.join("new");
+    fs::create_dir(&unpacked)?;
+    extract(&archive, &unpacked, 4096)?;
+    let new = unpacked.join(format!("outpost-desktop-{version}-linux-{arch}"));
+    replace(folder, &new, &hold.0.join("old"))?;
+    Ok(version)
+}
+
+fn new_folder(beside: &Path) -> Result<PathBuf> {
+    let folder = beside.join(format!(".outpost-update-{}", std::process::id()));
+    fs::create_dir(&folder).with_context(|| format!("write in {}", beside.display()))?;
+    Ok(folder)
+}
+
+/// Moves the parts of `folder` to `old` and those of `new` in, or puts the old
+/// ones back when a part won't move.
+fn replace(folder: &Path, new: &Path, old: &Path) -> Result<()> {
+    for part in PARTS {
+        ensure!(new.join(part).exists(), "the download has no {part}");
+    }
+    fs::create_dir(old)?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let result = (|| -> Result<()> {
+        for (index, part) in PARTS.iter().enumerate() {
+            let place = folder.join(part);
+            let aside = old.join(index.to_string());
+            if place.exists() {
+                fs::rename(&place, &aside).with_context(|| format!("move {} aside", place.display()))?;
+                moved.push((aside, place.clone()));
+            }
+            fs::rename(new.join(part), &place).with_context(|| format!("replace {}", place.display()))?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        for (index, (aside, place)) in moved.iter().enumerate().rev() {
+            let _ = fs::rename(place, old.join(format!("failed-{index}")));
+            let _ = fs::rename(aside, place);
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::update::temp_dir;
+
+    fn copy_of(folder: &Path, text: &str) {
+        for part in ["bin/outpost", "bin/outpostd", "lib/outpost/window/outpost"] {
+            let path = folder.join(part);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_update_replaces_the_programs_and_the_window_together() {
+        let hold = Cleanup(temp_dir("desktop").unwrap());
+        let folder = hold.0.join("here");
+        copy_of(&folder, "old");
+        fs::write(folder.join("bin/mine"), "kept").unwrap();
+        fs::write(folder.join("lib/outpost/window/gone"), "old").unwrap();
+        let program = folder.join("bin/outpost");
+        assert_eq!(window_of(&program), Some(folder.join("lib/outpost/window/outpost")));
+
+        let new = hold.0.join("new");
+        copy_of(&new, "new");
+        replace(&folder, &new, &hold.0.join("old")).unwrap();
+        for part in ["bin/outpost", "bin/outpostd", "lib/outpost/window/outpost"] {
+            assert_eq!(fs::read_to_string(folder.join(part)).unwrap(), "new");
+        }
+        assert!(!folder.join("lib/outpost/window/gone").exists());
+        assert_eq!(fs::read_to_string(folder.join("bin/mine")).unwrap(), "kept");
+
+        let broken = hold.0.join("broken");
+        copy_of(&broken, "broken");
+        fs::remove_file(broken.join("bin/outpost")).unwrap();
+        assert!(replace(&folder, &broken, &hold.0.join("older")).is_err());
+        assert_eq!(fs::read_to_string(&program).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_daemon_is_copied_out_of_an_appimage_once_per_version() {
+        let hold = Cleanup(temp_dir("keep-daemon").unwrap());
+        let daemon = hold.0.join("outpostd");
+        fs::write(&daemon, "daemon").unwrap();
+        let folder = hold.0.join("data/1.0");
+        let copy = keep_daemon(&daemon, &folder).unwrap();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "daemon");
+        fs::write(&copy, "DAEMON").unwrap();
+        assert_eq!(fs::read_to_string(keep_daemon(&daemon, &folder).unwrap()).unwrap(), "DAEMON");
+    }
+
+    #[test]
+    fn a_command_line_alone_has_no_window() {
+        let hold = Cleanup(temp_dir("no-window").unwrap());
+        assert_eq!(window_of(&hold.0.join("bin/outpost")), None);
+    }
+}

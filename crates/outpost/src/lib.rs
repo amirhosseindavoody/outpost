@@ -1,5 +1,6 @@
 //! Shared launcher arguments and synchronous daemon client.
 
+pub mod desktop;
 pub mod devcontainer;
 pub mod portable;
 pub mod release;
@@ -447,10 +448,7 @@ impl Client {
     #[cfg(unix)]
     fn local() -> Result<Self> {
         let daemon = env::var_os("OUTPOST_DAEMON")
-            .or_else(|| {
-                let sibling = env::current_exe().ok()?.with_file_name("outpostd");
-                sibling.is_file().then(|| sibling.into_os_string())
-            })
+            .or_else(|| desktop::companion("outpostd").map(PathBuf::into_os_string))
             .unwrap_or_else(|| "outpostd".into());
         let stream = outpost_protocol::local::connect_or_start(&daemon).context(
             "connect to or start outpostd (build it alongside outpost or set OUTPOST_DAEMON)",
@@ -892,6 +890,10 @@ fn container_daemon_binary() -> Result<PathBuf> {
             "OUTPOST_DAEMON must point at the outpostd binary"
         );
         return Ok(path);
+    }
+    // Containers run Linux, whatever this computer runs.
+    if !cfg!(target_os = "linux") {
+        return remote::container_artifact();
     }
     let sibling = env::current_exe()
         .context("find the current executable")?

@@ -224,7 +224,10 @@ fn run(host: &str, script: &str) -> Result<String> {
     String::from_utf8(output.stdout).context("remote output is not UTF-8")
 }
 
+/// The daemon to install on a Linux computer: one that came with this program,
+/// was put in the cache, or belongs to this version's release.
 fn artifact(architecture: Architecture) -> Result<PathBuf> {
+    let mut kept = None;
     let mut candidates = Vec::new();
     if let Some(path) = env::var_os("OUTPOST_DAEMON_ARTIFACT") {
         candidates.push(PathBuf::from(path));
@@ -235,24 +238,43 @@ fn artifact(architecture: Architecture) -> Result<PathBuf> {
     if let Some(cache) = env::var_os("XDG_CACHE_HOME").or_else(|| {
         env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache").into_os_string())
     }) {
-        candidates.push(
-            PathBuf::from(cache)
-                .join("outpost")
-                .join(daemon_cache_name(architecture)),
-        );
+        let path = PathBuf::from(cache).join("outpost").join(daemon_cache_name(architecture));
+        kept = Some(path.clone());
+        candidates.push(path);
     }
     if let Ok(exe) = env::current_exe() {
         candidates.push(exe.with_file_name("outpostd"));
     }
+    candidates.extend(crate::desktop::companion(&format!("outpostd-linux-{}", architecture.name())));
     for path in candidates {
         if valid_elf(&path, architecture) {
             return Ok(path);
         }
     }
+    let missing = match kept.map(|path| download(architecture, path)) {
+        Some(Ok(path)) => return Ok(path),
+        Some(Err(error)) => format!(" ({error:#})"),
+        None => String::new(),
+    };
     bail!(
-        "no compatible Linux {} daemon found; set OUTPOST_DAEMON_ARTIFACT to a matching outpostd binary or place it in the outpost cache",
+        "no compatible Linux {} daemon found{missing}; set OUTPOST_DAEMON_ARTIFACT to a matching outpostd binary or place it in the outpost cache",
         architecture.name()
     )
+}
+
+/// Fetches this version's daemon for `architecture` to `path`.
+fn download(architecture: Architecture, path: PathBuf) -> Result<PathBuf> {
+    let folder = path.parent().context("the cache has no folder")?.join(format!("daemon-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let result = crate::update::download_daemon(architecture.name(), &folder)
+        .and_then(|daemon| Ok(std::fs::rename(daemon, &path)?));
+    let _ = std::fs::remove_dir_all(&folder);
+    result.map(|()| path)
+}
+
+/// The Linux daemon for containers on this computer.
+pub(crate) fn container_artifact() -> Result<PathBuf> {
+    artifact(if cfg!(target_arch = "aarch64") { Architecture::Aarch64 } else { Architecture::X86_64 })
 }
 
 fn daemon_cache_name(architecture: Architecture) -> String {
@@ -415,6 +437,7 @@ mod tests {
     /// Stands in for the uploaded daemon. Its `--install-into` step uses
     /// flock(1) in place of the real binary's own lock-then-rename, which
     /// outpostd's `install` tests cover.
+    #[cfg(target_os = "linux")]
     const INSTALL_STUB: &str = "#!/bin/sh\nif [ \"$1\" = --install-into ]; then [ ! -L \"$2\" ] || exit 1; exec flock -n \"$2\" mv -- \"$3\" \"$4\"; fi\n";
     #[test]
     fn parses_remote_platform_and_running_daemon() {

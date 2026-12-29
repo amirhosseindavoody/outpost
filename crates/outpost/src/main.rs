@@ -403,6 +403,15 @@ fn update_bin_dir() -> Result<PathBuf> {
 fn handle_update(args: &[String]) -> Result<()> {
     let host = Target::daemon_target_from_arguments_for("update", args)?;
     let manifest = manifest_url()?;
+    let program = env::current_exe()?;
+    if env::var_os("OUTPOST_UPDATE_BIN_DIR").is_none() && outpost::desktop::window_of(&program).is_some() {
+        let version = outpost::desktop::update(&manifest, &program)?;
+        println!("Updated outpost and its window to {version}. Open it again to use it.");
+        if let Some(host) = host.as_deref() {
+            println!("The daemon on {host} is updated when the new window connects to it.");
+        }
+        return Ok(());
+    }
     let bin_dir = update_bin_dir()?;
     let updated =
         outpost::update::apply_release(&manifest, &bin_dir, outpost::update::host_triple()?)?;
@@ -440,27 +449,32 @@ fn launch(target: Option<Target>) -> Result<()> {
 }
 
 fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<()> {
-    let dir = env::var_os("OUTPOST_APP_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    ensure!(
-        dir.join("nsh.json").is_file(),
-        "set OUTPOST_APP_DIR to the outpost app checkout"
-    );
-    let mut command = Command::new("nsh");
+    let program = env::current_exe()?;
+    let checkout = env::var_os("OUTPOST_APP_DIR").map(PathBuf::from);
+    let window = outpost::desktop::window_of(&program).filter(|_| checkout.is_none());
+    let mut command = match &window {
+        Some(window) => Command::new(window),
+        None => {
+            let dir = checkout.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+            ensure!(
+                dir.join("nsh.json").is_file(),
+                "this copy of outpost has no window; install the outpost-desktop download, or set OUTPOST_APP_DIR to the outpost app checkout"
+            );
+            let mut command = Command::new("nsh");
+            command.arg("run").arg(dir);
+            command
+        }
+    };
     command
-        .arg("run")
-        .arg(&dir)
         .env_remove("OUTPOST_HOST")
         .env_remove("OUTPOST_ROOT")
         .env_remove("OUTPOST_CONTAINER")
         .env_remove("OUTPOST_CONTAINER_USER");
 
-    if env::var_os("OUTPOST_DAEMON").is_none() {
-        let daemon = env::current_exe()?.with_file_name("outpostd");
-        if daemon.is_file() {
-            command.env("OUTPOST_DAEMON", daemon);
-        }
+    if env::var_os("OUTPOST_DAEMON").is_none()
+        && let Some(daemon) = outpost::desktop::daemon_of(&program)?
+    {
+        command.env("OUTPOST_DAEMON", daemon);
     }
     match target {
         Some(Target::Local(path)) => {
@@ -481,7 +495,7 @@ fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<
     }
     let status = command
         .status()
-        .context("run Native Shell (add nsh 0.11 to PATH)")?;
-    ensure!(status.success(), "Native Shell exited with {status}");
+        .context(if window.is_some() { "open outpost's window" } else { "run Native Shell (add nsh 0.11 to PATH)" })?;
+    ensure!(status.success(), "outpost's window exited with {status}");
     Ok(())
 }

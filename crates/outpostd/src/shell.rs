@@ -748,6 +748,13 @@ impl Shell {
             {
                 self.cwd = path;
             }
+            #[cfg(target_os = "macos")]
+            if let Some(pid) = self.child.process_id()
+                && let Ok(told) = std::process::Command::new("lsof").args(["-a", "-d", "cwd", "-Fn", "-p", &pid.to_string()]).output()
+                && let Some(path) = String::from_utf8_lossy(&told.stdout).lines().find_map(|line| line.strip_prefix('n'))
+            {
+                self.cwd = path.into();
+            }
         }
         Ok(())
     }

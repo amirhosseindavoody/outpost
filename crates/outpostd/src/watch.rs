@@ -1,6 +1,7 @@
 //! Watches a workspace's folders on the host that has them.
 //!
-//! One thread per workspace root reads inotify and gathers what happened for
+//! One thread per workspace root reads what the system says (inotify on
+//! Linux, FSEvents on macOS; see `watch/`) and gathers what happened for
 //! a moment before it hands it on, so a burst (a checkout, a build) becomes a
 //! few batches. Every event stream of the workspace shares that thread. The
 //! windows then list, read and ask Git again only for what changed, instead of
@@ -11,17 +12,61 @@
 //! paths, the batch says `rescan`: look at everything again.
 
 use ignore::WalkBuilder;
-use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};
-use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::ffi::OsStr;
-use std::mem::MaybeUninit;
-use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[cfg_attr(target_os = "linux", path = "watch/inotify.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "watch/fsevents.rs")]
+mod source;
+use source::{Source, Stopper};
+
+/// Something that happened to an entry of a watched folder.
+struct Event {
+    /// What [`Source::add`] called the folder.
+    place: i32,
+    name: OsString,
+    what: What,
+    /// The entry is a folder itself.
+    folder: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum What {
+    /// Created, or moved here.
+    Came,
+    /// Deleted, or moved away.
+    Left,
+    Written,
+}
+
+/// What came of asking to watch a folder.
+enum Added {
+    Watched(i32),
+    /// Gone again, or not a folder: nothing to watch.
+    Nothing,
+    Refused,
+}
+
+/// What happened since the last read.
+#[derive(Default)]
+struct Read {
+    events: Vec<Event>,
+    /// Folders the system no longer watches.
+    gone: Vec<i32>,
+    /// The system dropped some of it.
+    lost: bool,
+}
+
+/// What waiting ended with.
+#[derive(Default)]
+struct Woke {
+    ready: bool,
+    stopped: bool,
+}
 
 /// How long a batch gathers after its first change.
 const GATHER: Duration = Duration::from_millis(60);
@@ -88,13 +133,13 @@ struct State {
 /// A watched root. Its thread stops when the last holder drops it.
 pub struct Watched {
     state: Mutex<State>,
-    stop: Option<OwnedFd>,
+    stop: Option<Stopper>,
 }
 
 impl Drop for Watched {
     fn drop(&mut self) {
         if let Some(stop) = &self.stop {
-            let _ = rustix::io::write(stop, &1u64.to_ne_bytes());
+            stop.stop();
         }
     }
 }
@@ -128,13 +173,7 @@ fn start(root: &Path) -> Arc<Watched> {
             coverage,
         })
     };
-    let opened = (|| -> rustix::io::Result<_> {
-        let events = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
-        let stop = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
-        let stopped = rustix::io::fcntl_dupfd_cloexec(&stop, 0)?;
-        Ok((events, stop, stopped))
-    })();
-    let (events, stop, stopped) = match opened {
+    let (source, stop) = match source::open(root) {
         Ok(opened) => opened,
         Err(error) => {
             eprintln!("cannot watch {}: {error}", root.display());
@@ -149,10 +188,10 @@ fn start(root: &Path) -> Arc<Watched> {
         stop: Some(stop),
     });
     let weak = Arc::downgrade(&watched);
-    let folders = Folders::new(root.to_owned(), events);
+    let folders = Folders::new(root.to_owned(), source);
     let spawned = thread::Builder::new()
         .name("watch".into())
-        .spawn(move || run(folders, &stopped, &weak));
+        .spawn(move || run(folders, &weak));
     if let Err(error) = spawned {
         eprintln!("cannot watch {}: {error}", root.display());
         watched.state().coverage = Coverage::Partial;
@@ -208,25 +247,7 @@ impl Watched {
     }
 }
 
-/// Waits for `fds` to be readable, or for `timeout` to pass.
-fn readable(events: &OwnedFd, stop: &OwnedFd, timeout: Option<Duration>) -> (bool, bool) {
-    let mut fds = [
-        PollFd::new(events, PollFlags::IN),
-        PollFd::new(stop, PollFlags::IN),
-    ];
-    let timeout = timeout.map(|left| Timespec {
-        tv_sec: left.as_secs() as i64,
-        tv_nsec: left.subsec_nanos().into(),
-    });
-    match poll(&mut fds, timeout.as_ref()) {
-        Ok(_) => (!fds[0].revents().is_empty(), !fds[1].revents().is_empty()),
-        Err(rustix::io::Errno::INTR) => (false, false),
-        // Without poll the thread cannot wait, so it ends.
-        Err(_) => (false, true),
-    }
-}
-
-fn run(mut folders: Folders, stop: &OwnedFd, watched: &Weak<Watched>) {
+fn run(mut folders: Folders, watched: &Weak<Watched>) {
     folders.watch_repository();
     folders.watch_tree("", None);
     loop {
@@ -240,12 +261,12 @@ fn run(mut folders: Folders, stop: &OwnedFd, watched: &Weak<Watched>) {
             Some(_) => {}
             None => return,
         }
-        let (ready, stopped) = readable(&folders.events, stop, None);
-        if stopped {
+        let woke = folders.source.wait(None);
+        if woke.stopped {
             crate::files::forget(&folders.root);
             return;
         }
-        if !ready {
+        if !woke.ready {
             continue;
         }
         let deadline = Instant::now() + GATHER;
@@ -256,7 +277,7 @@ fn run(mut folders: Folders, stop: &OwnedFd, watched: &Weak<Watched>) {
             if left.is_zero() {
                 break;
             }
-            if readable(&folders.events, stop, Some(left)).1 {
+            if folders.source.wait(Some(left)).stopped {
                 return;
             }
         }
@@ -287,10 +308,10 @@ enum Place {
     Git(PathBuf),
 }
 
-/// The watched folders and the inotify descriptor that reports on them.
+/// The watched folders and what reports on them.
 struct Folders {
     root: PathBuf,
-    events: OwnedFd,
+    source: Source,
     places: HashMap<i32, Place>,
     watches: HashMap<String, i32>,
     partial: bool,
@@ -305,10 +326,10 @@ fn join(folder: &str, name: &str) -> String {
 }
 
 impl Folders {
-    fn new(root: PathBuf, events: OwnedFd) -> Self {
+    fn new(root: PathBuf, source: Source) -> Self {
         Self {
             root,
-            events,
+            source,
             places: HashMap::new(),
             watches: HashMap::new(),
             partial: false,
@@ -316,23 +337,14 @@ impl Folders {
     }
 
     fn add(&mut self, path: &Path) -> Option<i32> {
-        let flags = WatchFlags::CREATE
-            | WatchFlags::DELETE
-            | WatchFlags::MOVED_FROM
-            | WatchFlags::MOVED_TO
-            | WatchFlags::CLOSE_WRITE
-            | WatchFlags::ONLYDIR
-            | WatchFlags::DONT_FOLLOW
-            | WatchFlags::EXCL_UNLINK;
         if self.places.len() >= FOLDERS {
             self.partial = true;
             return None;
         }
-        match inotify::add_watch(&self.events, path, flags) {
-            Ok(watch) => Some(watch),
-            // Gone again, or not a folder: nothing to watch.
-            Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => None,
-            Err(_) => {
+        match self.source.add(path) {
+            Added::Watched(watch) => Some(watch),
+            Added::Nothing => None,
+            Added::Refused => {
                 self.partial = true;
                 None
             }
@@ -386,7 +398,7 @@ impl Folders {
         for path in gone {
             if let Some(watch) = self.watches.remove(&path) {
                 self.places.remove(&watch);
-                let _ = inotify::remove_watch(&self.events, watch);
+                self.source.remove(watch);
             }
         }
     }
@@ -413,59 +425,40 @@ impl Folders {
 
     /// Reads every waiting event into `change`.
     fn read(&mut self, change: &mut Change) {
-        let mut raw = Vec::new();
-        let mut lost = false;
-        {
-            let mut buffer = [MaybeUninit::uninit(); 16 * 1024];
-            let mut reader = inotify::Reader::new(self.events.as_fd(), &mut buffer);
-            while let Ok(event) = reader.next() {
-                if event.events().contains(ReadFlags::QUEUE_OVERFLOW) {
-                    lost = true;
-                    continue;
-                }
-                let name = event
-                    .file_name()
-                    .map(|name| OsStr::from_bytes(name.to_bytes()).to_owned());
-                raw.push((event.wd(), event.events(), name));
-            }
-        }
-        if lost {
+        let read = self.source.read();
+        if read.lost {
             change.rescan = true;
             self.watch_tree("", None);
         }
-        for (watch, events, name) in raw {
-            if events.contains(ReadFlags::IGNORED) {
-                if let Some(Place::Folder(folder)) = self.places.remove(&watch)
-                    && self.watches.get(&folder) == Some(&watch)
-                {
-                    self.watches.remove(&folder);
-                }
-                continue;
+        for watch in read.gone {
+            if let Some(Place::Folder(folder)) = self.places.remove(&watch)
+                && self.watches.get(&folder) == Some(&watch)
+            {
+                self.watches.remove(&folder);
             }
-            let Some(name) = name else { continue };
-            match self.places.get(&watch) {
+        }
+        for event in read.events {
+            match self.places.get(&event.place) {
                 Some(Place::Git(folder)) => {
                     let folder = folder.clone();
-                    self.git_event(&folder, events, &name, change);
+                    self.git_event(&folder, &event, change);
                 }
                 Some(Place::Folder(folder)) => {
-                    // The protocol carries only UTF-8 names.
-                    let Some(name) = name.to_str() else { continue };
                     let folder = folder.clone();
-                    self.folder_event(&folder, events, name, change);
+                    self.folder_event(&folder, &event, change);
                 }
                 None => {}
             }
         }
     }
 
-    fn git_event(&mut self, folder: &Path, events: ReadFlags, name: &OsStr, change: &mut Change) {
-        let text = name.to_string_lossy();
+    fn git_event(&mut self, folder: &Path, event: &Event, change: &mut Change) {
+        let text = event.name.to_string_lossy();
         if text.ends_with(".lock") {
             return;
         }
         let refs = folder.components().any(|part| part.as_os_str() == "refs");
-        if refs && events.contains(ReadFlags::ISDIR) {
+        if refs && event.folder {
             // A branch such as `feature/x` makes a folder.
             self.watch_repository();
         }
@@ -480,21 +473,23 @@ impl Folders {
         change.git |= refs || head.contains(&text.as_ref());
     }
 
-    fn folder_event(&mut self, folder: &str, events: ReadFlags, name: &str, change: &mut Change) {
+    fn folder_event(&mut self, folder: &str, event: &Event, change: &mut Change) {
+        // The protocol carries only UTF-8 names.
+        let Some(name) = event.name.to_str() else { return };
         if name == ".git" {
-            if events.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
+            if event.what == What::Came {
                 self.watch_repository();
             }
             change.git = true;
             return;
         }
         let path = join(folder, name);
-        let arrived = events.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO);
-        let left = events.intersects(ReadFlags::DELETE | ReadFlags::MOVED_FROM);
+        let arrived = event.what == What::Came;
+        let left = event.what == What::Left;
         if arrived || left {
             change.folders.insert(folder.to_owned());
         }
-        if events.contains(ReadFlags::ISDIR) {
+        if event.folder {
             if left {
                 self.forget(&path);
                 change.folders.insert(path);
