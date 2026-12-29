@@ -88,7 +88,7 @@ import type { VimMode } from "./vim/mode";
 import { hoverAtCaret } from "./vim/windowCommands";
 import { Breadcrumbs } from "./editor/Breadcrumbs";
 import type { ColorTools } from "./editor/ColorPanel";
-import { isUntitledPath, bufferLabel, tabLabel, pathBreadcrumbSegments, type TextEncoding, type LineEnding } from "./editor/labels";
+import { isUntitledPath, bufferLabel, tabLabel, type TextEncoding, type LineEnding } from "./editor/labels";
 
 type Snapshot = {
   path: string;
