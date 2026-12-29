@@ -25,9 +25,6 @@ impl Releases {
 
     /// Puts the latest release in place of this program, for the next start.
     pub async fn install() -> Result<(), String> {
-    if let Some(program) = copy() {
-        return desktop::update(&manifest(), &program).map(|_| ()).map_err(|error| format!("{error:#}"));
-    }
         blocking(install).await.map_err(|error| error.to_string())?
     }
 
@@ -46,7 +43,8 @@ impl Releases {
 
     /// Whether this is the first start since an update. Asking remembers the version.
     pub fn just_updated() -> bool {
-    copy();
+        // Before an update can move this window's own files.
+        copy();
         just_updated()
     }
 }
@@ -132,8 +130,7 @@ fn open_after(target: &str) -> Result<bool, String> {
 fn install_command() -> Result<String, String> {
     let program = copy().ok_or("This window came with no command line.")?;
     let link = desktop::install_command(&program).map_err(|error| format!("{error:#}"))?;
-    // A Mac app isn't told of the shell's PATH, which has this one.
-    let found = link.parent().is_some_and(|folder| desktop::on_path(folder) || folder == std::path::Path::new("/usr/local/bin"));
+    let found = link.parent().is_some_and(desktop::on_path);
     Ok(json!({ "path": link, "folder": link.parent(), "found": found }).to_string())
 }
 

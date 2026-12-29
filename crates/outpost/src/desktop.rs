@@ -74,7 +74,8 @@ pub fn install_command(program: &Path) -> Result<PathBuf> {
 
 /// Whether terminals look for programs in `folder`, as far as this program knows.
 pub fn on_path(folder: &Path) -> bool {
-    env::var_os("PATH").is_some_and(|path| env::split_paths(&path).any(|known| known == folder))
+    let path = outpost_protocol::local::login_path().map(ToOwned::to_owned).or_else(|| env::var_os("PATH"));
+    path.is_some_and(|path| env::split_paths(&path).any(|known| known == folder))
 }
 
 #[cfg(unix)]
