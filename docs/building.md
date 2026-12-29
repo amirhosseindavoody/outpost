@@ -184,6 +184,10 @@ Downloads use `curl` and honor the proxy variables that curl reads, such as `HTT
 
 Make a folder called `data` beside `outpost.exe` and that copy keeps its settings, window state and downloads there, so it can move with a USB stick or a synced folder. Without the folder they are kept in your user profile. Your SSH keys and configuration stay where SSH keeps them.
 
+### A portable copy on Windows
+
+Make a folder called `data` beside `outpost.exe` and that copy keeps its settings, window state and downloads there, so it can move with a USB stick or a synced folder. Without the folder they are kept in your user profile. Your SSH keys and configuration stay where SSH keeps them.
+
 Publish these files with the release:
 
 - `outpost-<version>-<target>.tar.gz` and `outpost-<version>-<target>.tar.gz.sha256`
@@ -236,7 +240,7 @@ Run these commands to check and test the workspace:
 
 ```sh
 nsh check
-nsh test
+python3 scripts/test-app.py
 cargo build --locked
 cargo test --locked
 ```

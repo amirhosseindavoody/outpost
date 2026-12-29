@@ -191,6 +191,8 @@ test("launches, reattaches, and ends daemon agent sessions", async () => {
   const exchangesBeforeResume = exchanged.length;
   await app.waitUntil(() => exchanged.length > exchangesBeforeResume);
   expect(exchanged[exchangesBeforeResume]).toEqual(["existing", 12]);
+  // The terminal is back before the window has read the workspace again.
+  await app.waitUntil(() => !app.texts().some((text) => text.startsWith("Disconnected")));
   await app.press("id:new-agent");
   await app.waitFor("id:start-agent-Test Agent");
   await app.press("id:start-agent-Test Agent");

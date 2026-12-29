@@ -54,7 +54,7 @@ jobs:
       - name: Check and test the app
         run: |
           nsh check
-          nsh test
+          python3 scripts/test-app.py
       - name: Install the latest release with install.sh
         run: |
           curl -fsSL file://$PWD/install.sh | PREFIX="$RUNNER_TEMP/outpost" sh
