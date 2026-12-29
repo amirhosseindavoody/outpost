@@ -87,6 +87,9 @@ export type EffectiveSettings = {
   formatters: Record<string, string>;
   /** `git.commitWith`: commits hold what is staged, or the files ticked in Source Control. */
   commitWith: "staged" | "ticked";
+  /** `search.view` and `search.results`: where the search shows, and its results as files or under their folders. */
+  searchView: "sidebar" | "dialog";
+  searchResults: "list" | "tree";
 };
 
 /** The workspace's own settings, in the workspace. */
@@ -314,6 +317,8 @@ export function resolveEffectiveSettings(
     formatters: { ...formatterChoices(clientEditor.formatters), ...formatterChoices(workspaceEditor.formatters) },
     modules: modulesFrom(client),
     commitWith: isPlainObject(client.git) && client.git.commitWith === "ticked" ? "ticked" : "staged",
+    searchView: isPlainObject(client.search) && client.search.view === "dialog" ? "dialog" : "sidebar",
+    searchResults: isPlainObject(client.search) && client.search.results === "tree" ? "tree" : "list",
   };
 }
 

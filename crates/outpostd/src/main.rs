@@ -17,6 +17,7 @@ mod cli;
 mod commands;
 #[cfg(unix)]
 mod events;
+mod exclude;
 #[cfg(unix)]
 mod files;
 #[cfg(unix)]

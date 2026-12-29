@@ -35,6 +35,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "search", label: "Search in files", group: "Search", icon: "search" },
   { id: "workspace-search", label: "Search in workspace", group: "Search", icon: "search", key: "search" },
   { id: "workspace-replace", label: "Replace in files", group: "Search", icon: "search", key: "replaceInFiles" },
+  { id: "search-place", label: "Search: Move between the sidebar and a dialog", labelKey: "command.searchPlace", group: "Search", icon: "search" },
   { id: "editor-find", label: "Find in file", group: "Search", icon: "search", key: "find" },
   { id: "editor-replace", label: "Replace in file", group: "Search", icon: "search", key: "replace" },
   { id: "editor-query-replace", label: "Query replace in file", group: "Search", icon: "search", key: "queryReplace" },

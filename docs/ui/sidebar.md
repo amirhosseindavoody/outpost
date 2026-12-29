@@ -42,7 +42,7 @@ See [Agent Manager](agent-manager.md).
 
 ![Search results grouped by file](../images/sidebar-search.png)
 
-Type a query and press Enter. The toggles in the box choose case-sensitive, whole-word and regular-expression matching; "…" shows the boxes for include and exclude globs and whether ignored files are skipped. Results are grouped by file with line numbers; click one to open it at the match. **Replace** shows a second box and opens a preview of every change as a tab, which you apply or cancel.
+Type a query and press Enter. The toggles in the box choose case-sensitive, whole-word and regular-expression matching; "…" shows the boxes for include and exclude globs and whether ignored files are skipped. Results are grouped by file with line numbers; click one to open it at the match. The tree button puts them under their folders. The window button beside **Skip ignored files** (or **Search: Move between the sidebar and a dialog**) moves the search into a dialog in the middle of the window; outpost remembers both choices as `search.results` and `search.view` in `client.json`. **Replace** shows a second box and opens a preview of every change as a tab, which you apply or cancel.
 
 ## Tours
 

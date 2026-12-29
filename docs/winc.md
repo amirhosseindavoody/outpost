@@ -74,9 +74,9 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 46 | Git | Blame | has | Status bar, and a column beside the text |
 | 47 | Project | File tree | has | Follows changes on disk by itself |
 | 48 | Project | Quick Open | has | Up to 1,000,000 files |
-| 49 | Project | Search that follows ignore files and `files.exclude` | part | Follows ignore files; no exclude setting |
-| 50 | Project | Search in the sidebar or a dialog | part | Sidebar |
-| 51 | Project | Results as a list or a tree | part | List by file |
+| 49 | Project | Search that follows ignore files and `files.exclude` | has | `files.exclude` in the workspace settings |
+| 50 | Project | Search in the sidebar or a dialog | has | One search, moved between the two |
+| 51 | Project | Results as a list or a tree | has | |
 | 52 | Terminal | Split panes | has | |
 | 53 | Terminal | Tab groups | part | Two panes in the panel; full groups only in the dock |
 | 54 | Terminal | Its own light or dark theme | part | Through a theme file, no switch |

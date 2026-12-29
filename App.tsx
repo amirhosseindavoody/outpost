@@ -61,7 +61,8 @@ import {
   type GitWorktree,
 } from "./src/gitReview";
 import { isConflictedGitEntry } from "./src/mergeConflicts";
-import { SearchPanel, WorkspaceReplacePreviewView, type WorkspaceReplacePreviewState } from "./src/SearchPanel";
+import { WorkspaceReplacePreviewView, type WorkspaceReplacePreviewState } from "./src/search/ReplacePreview";
+import { createSearchPlace } from "./src/search/place";
 import { SettingsView, type SettingsScope } from "./src/SettingsView";
 import { gitEntryStatus, type GitStatusSnapshot } from "./src/gitTree";
 import { languageChoices } from "./src/languages";
@@ -288,8 +289,16 @@ function App() {
   let liveBaseMap: Record<string, string> = {};
   let conflictStageMap: Record<string, { base: string | null; current: string | null; incoming: string | null }> = {};
   const searchReplacePreview = signal<WorkspaceReplacePreviewState | null>(null);
-  const searchFocusSeq = signal(0);
-  const searchWithReplace = signal(false);
+  const search = createSearchPlace({
+    connected: () => connectionState() === "connected",
+    knownRevisions: () => editor.knownRevisions(),
+    onPreviewReplace: (next) => searchReplacePreview.set(next),
+    onError: reportError,
+    settings: () => effective(),
+    save: (name, value) => saveSetting("search", name, value),
+    showSidebar: () => switchSidebar("search"),
+    openFile: (path, location) => openFile(path, location),
+  });
   const error = signal("");
   const organizeImportsStatus = signal("");
   effect(() => {
@@ -780,7 +789,12 @@ function App() {
       const files = filesToCheck(change, editor.files().map((file) => file.path));
       if (files.length) await editor.checkFiles(files);
       const own = filesToCheck(change, [WORKSPACE_SETTINGS_FILE, COMMANDS_FILE]);
-      if (own.includes(WORKSPACE_SETTINGS_FILE)) await loadRemoteConfigs();
+      if (own.includes(WORKSPACE_SETTINGS_FILE)) {
+        const excluded = () => JSON.stringify(tryParseJsonObject(workspaceConfig().json).files);
+        const before = excluded();
+        await loadRemoteConfigs();
+        if (excluded() !== before) await refreshExplorer();
+      }
       if (own.includes(COMMANDS_FILE)) scriptsReload.set(scriptsReload() + 1);
       if (touchesGit(change) && repositories.several()) await repositories.load();
       if (touchesGit(change) && gitStatus() !== null) await loadGitStatus(change.git || change.rescan);
@@ -998,7 +1012,7 @@ function App() {
   function openDashboardShortcut(action: DashboardShortcut) {
     if (action === "quickOpen") showPalette("files");
     else if (action === "commands") showPalette("commands");
-    else if (action === "search") openSearchSidebar(false);
+    else if (action === "search") search.open();
     else openSettings("local");
   }
 
@@ -1111,12 +1125,7 @@ function App() {
     sidebar.set(tab);
     sidebarVisible.set(true);
     if (tab === "git") void runGit(() => loadGitStatus());
-    if (tab === "search") searchFocusSeq.set(searchFocusSeq() + 1);
-  }
-
-  function openSearchSidebar(withReplace = false) {
-    searchWithReplace.set(withReplace);
-    switchSidebar("search");
+    if (tab === "search") search.focus();
   }
 
   function activeWorkspaceName(): string {
@@ -1228,6 +1237,7 @@ function App() {
         recentFiles.set([]);
         dashboardPinned.set(false);
         workspaceGeneration.set(workspaceGeneration() + 1);
+        search.reset();
         searchReplacePreview.set(null);
         diffs.clear();
         historyOpen.set(false);
@@ -2643,8 +2653,9 @@ function App() {
   const commandHandlers: Record<string, CommandHandler> = {
     "quick-open": () => showPalette("files"),
     "search": () => showPalette("search"),
-    "workspace-search": () => openSearchSidebar(false),
-    "workspace-replace": () => openSearchSidebar(true),
+    "workspace-search": () => search.open(),
+    "workspace-replace": () => search.open(true),
+    "search-place": () => search.place(),
     "editor-find": () => editor.openFind("find"),
     "editor-replace": () => editor.openFind("replace"),
     "editor-query-replace": () => editor.openFind("queryReplace"),
@@ -4296,6 +4307,7 @@ function App() {
           onClose={() => welcome.set(false)}
         />
       </If>
+      {search.overlay()}
       <Each of={runs.form() ? [runs.form()!] : []} key={(draft) => draft.id ?? ""}>
         {(draft) => <RunForm draft={draft()} onSave={runs.save} onClose={() => runs.form.set(null)} />}
       </Each>
@@ -4483,7 +4495,7 @@ function App() {
                 size={layout.controlLg}
                 iconSize={layout.activityIcon}
                 selected={sidebarVisible() && sidebar() === "search"}
-                onPress={() => openSearchSidebar(false)}
+                onPress={() => search.open()}
               />
 <If when={tours.list().length > 0 || sidebar() === "tours"}>
               <IconButton
@@ -4814,21 +4826,7 @@ function App() {
               />
             </View>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "search" ? "flex" : "none" }}>
-              <Each of={[workspaceGeneration()]} key={(generation) => generation}>
-                {() => (
-                  <SearchPanel
-                    connected={() => connectionState() === "connected"}
-                    focusSeq={searchFocusSeq}
-                    openWithReplace={searchWithReplace}
-                    knownRevisions={() => editor.knownRevisions()}
-                    onOpenMatch={(location) => openFile(location.path, location)}
-                    onPreviewReplace={(next) => {
-                      searchReplacePreview.set(next);
-                    }}
-                    onError={reportError}
-                  />
-                )}
-              </Each>
+              {search.sidebar()}
             </View>
           </View>
             </ResizablePanel>

@@ -27,6 +27,18 @@ Settings ▸ Local ▸ Parts has a switch for each part you may not need. A part
 
 They are kept as `{"modules": {"agents": false}}` in `client.json`. The daemon does the work of the last two, so turning one off also writes `modules` in the daemon config of the folder's host, for every window there.
 
+## Leaving files out
+
+`files.exclude` in the workspace settings keeps files and folders out of search, Quick Open and the explorer, besides what the ignore files name:
+
+```json
+{
+  "files": { "exclude": ["*.snap", "fixtures/large"] }
+}
+```
+
+The object that other editors write, `{"**/*.snap": true}`, works too. Turning off **Skip ignored files** in the search looks through them again. `explorer.hiddenPatterns` hides entries in the explorer alone.
+
 Where a setting exists in more than one scope, the workspace value wins over the local one for that workspace. Saving in Settings applies at once; daemon changes reach new shells and changed language servers without a restart (`outpost reload` does the same from a terminal).
 
 ![The Local scope of the Settings form](../images/settings-local-editor.png)
