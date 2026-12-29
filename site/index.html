@@ -209,7 +209,7 @@
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4m-4-12 2 2-2 2m5 0h3"/></svg>
             Remote workspaces
           </h3>
-          <p>Work on a local folder, a Linux host over SSH, WSL or a dev container. The app installs the matching daemon on the host, and terminals, agents and unsaved edits survive a dropped connection. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/architecture/connections.md">Read more</a></p>
+          <p>Work on a local folder, a Linux, macOS or Windows host over SSH, WSL or a dev container. The app installs the matching daemon on the host, and terminals, agents and unsaved edits survive a dropped connection. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/architecture/connections.md">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
@@ -258,7 +258,7 @@
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 3h6m-3-3v6"/></svg>
             Packages
           </h3>
-          <p>Packages add block kinds: panes that push their own views, sidebar sections, terminal programs, background services, viewers for file types, palette commands, keys, languages and highlighters. Install them from a Git URL. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/packages.md">Read more</a></p>
+          <p>Packages add block kinds: panes that push their own views, sidebar sections, terminal programs, background services, viewers for file types, palette commands, keys, languages and highlighters. Install them from a list, a Git URL, a folder or a ZIP file. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/packages.md">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
@@ -279,7 +279,7 @@
             <svg class="feature-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg>
             Themes and languages
           </h3>
-          <p>Use the light or dark theme or your own, and English, German or Persian for the UI. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/settings.md#themes-and-display-language">Read more</a></p>
+          <p>Use the light or dark theme or your own, and English, Chinese, German or Persian for the UI. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/settings.md#themes-and-display-language">Read more</a></p>
         </article>
         <article class="feature">
           <h3>
@@ -318,17 +318,21 @@
       <h2 id="install-title">Install</h2>
       <div class="install-steps">
         <div>
-          <h3>Linux (x86_64)</h3>
-          <p>Install the CLI and daemon. <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/building.md">Build the desktop app from source.</a></p>
+          <h3>Desktop app for Linux, macOS and Windows</h3>
+          <p>Take the file for your system, x86_64 or ARM64, from the <a href="https://github.com/amirhosseindavoody/outpost/releases/latest">latest release</a>. The <a href="https://github.com/amirhosseindavoody/outpost#install">README</a> says which file is which.</p>
+        </div>
+        <div>
+          <h3>Linux and macOS terminal</h3>
+          <p>Install the CLI and daemon alone, for an SSH host or a computer without a window.</p>
           <pre><code>curl -fsSL https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.sh | sh</code></pre>
         </div>
         <div>
           <h3>Windows PowerShell (x86_64)</h3>
-          <p>Install the desktop app. It connects to a Linux daemon over SSH.</p>
+          <p>Install the desktop app, with <code>outpost</code> on your PATH.</p>
           <pre><code>irm https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.ps1 | iex</code></pre>
         </div>
       </div>
-      <p class="install-note">Each installer verifies the release archive against its SHA256 checksum. To update, run <code>outpost update</code> and then <code>outpost restart</code> on Linux, which ends open terminals. On Windows, close outpost and run the install line again. There is no macOS release.</p>
+      <p class="install-note">Both install lines check the download against its SHA256 checksum. The files aren't signed yet, so macOS and Windows warn before the first start. To update, click the new version's number in the status bar and press <strong>Update and restart</strong>, or run <code>outpost update</code> in a Linux or macOS terminal. A .deb, .rpm, Arch or MSI install is updated with the new file. On Windows, to update from 0.11 or older, close outpost and run the install line again.</p>
       <div class="run">
         <h3>Run</h3>
         <div class="run-grid">
