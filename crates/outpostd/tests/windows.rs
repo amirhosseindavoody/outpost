@@ -45,6 +45,14 @@ impl Daemon {
     }
 }
 
+impl Drop for Daemon {
+    /// A test that fails leaves no daemon behind either.
+    fn drop(&mut self) {
+        let _ = write_frame(&mut self.stream, &Request::DaemonStop);
+        let _ = read_frame::<Response>(&mut self.stream);
+    }
+}
+
 fn git(folder: &Path, args: &[&str]) {
     let output = Command::new("git").current_dir(folder).args(args).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -95,5 +103,4 @@ fn serves_a_folder_a_terminal_and_git() {
         std::thread::sleep(Duration::from_millis(50));
     }
     daemon.json(Request::TerminalClose { id });
-    daemon.ask(Request::DaemonStop);
 }

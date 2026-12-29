@@ -77,6 +77,20 @@ pub fn nobody(error: &io::Error) -> bool {
         || (cfg!(windows) && error.kind() == InvalidInput)
 }
 
+/// Keeps this program's own input and output from the programs it starts. A
+/// daemon that held them would keep the SSH session open that started it.
+#[cfg(windows)]
+fn keep_own_handles() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for name in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both calls take any handle, and fail on none or a closed one.
+        unsafe { SetHandleInformation(GetStdHandle(name), HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
 /// Starts a program that outlives the one that started it.
 fn detached(program: &OsStr) -> Command {
     let mut command = Command::new(program);
@@ -84,6 +98,7 @@ fn detached(program: &OsStr) -> Command {
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     #[cfg(windows)]
     {
+        keep_own_handles();
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
         const CREATE_NO_WINDOW: u32 = 0x800_0000;
         std::os::windows::process::CommandExt::creation_flags(
