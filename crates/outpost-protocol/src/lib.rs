@@ -6,6 +6,7 @@ use std::io::{self, Read, Write};
 pub mod agentguide;
 pub mod base64;
 pub mod blockcli;
+pub mod digest;
 pub mod format;
 pub mod git;
 pub mod lsp;
@@ -627,16 +628,24 @@ pub enum Request {
         id: String,
         enabled: bool,
     },
-    /// Clone a package from a Git URL into the user packages folder.
+    /// Install packages for every workspace of this host. A source with
+    /// several answers `package_offers` until `only` names the ones wanted.
     InstallPackage {
-        url: String,
+        /// A Git URL, a folder or ZIP on this host, or `official:<id>`.
+        source: String,
         /// A branch or tag; the default branch when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         git_ref: Option<String>,
-        /// Replace a package with the same id that was installed from a URL.
+        /// Replace a package with the same id that was installed before.
         #[serde(default)]
         update: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        only: Vec<String>,
     },
+    /// The official packages. Answers `package_offers`.
+    PackageCatalog,
+    /// Installed packages with something newer at their source.
+    PackageUpdates,
     /// Remove a user package that was installed from a URL.
     UninstallPackage {
         id: String,
@@ -1208,6 +1217,12 @@ pub struct PackageInfo {
     pub settings: Vec<PackageSetting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub themes: Vec<PackageTheme>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<PackageLanguage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlighters: Vec<PackageHighlighter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1230,7 +1245,45 @@ pub struct PackageManifest {
     pub requires: Vec<String>,
     #[serde(default)]
     pub settings: Vec<PackageSetting>,
+    #[serde(default)]
     pub blocks: Vec<PackageKind>,
+    /// Theme files inside the package, for the window's list of themes.
+    #[serde(default)]
+    pub themes: Vec<String>,
+    /// Languages for the editor that need no program.
+    #[serde(default)]
+    pub languages: Vec<PackageLanguage>,
+    #[serde(default)]
+    pub highlighters: Vec<PackageHighlighter>,
+}
+
+/// A theme file of a package, as text for the window to read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageTheme {
+    pub file: String,
+    pub text: String,
+}
+
+/// A package a source or the official list offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageOffer {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    /// Where the list says it comes from; empty for one found in a source.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+}
+
+/// An installed package that its source has something newer for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageUpdate {
+    pub id: String,
+    /// The version the official list names; a Git source only says it moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// How a block shows itself: a view it pushes, a program in a terminal, or
@@ -1333,6 +1386,19 @@ pub struct PackageLanguage {
     pub filenames: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "mapsTo")]
     pub maps_to: Option<String>,
+    /// How its text is colored, first match first, when no built-in language fits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<PackageToken>,
+}
+
+/// Colors what `pattern` matches (it may span lines) as `token`: `comment`,
+/// `keyword`, `string`, `number`, `title`, `attr`, `built` or `deletion`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageToken {
+    #[serde(rename = "match")]
+    pub pattern: String,
+    pub token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1657,6 +1723,12 @@ pub enum Response {
     },
     Packages {
         packages: Vec<PackageInfo>,
+    },
+    PackageOffers {
+        offers: Vec<PackageOffer>,
+    },
+    PackageUpdates {
+        updates: Vec<PackageUpdate>,
     },
     BlockResults {
         results: Vec<BlockBatchResult>,
@@ -2355,10 +2427,13 @@ mod tests {
                 enabled: false,
             },
             Request::InstallPackage {
-                url: "https://example.com/notes.git".into(),
+                source: "https://example.com/notes.git".into(),
                 git_ref: Some("v1".into()),
                 update: false,
+                only: vec!["notes".into()],
             },
+            Request::PackageCatalog,
+            Request::PackageUpdates,
             Request::UninstallPackage { id: "notes".into() },
             Request::PackageSettings { id: "notes".into() },
             Request::SetPackageSettings {
@@ -3009,6 +3084,9 @@ mod tests {
                 formats: Vec::new(),
             }],
             settings: Vec::new(),
+            themes: Vec::new(),
+            languages: Vec::new(),
+            highlighters: Vec::new(),
             requires: Vec::new(),
             installed_from: None,
             error: None,

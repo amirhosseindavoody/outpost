@@ -1,19 +1,22 @@
-//! Packages: folders whose `outpost.json` lists block kinds, and nothing
-//! else. A package lives in `<config dir>/packages/<id>/` (every workspace)
+//! Packages: folders whose `outpost.json` lists block kinds, and themes,
+//! languages and highlighters, which are data that nothing runs. A package lives in `<config dir>/packages/<id>/` (every workspace)
 //! or `<workspace>/.outpost/packages/<id>/` (that workspace, once it is
 //! trusted). Each block kind becomes `<package id>/<kind>` in the block
 //! registry, and its instances run as programs on this host (see
 //! runtime.rs). Packages are turned on or off per workspace, can be
-//! installed from Git, and have settings and secrets kept in a file only
+//! installed (see packages/install.rs), and have settings and secrets kept in a file only
 //! the daemon's user can read.
 
+mod check;
+mod install;
+
+pub use check::validate;
+use check::{valid_kind, valid_package_id};
+use install::read_install_record;
+pub use install::{Outcome, catalog, install, uninstall, updates};
+
 use anyhow::{Context, Result, bail, ensure};
-use outpost_protocol::{
-    BlockKindInfo, BlockMethod, PackageKind, PackageManifest, PackagePlace, PackageSetting,
-    PackageShow,
-};
-use regex::Regex;
-use serde::Deserialize;
+use outpost_protocol::{BlockKindInfo, BlockMethod, PackageKind, PackageManifest, PackageShow};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,9 +30,7 @@ use std::time::{Duration, Instant};
 
 const MANIFEST: &str = "outpost.json";
 const MANIFEST_LIMIT: u64 = 1024 * 1024;
-const MAX_KINDS: usize = 32;
-const MAX_METHODS: usize = 64;
-const MAX_SETTINGS: usize = 64;
+const THEME_LIMIT: u64 = 64 * 1024;
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
 
@@ -66,470 +67,6 @@ pub struct Kind {
 
 /// Methods every package block has, which the daemon answers itself.
 pub const BUILT_IN_METHODS: [&str; 2] = ["view", "close"];
-
-fn valid_package_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
-        && !id.contains("..")
-}
-
-fn valid_kind(kind: &str) -> bool {
-    !kind.is_empty()
-        && kind.len() <= 32
-        && kind.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && kind
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
-fn valid_method(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 32
-        && name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
-
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id != "."
-        && id != ".."
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
-}
-
-/// A key such as `mod+shift+n`: modifiers, then one key.
-fn valid_key(key: &str) -> bool {
-    let parts: Vec<&str> = key.split('+').collect();
-    let Some((main, mods)) = parts.split_last() else {
-        return false;
-    };
-    let named = matches!(
-        *main,
-        "enter"
-            | "escape"
-            | "tab"
-            | "space"
-            | "backspace"
-            | "delete"
-            | "home"
-            | "end"
-            | "pageup"
-            | "pagedown"
-            | "up"
-            | "down"
-            | "left"
-            | "right"
-            | "arrowup"
-            | "arrowdown"
-            | "arrowleft"
-            | "arrowright"
-            | "comma"
-            | "period"
-            | "slash"
-            | "backslash"
-            | "minus"
-            | "equal"
-            | "semicolon"
-            | "quote"
-            | "bracketleft"
-            | "bracketright"
-            | "backquote"
-    );
-    let function = main
-        .strip_prefix('f')
-        .and_then(|number| number.parse::<u8>().ok())
-        .is_some_and(|number| (1..=24).contains(&number));
-    let single = main.len() == 1
-        && main
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ",./;'[]\\`-=".contains(ch));
-    (named || function || single)
-        && mods.len() <= 4
-        && mods
-            .iter()
-            .all(|part| matches!(*part, "mod" | "cmd" | "ctrl" | "alt" | "shift" | "meta"))
-}
-
-fn valid_setting_key(key: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= 64
-        && key
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-}
-
-fn valid_extension(ext: &str) -> bool {
-    let Some(rest) = ext.strip_prefix('.') else {
-        return false;
-    };
-    (1..=32).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
-}
-
-fn valid_filename(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 255
-        && name != "."
-        && name != ".."
-        && !name.contains('/')
-        && !name.contains('\\')
-        && !name.contains('\0')
-}
-
-fn valid_color(color: &str) -> bool {
-    if let Some(hex) = color.strip_prefix('#') {
-        return hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit());
-    }
-    let mut chars = color.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_alphabetic() => {}
-        _ => return false,
-    }
-    chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
-}
-
-/// Checks a manifest read from `dir`, whose folder name must be its id.
-pub fn validate(manifest: &PackageManifest, folder: &str) -> Result<()> {
-    ensure!(manifest.outpost == 2, "outpost must be 2");
-    ensure!(
-        valid_package_id(&manifest.id),
-        "id {:?} is not a package id",
-        manifest.id
-    );
-    ensure!(
-        manifest.id == folder,
-        "id {} doesn't match its folder {folder}",
-        manifest.id
-    );
-    ensure!(
-        manifest.name.len() <= 200
-            && manifest.version.len() <= 64
-            && manifest.description.len() <= 2000,
-        "name, version or description is too long"
-    );
-    for requirement in &manifest.requires {
-        ensure!(
-            valid_requirement(requirement),
-            "requirement {requirement:?} isn't protocol:<n>, program:<name>, os:<name> or client:<feature>"
-        );
-    }
-    ensure!(
-        manifest.settings.len() <= MAX_SETTINGS,
-        "a package has at most {MAX_SETTINGS} settings"
-    );
-    for (index, setting) in manifest.settings.iter().enumerate() {
-        validate_setting(setting)?;
-        ensure!(
-            manifest.settings[..index]
-                .iter()
-                .all(|other| other.key != setting.key),
-            "setting {} is listed twice",
-            setting.key
-        );
-    }
-    ensure!(
-        !manifest.blocks.is_empty(),
-        "a package lists at least one block"
-    );
-    ensure!(
-        manifest.blocks.len() <= MAX_KINDS,
-        "a package lists at most {MAX_KINDS} blocks"
-    );
-    for (index, block) in manifest.blocks.iter().enumerate() {
-        ensure!(
-            manifest.blocks[..index]
-                .iter()
-                .all(|other| other.kind != block.kind),
-            "block kind {} is listed twice",
-            block.kind
-        );
-        validate_kind(block)?;
-    }
-    Ok(())
-}
-
-fn validate_setting(setting: &PackageSetting) -> Result<()> {
-    ensure!(
-        valid_setting_key(&setting.key),
-        "setting key {:?} must be letters, digits and _",
-        setting.key
-    );
-    ensure!(
-        !setting.title.is_empty() && setting.title.len() <= 200 && setting.description.len() <= 2000,
-        "setting {} needs a short title",
-        setting.key
-    );
-    match (setting.kind.as_str(), &setting.default) {
-        ("text", None | Some(Value::String(_))) | ("switch", None | Some(Value::Bool(_))) => {}
-        ("secret", None) => {}
-        ("secret", Some(_)) => bail!("secret setting {} can't have a default", setting.key),
-        ("text" | "switch", Some(_)) => bail!(
-            "setting {}'s default doesn't fit its type",
-            setting.key
-        ),
-        (other, _) => bail!(
-            "setting {} has type {other:?}; use text, switch or secret",
-            setting.key
-        ),
-    }
-    Ok(())
-}
-
-fn validate_kind(block: &PackageKind) -> Result<()> {
-    ensure!(
-        valid_kind(&block.kind),
-        "block kind {:?} isn't lowercase letters, digits and -",
-        block.kind
-    );
-    ensure!(
-        !block.title.is_empty() && block.title.len() <= 200,
-        "block {} needs a short title",
-        block.kind
-    );
-    ensure!(
-        !block.run.is_empty() && block.run.len() <= 64,
-        "block {} needs run, a program and its arguments",
-        block.kind
-    );
-    ensure!(
-        block
-            .run
-            .iter()
-            .all(|arg| !arg.contains('\0') && arg.len() <= 4096),
-        "block {}'s run has a bad argument",
-        block.kind
-    );
-    ensure!(
-        block.methods.len() <= MAX_METHODS,
-        "block {} has too many methods",
-        block.kind
-    );
-    if block.place == PackagePlace::Sidebar {
-        ensure!(
-            block.show == PackageShow::View,
-            "block {} shows in the sidebar, so it must show a view",
-            block.kind
-        );
-    }
-    if block.autostart {
-        ensure!(
-            block.show != PackageShow::Terminal,
-            "block {} starts with the workspace, so it can't be a terminal",
-            block.kind
-        );
-    }
-    if block.show == PackageShow::Terminal {
-        ensure!(
-            block.methods.is_empty() && block.subscribe.is_empty(),
-            "block {} runs in a terminal; it has no methods or subscriptions",
-            block.kind
-        );
-    }
-    if let Some(opens) = &block.opens {
-        ensure!(
-            block.show != PackageShow::None && block.place == PackagePlace::Dock,
-            "block {} opens files, so it must show in the dock",
-            block.kind
-        );
-        ensure!(
-            !opens.extensions.is_empty() || !opens.globs.is_empty(),
-            "block {}'s opens needs extensions or globs",
-            block.kind
-        );
-        ensure!(
-            (-1000..=1000).contains(&opens.priority),
-            "block {}'s opens priority is -1000 to 1000",
-            block.kind
-        );
-        for ext in &opens.extensions {
-            ensure!(
-                (1..=32).contains(&ext.len()) && ext.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric())),
-                "block {} opens extension {ext:?}, which isn't like csv or tar.gz",
-                block.kind
-            );
-        }
-        for glob in &opens.globs {
-            ensure!(
-                !glob.is_empty() && glob.len() <= 256 && !glob.contains('\0'),
-                "block {} has a bad glob",
-                block.kind
-            );
-        }
-    }
-    for topic in &block.subscribe {
-        ensure!(
-            crate::bus::valid_topic(topic),
-            "block {} subscribes to {topic:?}, which isn't a topic",
-            block.kind
-        );
-    }
-    for (at, method) in block.methods.iter().enumerate() {
-        ensure!(
-            valid_method(&method.name),
-            "block {} has a method named {:?}",
-            block.kind,
-            method.name
-        );
-        ensure!(
-            method.name != "new" && !BUILT_IN_METHODS.contains(&method.name.as_str()),
-            "block {}: {} is a method every block has",
-            block.kind,
-            method.name
-        );
-        ensure!(
-            block.methods[..at]
-                .iter()
-                .all(|other| other.name != method.name),
-            "block {} lists {} twice",
-            block.kind,
-            method.name
-        );
-        if let Some(title) = &method.palette {
-            ensure!(
-                !title.is_empty() && title.len() <= 200,
-                "{}.{}'s palette title must be short",
-                block.kind,
-                method.name
-            );
-        }
-        if let Some(key) = &method.key {
-            ensure!(
-                valid_key(key),
-                "{}.{}'s key {key:?} isn't like mod+shift+n or f6",
-                block.kind,
-                method.name
-            );
-        }
-        for schema in [&method.input_schema, &method.output_schema]
-            .into_iter()
-            .flatten()
-        {
-            ensure!(
-                schema.is_object(),
-                "{}.{}'s schemas must be objects",
-                block.kind,
-                method.name
-            );
-        }
-    }
-    for (at, role) in block.roles.iter().enumerate() {
-        let Some((_, needs)) = outpost_protocol::ROLES.iter().find(|(name, _)| name == role) else {
-            bail!(
-                "block {} lists role {role:?}; roles are {}",
-                block.kind,
-                outpost_protocol::ROLES.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ")
-            );
-        };
-        ensure!(
-            !matches!(role.as_str(), "agent" | "terminal"),
-            "block {}: the {role} role is the built-in kinds'",
-            block.kind
-        );
-        ensure!(
-            block.roles[..at].iter().all(|other| other != role),
-            "block {} lists role {role} twice",
-            block.kind
-        );
-        for method in *needs {
-            ensure!(
-                block.methods.iter().any(|item| item.name == *method),
-                "block {} fills the {role} role, so it needs a {method} method",
-                block.kind
-            );
-        }
-    }
-    let formatter = block.roles.iter().any(|role| role == "formatter");
-    ensure!(
-        formatter == !block.formats.is_empty(),
-        "block {}: a formatter lists the extensions it formats in formats, and only a formatter has formats",
-        block.kind
-    );
-    ensure!(
-        block.formats.len() <= 32
-            && block
-                .formats
-                .iter()
-                .all(|ext| valid_extension(&format!(".{ext}"))),
-        "block {}: formats are up to 32 extensions without the dot, such as \"zig\"",
-        block.kind
-    );
-    if block.roles.iter().any(|role| role == "language") {
-        ensure!(
-            block.show == PackageShow::None && !block.autostart && block.methods.is_empty(),
-            "block {}: a language server shows none, has no methods and isn't autostarted; the lsp block runs it",
-            block.kind
-        );
-        ensure!(
-            !block.languages.is_empty(),
-            "block {}: a language server lists the languages it serves",
-            block.kind
-        );
-    }
-    for language in &block.languages {
-        ensure!(
-            valid_id(&language.id),
-            "language id {:?} must match [a-z0-9.-]",
-            language.id
-        );
-        ensure!(
-            !language.extensions.is_empty() || !language.filenames.is_empty(),
-            "language {} needs an extension or a file name",
-            language.id
-        );
-        ensure!(
-            language.extensions.iter().all(|ext| valid_extension(ext)),
-            "language {} extensions look like .ext",
-            language.id
-        );
-        ensure!(
-            language.filenames.iter().all(|name| valid_filename(name)),
-            "language {} has a bad file name",
-            language.id
-        );
-        if let Some(maps_to) = &language.maps_to {
-            ensure!(
-                valid_id(maps_to),
-                "language {} mapsTo must match [a-z0-9.-]",
-                language.id
-            );
-        }
-    }
-    for highlighter in &block.highlighters {
-        ensure!(
-            valid_id(&highlighter.id),
-            "highlighter id {:?} must match [a-z0-9.-]",
-            highlighter.id
-        );
-        ensure!(
-            !highlighter.pattern.is_empty() && highlighter.pattern.len() <= 1024,
-            "highlighter {} pattern must be 1 to 1024 characters",
-            highlighter.id
-        );
-        if let Err(error) = Regex::new(&highlighter.pattern) {
-            bail!("highlighter {} pattern: {error}", highlighter.id);
-        }
-        if let Some(scope) = &highlighter.scope {
-            ensure!(
-                !scope.is_empty() && !scope.contains('\0') && scope.len() <= 1024,
-                "highlighter {} scope must be a glob",
-                highlighter.id
-            );
-        }
-        ensure!(
-            valid_color(&highlighter.color),
-            "highlighter {} color must be a theme token or #rrggbb",
-            highlighter.id
-        );
-    }
-    Ok(())
-}
 
 fn read_manifest(path: &Path) -> Result<PackageManifest> {
     let meta = fs::metadata(path).with_context(|| format!("no {MANIFEST}"))?;
@@ -670,6 +207,23 @@ fn package_id(package: &Package) -> String {
         .unwrap_or_default()
 }
 
+/// The package's theme files that can be read, as text for the window.
+fn read_themes(dir: &Path, files: &[String]) -> Vec<outpost_protocol::PackageTheme> {
+    files
+        .iter()
+        .filter_map(|file| {
+            let path = dir.join(file).canonicalize().ok()?;
+            if !path.starts_with(dir.canonicalize().ok()?) || path.metadata().ok()?.len() > THEME_LIMIT {
+                return None;
+            }
+            Some(outpost_protocol::PackageTheme {
+                file: file.clone(),
+                text: fs::read_to_string(path).ok()?,
+            })
+        })
+        .collect()
+}
+
 /// Every package as `package_list` reports it.
 pub fn infos(root: &Path) -> Vec<outpost_protocol::PackageInfo> {
     list(root)
@@ -690,6 +244,9 @@ pub fn infos(root: &Path) -> Vec<outpost_protocol::PackageInfo> {
                     kinds: manifest.blocks,
                     settings: manifest.settings,
                     requires: manifest.requires,
+                    themes: read_themes(&package.dir, &manifest.themes),
+                    languages: manifest.languages,
+                    highlighters: manifest.highlighters,
                     installed_from: package.installed_from,
                     error: package.error,
                     missing: package.missing,
@@ -705,6 +262,9 @@ pub fn infos(root: &Path) -> Vec<outpost_protocol::PackageInfo> {
                     kinds: Vec::new(),
                     settings: Vec::new(),
                     requires: Vec::new(),
+                    themes: Vec::new(),
+                    languages: Vec::new(),
+                    highlighters: Vec::new(),
                     installed_from: package.installed_from,
                     error: package.error,
                     missing: package.missing,
@@ -994,17 +554,11 @@ pub fn set_settings(
 pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<()> {
     let _guard = lock();
     let roots = roots()?;
-    find_package(root, id).or_else(|error| {
-        // A package whose manifest is broken can still be turned off.
-        list(root)
-            .into_iter()
-            .find(|package| package_id(package) == id)
-            .map(|package| (package, PackageManifest {
-                outpost: 2, id: id.into(), name: String::new(), version: String::new(),
-                description: String::new(), requires: Vec::new(), settings: Vec::new(), blocks: Vec::new(),
-            }))
-            .ok_or(error)
-    })?;
+    // A package whose manifest is broken can still be turned off.
+    ensure!(
+        list(root).iter().any(|package| package_id(package) == id),
+        "no package named {id}"
+    );
     write_enabled(&roots.state_path, root, id, enabled)
 }
 
@@ -1028,208 +582,6 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     file.sync_all()?;
     drop(file);
     fs::rename(&temporary, path)?;
-    Ok(())
-}
-
-#[derive(serde::Serialize, Deserialize)]
-struct InstallRecord {
-    url: String,
-    #[serde(default)]
-    git_ref: Option<String>,
-    #[serde(default)]
-    commit: String,
-    #[serde(default)]
-    installed_ms: u64,
-}
-
-const INSTALL_RECORD: &str = ".outpost-install.json";
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
-
-fn read_install_record(dir: &Path) -> Option<InstallRecord> {
-    serde_json::from_str(&fs::read_to_string(dir.join(INSTALL_RECORD)).ok()?).ok()
-}
-
-/// A URL `git clone` may take here: https, ssh, or scp-style `user@host:path`.
-fn valid_git_url(url: &str) -> bool {
-    if url.is_empty() || url.len() > 2048 || url.starts_with('-') {
-        return false;
-    }
-    if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
-        return false;
-    }
-    if let Some(rest) = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("ssh://"))
-    {
-        return !rest.is_empty() && !rest.starts_with('/');
-    }
-    match url.split_once(':') {
-        Some((host, path)) => {
-            !host.is_empty()
-                && !host.contains('/')
-                && host.contains('@')
-                && !path.is_empty()
-                && !path.starts_with("//")
-        }
-        None => false,
-    }
-}
-
-fn valid_git_ref(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 255
-        && !name.starts_with('-')
-        && !name.contains("..")
-        && name
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/'))
-}
-
-/// Clones a package into the user packages folder and turns it on for this
-/// workspace. It runs in every workspace of this daemon, like any user
-/// package, so clients ask before they call this.
-pub fn install(root: &Path, url: &str, git_ref: Option<&str>, update: bool) -> Result<String> {
-    ensure!(
-        valid_git_url(url),
-        "use an https, ssh or user@host:path Git URL"
-    );
-    if let Some(name) = git_ref {
-        ensure!(valid_git_ref(name), "{name} is not a branch or tag name");
-    }
-    let roots = roots()?;
-    fs::create_dir_all(&roots.user_dir)?;
-    let staging = roots.user_dir.join(format!(
-        ".install-{}-{}",
-        std::process::id(),
-        crate::agent::now_ms()
-    ));
-    let result = install_into(&roots, &staging, url, git_ref, update);
-    let _ = fs::remove_dir_all(&staging);
-    let id = result?;
-    let _guard = lock();
-    write_enabled(&roots.state_path, root, &id, true)?;
-    Ok(id)
-}
-
-fn install_into(
-    roots: &Roots,
-    staging: &Path,
-    url: &str,
-    git_ref: Option<&str>,
-    update: bool,
-) -> Result<String> {
-    let mut argv: Vec<String> = [
-        "git",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        if cfg!(test) {
-            "protocol.file.allow=always"
-        } else {
-            "protocol.file.allow=never"
-        },
-        "-c",
-        "protocol.ext.allow=never",
-        "clone",
-        "--quiet",
-        "--depth",
-        "1",
-        "--no-recurse-submodules",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    if let Some(name) = git_ref {
-        argv.extend(["--branch".to_owned(), name.to_owned()]);
-    }
-    argv.extend([
-        "--".to_owned(),
-        url.to_owned(),
-        staging.to_string_lossy().into_owned(),
-    ]);
-    let env = [("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
-    let cloned = run_argv_with_input(
-        &roots.user_dir,
-        &argv,
-        None,
-        &env,
-        INSTALL_TIMEOUT,
-        OUTPUT_LIMIT,
-    )?;
-    ensure!(
-        cloned.exit_code == 0,
-        "git clone failed: {}",
-        cloned.stderr.trim()
-    );
-    let commit = run_argv_with_input(
-        staging,
-        &["git".to_owned(), "rev-parse".to_owned(), "HEAD".to_owned()],
-        None,
-        &[],
-        COMMAND_TIMEOUT,
-        OUTPUT_LIMIT,
-    )
-    .map(|output| output.stdout.trim().to_owned())
-    .unwrap_or_default();
-    let manifest = read_manifest(&staging.join(MANIFEST))
-        .map_err(|error| anyhow::anyhow!("{url} has no outpost package: {error:#}"))?;
-    validate(&manifest, &manifest.id.clone())
-        .map_err(|error| anyhow::anyhow!("{} is not a valid package: {error:#}", manifest.id))?;
-    let _ = fs::remove_dir_all(staging.join(".git"));
-    let record = InstallRecord {
-        url: url.to_owned(),
-        git_ref: git_ref.map(str::to_owned),
-        commit,
-        installed_ms: crate::agent::now_ms(),
-    };
-    fs::write(
-        staging.join(INSTALL_RECORD),
-        serde_json::to_vec_pretty(&record)?,
-    )?;
-    let _guard = lock();
-    let target = roots.user_dir.join(&manifest.id);
-    if fs::symlink_metadata(&target).is_ok() {
-        ensure!(
-            update && read_install_record(&target).is_some(),
-            "a package named {} is already installed{}",
-            manifest.id,
-            if update {
-                " and was not installed from a URL"
-            } else {
-                "; update it instead"
-            }
-        );
-        let old = roots
-            .user_dir
-            .join(format!(".old-{}-{}", manifest.id, std::process::id()));
-        fs::rename(&target, &old)?;
-        if let Err(error) = fs::rename(staging, &target) {
-            let _ = fs::rename(&old, &target);
-            return Err(error.into());
-        }
-        let _ = fs::remove_dir_all(&old);
-    } else {
-        fs::rename(staging, &target)?;
-    }
-    Ok(manifest.id)
-}
-
-/// Removes a user package that was installed from a URL, and its settings.
-pub fn uninstall(id: &str) -> Result<()> {
-    ensure!(valid_package_id(id), "invalid package id");
-    let _guard = lock();
-    let roots = roots()?;
-    let dir = roots.user_dir.join(id);
-    let meta = fs::symlink_metadata(&dir).with_context(|| format!("{id} is not installed"))?;
-    ensure!(
-        meta.is_dir() && !meta.file_type().is_symlink(),
-        "{id} is not an installed package"
-    );
-    ensure!(
-        read_install_record(&dir).is_some(),
-        "{id} was not installed from a URL; remove its folder by hand"
-    );
-    fs::remove_dir_all(&dir)?;
-    let _ = fs::remove_file(settings_path(&roots.settings_dir, id));
     Ok(())
 }
 
@@ -1408,6 +760,7 @@ pub(crate) fn command_program(root: &Path, program: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use outpost_protocol::PackagePlace;
 
     fn manifest(text: &str) -> Result<PackageManifest> {
         Ok(serde_json::from_str(text)?)
@@ -1470,29 +823,6 @@ mod tests {
         assert!(info.creatable);
     }
 
-    fn git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
-            .args(args)
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-
-    fn temp_tree() -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "outpost-packages-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&path).unwrap();
-        path
-    }
-
     #[test]
     fn what_a_kind_adds_is_checked() {
         let base = manifest(NOTES).unwrap();
@@ -1522,7 +852,7 @@ mod tests {
         }])
         .is_err());
         assert!(check(&|kind| kind.languages = vec![outpost_protocol::PackageLanguage {
-            id: "notes".into(), extensions: vec![".note".into()], filenames: vec![], maps_to: Some("markdown".into()),
+            id: "notes".into(), extensions: vec![".note".into()], filenames: vec![], maps_to: Some("markdown".into()), tokens: vec![],
         }])
         .is_ok());
         assert!(check(&|kind| kind.roles = vec!["explorer".into()]).unwrap_err().contains("reveal"));
@@ -1559,7 +889,7 @@ mod tests {
             kind.show = PackageShow::None;
             kind.methods.clear();
             kind.languages = vec![outpost_protocol::PackageLanguage {
-                id: "zig".into(), extensions: vec![".zig".into()], filenames: vec![], maps_to: None,
+                id: "zig".into(), extensions: vec![".zig".into()], filenames: vec![], maps_to: None, tokens: vec![],
             }];
         })
         .is_ok());
@@ -1576,45 +906,6 @@ mod tests {
         with_settings.settings[0].default = Some(json!("yes"));
         assert!(validate(&with_settings, "dev.example.notes").is_err());
     }
-
-    #[test]
-    fn installs_from_git_and_refuses_a_second_install_without_update() {
-        let dir = temp_tree();
-        let roots = Roots {
-            user_dir: dir.join("packages"),
-            state_path: dir.join("package-state.json"),
-            settings_dir: dir.join("package-settings"),
-        };
-        fs::create_dir_all(&roots.user_dir).unwrap();
-        let source = dir.join("source");
-        fs::create_dir_all(&source).unwrap();
-        fs::write(source.join(MANIFEST), NOTES.replace("dev.example.notes", "me.hello")).unwrap();
-        git(&source, &["init", "-q"]);
-        git(&source, &["add", "."]);
-        git(&source, &["commit", "-qm", "one"]);
-        let url = source.to_string_lossy().into_owned();
-        let staging = roots.user_dir.join(".install-test");
-        assert_eq!(install_into(&roots, &staging, &url, None, false).unwrap(), "me.hello");
-        let installed = roots.user_dir.join("me.hello");
-        assert!(installed.join(MANIFEST).is_file());
-        assert!(!installed.join(".git").exists());
-        assert_eq!(read_install_record(&installed).unwrap().url, url);
-        let error = install_into(&roots, &staging, &url, None, false).unwrap_err().to_string();
-        assert!(error.contains("already installed"), "{error}");
-        let _ = fs::remove_dir_all(&staging);
-        install_into(&roots, &staging, &url, None, true).unwrap();
-        // Settings are written for the daemon's user only.
-        write_private(&settings_path(&roots.settings_dir, "me.hello"), b"{}").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(settings_path(&roots.settings_dir, "me.hello"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-        assert!(!valid_git_url("file:///tmp/x") && valid_git_url("https://example.com/a.git"));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
 
     #[test]
     fn the_example_packages_are_valid() {
