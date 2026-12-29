@@ -714,8 +714,7 @@ pub fn infos(root: &Path) -> Vec<outpost_protocol::PackageInfo> {
         .collect()
 }
 
-/// Set while the daemon's configuration turns packages off: they are still
-/// listed, but none of their kinds is usable and nothing of theirs runs.
+/// Set while the configuration turns packages off: they are listed, and nothing runs.
 static OFF: AtomicBool = AtomicBool::new(false);
 
 pub fn set_on(on: bool) {
@@ -994,17 +993,11 @@ pub fn set_settings(
 pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<()> {
     let _guard = lock();
     let roots = roots()?;
-    find_package(root, id).or_else(|error| {
-        // A package whose manifest is broken can still be turned off.
-        list(root)
-            .into_iter()
-            .find(|package| package_id(package) == id)
-            .map(|package| (package, PackageManifest {
-                outpost: 2, id: id.into(), name: String::new(), version: String::new(),
-                description: String::new(), requires: Vec::new(), settings: Vec::new(), blocks: Vec::new(),
-            }))
-            .ok_or(error)
-    })?;
+    // A package whose manifest is broken can still be turned off.
+    ensure!(
+        list(root).iter().any(|package| package_id(package) == id),
+        "unknown package {id}"
+    );
     write_enabled(&roots.state_path, root, id, enabled)
 }
 
@@ -1484,10 +1477,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "outpost-packages-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::agent::now_ms()
         ));
         fs::create_dir_all(&path).unwrap();
         path
@@ -1614,7 +1604,6 @@ mod tests {
         assert!(!valid_git_url("file:///tmp/x") && valid_git_url("https://example.com/a.git"));
         let _ = fs::remove_dir_all(&dir);
     }
-
 
     #[test]
     fn the_example_packages_are_valid() {

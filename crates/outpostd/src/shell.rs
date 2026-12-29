@@ -186,8 +186,9 @@ impl ConfigState {
             .map(|path| path.to_string_lossy().into_owned())
     }
 
-    pub fn json(&self) -> &str {
-        &self.json
+    /// The file and what it holds, as clients ask for it.
+    pub fn reply(&self) -> outpost_protocol::Response {
+        outpost_protocol::Response::DaemonConfig { path: self.path(), json: self.json.clone() }
     }
 
     pub fn config(&self) -> &Config {

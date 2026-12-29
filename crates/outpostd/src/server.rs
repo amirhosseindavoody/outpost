@@ -1236,34 +1236,23 @@ impl Session {
                 let config = config
                     .lock()
                     .map_err(|_| anyhow!("daemon configuration unavailable"))?;
-                Response::DaemonConfig {
-                    path: config.path(),
-                    json: config.json().to_owned(),
-                }
+                config.reply()
             }
             Request::DaemonConfigUpdate { json } => {
                 let mut config = config
                     .lock()
                     .map_err(|_| anyhow!("daemon configuration unavailable"))?;
                 config.update(json)?;
-                let root = self.workspace.as_ref().map(|workspace| workspace.path());
-                crate::runtime::sync_all(root);
-                Response::DaemonConfig {
-                    path: config.path(),
-                    json: config.json().to_owned(),
-                }
+                crate::runtime::sync_all(self.workspace.as_ref().map(|open| open.path()));
+                config.reply()
             }
             Request::DaemonReload => {
                 let mut config = config
                     .lock()
                     .map_err(|_| anyhow!("daemon configuration unavailable"))?;
                 config.reload()?;
-                let root = self.workspace.as_ref().map(|workspace| workspace.path());
-                crate::runtime::sync_all(root);
-                Response::DaemonConfig {
-                    path: config.path(),
-                    json: config.json().to_owned(),
-                }
+                crate::runtime::sync_all(self.workspace.as_ref().map(|open| open.path()));
+                config.reply()
             }
             Request::WorkspaceConfig => {
                 let workspace = self.workspace()?;
