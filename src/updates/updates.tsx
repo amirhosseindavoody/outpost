@@ -72,7 +72,8 @@ export function createUpdates(options: { enabled: () => boolean; notify: (messag
       working.set(true);
       try {
         await Releases.install();
-        Application.restart();
+        if (Releases.openAfter() === true) Application.quit();
+        else Application.restart();
       } catch (failure) {
         working.set(false);
         options.onError(failure);

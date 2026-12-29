@@ -39,9 +39,11 @@ The Linux app needs GTK 4 and a system from 2024 or later (Ubuntu 24.04, Debian 
 
 ### Update
 
-- **Linux:** run `outpost update`; it also updates the AppImage and the desktop app from the tar.gz. An app from a .deb, .rpm or Arch package is updated with the new package. The running daemon and its terminals carry on with the old version until you run `outpost restart`, which ends those terminals.
-- **Windows:** when a new version is out, its number shows in the status bar. Click it, read what changed, and press **Update and restart**. **Check for updates** in the command palette looks at once. From 0.11 or older, close outpost and run the PowerShell install line above once more.
-- **macOS:** when the status bar shows a new version, open the new disk image and drag outpost to Applications again.
+When a new version is out, its number shows in the status bar. Click it, read what changed, and press **Update and restart**. **Check for updates** in the command palette looks at once.
+
+- **Linux:** this works for the AppImage and the tar.gz, as does `outpost update` in a terminal. An app from a .deb, .rpm or Arch package is updated with the new package. The running daemon and its terminals carry on with the old version until you run `outpost restart`, which ends those terminals.
+- **macOS:** outpost has to be in Applications, or another folder you can write to, and not in the disk image.
+- **Windows:** an outpost from the MSI is updated with the new MSI. From 0.11 or older, close outpost and run the PowerShell install line above once more.
 - **SSH hosts:** the daemon on the host has to match the app's version, so the app updates it when you connect. If an older daemon is running there, the app asks first, because replacing it ends its terminals.
 
 ### What each release file contains

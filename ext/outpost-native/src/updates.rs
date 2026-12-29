@@ -3,7 +3,7 @@
 
 use crate::config::client_state_path;
 use nsh_core::prelude::*;
-use outpost::{RELEASE, release, update};
+use outpost::{RELEASE, desktop, release, update};
 use serde_json::{Value, json};
 use std::{env, fs, path::PathBuf};
 
@@ -25,7 +25,16 @@ impl Releases {
 
     /// Puts the latest release in place of this program, for the next start.
     pub async fn install() -> Result<(), String> {
+    if let Some(program) = copy() {
+        return desktop::update(&manifest(), &program).map(|_| ()).map_err(|error| format!("{error:#}"));
+    }
         blocking(install).await.map_err(|error| error.to_string())?
+    }
+
+    /// Has the release that `install` put in place open once this window has
+    /// ended, and says whether it will: elsewhere the window restarts itself.
+    pub fn open_after() -> Result<bool, String> {
+        open_after()
     }
 
     /// Whether this is the first start since an update. Asking remembers the version.
@@ -41,9 +50,16 @@ fn manifest() -> String {
         .unwrap_or_else(|| update::RELEASE_MANIFEST.to_owned())
 }
 
-/// The program that an update replaces: the Windows client, which is one
-/// file. Elsewhere the window comes with the command line, and `outpost
-/// update` replaces both.
+/// The command line that came with this window on Linux and macOS. An update
+/// replaces the whole copy that both are part of.
+fn copy() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    desktop::program_of(&env::current_exe().ok()?)
+}
+
+/// The program that an update replaces on Windows, where the client is one file.
 fn program() -> Option<PathBuf> {
     let program = env::current_exe().ok()?;
     (cfg!(windows) && program.file_name()? == "outpost.exe" && writable(program.parent()?)).then_some(program)
@@ -64,9 +80,9 @@ fn described(found: release::Release) -> String {
         "newer": release::newer(&found.version, RELEASE),
         "notes": found.notes,
         "page": found.page,
-        "installable": program().is_some(),
-        // Only there does the command line that came along know how.
-        "command": cfg!(target_os = "linux"),
+        "installable": program().is_some() || copy().is_some_and(|program| desktop::can_update(&program)),
+        // A window that `nsh run` opened, with a command line elsewhere.
+        "command": cfg!(target_os = "linux") && copy().is_none(),
     })
     .to_string()
 }
@@ -82,12 +98,26 @@ fn current() -> Result<String, String> {
 
 /// Puts the latest release in place of this program. It runs from the next start.
 fn install() -> Result<(), String> {
+    if let Some(program) = copy() {
+        return desktop::update(&manifest(), &program).map(|_| ()).map_err(|error| format!("{error:#}"));
+    }
     let program = program().ok_or("This window can't replace itself. Run `outpost update` in a terminal.")?;
     let folder = program.parent().ok_or("The program has no folder")?;
     update::host_triple()
         .and_then(|triple| update::apply_release(&manifest(), folder, triple))
         .map(|_| ())
         .map_err(|error| format!("{error:#}"))
+}
+
+#[cfg(unix)]
+fn open_after() -> Result<bool, String> {
+    let Some(program) = copy() else { return Ok(false) };
+    desktop::open_after(&program, std::process::id()).map(|()| true).map_err(|error| format!("{error:#}"))
+}
+
+#[cfg(windows)]
+fn open_after() -> Result<bool, String> {
+    Ok(false)
 }
 
 /// Whether this is the first start of a newer version than the last one that ran.

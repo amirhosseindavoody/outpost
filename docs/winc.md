@@ -102,7 +102,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 74 | Interface | English, Simplified and Traditional Chinese | has | And German and Persian |
 | 75 | Modules | Turn Git, terminal, SSH, LSP, plugins off | has | Settings, Parts; agents too |
 | 76 | Modules | First-launch setup page | has | Theme, language and parts |
-| 77 | Updates | Signed updates in the app | part | In the window on Windows, `outpost update` on Linux; signatures are checked once you [make a key](building.md#signed-updates-needs-your-key) |
+| 77 | Updates | Signed updates in the app | part | In the window on all three systems; signatures are checked once you [make a key](building.md#signed-updates-needs-your-key) |
 | 78 | Updates | Release notes after an update | has | |
 | 79 | Touch | Tap, double-tap, swipe, drag, hold for a menu | has | Tested with simulated fingers, not on a touchscreen |
 | 80 | Touch | Windows title bar and edges by touch | has | Windows draws the title bar and edges itself; not tried on a touchscreen |

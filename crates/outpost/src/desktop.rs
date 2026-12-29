@@ -35,6 +35,17 @@ pub fn window_of(program: &Path) -> Option<PathBuf> {
     (window != program && window.is_file()).then_some(window)
 }
 
+/// The command line that came with the window `window`.
+pub fn program_of(window: &Path) -> Option<PathBuf> {
+    let folder = if cfg!(target_os = "macos") {
+        window.parent()?.parent()?.join("Resources")
+    } else {
+        window.ancestors().nth(4)?.to_path_buf()
+    };
+    let program = folder.join("bin/outpost");
+    (window_of(&program)? == window).then_some(program)
+}
+
 /// The program `name` that came with the running one: beside it, or in the
 /// Resources of the Mac app whose window is running.
 pub fn companion(name: &str) -> Option<PathBuf> {
@@ -99,6 +110,45 @@ fn keep_daemon(daemon: &Path, folder: &Path) -> Result<PathBuf> {
     Ok(copy)
 }
 
+/// The Mac app that `program` is part of.
+fn app_of(program: &Path) -> Option<PathBuf> {
+    program.ancestors().nth(4).filter(|app| app.extension().is_some_and(|name| name == "app")).map(Path::to_path_buf)
+}
+
+/// Whether [`update`] can replace the copy that `program` is part of: not one
+/// that a system's package holds, or that lies where the user can't write.
+pub fn can_update(program: &Path) -> bool {
+    let folder = if let Some(image) = image_of(program) {
+        image.parent().map(Path::to_path_buf)
+    } else if cfg!(target_os = "macos") {
+        app_of(program).and_then(|app| Some(app.parent()?.to_path_buf()))
+    } else {
+        folder_of(program).filter(|folder| *folder != Path::new("/usr")).map(Path::to_path_buf)
+    };
+    folder.is_some_and(|folder| new_folder(&folder).map(Cleanup).is_ok())
+}
+
+/// Opens the copy that `program` is part of once the process `running` has ended.
+#[cfg(unix)]
+pub fn open_after(program: &Path, running: u32) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new("sh");
+    command.args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; shift; exec "$@""#, "sh"]);
+    command.arg(running.to_string());
+    match app_of(program).filter(|_| cfg!(target_os = "macos")) {
+        Some(app) => command.arg("open").arg(app),
+        None => command.arg(image_of(program).unwrap_or_else(|| program.to_path_buf())),
+    };
+    // These belong to the version that closes.
+    for name in ["OUTPOST_DAEMON", "APPDIR", "APPIMAGE", "ARGV0"] {
+        command.env_remove(name);
+    }
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command.spawn().context("start outpost again")?;
+    Ok(())
+}
+
 /// Replaces the copy that `program` is part of with the latest release, and
 /// returns its version.
 pub fn update(manifest: &str, program: &Path) -> Result<String> {
@@ -111,10 +161,10 @@ pub fn update(manifest: &str, program: &Path) -> Result<String> {
         fs::rename(&new, &image).with_context(|| format!("replace {}", image.display()))?;
         return Ok(version);
     }
-    let folder = folder_of(program).context("find outpost's folder")?;
     if cfg!(target_os = "macos") {
-        bail!("Open the new disk image from https://github.com/amirhosseindavoody/outpost/releases/latest and drag outpost to Applications");
+        return update_app(manifest, &app_of(program).context("find outpost.app")?);
     }
+    let folder = folder_of(program).context("find outpost's folder")?;
     if folder == Path::new("/usr") {
         bail!("outpost was installed as a package. Install the new package from https://github.com/amirhosseindavoody/outpost/releases/latest");
     }
@@ -127,6 +177,32 @@ pub fn update(manifest: &str, program: &Path) -> Result<String> {
     let new = unpacked.join(format!("outpost-desktop-{version}-linux-{arch}"));
     replace(folder, &new, &hold.0.join("old"))?;
     Ok(version)
+}
+
+/// Replaces the Mac app `app` with the one in the latest disk image.
+fn update_app(manifest: &str, app: &Path) -> Result<String> {
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
+    let beside = app.parent().context("the app has no folder")?;
+    let hold = Cleanup(new_folder(beside)?);
+    let (version, image) = download_named(manifest, "outpost-desktop-", &format!("-macos-{arch}.dmg"), &hold.0)?;
+    let (mounted, new, old) = (hold.0.join("image"), hold.0.join("new.app"), hold.0.join("old.app"));
+    run("hdiutil", &["attach".as_ref(), "-quiet".as_ref(), "-nobrowse".as_ref(), "-readonly".as_ref(), "-mountpoint".as_ref(), mounted.as_ref(), image.as_ref()])?;
+    let copied = run("ditto", &[mounted.join("outpost.app").as_ref(), new.as_ref()]);
+    run("hdiutil", &["detach".as_ref(), "-quiet".as_ref(), "-force".as_ref(), mounted.as_ref()])?;
+    copied?;
+    ensure!(new.join("Contents/MacOS/outpost").is_file(), "the disk image has no outpost.app");
+    fs::rename(app, &old).with_context(|| format!("move {} aside", app.display()))?;
+    if let Err(error) = fs::rename(&new, app) {
+        let _ = fs::rename(&old, app);
+        return Err(error).with_context(|| format!("replace {}", app.display()));
+    }
+    Ok(version)
+}
+
+fn run(program: &str, arguments: &[&std::ffi::OsStr]) -> Result<()> {
+    let output = std::process::Command::new(program).args(arguments).output().with_context(|| format!("run {program}"))?;
+    ensure!(output.status.success(), "{program} failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    Ok(())
 }
 
 fn new_folder(beside: &Path) -> Result<PathBuf> {
@@ -213,6 +289,84 @@ mod tests {
         assert_eq!(fs::read_to_string(&copy).unwrap(), "daemon");
         fs::write(&copy, "DAEMON").unwrap();
         assert_eq!(fs::read_to_string(keep_daemon(&daemon, &folder).unwrap()).unwrap(), "DAEMON");
+    }
+
+    /// A copy of the app in the shape its downloads have on this system.
+    #[cfg(unix)]
+    fn app_in(folder: &Path, text: &str) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            let contents = folder.join("outpost.app/Contents");
+            for part in ["MacOS/outpost", "Resources/bin/outpost", "Resources/bin/outpostd"] {
+                fs::create_dir_all(contents.join(part).parent().unwrap()).unwrap();
+                fs::write(contents.join(part), text).unwrap();
+            }
+            return contents.join("MacOS/outpost");
+        }
+        copy_of(folder, text);
+        folder.join("lib/outpost/window/outpost")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_window_replaces_the_copy_it_belongs_to() {
+        let hold = Cleanup(temp_dir("window-update").unwrap());
+        let window = app_in(&hold.0.join("here"), "old");
+        let program = program_of(&window).unwrap();
+        assert_eq!(window_of(&program).as_deref(), Some(window.as_path()));
+        assert!(can_update(&program));
+        assert_eq!(program_of(&hold.0.join("elsewhere/outpost")), None);
+
+        let files = hold.0.join("files");
+        let name = if cfg!(target_os = "macos") {
+            app_in(&files, "new");
+            format!("outpost-desktop-9.1.0-macos-{}.dmg", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })
+        } else {
+            let folder = format!("outpost-desktop-9.1.0-linux-{}", env::consts::ARCH);
+            app_in(&files.join(&folder), "new");
+            format!("{folder}.tar.gz")
+        };
+        let archive = hold.0.join(&name);
+        if cfg!(target_os = "macos") {
+            run("hdiutil", &["create".as_ref(), "-quiet".as_ref(), "-srcfolder".as_ref(), files.as_ref(), archive.as_ref()]).unwrap();
+        } else {
+            let folder = name.trim_end_matches(".tar.gz");
+            run("tar", &["-C".as_ref(), files.as_ref(), "-czf".as_ref(), archive.as_ref(), folder.as_ref()]).unwrap();
+        }
+        let digest = crate::update::sha256(&fs::read(&archive).unwrap());
+        fs::write(hold.0.join(format!("{name}.sha256")), format!("{digest}  {name}\n")).unwrap();
+        let place = format!("file://{}", hold.0.display());
+        let assets = [name.clone(), format!("{name}.sha256")]
+            .map(|name| serde_json::json!({ "name": name, "browser_download_url": format!("{place}/{name}") }));
+        fs::write(hold.0.join("latest.json"), serde_json::json!({ "tag_name": "v9.1.0", "assets": assets }).to_string()).unwrap();
+
+        assert_eq!(update(&format!("{place}/latest.json"), &program).unwrap(), "9.1.0");
+        for part in [&window, &program, &program.with_file_name("outpostd")] {
+            assert_eq!(fs::read_to_string(part).unwrap(), "new");
+        }
+        let left: Vec<_> = fs::read_dir(hold.0.join("here")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert!(!left.iter().any(|name| name.to_string_lossy().starts_with(".outpost-update")), "{left:?}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_new_copy_opens_once_the_old_window_has_ended() {
+        use std::process::Command;
+        let hold = Cleanup(temp_dir("open-after").unwrap());
+        app_in(&hold.0, "");
+        let (program, opened) = (hold.0.join("bin/outpost"), hold.0.join("opened"));
+        fs::write(&program, format!("#!/bin/sh\necho opened > '{}'\n", opened.display())).unwrap();
+        set_executable(&program).unwrap();
+        let mut window = Command::new("sleep").arg("60").spawn().unwrap();
+        open_after(&program, window.id()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(!opened.exists());
+        window.kill().unwrap();
+        window.wait().unwrap();
+        for _ in 0..100 {
+            if opened.exists() { return; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the new copy didn't open");
     }
 
     #[test]

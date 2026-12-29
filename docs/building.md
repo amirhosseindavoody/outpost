@@ -176,7 +176,15 @@ macOS opens an app without a warning only when it is signed with a Developer ID 
 
 `outpost update` downloads the latest GitHub release for this computer. It checks the SHA256 sum. It replaces `outpost` and `outpostd` in the directory of the current binary. The replace uses a temporary file and `rename`, so one name never points at a partial file. `outpost update ssh <host>` also installs that `outpostd` on the host. It uses the same SSH install path as a normal daemon upgrade. It asks before it stops a running daemon.
 
-The window updates itself on Windows. A few seconds after it opens, and every six hours after that, it asks GitHub for the latest release; when there is a newer one, its version shows in the status bar. Pressing it shows the release notes and **Update and restart**, which downloads the zip, checks it, puts the new `outpost.exe` in place and keeps the old one as `outpost.exe.old` until the next start. On Linux the same notes show, with `outpost update` to run. **Check for updates** and **What's new** in the command palette do the same by hand, and `updates.check` in the settings turns the asking off. The first start of a new version shows its notes once.
+The window updates itself too. A few seconds after it opens, and once a day after that, it asks GitHub for the latest release; when there is a newer one, its version shows in the status bar. Pressing it shows the release notes and **Update and restart**, which downloads the new version, checks it and puts it in place:
+
+| System | What is replaced |
+| --- | --- |
+| Windows | `outpost.exe` and the daemons beside it. The old ones are kept as `.outpost.exe.old` and so on until the next start. |
+| Linux | The AppImage file, or the programs and the window of the folder from the tar.gz |
+| macOS | `outpost.app`, with the one in the new disk image |
+
+The button is missing where the user can't write: a .deb, .rpm or Arch package under `/usr`, an MSI in `Program Files`, or an app that still runs from its disk image. The release page opens from there. On Linux and macOS a small `sh` waits for the old window to end and opens the new copy. **Check for updates** and **What's new** in the command palette do the same by hand, and `updates.check` in the settings turns the asking off. The first start of a new version shows its notes once.
 
 Downloads use `curl` and honor the proxy variables that curl reads, such as `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Archives are unpacked with `tar`. On Windows that is the `tar.exe` that ships in `System32`, which reads zip files, so no Python is needed.
 
