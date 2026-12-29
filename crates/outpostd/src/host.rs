@@ -1,6 +1,8 @@
 //! What the daemon asks of its computer where Windows differs from Linux and macOS:
 //! private files, programs, process groups and how a path is written.
 
+#![allow(clippy::disallowed_methods, reason = "writes moves between folders for the rest")]
+
 use anyhow::{Context, Result, ensure};
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};

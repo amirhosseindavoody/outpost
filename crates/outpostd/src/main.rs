@@ -1,3 +1,6 @@
+// See clippy.toml: only modules that keep outpost's own files write by path.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod agent;
 mod agent_setup;
 mod archive;

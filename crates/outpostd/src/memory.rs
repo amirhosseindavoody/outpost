@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods, reason = "writes the group that limits memory")]
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lints.clippy]
+disallowed_methods = "allow"
+
 [dependencies]
 anyhow.workspace = true
 calamine = "0.41"

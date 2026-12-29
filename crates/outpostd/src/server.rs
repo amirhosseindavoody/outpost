@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods, reason = "writes the socket")]
+
 use crate::{
     buffer::Buffers,
     shell::{ConfigState, Shell},

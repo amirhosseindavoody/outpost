@@ -2,6 +2,8 @@
 //! have only the daemon (a host the Windows client or an SSH connection set up).
 //! Terminals the daemon starts find them as `outpost` on PATH.
 
+#![allow(clippy::disallowed_methods, reason = "writes the settings file, on request")]
+
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use outpost_protocol::{
     ClientCommand, Request, Response, VERSION, local, read_frame, window, write_frame,

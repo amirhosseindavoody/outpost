@@ -4,6 +4,8 @@
 //! Prompts containing `slow` wait until cancelled. Prompts containing
 //! `skip-permission` finish without asking.
 
+#![allow(clippy::disallowed_methods, reason = "writes what the pretend agent is told to write")]
+
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};

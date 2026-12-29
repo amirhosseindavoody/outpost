@@ -5,6 +5,8 @@
 //! outpost state directory, and a later attach replays it. Closing the view
 //! does not stop the process; [`Agents::close`] does.
 
+#![allow(clippy::disallowed_methods, reason = "writes the record of agent sessions")]
+
 mod acp;
 mod jsonl;
 mod mock;
