@@ -155,9 +155,13 @@ The install script checks `SHA256SUMS` before it copies files. The uninstall scr
 
 `outpost update` downloads the latest GitHub release for this computer. It checks the SHA256 sum. It replaces `outpost` and `outpostd` in the directory of the current binary. The replace uses a temporary file and `rename`, so one name never points at a partial file. `outpost update ssh <host>` also installs that `outpostd` on the host. It uses the same SSH install path as a normal daemon upgrade. It asks before it stops a running daemon.
 
-The Windows `outpost.exe` has no `update` command. To update it, close outpost and run the `install.ps1` line from the [README](../README.md#update) again.
+The window updates itself on Windows. A few seconds after it opens, and every six hours after that, it asks GitHub for the latest release; when there is a newer one, its version shows in the status bar. Pressing it shows the release notes and **Update and restart**, which downloads the zip, checks it, puts the new `outpost.exe` in place and keeps the old one as `outpost.exe.old` until the next start. On Linux the same notes show, with `outpost update` to run. **Check for updates** and **What's new** in the command palette do the same by hand, and `updates.check` in the settings turns the asking off. The first start of a new version shows its notes once.
 
-The download uses `curl` and honors the proxy variables that curl reads, such as `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Archives are unpacked with `tar`. On Windows that is the `tar.exe` that ships in `System32`, which reads zip files, so no Python is needed.
+Downloads use `curl` and honor the proxy variables that curl reads, such as `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Archives are unpacked with `tar`. On Windows that is the `tar.exe` that ships in `System32`, which reads zip files, so no Python is needed.
+
+### A portable copy on Windows
+
+Make a folder called `data` beside `outpost.exe` and that copy keeps its settings, window state and downloads there, so it can move with a USB stick or a synced folder. Without the folder they are kept in your user profile. Your SSH keys and configuration stay where SSH keeps them.
 
 Publish these files with the release:
 
@@ -171,15 +175,17 @@ Publish these files with the release:
 
 After the release is out, the same run records the intro video of the new version and publishes the website with it. See [The intro video](intro-video.md).
 
-### Release signing (not set up)
+### Signed updates (needs your key)
 
-A SHA256 file proves that a download is complete, not who built it: anyone who can replace the archive can replace its `.sha256` file too. Signing would close that gap. It needs these steps, and the keys are the maintainer's to create and keep:
+A SHA256 file proves that a download is complete, not who built it: anyone who can replace the archive can replace its `.sha256` file too. A signature closes that gap. The code for it is in place and waits for a key, which is the maintainer's to create and keep:
 
-1. Create a signing key outside the repository, for example a [minisign](https://jedisct1.github.io/minisign/) or Sigstore cosign key pair, and store the private key and its password as GitHub Actions secrets.
-2. Publish the public key in this repository and build it into `outpost`, so `outpost update` can check a signature without trusting the download server.
-3. Sign each release file in the `publish` job of `release.yml` and publish the signatures next to the `.sha256` files.
-4. Make `outpost update` download the signature and refuse a file whose signature does not match the built-in key.
-5. For Windows, sign `outpost.exe` with an Authenticode code-signing certificate so SmartScreen shows a known publisher and Smart App Control runs it. Smart App Control blocks an unsigned `outpost.exe` that Windows has no reputation for, which is every new build. See [Sign the Windows client](#sign-the-windows-client).
+1. Run `cargo xtask update-key ~/outpost-update-key` on your own computer. It writes the private key to that file, outside the repository, and the public key to `crates/outpost/update-key.pub`.
+2. Add the text of the private key file as the repository secret `OUTPOST_UPDATE_KEY`, and keep a copy somewhere safe.
+3. Commit `crates/outpost/update-key.pub`.
+
+From then on the release workflow signs each archive (an Ed25519 signature of its name and SHA256, in a `.sig` file beside it) and stops when the secret is missing. A version built with the public key takes no update without a matching signature, both in the window and in `outpost update`. While `update-key.pub` is empty, updates are checked against the `.sha256` file alone. If the private key is lost, people have to install once more by hand, from a version with a new key.
+
+This says nothing to Windows itself: SmartScreen and Smart App Control look for an Authenticode certificate, which is the next section.
 
 ### Sign the Windows client
 

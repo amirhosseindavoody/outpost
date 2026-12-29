@@ -170,6 +170,21 @@ jobs:
           done
           (cd dist && sha256sum -c ./*.sha256)
           ls -l dist
+      # Once crates/outpost/update-key.pub holds a key, outpost takes no update
+      # without a signature by it (see docs/building.md).
+      - name: Sign the updates
+        env:
+          OUTPOST_UPDATE_KEY: ${{ secrets.OUTPOST_UPDATE_KEY }}
+        run: |
+          if [ -z "$(tr -d '[:space:]' < crates/outpost/update-key.pub)" ]; then
+            echo "No update key is set up, so this release is unsigned."
+            exit 0
+          fi
+          if [ -z "$OUTPOST_UPDATE_KEY" ]; then
+            echo "crates/outpost/update-key.pub has a key, but the secret OUTPOST_UPDATE_KEY is missing."
+            exit 1
+          fi
+          cargo run --locked --quiet -p xtask -- sign dist/*.tar.gz dist/*.zip
       - name: Create the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}

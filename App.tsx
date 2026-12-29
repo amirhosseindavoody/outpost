@@ -2262,7 +2262,8 @@ function App() {
 
   function outlineHeadings() {
     if (!markdownContents()) return [];
-    const path = editor.selected();
+    const shown = editor.selected();
+    const path = shown ? previewTarget(shown) ?? shown : null;
     if (!path || !isMarkdownFile(path)) return [];
     const file = editor.files().find((entry) => entry.path === path);
     return file ? markdownHeadings(file.value) : [];
@@ -4447,7 +4448,7 @@ function App() {
                       </If>
                       <Each of={outlineHeadings()} key={(heading) => `${heading.line}:${heading.text}`}>
                         {(heading, index) => {
-                          const active = () => index() === activeHeadingIndex(outlineHeadings(), editor.cursors()[editor.selected() ?? ""]?.line ?? 1);
+                          const active = () => index() === activeHeadingIndex(outlineHeadings(), editor.cursors()[previewTarget(editor.selected() ?? "") ?? editor.selected() ?? ""]?.line ?? 1);
                           return (
                             <Button
                               testID={"markdown-heading-" + heading().line}

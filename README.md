@@ -33,7 +33,7 @@ To install by hand instead:
 ### Update
 
 - **Linux:** run `outpost update`. The running daemon and its terminals carry on with the old version until you run `outpost restart`, which ends those terminals.
-- **Windows:** close outpost, then run the PowerShell install line above again. If you set `OUTPOST_INSTALL_DIR` when you installed, set it again first. The Windows app has no `outpost update` command.
+- **Windows:** when a new version is out, its number shows in the status bar. Click it, read what changed, and press **Update and restart**. **Check for updates** in the command palette looks at once. From 0.11 or older, close outpost and run the PowerShell install line above once more.
 - **SSH hosts:** the daemon on the host has to match the app's version, so the app updates it when you connect. If an older daemon is running there, the app asks first, because replacing it ends its terminals.
 
 ### What each release file contains
