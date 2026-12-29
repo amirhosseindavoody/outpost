@@ -125,7 +125,7 @@ import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from 
 import { Appear, Button as UiButton, PanelHeader, popoverStyle, setAnimationStyle, StatusDot, StatusItem } from "./src/ui";
 import { detectIndentation, selectedLength } from "./src/indentation";
 import { packageTokens } from "./src/editor/packageTokens";
-import { isViewerPath, packageOpenerKind, packageOpeners, viewerTarget } from "./src/blocks/openers";
+import { isPreviewable, isViewerPath, packageOpenerKind, packageOpeners, viewerTarget } from "./src/blocks/openers";
 import { blockId, blockTestId, isBlockPath, parseBlockId, type BlockInfo } from "./src/blocks/registry";
 import { dockIdOfAny, publicIdOfDock, reportWindowBlocks, windowBlockInstances, windowCallResult, type WindowBlockHost } from "./src/blocks/windowBlocks";
 import { PackageBlockView, PackageSidebarSection } from "./src/blocks/blockView";
@@ -162,6 +162,7 @@ import {
 } from "./src/worktrees";
 import { emacsBindings, extrasStatus, vimNormalBindings } from "./src/editorExtras";
 import { isMarkdownFile } from "./src/MarkdownPreview";
+import { isLatexFile, LatexPreview } from "./src/documents/LatexPreview";
 import { PreviewBlock, previewBlockId, previewTarget } from "./src/blocks/PreviewBlock";
 import { activeHeadingIndex, markdownHeadings } from "./src/markdownOutline";
 import {
@@ -1983,7 +1984,7 @@ function App() {
       void editor.open(source).catch(reportError);
       return;
     }
-    if (isMarkdownFile(selected)) void openMarkdownPreview(selected).catch(reportError);
+    if (isPreviewable(selected)) void openMarkdownPreview(selected).catch(reportError);
   }
 
   editor.onMarkdownPreview((path) => { void openMarkdownPreview(path).catch(reportError); });
@@ -2694,7 +2695,7 @@ function App() {
     "markdown-preview": () => toggleMarkdownPreview(),
     "markdown-split": () => {
       const path = editor.selected();
-      if (path && isMarkdownFile(path)) void openMarkdownPreview(path, true).catch(reportError);
+      if (path && isPreviewable(path)) void openMarkdownPreview(path, true).catch(reportError);
     },
     "markdown-contents": () => { markdownContents.set(!markdownContents()); switchSidebar("explorer"); },
     "zoom-content-in": () => { void bumpZoom("contentZoom", 10).catch(reportError); },
@@ -3678,6 +3679,12 @@ function App() {
     }
     if (parsed.kind === "preview" && parsed.key) {
       const path = parsed.key;
+      if (isLatexFile(path)) {
+        return (
+          <LatexPreview path={path} shown={() => editor.selected() === id || editor.selected() === path} file={() => editor.files().find((entry) => entry.path === path)}
+            onOpenLine={(line) => { void editor.open(path, { path, line, column: 1 }).catch(reportError); }} />
+        );
+      }
       return (
         <PreviewBlock
           path={path}

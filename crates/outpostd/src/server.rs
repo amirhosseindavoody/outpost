@@ -1046,9 +1046,6 @@ impl Session {
                 }
                 Response::BlockKinds { kinds }
             }
-            Request::PackageList => Response::Packages {
-                packages: crate::packages::infos(self.workspace()?.path()),
-            },
             Request::BlockList => Response::Blocks {
                 blocks: self.block_list(config, buffers, state)?,
             },
@@ -1964,7 +1961,9 @@ impl Session {
                     result: status.result,
                 }
             }
-            Request::SetPackageEnabled { .. }
+            Request::Document { path, op } => crate::documents::serve(self.workspace()?.path(), &path, op)?,
+            Request::PackageList
+            | Request::SetPackageEnabled { .. }
             | Request::InstallPackage { .. }
             | Request::PackageCatalog
             | Request::PackageUpdates

@@ -279,6 +279,7 @@ pub fn infos(root: &Path) -> Vec<outpost_protocol::PackageInfo> {
 /// Answers the requests that change packages or ask about their sources.
 pub fn serve(root: &Path, request: Request) -> Result<Response> {
     Ok(match request {
+        Request::PackageList => Response::Packages { packages: infos(root) },
         Request::SetPackageEnabled { id, enabled } => {
             set_enabled(root, &id, enabled)?;
             crate::runtime::sync_packages(root);
