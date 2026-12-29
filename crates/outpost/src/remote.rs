@@ -452,8 +452,10 @@ fn upload_and_install(
     approved: Option<&RunningDaemon>,
 ) -> Result<()> {
     if crate::hosts::known_windows(host) {
-        let temp = upload(crate::hosts::remote(host, &windows_host::upload()), binary)?;
-        return run_on_windows(host, &windows_host::install(temp.trim(), expected_version, approved)?).map(drop);
+        let temp = run_on_windows(host, &windows_host::place())?;
+        let install = windows_host::install(temp.trim(), expected_version, approved)?;
+        finish(host, crate::hosts::copy(host, binary, &temp.trim().replace('\\', "/"))?).context("copy outpostd there")?;
+        return run_on_windows(host, &install).map(drop);
     }
     let temp = run(host, CREATE_TEMP)?.trim().to_owned();
     ensure!(temp.starts_with('/'), "invalid remote temporary file path");

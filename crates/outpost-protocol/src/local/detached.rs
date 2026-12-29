@@ -31,7 +31,7 @@ mod on_windows {
     use std::process::ExitStatus;
     use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateProcessW, GetExitCodeProcess, INFINITE,
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateProcessW, GetExitCodeProcess, INFINITE,
         PROCESS_INFORMATION, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
     };
 
@@ -54,24 +54,27 @@ mod on_windows {
         // SAFETY: all of these are plain data, for which zero is a value.
         let (mut startup, mut made): (STARTUPINFOW, PROCESS_INFORMATION) = unsafe { std::mem::zeroed() };
         startup.cb = size_of::<STARTUPINFOW>() as u32;
-        // SAFETY: the strings end in a zero and outlive the call.
-        let started = unsafe {
-            CreateProcessW(
-                std::ptr::null(),
-                line.as_mut_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-                std::ptr::null(),
-                home.as_ref().map_or(std::ptr::null(), |home| home.as_ptr()),
-                &startup,
-                &mut made,
-            )
+        let mut create = |flags| {
+            // SAFETY: the strings end in a zero and outlive the call.
+            let started = unsafe {
+                CreateProcessW(
+                    std::ptr::null(),
+                    line.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | flags,
+                    std::ptr::null(),
+                    home.as_ref().map_or(std::ptr::null(), |home| home.as_ptr()),
+                    &startup,
+                    &mut made,
+                )
+            };
+            if started == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
         };
-        if started == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        // What an SSH session starts ends with it, unless it leaves the
+        // session's job. A job that lets none leave refuses the first try.
+        create(CREATE_BREAKAWAY_FROM_JOB).or_else(|_| create(0))?;
         // SAFETY: both handles are new and no one else's.
         unsafe {
             drop(OwnedHandle::from_raw_handle(made.hThread));

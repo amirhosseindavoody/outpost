@@ -42,13 +42,12 @@ if ($holder) { $id = $holder.Id; $running = VersionOf $holder.Path; $start = $ho
 foreach ($line in @('Windows', $arch, $bin, $version, $id, $running, $start)) { [Console]::Out.WriteLine($line) }
 "#;
 
-/// Writes what comes in to a new file, and prints the file's place.
-const UPLOAD: &str = r#"
+/// Makes the daemon's folder and prints a new file's place in it. The file
+/// itself comes with `scp`: what a program reads over SSH goes through
+/// PowerShell, which takes it for lines of text.
+const PLACE: &str = r#"
 [void](New-Item -ItemType Directory -Force -Path $folder)
-$temp = Join-Path $folder ('.outpostd.' + [Guid]::NewGuid().ToString('N') + '.exe')
-$file = [IO.File]::Create($temp)
-try { [Console]::OpenStandardInput().CopyTo($file) } finally { $file.Dispose() }
-[Console]::Out.WriteLine($temp)
+[Console]::Out.WriteLine((Join-Path $folder ('.outpostd.' + [Guid]::NewGuid().ToString('N') + '.exe')))
 "#;
 
 const INSTALL: &str = r#"
@@ -85,8 +84,8 @@ pub(crate) fn probe() -> String {
     encoded(PROBE)
 }
 
-pub(crate) fn upload() -> String {
-    encoded(UPLOAD)
+pub(crate) fn place() -> String {
+    encoded(PLACE)
 }
 
 pub(crate) fn install(temp: &str, expected: &str, approved: Option<&RunningDaemon>) -> Result<String> {
@@ -114,7 +113,7 @@ mod tests {
     fn scripts_fit_a_command_line_and_need_no_quotes() {
         let running = RunningDaemon { pid: 4, version: "outpostd 0.0.1".into(), start_time: 9 };
         let install = install(r"C:\Users\O'Hara\AppData\Local\outpost\bin\.outpostd.a.exe", "outpostd 1", Some(&running));
-        for command in [probe(), upload(), install.unwrap()] {
+        for command in [probe(), place(), install.unwrap()] {
             // cmd takes at most 8191 characters.
             assert!(command.len() < 8000, "{}", command.len());
             assert!(!command.contains(['"', '\'', '%', '$']));

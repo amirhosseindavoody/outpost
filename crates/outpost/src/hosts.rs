@@ -4,6 +4,8 @@
 use outpost_protocol::base64;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::io;
+use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -60,6 +62,18 @@ pub(crate) fn remote(host: &str, line: &str) -> Command {
     command.arg(crate::ssh_destination(host)).arg(line);
     quiet(&mut command);
     command
+}
+
+/// Copies `file` to `place` on `host`.
+pub(crate) fn copy(host: &str, file: &Path, place: &str) -> io::Result<Command> {
+    // From its folder, since `scp` takes what is before a colon for a host.
+    let file = std::path::absolute(file)?;
+    let mut command = Command::new("scp");
+    command.args(["-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"]);
+    command.current_dir(file.parent().unwrap_or(&file));
+    command.arg(file.file_name().unwrap_or_default()).arg(format!("{host}:{place}"));
+    quiet(&mut command);
+    Ok(command)
 }
 
 /// The hosts that said they run Windows.
