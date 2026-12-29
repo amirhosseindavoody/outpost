@@ -15,8 +15,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/intro-video.yml
+      - docs/manual/**
       - scripts/intro-video/**
       - scripts/linux-debug/app.sh
+      - scripts/manual/**
       - scripts/publish-site.sh
       - site/**
 

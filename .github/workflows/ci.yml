@@ -23,6 +23,8 @@ jobs:
         run: |
           clashes=$(git ls-files '*.ts' '*.tsx' | sed -E 's/\.tsx?$//' | tr 'A-Z' 'a-z' | sort | uniq -d)
           if [ -n "$clashes" ]; then echo "Module names that differ only by case: $clashes"; exit 1; fi
+      - name: Check the user manual
+        run: python3 scripts/manual/build.py --check
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

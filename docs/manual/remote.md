@@ -1,0 +1,107 @@
+---
+title: Remote hosts
+summary: Work on a different computer with SSH, in WSL or in a dev container.
+---
+
+outpost can work on a folder that is on a different computer. The files, the terminals and the language servers stay on that computer. The window is on your computer.
+
+If the network stops, your programs continue. outpost connects again automatically.
+
+## Open a folder on a remote host
+
+You must be able to connect to the host with `ssh`. outpost uses your SSH keys and your SSH configuration.
+
+From a terminal:
+
+```sh
+outpost ssh ada@pier:/home/ada/harbour
+```
+
+From the window:
+
+1. Click the name of the folder at the top left of the window.
+2. Click **Add workspace** (the plus symbol).
+3. Type a name.
+4. Type the target, such as `ada@pier:/home/ada/harbour`.
+5. Click **Save**.
+6. Click the new workspace.
+
+![The form for a new workspace](images/workspace-form.webp)
+
+![The window with a workspace on a remote host](images/remote.webp "The status bar shows the name of the host.")
+
+The first time, outpost installs its daemon on the host. No other steps are necessary.
+
+| Host | What is necessary |
+| --- | --- |
+| Linux | x86-64 or ARM64 |
+| macOS | **Remote Login** must be on in the system settings |
+| Windows | The OpenSSH server must be on in the system settings |
+
+> [!CAUTION]
+> The daemon on the host must have the same version as the window. If an old daemon runs, outpost asks before it replaces it. The replacement stops all programs in the terminals of that host.
+
+## Give a short name to a host
+
+Write the names in the file `remotes.json` in your settings folder:
+
+```json
+{
+  "pier": "ada@pier:/home/ada/harbour"
+}
+```
+
+Then open the folder with `outpost ssh pier`. The command `outpost remotes` shows all names.
+
+## Open a folder in WSL
+
+You can open a folder of a Linux distribution on Windows. An SSH server is not necessary.
+
+1. Click the name of the folder at the top left of the window.
+2. Click **Add workspace**.
+3. Click the name of the distribution.
+4. Click **Save**.
+
+From PowerShell, use `outpost.exe wsl:Ubuntu:/home/ada/harbour`.
+
+## Use a dev container
+
+If the project has a file `.devcontainer/devcontainer.json`, outpost can open it in its container. Docker must be on your computer.
+
+| Command in the palette | What it does |
+| --- | --- |
+| **Dev Container: Reopen in Container** | Builds the container and opens the project in it |
+| **Dev Container: Rebuild** | Builds the container again |
+| **Dev Container: Reopen Locally** | Goes back to the folder on your computer |
+| **Dev Container: Stop** | Stops the container |
+| **Dev Container: Show Log** | Shows the steps of the build |
+
+> [!NOTE]
+> This function works only for a workspace on your computer. It does not use Docker Compose.
+
+## Copy files between hosts
+
+1. Add the two workspaces to the workspace menu.
+2. Select **Open another workspace beside this one** in the command palette.
+3. Select the workspace. Its explorer opens in the dock.
+4. Right-click a file and select **Copy to**.
+
+![The explorers of two hosts](images/two-hosts.webp)
+
+You can also drag a file from one explorer to the other. outpost does not replace a file that is already there. The maximum for one copy is 2000 files or 1 GiB.
+
+## Open a link from a remote program
+
+A program on the host cannot open a browser on your computer. When it tries, outpost shows the link in a bar.
+
+![The bar with a link from a terminal](images/link.webp)
+
+Click **Open in browser** or **Copy link**.
+
+## When the connection stops
+
+The host in the status bar shows **Reconnecting**. outpost tries again automatically. To try immediately, click **Reconnect now**.
+
+You can continue to edit the open files. outpost sends your changes when the connection is back.
+
+See also [Open a port](terminal.md#open-a-port).

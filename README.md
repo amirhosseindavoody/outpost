@@ -79,6 +79,7 @@ To build from source, see [docs/building.md](docs/building.md).
 
 ## Documentation
 
+- [User manual](docs/manual/index.md)
 - [Documentation index](docs/README.md)
 - [Architecture](docs/architecture/README.md), [concepts](docs/concepts/README.md), [behavior](docs/behavior/README.md) and [the UI](docs/ui/README.md)
 - [Build from source](docs/building.md)

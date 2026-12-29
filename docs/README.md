@@ -8,6 +8,7 @@ These pages are grouped by the question they answer. Each page is short and link
 
 ## Start here
 
+- [User manual](manual/index.md): how to use outpost, step by step. It is also [on the website](https://amirhosseindavoody.github.io/outpost/manual/).
 - [Install and run](../README.md#install): the release files and the first command to run.
 - [How fast outpost is](performance.md): starting, typing, scrolling and memory, measured.
 - [Build from source](building.md): Native Shell, the Rust workspace and the desktop app.
@@ -65,5 +66,6 @@ These pages are grouped by the question they answer. Each page is short and link
 - [Roadmap](ROADMAP.md): what is done, in progress and missing, by area.
 - [Outpost and Winc, compared](winc.md): which of Winc's design choices and features outpost has.
 - [Debugging on live runners](windows-debug.md): the Windows and Linux debug sessions.
+- [The user manual](user-manual.md): how its pages, lists and pictures are made.
 - [The intro video](intro-video.md): how each release records the video and publishes the website.
 - [Design notes](DESIGN.md): the older single-page design notes, now split into the pages above.
