@@ -4,7 +4,7 @@ import { Menu } from "nsh/desktop";
 import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
 import { colors, fontSize, layout, radius, space } from "../theme";
-import { branchRows, type BranchRow } from "./branchTree";
+import { branchRows, type BranchRow } from "./branchNodes";
 import type { BranchesState } from "./branches";
 
 /** The repository's branches as a tree, folded until its title is pressed. */
