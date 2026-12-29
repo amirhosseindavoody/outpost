@@ -1,3 +1,4 @@
+import { isAbsolutePath } from "./absolutePath";
 export interface ClientCommandOpen {
   type: "open";
   path: string;
@@ -85,7 +86,7 @@ function parseCommand(value: unknown): ClientCommand {
     };
   }
   if (value.type === "open_folder") {
-    if (typeof value.path !== "string" || !value.path.startsWith("/")) throw new Error("Invalid client commands");
+    if (typeof value.path !== "string" || !isAbsolutePath(value.path)) throw new Error("Invalid client commands");
     return { type: "open_folder", path: value.path };
   }
   if (value.type === "run_action") {

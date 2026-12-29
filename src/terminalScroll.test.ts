@@ -49,4 +49,5 @@ test("keeps a valid resume command and quotes its directory", () => {
   expect(saved[2].resume).toBe(undefined);
   expect(resumeLine(saved[0].resume!)).toBe("cd -- '/w/it'\\''s here' && claude --resume 42\r");
   expect(resumeLine({ command: "top", cwd: "" })).toBe("top\r");
+  expect(resumeLine({ command: "top", cwd: "C:/it's here" })).toBe("cd 'C:/it''s here'; top\r");
 });

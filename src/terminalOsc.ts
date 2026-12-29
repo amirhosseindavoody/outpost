@@ -1,4 +1,5 @@
 /** OSC sequences read from a PTY byte stream before the terminal draws them. */
+import { isAbsolutePath } from "./absolutePath";
 import { parseActivity, type Activity } from "./state/activity";
 
 export const OSC52_MAX_BYTES = 256 * 1024;
@@ -68,7 +69,8 @@ export function parseOsc7Path(payload: string): string | undefined {
   } catch {
     return;
   }
-  if (!path.startsWith("/") || path.includes("\0") || path.includes("\n") || path.includes("\r")) return;
+  if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
+  if (!isAbsolutePath(path) || path.includes("\0") || path.includes("\n") || path.includes("\r")) return;
   return path;
 }
 
@@ -114,7 +116,7 @@ export function parseOsc7577(rest: string): OscAction | undefined {
     const split = body.indexOf(";");
     const value = split < 0 ? body.slice(4) : body.slice(4, split);
     body = split < 0 ? "" : body.slice(split + 1);
-    if (!value.startsWith("/") || /[\u0000-\u001f\u007f]/.test(value) || value.length > 1024) return;
+    if (!isAbsolutePath(value) || /[\u0000-\u001f\u007f]/.test(value) || value.length > 1024) return;
     cwd = value;
   }
   if (/^(cmd|command)=/i.test(body)) body = body.slice(body.indexOf("=") + 1);

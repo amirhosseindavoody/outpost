@@ -26,6 +26,7 @@ test("reads OSC titles, clipboard copies, and file URLs", () => {
     { type: "clipboard", text: "hello" },
   ]);
   expect(parseOsc7Path("file://host/home/dev/my%20proj")).toBe("/home/dev/my proj");
+  expect(parseOsc7Path("file://host/C:/work/my%20proj")).toBe("C:/work/my proj");
   const cwd = scanTerminalOsc("", "\x1b]7;file://localhost/home/dev/project/src\x07");
   expect(cwd.actions).toEqual([{ type: "cwd", path: "/home/dev/project/src" }]);
 });
