@@ -1,0 +1,22 @@
+{
+  "outpost": 2,
+  "id": "outpost.marks",
+  "name": "Marks for notes to self",
+  "version": "1.0.0",
+  "description": "Colors TODO, FIXME, HACK and XXX wherever they stand.",
+  "requires": [
+    "client:highlighters"
+  ],
+  "highlighters": [
+    {
+      "id": "todo",
+      "pattern": "\\b(?:TODO|HACK)\\b",
+      "color": "warning"
+    },
+    {
+      "id": "fixme",
+      "pattern": "\\b(?:FIXME|XXX)\\b",
+      "color": "destructive"
+    }
+  ]
+}

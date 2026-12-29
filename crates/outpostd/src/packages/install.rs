@@ -625,7 +625,8 @@ fn updates_in(
 ) -> Result<Vec<PackageUpdate>> {
     let mut listed: Vec<(String, String)> = Vec::new();
     // Packages of one repository share one question to it.
-    let mut remote: BTreeMap<(String, Option<String>), Vec<(String, String)>> = BTreeMap::new();
+    type Repository = (String, Option<String>);
+    let mut remote: BTreeMap<Repository, Vec<(String, String)>> = BTreeMap::new();
     for dir in folders(&roots.user_dir) {
         let (Some(record), Ok(manifest)) =
             (read_install_record(&dir), read_manifest(&dir.join(MANIFEST)))

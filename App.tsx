@@ -44,6 +44,7 @@ import {
   type PackageEntry,
   packageFormatterFor,
 } from "./src/packages";
+import { createThemes } from "./src/state/themes";
 import { listPackages, setPackageEnabled as savePackageEnabled } from "./src/state/packageInstall";
 import { DiffPane } from "./src/DiffPane";
 import { createGitActions } from "./src/git/actions";
@@ -120,10 +121,10 @@ import {
   type ExplorerEntry,
 } from "./src/explorerOps";
 import { DISPLAY_LANGUAGES, rtlLabel, t } from "./src/i18n";
-import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
-import { listThemes, readThemeSources } from "./src/themes";
+import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
 import { Appear, Button as UiButton, PanelHeader, popoverStyle, setAnimationStyle, StatusDot, StatusItem } from "./src/ui";
 import { detectIndentation, selectedLength } from "./src/indentation";
+import { packageTokens } from "./src/editor/packageTokens";
 import { isViewerPath, packageOpenerKind, packageOpeners, viewerTarget } from "./src/blocks/openers";
 import { blockId, blockTestId, isBlockPath, parseBlockId, type BlockInfo } from "./src/blocks/registry";
 import { dockIdOfAny, publicIdOfDock, reportWindowBlocks, windowBlockInstances, windowCallResult, type WindowBlockHost } from "./src/blocks/windowBlocks";
@@ -497,6 +498,7 @@ function App() {
   effect(() => {
     editor.setExtraOpeners(packageOpeners(packageOpenerKinds(packages(), workspaceTrust()?.choice === "trusted")));
   });
+  const packageColors = packageTokens(editor.languageContext);
   effect(() => {
     editor.setLanguageContext({
       associations: effective().fileAssociations,
@@ -2571,23 +2573,6 @@ function App() {
   const shortcut = (action: KeyAction) =>
     shortcutForAction(effective().keybindings, action, focusContext());
 
-  function themeCommands(): Command[] {
-    let files: ReturnType<typeof readThemeSources> = [];
-    try {
-      files = readThemeSources(WorkspaceHost.themeFiles());
-    } catch {
-      files = [];
-    }
-    return listThemes(files, lightColors).map((entry) => ({
-      id: `theme-${entry.key.replace(/[^A-Za-z0-9._-]+/g, "-")}`,
-      label: entry.name,
-      detail: entry.error ?? (entry.file ?? "Built-in"),
-      icon: "sparkles" as const,
-      disabled: entry.error !== null,
-      run: () => selectTheme(entry.name),
-    }));
-  }
-
   /** Saves one setting of a group in client.json, or drops it for `undefined`. */
   async function saveSetting(group: string, name: string, value: unknown) {
     const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
@@ -2597,17 +2582,14 @@ function App() {
     clientConfig.set(JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document))));
   }
 
-  async function selectTheme(name: string) {
-    const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
-    const document = tryParseJsonObject(loaded.json);
-    document.theme = name;
-    const saved: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document)));
-    clientConfig.set(saved);
-    error.set("");
-    serverNotice.set(t("message.restartTheme"));
-  }
-
-  const themeChoice = () => String(tryParseJsonObject(clientConfig().json).theme ?? "");
+  const themes = createThemes({
+    packages,
+    clientConfig,
+    onChosen: () => {
+      error.set("");
+      serverNotice.set(t("message.restartTheme"));
+    },
+  });
   const localeChoice = () => String(tryParseJsonObject(clientConfig().json).locale ?? "auto");
   function displayLanguageCommands(): Command[] {
     return DISPLAY_LANGUAGES.map(([id, key]) => ({
@@ -2773,7 +2755,7 @@ function App() {
     "git-file-history": () => openHistory(diffs.active()?.spec.path ?? editor.selected()),
   };
 
-  const commands = (query = ""): Command[] => palette() === "branches" ? branches.commands(query) : palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : buildCommands({
+  const commands = (query = ""): Command[] => palette() === "branches" ? branches.commands(query) : palette() === "themes" ? themes.commands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : buildCommands({
     shortcut,
     handlers: commandHandlers,
     groupOn: (group) => groupOn(group, modules()),
@@ -4296,7 +4278,7 @@ function App() {
       </Each>
       <If when={welcome()}>
         <Welcome
-          themes={themeCommands().filter((item) => !item.disabled).map((item) => ({ id: item.id.replace(/^theme-/, ""), label: item.label, chosen: (themeChoice() || "Light") === item.label, choose: () => { void item.run(); } }))}
+          themes={themes.commands().filter((item) => !item.disabled).map((item) => ({ id: item.id.replace(/^theme-/, ""), label: item.label, chosen: (themes.current() || "Light") === item.label, choose: () => { void item.run(); } }))}
           languages={DISPLAY_LANGUAGES.map(([id, key]) => ({ id, label: t(key), chosen: localeChoice() === id, choose: () => { void selectDisplayLanguage(id).catch(reportError); } }))}
           modules={modules()}
           onModule={(name, on) => { void setModule(name, on).catch(reportError); }}
@@ -4884,7 +4866,7 @@ function App() {
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientCommands.waitPaths}
                     colorTools={colorTools}
-                    packageDecorations={(path, value) => [...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
+                    packageDecorations={(path, value) => [...packageColors(path, value), ...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
                     canRun={(path) => modules().terminal && runs.canRun(path)}

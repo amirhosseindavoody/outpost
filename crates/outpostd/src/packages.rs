@@ -13,10 +13,12 @@ mod install;
 pub use check::validate;
 use check::{valid_kind, valid_package_id};
 use install::read_install_record;
-pub use install::{Outcome, catalog, install, uninstall, updates};
+use install::{Outcome, catalog, install, uninstall, updates};
 
 use anyhow::{Context, Result, bail, ensure};
-use outpost_protocol::{BlockKindInfo, BlockMethod, PackageKind, PackageManifest, PackageShow};
+use outpost_protocol::{
+    BlockKindInfo, BlockMethod, PackageKind, PackageManifest, PackageShow, Request, Response,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -272,6 +274,44 @@ pub fn infos(root: &Path) -> Vec<outpost_protocol::PackageInfo> {
             }
         })
         .collect()
+}
+
+/// Answers the requests that change packages or ask about their sources.
+pub fn serve(root: &Path, request: Request) -> Result<Response> {
+    Ok(match request {
+        Request::SetPackageEnabled { id, enabled } => {
+            set_enabled(root, &id, enabled)?;
+            crate::runtime::sync_packages(root);
+            Response::Packages { packages: infos(root) }
+        }
+        Request::InstallPackage { source, git_ref, update, only } => {
+            match install(root, &source, git_ref.as_deref(), update, &only)? {
+                Outcome::Offers(offers) => Response::PackageOffers { offers },
+                Outcome::Installed(ids) => {
+                    // An update replaces the program: its running blocks stop.
+                    ids.iter().for_each(|id| crate::runtime::stop_package(id));
+                    crate::runtime::sync_packages(root);
+                    Response::Packages { packages: infos(root) }
+                }
+            }
+        }
+        Request::PackageCatalog => Response::PackageOffers { offers: catalog()? },
+        Request::PackageUpdates => Response::PackageUpdates { updates: updates()? },
+        Request::UninstallPackage { id } => {
+            crate::runtime::stop_package(&id);
+            uninstall(&id)?;
+            Response::Packages { packages: infos(root) }
+        }
+        Request::PackageSettings { id } => {
+            let (values, secrets_set) = settings(root, &id)?;
+            Response::PackageSettings { id, values, secrets_set }
+        }
+        Request::SetPackageSettings { id, values } => {
+            let (values, secrets_set) = set_settings(root, &id, values)?;
+            Response::PackageSettings { id, values, secrets_set }
+        }
+        _ => bail!("not a package request"),
+    })
 }
 
 /// Set while the daemon's configuration turns packages off: they are still
@@ -908,15 +948,18 @@ mod tests {
     }
 
     #[test]
-    fn the_example_packages_are_valid() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/packages");
-        let mut seen = 0;
-        for entry in fs::read_dir(&dir).unwrap().flatten() {
-            let folder = entry.file_name().to_string_lossy().into_owned();
-            let manifest = read_manifest(&entry.path().join(MANIFEST)).unwrap();
-            validate(&manifest, &folder).unwrap_or_else(|error| panic!("{folder}: {error:#}"));
-            seen += 1;
+    fn the_example_and_official_packages_are_valid() {
+        for folder in ["docs/examples/packages", "packages"] {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(folder);
+            let mut seen = 0;
+            for entry in fs::read_dir(&dir).unwrap().flatten().filter(|entry| entry.path().is_dir()) {
+                let folder = entry.file_name().to_string_lossy().into_owned();
+                let manifest = read_manifest(&entry.path().join(MANIFEST)).unwrap();
+                validate(&manifest, &folder).unwrap_or_else(|error| panic!("{folder}: {error:#}"));
+                assert_eq!(read_themes(&entry.path(), &manifest.themes).len(), manifest.themes.len());
+                seen += 1;
+            }
+            assert!(seen >= 2);
         }
-        assert!(seen >= 2);
     }
 }

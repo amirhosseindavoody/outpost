@@ -1,0 +1,26 @@
+{
+  "outpost": 1,
+  "name": "Harbor",
+  "extends": "dark",
+  "colors": {
+    "background": "#0f1720",
+    "surface": "#0b1219",
+    "elevated": "#16202b",
+    "accent": "#1a2632",
+    "selected": "#24333f",
+    "border": "#233140",
+    "foreground": "#e3ecf4",
+    "muted": "#8ea1b2",
+    "subtle": "#748798",
+    "primary": "#4fb3bf",
+    "selection": "rgba(79, 179, 191, 0.30)",
+    "destructive": "#f07178",
+    "success": "#7fc98f",
+    "warning": "#e8b86a",
+    "info": "#6fb1ff",
+    "codeText": "#d2dde7",
+    "destructiveBg": "rgba(240, 113, 120, 0.14)",
+    "warningBg": "rgba(232, 184, 106, 0.14)",
+    "primaryBg": "rgba(79, 179, 191, 0.16)"
+  }
+}

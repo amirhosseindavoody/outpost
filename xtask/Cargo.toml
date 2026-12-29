@@ -4,9 +4,10 @@ version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Development tasks: benchmarks against budgets, and the size limit on source files."
+description = "Development tasks: benchmarks against budgets, the size limit on source files, and the list of official packages."
 
 [dependencies]
 anyhow.workspace = true
 outpost-protocol.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"

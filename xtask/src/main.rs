@@ -2,6 +2,7 @@
 //! its tests. See docs/building.md.
 
 mod lines;
+mod packages;
 #[cfg(unix)]
 mod bench;
 
@@ -14,7 +15,9 @@ const USAGE: &str = "cargo xtask <task>
   bench [--files N]   Builds the daemon with optimizations and measures it
                       against the budgets in xtask/src/bench.rs.
   lines [--update]    Checks that no source file is longer than its limit;
-                      --update lowers the limits of files that got shorter.";
+                      --update lowers the limits of files that got shorter.
+  packages [--update] Checks packages/official.json against the folders;
+                      --update lists the packages whose version changed.";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -29,6 +32,8 @@ fn run() -> Result<bool> {
     match args.as_slice() {
         ["lines"] => lines::check(&root(), false),
         ["lines", "--update"] => lines::check(&root(), true),
+        ["packages"] => packages::check(&root(), false),
+        ["packages", "--update"] => packages::check(&root(), true),
         #[cfg(unix)]
         ["bench"] => bench::run(&root(), 50_000),
         #[cfg(unix)]
