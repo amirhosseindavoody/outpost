@@ -19,17 +19,23 @@ else
   "$outpost" "$folder" > "$log" 2>&1 &
 fi
 window=$!
+failed() {
+  echo "$1:"; cat "$log"
+  echo "What the daemon says when it starts here:"
+  "$(dirname "$(command -v "$outpost")")/outpostd" --socket &
+  sleep 3; kill $! 2>/dev/null || true
+  exit 1
+}
 tries=0
 until pgrep -f "outpostd --socket" > /dev/null; do
   tries=$((tries + 1))
-  if [ $tries -gt 60 ] || ! kill -0 $window 2>/dev/null; then
-    echo "The window started no daemon:"; cat "$log"; exit 1
-  fi
+  if [ $tries -gt 60 ] || ! kill -0 $window 2>/dev/null; then failed "The window started no daemon"; fi
   sleep 1
 done
 sleep 8
+if ! pgrep -f "outpostd --socket" > /dev/null; then failed "The daemon ended by itself"; fi
 if ! kill -0 $window 2>/dev/null; then
-  echo "The window closed by itself:"; cat "$log"; exit 1
+  failed "The window closed by itself"
 fi
 cat "$log"
 kill $window
