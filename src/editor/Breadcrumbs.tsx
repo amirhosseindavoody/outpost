@@ -1,7 +1,7 @@
 // The line above a file: the folders it is in, and what can be done with it.
 import { Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { isMarkdownFile } from "../MarkdownPreview";
+import { isPreviewable } from "../blocks/openers";
 import { FileIcon } from "../fileIcons";
 import { t } from "../i18n";
 import { Icon, IconButton } from "../Icon";
@@ -65,7 +65,7 @@ export function Breadcrumbs(props: {
         <IconButton testID={props.selected ? "run-file" : "run-file-" + props.path} icon="play" label={t("run.file")} tooltip={t("run.file")}
           size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onRun()} />
       </If>
-      <If when={isMarkdownFile(props.path)}>
+      <If when={isPreviewable(props.path)}>
         <IconButton testID={props.selected ? "markdown-open-preview" : "markdown-open-preview-" + props.path} icon="columns-2" label={t("command.toggleMarkdownSplit")} tooltip={t("command.toggleMarkdownSplit")}
           size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenPreview()} />
       </If>

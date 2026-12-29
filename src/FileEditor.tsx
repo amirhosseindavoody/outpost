@@ -35,7 +35,7 @@ import {
   HEX_OPENER,
   isViewerPath,
   LARGE_OPENER,
-  MARKDOWN_OPENER,
+  isPreviewable, isPreviewOpener,
   rankOpeners,
   isPackageOpener,
   resourceFromOpenError,
@@ -569,7 +569,7 @@ export function createFileEditor(
       return open(viewerTarget(path), location, recordHistory, preview, openerId ?? shown?.opener);
     }
     const origin = recordHistory ? await currentLocation() : null;
-    if (openerId === MARKDOWN_OPENER && markdownPreviewHandler) {
+    if (isPreviewOpener(openerId) && markdownPreviewHandler) {
       markdownPreviewHandler(path);
       return;
     }
@@ -594,7 +594,7 @@ export function createFileEditor(
       await openLarge(path);
       return;
     }
-    if (opener?.id === MARKDOWN_OPENER && markdownPreviewHandler) {
+    if (isPreviewOpener(opener?.id) && markdownPreviewHandler) {
       markdownPreviewHandler(path);
       return;
     }
@@ -2431,7 +2431,7 @@ export function FileEditor(props: {
                           props.onFileAdded?.(path);
                           perform(editor.open(path));
                         },
-                        onError: props.onError,
+                        onError: props.onError, openFile: (path) => editor.open(path),
                       }}
                     />
                   </View>

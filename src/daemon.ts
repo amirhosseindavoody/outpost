@@ -16,6 +16,8 @@ type Requests = {
     asks: { path: string; language: string; kinds: string[] };
     answers: { result: { skipped: string[] }; buffers: WorkspaceEditBufferUpdate[] };
   };
+  /** Each `op` has its own fields and answer: see src/documents/ask.ts. */
+  document: { asks: { path: string; op: string; [field: string]: unknown }; answers: unknown };
   /** `packages`, or `offers` when the source has several and `only` names none. */
   install_package: { asks: { source: string; git_ref?: string; update: boolean; only: string[] }; answers: { type: string; packages?: unknown[]; offers?: unknown[] } };
   package_catalog: { asks: object; answers: { offers: unknown[] } };

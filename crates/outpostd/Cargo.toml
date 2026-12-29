@@ -6,6 +6,7 @@ license.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 anyhow.workspace = true
+calamine = "0.41"
 cap-std = "4"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 globset = "0.4"
@@ -14,6 +15,7 @@ memchr = "2"
 outpost-protocol.workspace = true
 portable-pty = "0.9"
 regex = "1"
+roxmltree = "0.21"
 rustix = { version = "1", features = ["event", "fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true

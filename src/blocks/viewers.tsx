@@ -7,11 +7,15 @@ import { Image, Scroll, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
-import { WorkingDots, colors, font, fontSize, layout, radius, space } from "../ui";
+import { colors, font, fontSize, layout, radius, space } from "../ui";
+import { errorText, Failure, Grid, Loading, ViewerBar } from "./viewerParts";
 import { WorkspaceHost } from "outpost-native";
 import { archiveChildren, fsArchiveExtract, fsArchiveList, fsArchiveRead, fsHex, fsImage, fsTable, formatBytes, type ArchiveEntry, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
 import { createZoom, ZoomControls, ZoomPane } from "./ZoomPane";
-import { ANSI_OPENER, ARCHIVE_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, TABLE_OPENER } from "./openers";
+import { ANSI_OPENER, ARCHIVE_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, PDF_OPENER, SHEET_OPENER, TABLE_OPENER, WORD_OPENER } from "./openers";
+import { PdfPages } from "../documents/PdfPages";
+import { SheetViewer } from "../documents/SheetViewer";
+import { WordViewer } from "../documents/WordViewer";
 import { createFileTree } from "../state/fileTree";
 import { ExplorerBlock } from "../workspace/ExplorerBlock";
 import { Menu } from "nsh/desktop";
@@ -20,65 +24,6 @@ import { decodeBase64 } from "../terminalOsc";
 
 const HEX_PAGE = 4096;
 const TABLE_PAGE = 200;
-
-function errorText(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure);
-}
-
-/** The bar above a viewer: its mode and range, page buttons and Open With. */
-function ViewerBar(props: {
-  testID: string;
-  mode: string;
-  range: string;
-  canBack?: boolean;
-  canForward?: boolean;
-  onBack?: () => void;
-  onForward?: () => void;
-  onOpenWith?: () => void;
-  children?: unknown;
-}) {
-  return (
-    <View
-      testID={props.testID}
-      style={{
-        height: 28,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.snug,
-        paddingHorizontal: space.comfy,
-      }}
-    >
-      <Text testID={props.testID + "-range"} class="truncate" style={{ flex: 1, minWidth: 0, color: colors.muted, fontSize: fontSize.sm }}>
-        {props.range}
-      </Text>
-      {props.children as never}
-      <If when={props.onBack && (props.canBack || props.canForward)}>
-        <IconButton testID={props.testID + "-back"} icon="chevron-left" label={t("ui.previousPage")} disabled={!props.canBack} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onBack} />
-        <IconButton testID={props.testID + "-forward"} icon="chevron-right" label={t("ui.nextPage")} disabled={!props.canForward} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onForward} />
-      </If>
-      <If when={props.onOpenWith}>
-        <IconButton testID={props.testID + "-open-with"} icon="files" label={`Shown as ${props.mode}. Open with…`} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onOpenWith} />
-      </If>
-    </View>
-  );
-}
-
-function Failure(props: { testID: string; text: string }) {
-  return (
-    <View testID={props.testID} style={{ padding: space.page, gap: space.cozy }}>
-      <Icon name="circle-alert" size={layout.icon} color={colors.destructive} />
-      <Text style={{ color: colors.destructive, fontSize: fontSize.sm }}>{props.text}</Text>
-    </View>
-  );
-}
-
-function Loading(props: { testID: string }) {
-  return (
-    <View testID={props.testID} style={{ padding: space.page, alignItems: "flex-start" }}>
-      <WorkingDots />
-    </View>
-  );
-}
 
 export function ImageViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void }) {
   const view = signal<ImageView | null>(null);
@@ -248,7 +193,6 @@ export function TableViewer(props: { path: string; stat: FileStat; onOpenWith?: 
     firstRow.set(Math.max(1, firstRow() - TABLE_PAGE));
     starts.set(stack.slice(0, -1));
   };
-  const cell = { width: 160, paddingHorizontal: space.base, paddingVertical: space.snug, borderRightWidth: 1, borderColor: colors.border };
   return (
     <View testID="table-viewer" style={{ flex: 1, minHeight: 0 }}>
       <ViewerBar
@@ -263,36 +207,7 @@ export function TableViewer(props: { path: string; stat: FileStat; onOpenWith?: 
       />
       <If when={!failure()} else={<Failure testID="table-viewer-error" text={failure()} />}>
         <If when={page()} else={<Loading testID="table-viewer-loading" />}>
-          <Scroll horizontal style={{ flex: 1, minHeight: 0 }}>
-            <View style={{ flexDirection: "column", minHeight: 0 }}>
-              <View testID="table-header" style={{ flexDirection: "row", backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
-                <Text style={{ ...cell, width: 56, color: colors.subtle, fontSize: fontSize.label, textAlign: "right" }}>#</Text>
-                <Each of={Array.from({ length: columns() }, (_, i) => i)} key={(i) => String(i)}>
-                  {(i) => (
-                    <Text class="truncate" style={{ ...cell, color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>
-                      {header()?.[i()] ?? ""}
-                    </Text>
-                  )}
-                </Each>
-              </View>
-              <Scroll style={{ flex: 1, minHeight: 0 }}>
-                <Each of={page()!.rows.map((row, index) => ({ row, index }))} key={(item) => String(firstRow() + item.index)}>
-                  {(item) => (
-                    <View testID={"table-row-" + (firstRow() + item().index)} style={{ flexDirection: "row", borderBottomWidth: 1, borderColor: colors.border }}>
-                      <Text style={{ ...cell, width: 56, color: colors.subtle, fontSize: fontSize.label, textAlign: "right" }}>{String(firstRow() + item().index)}</Text>
-                      <Each of={Array.from({ length: columns() }, (_, i) => i)} key={(i) => String(i)}>
-                        {(i) => (
-                          <Text class="truncate" style={{ ...cell, color: colors.codeText, fontFamily: font.mono, fontSize: fontSize.sm }}>
-                            {item().row[i()] ?? ""}
-                          </Text>
-                        )}
-                      </Each>
-                    </View>
-                  )}
-                </Each>
-              </Scroll>
-            </View>
-          </Scroll>
+          <Grid testID="table" columns={Array.from({ length: columns() }, (_, i) => header()?.[i] ?? "")} rows={page()!.rows} first={firstRow()} />
         </If>
       </If>
     </View>
@@ -403,6 +318,7 @@ export type ArchiveActions = {
   /** A member was copied into the workspace. */
   extracted: (path: string) => void;
   onError: (failure: unknown) => void;
+  openFile: (path: string) => Promise<void>;
 };
 
 /** A zip or tar file browsed as a folder: its members in a tree, a click shows
@@ -506,6 +422,15 @@ export function FileViewer(props: { opener: string; path: string; stat: FileStat
         </If>
         <If when={props.opener === ANSI_OPENER}>
           <AnsiViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} />
+        </If>
+        <If when={props.opener === PDF_OPENER}>
+          <PdfPages path={props.path} onOpenWith={props.onOpenWith} />
+        </If>
+        <If when={props.opener === SHEET_OPENER}>
+          <SheetViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} />
+        </If>
+        <If when={props.opener === WORD_OPENER}>
+          <WordViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} onOpenFile={async (path) => { await props.archive?.openFile(path); }} onError={(failure) => props.archive?.onError(failure)} />
         </If>
         <If when={props.opener === HEX_OPENER}>
           <HexViewer path={props.path} stat={props.stat} onOpenWith={props.onOpenWith} />

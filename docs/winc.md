@@ -54,12 +54,12 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 26 | Preview | Mermaid | has | |
 | 27 | Preview | Images | has | |
 | 28 | Preview | SVG | has | |
-| 29 | Preview | PDF | lacks | Opens as bytes |
-| 30 | Preview | LaTeX | lacks | |
-| 31 | Preview | Word documents | lacks | |
-| 32 | Preview | Spreadsheets | part | CSV and TSV; not Excel files |
+| 29 | Preview | PDF | has | Drawn on the workspace's host by poppler |
+| 30 | Preview | LaTeX | has | Typeset on the workspace's host when you save, with the errors |
+| 31 | Preview | Word documents | has | `.docx`: the text, tables, pictures and footnotes, not the page layout |
+| 32 | Preview | Spreadsheets | has | CSV, TSV, Excel and OpenDocument |
 | 33 | Preview | Source one click away | has | |
-| 34 | Preview | Zoom, pan and fit for images, SVG and PDF | part | Images and SVG; no PDF yet |
+| 34 | Preview | Zoom, pan and fit for images, SVG and PDF | has | |
 | 35 | Git | Several repositories in one folder | has | Up to four folders down, submodules included |
 | 36 | Git | Worktrees | has | |
 | 37 | Git | Side-by-side diffs with changed words | has | |

@@ -4,8 +4,11 @@ import { t } from "../i18n";
 import { Button, colors, layout, space } from "../ui";
 import { fitView, moveBy, stepScale, wheelScale, zoomAt, type Size, type ZoomView } from "./zoom";
 
-/** The zoom of one picture: Ctrl with the wheel or a pinch zooms, the wheel or a drag moves. */
-export function createZoom(picture: () => Size) {
+/**
+ * The zoom of one picture: Ctrl with the wheel or a pinch zooms, the wheel or
+ * a drag moves. `fitted` is what fitting means: the whole picture, unless given.
+ */
+export function createZoom(picture: () => Size, fitted: (picture: Size, pane: Size, current: ZoomView) => ZoomView = fitView) {
   const pane = signal<Size>({ width: 0, height: 0 });
   const view = signal<ZoomView>({ scale: 1, x: 0, y: 0, fit: true });
   const known = () => picture().width > 0 && picture().height > 0 && pane().width > 0;
@@ -14,7 +17,7 @@ export function createZoom(picture: () => Size) {
     const size = picture();
     const room = pane();
     const current = untracked(view);
-    view.set(current.fit ? fitView(size, room) : moveBy(current, 0, 0, size, room));
+    view.set(current.fit ? fitted(size, room, current) : moveBy(current, 0, 0, size, room));
   });
   const middle = () => ({ x: pane().width / 2, y: pane().height / 2 });
   const zoom = (scale: number, at = middle()) => {
@@ -26,7 +29,7 @@ export function createZoom(picture: () => Size) {
     known,
     zoom,
     step: (direction: 1 | -1) => zoom(stepScale(view().scale, direction)),
-    fit: () => { if (known()) view.set(fitView(picture(), pane())); },
+    fit: () => { if (known()) view.set(fitted(picture(), pane(), view())); },
     move: (x: number, y: number) => { if (known()) view.set(moveBy(view(), x, y, picture(), pane())); },
   };
 }

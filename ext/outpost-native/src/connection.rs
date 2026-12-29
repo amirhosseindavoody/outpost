@@ -20,6 +20,7 @@ pub(crate) static LANGUAGE_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 pub(crate) static SEARCH_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 pub(crate) static SEARCH_CANCEL_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 pub(crate) static GIT_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+pub(crate) static DOCUMENT_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 pub(crate) static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
 
 pub(crate) struct Session {
@@ -54,6 +55,9 @@ pub(crate) fn clear_background_clients() {
         *client = None;
     }
     if let Ok(mut client) = GIT_CLIENT.lock() {
+        *client = None;
+    }
+    if let Ok(mut client) = DOCUMENT_CLIENT.lock() {
         *client = None;
     }
     crate::stream::close();
@@ -269,6 +273,18 @@ pub(crate) async fn background_request(
         .map_err(|error| error.to_string())?
 }
 
+/// Sends a request where a slow one of its kind holds nothing else up.
+pub(crate) async fn ask(request: Request) -> Result<String, String> {
+    match request {
+        Request::InstallPackage { .. }
+        | Request::PackageCatalog
+        | Request::PackageUpdates
+        | Request::Document { op: outpost_protocol::DocumentOp::Typeset, .. } => lone_request(request).await,
+        Request::Document { .. } => background_request(&DOCUMENT_CLIENT, request).await,
+        _ => background_request(&LANGUAGE_CLIENT, request).await,
+    }
+}
+
 /// A request on a connection of its own, for one that waits on the network:
 /// nothing else waits for it, not even the window closing the workspace.
 pub(crate) async fn lone_request(request: Request) -> Result<String, String> {
@@ -330,6 +346,7 @@ fn request_on(slot: &Mutex<Option<Client>>, request: Request) -> Result<String, 
         | Response::Git { .. }
         | Response::Formatted { .. }
         | Response::LspSelection { .. }
+        | Response::Document { .. }
         | Response::Packages { .. }
         | Response::PackageOffers { .. }
         | Response::PackageUpdates { .. }

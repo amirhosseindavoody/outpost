@@ -17,11 +17,15 @@ Before it opens a file, the app asks the daemon what the file is (`fs_stat`): it
 | --- | --- | --- | --- |
 | Archive | `dev.outpost.archive` | zip (and `.jar`, `.whl`, `.apk`, `.vsix`, `.nupkg`, `.epub`), `.tar`, `.tar.gz`, `.tgz` | 70 |
 | Image | `dev.outpost.image` | files whose bytes are an image (PNG, JPEG, GIF, WebP, SVG…) | 70 |
+| PDF | `dev.outpost.pdf` | `.pdf` | 70 |
+| Word document | `dev.outpost.word` | `.docx` | 70 |
+| Spreadsheet | `dev.outpost.sheet` | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | 70 |
 | Table | `dev.outpost.table` | `.csv`, `.tsv`, `.tab`, `.psv` | 60 |
 | Colored output | `dev.outpost.ansi` | text that holds terminal color codes, such as a build log | 55 |
 | Large file view | `dev.outpost.large` | text over 1 MiB | 50 |
 | Text editor | `dev.outpost.editor` | text up to 1 MiB | 0 |
 | Markdown preview | `dev.outpost.markdown` | `.md`, `.markdown`, `.mdx` (as an Open With choice; it opens the preview block, also reachable from the Markdown tab's own button) | -10 |
+| LaTeX preview | `dev.outpost.latex` | `.tex`, `.latex` (as an Open With choice; also the button on the tab) | -10 |
 | Hex | `dev.outpost.hex` | any file; the default only for binary files no other opener takes | -50 |
 | A package kind's `opens` | `pkg:<package>/<kind>` | the extensions and globs it lists, at the priority it sets | set by the package |
 
@@ -34,6 +38,10 @@ Before it opens a file, the app asks the daemon what the file is (`fs_stat`): it
 
 - **Table** pages through the file, so a CSV of millions of rows opens at once.
 - **Image** draws the picture at its size; a truncated file shows a message instead of a broken image.
+- **PDF** draws the pages under one another, each as it comes into view. The daemon draws them with poppler, so the workspace's host needs its programs (`apt install poppler-utils`).
+- **Word document** shows the text of a `.docx` with its headings, lists, tables, links, pictures and footnotes, not its page layout. What is left out, such as comments and text boxes, is named in the bar.
+- **Spreadsheet** pages through a sheet of an Excel or OpenDocument file, 200 rows at a time, with the sheets to choose from. It shows the values that were last calculated.
+- **LaTeX preview** typesets the file on the workspace's host with tectonic, latexmk or pdflatex, whichever is there first, and shows the pages. It runs only in trusted workspaces. It typesets again when you save, and a line below names an error; press it to go there.
 - **Hex** shows offsets, bytes and text, a page at a time.
 - **Archive** lists members as a tree without extracting anything. A click shows a text member; **Extract** copies one next to the archive, on the host that has it.
 - **Colored output** draws ANSI colors and styles and drops other escape codes (cursor moves, titles), so a saved log reads as it did in the terminal.
