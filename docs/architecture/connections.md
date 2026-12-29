@@ -21,7 +21,7 @@ Before it opens the stream, the app makes sure the host has a daemon that speaks
 2. If the daemon is missing or a different version, it uploads one (a local build, one that came with the app, or this version's from the GitHub release, checked and kept in `~/.cache/outpost`) and installs it under a lock.
 3. If an older daemon is running with clients attached, the window asks before it replaces it, because that ends those clients' terminals.
 
-A **Windows host** needs its [OpenSSH server](https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse), with cmd or PowerShell as its shell. The probe for Linux fails there, so the app asks for the system's name and goes on with PowerShell scripts, sent encoded so that both shells read them the same (`crates/outpost/src/windows_host.rs`). The daemon goes to `%LOCALAPPDATA%\outpost\bin`. `outpost ssh me@pc:C:/work` opens a folder there. Paths have `/` everywhere in outpost.
+A **Windows host** needs its OpenSSH server switched on (**Settings ▸ System ▸ Optional features**), with cmd or PowerShell as its shell. The probe for Linux fails there, so the app asks for the system's name and goes on with PowerShell scripts, sent encoded so that both shells read them the same (`crates/outpost/src/windows_host.rs`). The daemon goes to `%LOCALAPPDATA%\outpost\bin`. `outpost ssh me@pc:C:/work` opens a folder there. Paths have `/` everywhere in outpost.
 
 Saved names live in `remotes.json` next to `client.json` and are listed by `outpost remotes`. The workspace rail in the project menu also keeps named local and SSH workspaces.
 
