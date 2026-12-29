@@ -452,7 +452,7 @@ fn upload_and_install(
     approved: Option<&RunningDaemon>,
 ) -> Result<()> {
     if crate::hosts::known_windows(host) {
-        let temp = upload(crate::hosts::remote(host, &windows_host::upload()), binary)?;
+        let temp = upload(crate::hosts::remote(host, &windows_host::upload(std::fs::metadata(binary)?.len())), binary)?;
         return run_on_windows(host, &windows_host::install(temp.trim(), expected_version, approved)?).map(drop);
     }
     let temp = run(host, CREATE_TEMP)?.trim().to_owned();
