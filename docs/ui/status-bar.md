@@ -29,6 +29,7 @@ The left side is about the workspace and the right side about the file on screen
 | Environment | The project environment found in a trusted workspace (such as `.venv` or mise) | |
 | Language servers | A braces symbol, colored when one is in trouble | Opens the Language servers panel |
 | Language | The language mode of the file | Picks another |
+| New version | The version, when a newer one is out | Shows what changed, and on Windows installs it |
 | Activity | A bell, with how many items are waiting | Opens the Activity list |
 
 ## Notice bars

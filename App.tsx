@@ -137,6 +137,7 @@ import { answeredElsewhere, barPrompts, listPrompts, promptKey, promptsAvailable
 import { PortsList } from "./src/workspace/PortsList";
 import { baseName, closePeer, copyBetween, copyLocal, dropTarget, listOn, localPathFromUri, openPeer, readTextOn, statOn, type HostResource } from "./src/state/hosts";
 import { buildCommands, commandForKey, type CommandHandler } from "./src/state/commands";
+import { editorCommands, type EditorTools } from "./src/state/editorCommands";
 import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
 import { agentTouches, agentTouchesAvailable, fileMarks, folderBadges, mentionText, mergeTouchSessions, reportSelection, type AgentTouches, type FileMark, type FolderBadge } from "./src/state/agentTouches";
 import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
@@ -145,6 +146,7 @@ import { agentActivity, attentionCount, sortActivity, type Activity, type Activi
 import { createFileTree, type FileTree } from "./src/state/fileTree";
 import { ColorPanel, createColorTools } from "./src/editor/ColorPanel";
 import { createInlayHints } from "./src/editor/inlayHints";
+import { createUpdates, UpdatePanel } from "./src/updates/updates";
 import { createVimMode } from "./src/vim/mode";
 import { bindPlaceKeys, takeKeys, type Place } from "./src/vim/places";
 import { runWindowCommand } from "./src/vim/windowCommands";
@@ -346,24 +348,7 @@ function App() {
         adopt: (session: PtySession) => void;
       }
     | undefined;
-  let editorToolActions:
-    | {
-        toggleProblems: () => void;
-        toggleServers: () => void;
-        problemLines: (path: string) => number[];
-        showHover: () => Promise<void>;
-        restartLanguageServers: () => Promise<void>;
-        showSignatureHelp: () => Promise<void>;
-        goToDefinition: () => Promise<void>;
-        findReferences: () => Promise<void>;
-        findImplementations: () => Promise<void>;
-        documentSymbols: (path?: string) => Promise<SymbolPaletteItem[]>;
-        workspaceSymbols: (query: string) => Promise<SymbolPaletteItem[]>;
-        renameSymbol: () => Promise<void>;
-        showCodeActions: () => Promise<void>;
-        organizeImports: () => Promise<string | undefined>;
-      }
-    | undefined;
+  let editorToolActions: EditorTools | undefined;
   let explorerFilterInput: { focus(): void } | undefined;
   let selectionAnchor = "";
   let selectionCursor = "";
@@ -469,6 +454,11 @@ function App() {
   });
   /** Packages that are turned off as a whole are listed, and nothing of them is used. */
   const showPackages = (entries: PackageEntry[]) => packages.set(modules().packages ? entries : entries.map((entry) => ({ ...entry, enabled: false })));
+  const updates = createUpdates({
+    enabled: () => Boolean(clientConfig().path) && effective().checkUpdates,
+    notify: (message) => serverNotice.set(message),
+    onError: reportError,
+  });
   const welcome = signal(typeof WorkspaceHost.firstLaunch === "function" && WorkspaceHost.firstLaunch() === true);
   effect(() => {
     setAnimationStyle(effective().animation);
@@ -2471,69 +2461,24 @@ function App() {
   }
 
   const commandHandlers: Record<string, CommandHandler> = {
+    ...editorCommands(editor, () => editorToolActions, reportError),
     "quick-open": () => showPalette("files"),
     "search": () => showPalette("search"),
     "workspace-search": () => search.open(),
     "workspace-replace": () => search.open(true),
     "search-place": () => search.place(),
-    "editor-find": () => editor.openFind("find"),
-    "editor-replace": () => editor.openFind("replace"),
-    "editor-query-replace": () => editor.openFind("queryReplace"),
     "settings": () => openSettings("local"),
     "server-status": checkServerStatus,
     "server-stop": stopServer,
     "server-restart": restartServer,
     "daemon-reload": reloadDaemonConfig,
-    "save": () => editor.save(),
-    "save-all": editor.saveAll,
-    "new-untitled": () => editor.newUntitled(),
-    "format": () => editor.format(),
     "organize-imports": async () => {
         organizeImportsStatus.set("");
         const message = await editorToolActions?.organizeImports();
         if (message) organizeImportsStatus.set(message);
       },
-    "editor-bookmark": () => editor.toggleBookmarkAtCaret(),
-    "editor-bookmark-next": () => editor.jumpBookmark(1),
-    "editor-bookmark-previous": () => editor.jumpBookmark(-1),
-    "editor-macro-start": () => editor.startMacro(),
-    "editor-macro-stop": () => editor.stopMacro(),
-    "editor-macro-play": () => editor.playMacro(),
-    "editor-toggle-whitespace": () => editor.toggleWhitespace(),
-    "editor-toggle-guides": () => editor.toggleIndentGuides(),
-    "editor-toggle-active-line": () => editor.toggleActiveLine(),
-    "editor-toggle-ruler": () => editor.toggleRuler(),
-    "editor-toggle-readonly": () => editor.toggleViewReadOnly(),
-    "editor-reload-utf8": () => { void editor.reloadAs("utf-8").catch(reportError); },
-    "editor-reload-utf16le": () => { void editor.reloadAs("utf-16le").catch(reportError); },
-    "editor-reload-utf16be": () => { void editor.reloadAs("utf-16be").catch(reportError); },
-    "editor-reload-latin1": () => { void editor.reloadAs("latin1").catch(reportError); },
-    "editor-save-utf8": () => { void editor.saveWithFormat("utf-8", false, null).catch(reportError); },
-    "editor-save-utf8-bom": () => { void editor.saveWithFormat("utf-8", true, null).catch(reportError); },
-    "editor-save-utf16le": () => { void editor.saveWithFormat("utf-16le", true, null).catch(reportError); },
-    "editor-save-utf16be": () => { void editor.saveWithFormat("utf-16be", true, null).catch(reportError); },
-    "editor-save-latin1": () => { void editor.saveWithFormat("latin1", false, null).catch(reportError); },
-    "editor-eol-lf": () => { void editor.saveWithFormat(null, null, "lf").catch(reportError); },
-    "editor-eol-crlf": () => { void editor.saveWithFormat(null, null, "crlf").catch(reportError); },
-    "editor-eol-cr": () => { void editor.saveWithFormat(null, null, "cr").catch(reportError); },
-    "rename": () => editorToolActions?.renameSymbol(),
-    "code-actions": () => editorToolActions?.showCodeActions(),
-    "signature-help": () => editorToolActions?.showSignatureHelp(),
-    "references": () => editorToolActions?.findReferences(),
-    "definition": () => editorToolActions?.goToDefinition(),
-    "implementation": () => editorToolActions?.findImplementations(),
     "document-symbols": () => showPalette("documentSymbols"),
     "workspace-symbols": () => showPalette("workspaceSymbols"),
-    "navigate-back": () => {
-        return editor.goBack();
-      },
-    "navigate-forward": () => {
-        return editor.goForward();
-      },
-    "problems": () => editorToolActions?.toggleProblems(),
-    "lsp-servers": () => editorToolActions?.toggleServers(),
-    "lsp-restart": () => editorToolActions?.restartLanguageServers(),
-    "wrap": editor.toggleWrap,
     "markdown-preview": () => toggleMarkdownPreview(),
     "markdown-split": () => {
       const path = editor.selected();
@@ -2548,13 +2493,6 @@ function App() {
     "select-theme": () => { palette.set("themes"); },
     "select-display-language": () => { palette.set("displayLanguages"); },
     "change-language-mode": () => { palette.set("languages"); },
-    "pin-tab": () => editor.togglePin(),
-    "editor-split-right": () => editor.split("right"),
-    "editor-split-down": () => editor.split("bottom"),
-    "close-other-tabs": () => editor.closeBulk("others"),
-    "close-tabs-right": () => editor.closeBulk("right"),
-    "close-saved-tabs": () => editor.closeBulk("saved"),
-    "close-all-tabs": () => editor.closeBulk("all"),
     "packages": () => openSettings("local", "packages"),
     "terminal": () => { panelHidden.set(false); return terminalActions?.spawn(); },
     "terminal-split-right": () => { panelHidden.set(false); return terminalActions?.splitRight(); },
@@ -2590,6 +2528,8 @@ function App() {
     "git-switch": openBranches,
     "git-blame": blame.toggle,
     "toggle-inlay-hints": inlayHints.toggle,
+    "check-updates": updates.check,
+    "whats-new": updates.notes,
     "toggle-vim": () => saveSetting("editor", "vim", effective().vim ? undefined : true),
     "pick-color": () => colorTools.pick(),
     "git-changes": () => changes.show("all"),
@@ -4119,6 +4059,9 @@ function App() {
           onClose={() => welcome.set(false)}
         />
       </If>
+      <Each of={updates.shown() ? [updates.shown()!] : []} key={(shown) => shown.release.version + shown.about}>
+        {(shown) => <UpdatePanel updates={updates} shown={shown()} onError={reportError} />}
+      </Each>
       {search.overlay()}
       <If when={colorTools.open()}><ColorPanel tools={colorTools} /></If>
       <Each of={runs.form() ? [runs.form()!] : []} key={(draft) => draft.id ?? ""}>
@@ -4897,6 +4840,10 @@ function App() {
               onPress={() => editorToolActions?.toggleServers()} />
             <If when={editor.active() && editorStatus().language && !isBlockPath(editor.selected() ?? "")}>
               <StatusItem testID="status-language" label={t("status.language")} text={editorStatus().language ?? ""} onPress={() => showPalette("languages")} />
+            </If>
+            <If when={updates.available()}>
+              <StatusItem testID="status-update" icon="download" iconColor={colors.primary} color={colors.primary}
+                label={t("updates.available", { version: updates.available()!.version })} text={updates.available()!.version} onPress={updates.show} />
             </If>
             <StatusItem testID="status-activity" textID="status-activity-count" icon="bell"
               label={attentionCount(activityItems()) ? t("activity.waiting", { count: attentionCount(activityItems()) }) : t("activity.title")}
