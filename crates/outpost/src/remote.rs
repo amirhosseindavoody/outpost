@@ -260,10 +260,10 @@ fn look(host: &str) -> Result<Probe> {
     if crate::hosts::known_windows(host) {
         return parse_probe(&run_on_windows(host, &windows_host::probe())?);
     }
-    match run(host, PROBE) {
-        // A Windows computer has no `sh`, or one that isn't of a system we know.
+    match run(host, PROBE).and_then(|told| parse_probe(&told)) {
+        // A Windows computer has no `sh`, or Git's, which tells of no system we know.
         Err(_) if crate::hosts::is_windows(host) => look(host),
-        told => parse_probe(&told?),
+        told => told,
     }
 }
 
