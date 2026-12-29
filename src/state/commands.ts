@@ -140,6 +140,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "git-refresh", label: "Refresh Source Control", group: "Git", icon: "refresh-cw", key: "gitRefresh" },
   { id: "git-switch", label: "Git: Switch branch", labelKey: "command.switchBranch", group: "Git", icon: "git-branch" },
   { id: "git-changes", label: "Git: Open all changes", labelKey: "command.gitChanges", group: "Git", icon: "file-diff" },
+  { id: "pick-color", label: "Change the color at the cursor", labelKey: "command.pickColor", group: "Editor", icon: "pencil" },
   { id: "toggle-inlay-hints", label: "LSP: Show or hide type and parameter hints", labelKey: "command.inlayHints", group: "LSP", icon: "text-select" },
   { id: "git-blame", label: "Git: Show or hide who wrote each line", labelKey: "command.blame", group: "Git", icon: "git-commit-horizontal" },
   { id: "git-new-worktree", label: "Git: New worktree", group: "Git", icon: "git-branch" },

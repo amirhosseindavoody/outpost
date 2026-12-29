@@ -55,14 +55,14 @@ export function PanelFrame(props: {
 }
 
 /** The dim layer behind a palette or a dialog; pressing it closes. */
-export function Scrim(props: { testID?: string; onPress?: () => void }) {
+export function Scrim(props: { testID?: string; onPress?: () => void; /** Takes the press without dimming what is behind. */ clear?: boolean }) {
   const m = useEnter("fadeIn", motion.popover);
   return (
     <View
       testID={props.testID}
       focusable={false}
       onPress={props.onPress}
-      style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: scrim, ...m.style }}
+      style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: props.clear ? "transparent" : scrim, ...m.style }}
     />
   );
 }

@@ -84,6 +84,7 @@ import {
   type EditorSplitSide,
   type PersistedEditorLayout,
 } from "./dockLayout";
+import type { ColorTools } from "./editor/ColorPanel";
 import { isUntitledPath, bufferLabel, tabLabel, pathBreadcrumbSegments, type TextEncoding, type LineEnding } from "./editor/labels";
 
 type Snapshot = {
@@ -1771,6 +1772,7 @@ export function FileEditor(props: {
   /** A file was added to the workspace: an archive member, a pasted image. */
   onFileAdded?: (path: string) => void;
   languageToolsEnabled?: () => boolean;
+  colorTools?: ColorTools;
   dashboardOpen?: () => boolean;
   /** Draws a block tab's content (settings, a diff, history...). */
   renderBlock?: (id: string) => JSX.Element;
@@ -2067,6 +2069,7 @@ export function FileEditor(props: {
       { label: "Find References", onSelect: () => { void tools.findLocations("references", path, position); } },
       { label: "Go to Implementation", onSelect: () => { void tools.findLocations("implementation", path, position); } },
       { type: "separator" },
+      ...(props.colorTools?.canChange(path, position) ? [{ label: t("color.change"), onSelect: () => perform(props.colorTools!.pick(path, position)) }] : []),
       { label: "Rename Symbol...", onSelect: () => { void tools.startRename(path, position); } },
       { label: t("lsp.codeActionsMenu"), onSelect: () => { void tools.requestCodeActionsAt(path, position, { origin: at, size: { width: 1, height: 1 } }); } },
       { type: "separator" },
@@ -2491,7 +2494,8 @@ export function FileEditor(props: {
                     </If>
                   </View>
                   <View style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>
-                    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+                    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+                      onMouseUp={(event) => { if (event.button === "left") void props.colorTools?.pressed(panel.id, event.position).catch(props.onError); }}>
                       <Editor
                         testID={isSelected() ? "file-view" : "file-view-" + panel.id}
                         ref={(ref) => {

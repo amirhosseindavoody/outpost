@@ -66,6 +66,8 @@ export type EffectiveSettings = {
   showWhitespaces: boolean;
   /** `editor.inlayHints`: types and parameter names from the language server, on unless turned off. */
   inlayHints: boolean;
+  /** `editor.colorSwatches`: a square before each color in the text, on unless turned off. */
+  colorSwatches: boolean;
   indentGuides: boolean;
   rulers: number[];
   hiddenPatterns: string[];
@@ -305,6 +307,7 @@ export function resolveEffectiveSettings(
     showWhitespaces,
     inlayHints,
     indentGuides,
+    colorSwatches: clientEditor.colorSwatches !== false,
     rulers,
     hiddenPatterns,
     keybindings: parseKeybindings(client.keybindings),
