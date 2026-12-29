@@ -258,45 +258,6 @@ struct Session {
     watched: Option<Arc<crate::watch::Watched>>,
 }
 
-fn read_lsp_config(config: &Mutex<ConfigState>) -> Result<crate::lsp::Config> {
-    Ok(config
-        .lock()
-        .map_err(|_| anyhow!("daemon configuration unavailable"))?
-        .config()
-        .lsp
-        .clone())
-}
-
-fn checked_lsp_document(
-    workspace: &Workspace,
-    buffers: &Mutex<Buffers>,
-    config: &Mutex<ConfigState>,
-    path: &str,
-    revision: u64,
-) -> Result<(String, String, crate::lsp::Config)> {
-    ensure!(
-        !crate::buffer::is_untitled(path),
-        "language features require a saved workspace path"
-    );
-    let snapshot = buffers
-        .lock()
-        .map_err(|_| anyhow!("buffer state unavailable"))?
-        .open(workspace, path)?;
-    let Response::Buffer {
-        path,
-        text,
-        revision: current,
-        ..
-    } = snapshot
-    else {
-        unreachable!("buffer open always returns a snapshot")
-    };
-    ensure!(current == revision, "stale language request revision");
-    let lsp_config = read_lsp_config(config)?
-        .with_package_servers(crate::packages::language_servers(workspace.path()));
-    Ok((path, text, lsp_config))
-}
-
 fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<Response> {
     let choice = crate::trust::choice_for(workspace.path());
     let report = crate::trust::detect(workspace.path());
@@ -868,12 +829,10 @@ impl Session {
         self.lsp.as_ref().context("open a workspace first")
     }
 
-    /// The language servers to use: the configured ones, and those the
-    /// workspace's packages run.
     fn lsp_config(&self, config: &Mutex<ConfigState>) -> Result<crate::lsp::Config> {
-        let base = read_lsp_config(config)?;
+        let base = crate::lsp::read_config(config)?;
         Ok(match &self.workspace {
-            Some(workspace) => base.with_package_servers(crate::packages::language_servers(workspace.path())),
+            Some(workspace) => base.for_workspace(workspace.path()),
             None => base,
         })
     }
@@ -1454,6 +1413,12 @@ impl Session {
                 self.proposals.cancel(&proposal_id);
                 Response::Ok
             }
+            Request::LspSelect { answer } => {
+                let root = self.workspace()?.path().to_owned();
+                Response::LspSelection {
+                    selection: crate::lsp::selection(crate::lsp::read_config(config)?, &root, answer)?,
+                }
+            }
             Request::FormatText { path, text, choice } => {
                 crate::formatters::respond(self.workspace()?, &path, &text, &choice)?
             }
@@ -1488,7 +1453,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
-                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                    crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
                 self.lsp()?.request(
                     workspace,
                     &lsp_config,
@@ -1508,7 +1473,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
-                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                    crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
                 self.lsp()?.prepare_rename(
                     workspace,
                     &lsp_config,
@@ -1528,7 +1493,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
-                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                    crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
                 self.lsp()?.rename(
                     workspace,
                     &lsp_config,
@@ -1551,7 +1516,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
-                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                    crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
                 self.lsp()?.code_actions(
                     workspace,
                     &lsp_config,

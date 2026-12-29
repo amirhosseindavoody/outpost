@@ -213,6 +213,11 @@ pub enum Request {
         text: String,
         choice: format::FormatChoice,
     },
+    /// The language servers the project picks. `answer` allows or refuses them.
+    LspSelect {
+        #[serde(default)]
+        answer: Option<bool>,
+    },
     /// Git requests added since protocol 60; see [`git::GitRequest`].
     Git {
         request: GitRequest,
@@ -1723,6 +1728,9 @@ pub enum Response {
     },
     Git {
         reply: GitReply,
+    },
+    LspSelection {
+        selection: LspSelection,
     },
     /// `formatter` is `None` when no formatter takes the file.
     Formatted {

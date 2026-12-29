@@ -289,7 +289,7 @@ fn install_dir(root: &Path, name: &str, version: &str) -> PathBuf {
     root.join("outpost").join("lsp").join(name).join(version)
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(super) fn is_executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 

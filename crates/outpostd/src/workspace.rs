@@ -1097,9 +1097,15 @@ fn validate_workspace_config(json: &str) -> Result<()> {
     let obj = value
         .as_object()
         .context("workspace settings must be a JSON object")?;
+    // A project may pick among the servers outpost knows, which the person
+    // allows first (see lsp/select.rs), but never say what to run.
+    let picks_only = obj.get("lsp").is_none_or(|lsp| {
+        lsp.as_object()
+            .is_some_and(|lsp| lsp.keys().all(|key| key == "select"))
+    });
     ensure!(
-        !obj.contains_key("lsp"),
-        "language servers cannot be configured in workspace settings; use daemon settings"
+        picks_only,
+        "language servers cannot be configured in workspace settings, only picked with lsp.select; use daemon settings"
     );
     ensure!(
         !obj.contains_key("agents"),

@@ -2,7 +2,7 @@
 // the `editor.formatters` setting names, one the project has a configuration
 // for (Prettier, Black, gofmt…), the language server, then any installed one.
 
-import { WorkspaceHost } from "outpost-native";
+import { ask } from "./daemon";
 import { t } from "./i18n";
 
 /** `project`: before the language server is asked. `any`: when it has no formatter. */
@@ -25,11 +25,9 @@ export function createFormatter(host: {
       if (packaged !== null) return packaged;
       if (choice === "off") return false;
     }
-    if (choice === "server" || !host.trusted() || typeof WorkspaceHost.formatText !== "function") return null;
+    if (choice === "server" || !host.trusted()) return null;
     if (choice && phase === "any") return null;
-    const answer = JSON.parse(await WorkspaceHost.formatText(path, text, JSON.stringify(
-      choice ? { kind: "named", name: choice } : { kind: phase },
-    ))) as { formatter: string | null; text: string };
+    const answer = await ask("format_text", { path, text, choice: choice ? { kind: "named", name: choice } : { kind: phase } });
     if (choice && !answer.formatter) throw new Error(t("format.doesNotFit", { name: choice, extension }));
     return answer.formatter ? answer.text : null;
   };

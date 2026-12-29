@@ -81,6 +81,9 @@ export type EffectiveSettings = {
   commitWith: "staged" | "ticked";
 };
 
+/** The workspace's own settings, in the workspace. */
+export const WORKSPACE_SETTINGS_FILE = ".outpost/settings.json";
+
 export const DEFAULT_FONT_SIZE = 13;
 export const DEFAULT_ZOOM = 100;
 export const MIN_ZOOM = 80;

@@ -1,20 +1,26 @@
 //! Language server processes live on the daemon and are shared per workspace root.
 
+mod config;
+mod document;
 mod install;
 mod lifecycle;
 mod manifest;
+mod select;
 
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 pub use install::WorkspaceInstalls;
 use install::{InstallError, Launch, Source};
+use config::ServerConfig;
+pub use config::{Config, PackageServer};
+pub use document::{checked_document, read_config};
+pub use select::selection;
 use lifecycle::Restarts;
 pub use lifecycle::{Pool, WorkspaceServers};
 use outpost_protocol::{
     LspDiagnosticReport, LspFeature, LspInstallStage, LspLogEntry, LspPosition, LspServerAction,
     LspServerInfo, LspServerResult, LspServerState, Response,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -27,9 +33,6 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const FRAME_LIMIT: usize = 4 * 1024 * 1024;
-/// How long a request waits for a server unless its `timeout_ms` says otherwise.
-const TIMEOUT: Duration = Duration::from_secs(3);
-const TIMEOUT_RANGE_MS: std::ops::RangeInclusive<u64> = 100..=120_000;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(400);
 const EXIT_TIMEOUT: Duration = Duration::from_millis(200);
 const IO_POLL: Duration = Duration::from_millis(25);
@@ -42,255 +45,6 @@ const LOG_LIMIT: usize = 200;
 const LOG_LINE_LIMIT: usize = 2048;
 
 type LogBuffer = Arc<Mutex<VecDeque<LspLogEntry>>>;
-
-/// A language server a package's `language` kind runs.
-pub struct PackageServer {
-    pub name: String,
-    pub argv: Vec<String>,
-    pub languages: Vec<String>,
-}
-
-#[derive(Clone, Deserialize)]
-pub struct Config {
-    #[serde(default = "defaults", deserialize_with = "deserialize_servers")]
-    servers: Vec<ServerConfig>,
-}
-
-impl Config {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.servers.len() <= 8,
-            "at most eight language servers may be configured"
-        );
-        let mut names = HashSet::new();
-        for server in &self.servers {
-            ensure!(
-                !server.name.is_empty() && !server.command.is_empty(),
-                "server name and command are required"
-            );
-            ensure!(
-                !server.name.contains('\0')
-                    && !server.command.contains('\0')
-                    && server
-                        .path
-                        .as_ref()
-                        .is_none_or(|path| !path.as_os_str().is_empty()
-                            && !path.as_os_str().as_encoded_bytes().contains(&0)),
-                "language server configuration must not contain NUL"
-            );
-            ensure!(
-                names.insert(&server.name),
-                "language server names must be unique"
-            );
-            ensure!(
-                server.args.iter().all(|arg| !arg.contains('\0')),
-                "language server arguments must not contain NUL"
-            );
-            ensure!(
-                server
-                    .languages
-                    .iter()
-                    .all(|lang| !lang.is_empty() && !lang.contains('\0')),
-                "language server languages must be non-empty and not contain NUL"
-            );
-            ensure!(
-                server
-                    .timeout_ms
-                    .is_none_or(|timeout| TIMEOUT_RANGE_MS.contains(&timeout)),
-                "language server timeout_ms must be 100 through 120000"
-            );
-        }
-        Ok(())
-    }
-
-    /// Adds the language servers that packages' `language` kinds run,
-    /// named `<package>/<kind>`, after the configured ones.
-    pub fn with_package_servers(mut self, servers: Vec<PackageServer>) -> Self {
-        use LspFeature::*;
-        for server in servers {
-            let Some((command, args)) = server.argv.split_first() else {
-                continue;
-            };
-            if self.servers.iter().any(|known| known.name == server.name) {
-                continue;
-            }
-            self.servers.push(ServerConfig {
-                name: server.name,
-                command: command.clone(),
-                args: args.to_vec(),
-                languages: server.languages,
-                features: vec![
-                    Diagnostics, Hover, Completion, SignatureHelp, Definition, References,
-                    Implementation, DocumentSymbols, WorkspaceSymbols, Rename, CodeActions, Formatting,
-                ],
-                timeout_ms: None,
-                enabled: true,
-                path: None,
-                prefer_path: false,
-            });
-        }
-        self
-    }
-
-    fn enabled(&self) -> impl Iterator<Item = &ServerConfig> {
-        self.servers.iter().filter(|server| server.enabled)
-    }
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            servers: defaults(),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct ServerEntry {
-    name: String,
-    command: Option<String>,
-    args: Option<Vec<String>>,
-    languages: Option<Vec<String>>,
-    features: Option<Vec<LspFeature>>,
-    timeout_ms: Option<u64>,
-    enabled: Option<bool>,
-    path: Option<PathBuf>,
-    #[serde(rename = "preferPath", default)]
-    prefer_path: bool,
-}
-
-fn deserialize_servers<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<ServerConfig>, D::Error> {
-    use serde::de::Error;
-    let defaults = defaults();
-    Vec::<ServerEntry>::deserialize(deserializer)?
-        .into_iter()
-        .map(|entry| {
-            let default = defaults.iter().find(|cfg| cfg.name == entry.name);
-            Ok(ServerConfig {
-                name: entry.name,
-                command: entry
-                    .command
-                    .or_else(|| default.map(|cfg| cfg.command.clone()))
-                    .ok_or_else(|| D::Error::missing_field("command"))?,
-                args: entry
-                    .args
-                    .or_else(|| default.map(|cfg| cfg.args.clone()))
-                    .unwrap_or_default(),
-                languages: entry
-                    .languages
-                    .or_else(|| default.map(|cfg| cfg.languages.clone()))
-                    .ok_or_else(|| D::Error::missing_field("languages"))?,
-                features: entry
-                    .features
-                    .or_else(|| default.map(|cfg| cfg.features.clone()))
-                    .ok_or_else(|| D::Error::missing_field("features"))?,
-                timeout_ms: entry.timeout_ms,
-                enabled: entry.enabled.unwrap_or(true),
-                path: entry.path,
-                prefer_path: entry.prefer_path,
-            })
-        })
-        .collect()
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct ServerConfig {
-    name: String,
-    command: String,
-    args: Vec<String>,
-    languages: Vec<String>,
-    features: Vec<LspFeature>,
-    timeout_ms: Option<u64>,
-    enabled: bool,
-    path: Option<PathBuf>,
-    prefer_path: bool,
-}
-
-impl ServerConfig {
-    fn timeout(&self) -> Duration {
-        self.timeout_ms.map_or(TIMEOUT, Duration::from_millis)
-    }
-
-    fn source(&self) -> Source {
-        install::source(
-            self.enabled,
-            self.path.as_deref(),
-            &self.command,
-            built_in_command(&self.name),
-            self.prefer_path,
-            install::find_on_path,
-        )
-    }
-}
-
-fn built_in_command(name: &str) -> Option<&str> {
-    match name {
-        "tombi" | "ruff" | "ty" | "clangd" | "rust-analyzer" => Some(name),
-        "json" => Some("light-json-lsp"),
-        _ => None,
-    }
-}
-
-fn defaults() -> Vec<ServerConfig> {
-    use LspFeature::*;
-    let navigation = [
-        Diagnostics,
-        Hover,
-        Completion,
-        SignatureHelp,
-        Definition,
-        References,
-        Implementation,
-        DocumentSymbols,
-        WorkspaceSymbols,
-        Rename,
-        CodeActions,
-    ];
-    let all = [navigation.as_slice(), &[Formatting]].concat();
-    [
-        ("tombi", &["lsp"][..], &["toml"][..], all.clone()),
-        (
-            "ruff",
-            &["server"][..],
-            &["python"][..],
-            vec![Diagnostics, CodeActions, Formatting],
-        ),
-        ("ty", &["server"][..], &["python"][..], navigation.to_vec()),
-        ("clangd", &[][..], &["c", "cpp"][..], all.clone()),
-        ("rust-analyzer", &[][..], &["rust"][..], all),
-        (
-            "json",
-            &[][..],
-            &["json", "jsonc"][..],
-            vec![
-                Diagnostics,
-                Hover,
-                Completion,
-                Definition,
-                DocumentSymbols,
-                Formatting,
-            ],
-        ),
-    ]
-    .into_iter()
-    .map(|(name, args, languages, features)| ServerConfig {
-        name: name.into(),
-        command: built_in_command(name).expect("built-in command").into(),
-        args: args.iter().map(|arg| (*arg).into()).collect(),
-        languages: languages
-            .iter()
-            .map(|language| (*language).into())
-            .collect(),
-        features,
-        timeout_ms: None,
-        enabled: true,
-        path: None,
-        prefer_path: false,
-    })
-    .collect()
-}
 
 fn language_for_path(path: &str) -> Option<&'static str> {
     let extension = Path::new(path).extension()?.to_str()?;
@@ -2299,9 +2053,6 @@ fn read_message(reader: &mut impl BufRead) -> Result<Value> {
 mod tests {
     use super::*;
 
-    fn config(server: Value) -> Config {
-        serde_json::from_value(json!({ "servers": [server] })).unwrap()
-    }
 
     #[test]
     fn servers_hear_about_saves_the_way_they_asked() {
@@ -2320,52 +2071,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn timeout_defaults_and_can_be_configured_within_range() {
-        let default =
-            config(json!({"name": "a", "command": "a", "languages": ["x"], "features": ["hover"]}));
-        default.validate().unwrap();
-        assert_eq!(default.servers[0].timeout(), TIMEOUT);
-
-        let slow = config(
-            json!({"name": "a", "command": "a", "languages": ["x"], "features": ["hover"], "timeout_ms": 20000}),
-        );
-        slow.validate().unwrap();
-        assert_eq!(slow.servers[0].timeout(), Duration::from_secs(20));
-
-        for bad in [0, 99, 120_001] {
-            let error =
-                config(json!({"name": "a", "command": "a", "languages": ["x"], "features": ["hover"], "timeout_ms": bad}))
-                    .validate()
-                    .unwrap_err();
-            assert!(error.to_string().contains("timeout_ms"), "{error}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod package_server_tests {
-    use super::*;
-
-    #[test]
-    fn packages_add_language_servers_after_the_configured_ones() {
-        let server = |name: &str| PackageServer {
-            name: name.into(),
-            argv: vec!["/pkg/zls".into(), "--stdio".into()],
-            languages: vec!["zig".into()],
-        };
-        let config = Config::default().with_package_servers(vec![
-            server("dev.zig/zls"),
-            server("dev.zig/zls"),
-            PackageServer { name: "dev.empty/none".into(), argv: Vec::new(), languages: vec!["x".into()] },
-        ]);
-        let added: Vec<_> = config.servers.iter().filter(|item| item.name.contains('/')).collect();
-        assert_eq!(added.len(), 1);
-        assert_eq!(added[0].command, "/pkg/zls");
-        assert_eq!(added[0].args, ["--stdio"]);
-        assert_eq!(added[0].languages, ["zig"]);
-        assert!(added[0].enabled && added[0].features.contains(&LspFeature::Formatting));
-        assert!(matches!(added[0].source(), Source::Command(_)));
-        assert_eq!(config.servers.last().map(|item| item.name.as_str()), Some("dev.zig/zls"));
-    }
 }

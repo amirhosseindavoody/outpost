@@ -41,6 +41,51 @@ pub enum LspFeature {
     InlayHints,
 }
 
+impl LspFeature {
+    /// What a server configuration can list.
+    pub const ALL: [Self; 12] = [
+        Self::Diagnostics,
+        Self::Hover,
+        Self::Completion,
+        Self::SignatureHelp,
+        Self::Definition,
+        Self::References,
+        Self::Implementation,
+        Self::DocumentSymbols,
+        Self::WorkspaceSymbols,
+        Self::Rename,
+        Self::CodeActions,
+        Self::Formatting,
+    ];
+}
+
+/// The language servers a project's settings pick for a language.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspChoice {
+    pub language: String,
+    /// Program names, or `environment` for the project's own.
+    pub servers: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LspSelectionState {
+    /// The project picks nothing, or is not trusted.
+    None,
+    /// Waits for an answer; the usual servers run until then.
+    Asking,
+    Allowed,
+    Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspSelection {
+    pub state: LspSelectionState,
+    pub choices: Vec<LspChoice>,
+    /// What could not be followed, in words for the person.
+    pub problems: Vec<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LspPosition {
     pub line: u32,

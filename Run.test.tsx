@@ -104,8 +104,11 @@ test("a folder from the command line joins the window's workspaces", async () =>
 test("saving runs the project's formatter, and the setting picks another or none", async () => {
   const { app, files } = await scripts({ "a.py": "x=1\n" }, {
     "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "", json: '{"editor":{"formatOnSave":true,"formatters":{"py":"black"}}}' }),
-    "WorkspaceHost.formatText": (_path: string, text: string, choice: string) =>
-      JSON.stringify(JSON.parse(choice).name === "black" ? { formatter: "black", text: text.replace("=", " = ") } : { formatter: null, text: "" }),
+    "WorkspaceHost.ask": (request: string) => {
+      const { type, text, choice } = JSON.parse(request);
+      if (type === "lsp_select") return JSON.stringify({ selection: { state: "none", choices: [], problems: [] } });
+      return JSON.stringify(choice.name === "black" ? { formatter: "black", text: text.replace("=", " = ") } : { formatter: null, text: "" });
+    },
   });
   await app.press("id:entry-a.py");
   await app.waitUntil(() => app.value("id:file-view") === "x=1\n");

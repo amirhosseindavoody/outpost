@@ -16,6 +16,25 @@ A server starts when a matching file opens in a **trusted** workspace. Restricte
 
 `lsp.servers` in the daemon config can turn a server off (`"enabled": false`), point at your own copy (`"path"`), try the daemon's `PATH` first (`"preferPath": true`), or define a server with its own command, languages, features and timeout. An empty list turns language servers off. Saving in Settings or `outpost reload` applies a change without restarting the daemon. See [building](../building.md#language-servers) for examples.
 
+### A project's own choice
+
+A project can pick the server for a language in its workspace settings, `.outpost/settings.json`:
+
+```json
+{
+  "lsp": {
+    "select": {
+      "python": ["ruff", "pyright-langserver"],
+      "typescript": "environment"
+    }
+  }
+}
+```
+
+The value is one name or a list. A name is one of your configured servers or one outpost knows how to start: `pyright-langserver`, `basedpyright-langserver`, `pylsp`, `jedi-language-server`, `typescript-language-server`, `vtsls`, `gopls`, `zls`, `taplo`, `bash-language-server`, `yaml-language-server`, `vscode-css-language-server`, `vscode-html-language-server`, `vscode-json-language-server`, `marksman`, `ruby-lsp`, `solargraph`, `sourcekit-lsp` or `csharp-ls`. outpost doesn't install these: they must be on the daemon's `PATH`. `environment` is the first of them found in the project's own `node_modules/.bin` or Python environment.
+
+outpost asks before it starts a server that a project picks, in a bar under the title bar, and asks again when the choice changes. Until you answer, and for a name it doesn't know, your usual servers run. A project's settings can only pick: a server's command, arguments and path come from your daemon config alone.
+
 A [package](../concepts/packages.md) can add a server too: a kind with the `language` role, whose `run` is the server's command and whose `languages` say what it serves. It starts beside the configured servers as `<package>/<kind>`, when the package is on and the workspace trusted. The servers are the `lsp` block, so scripts and agents can list them, restart one or read its log with `outpost block call lsp status`, `control` and `logs`.
 
 ## Formatting
@@ -61,6 +80,7 @@ When the last connection to a workspace root closes, or the daemon stops, the da
 
 - Errors and warnings in the editor, counted in the status bar and listed in **Problems** (filter by file, severity and text).
 - Findings that need a compiler, such as the `cargo check` errors rust-analyzer reports, follow a save: the daemon tells each server that has the file open, and asked to hear about it, that the file was saved. They leave a file's list when you edit it, since their positions may no longer fit, and come back with the next save if they still hold.
+- Types and parameter names beside the code (inlay hints), where the server has them. `"editor": {"inlayHints": false}` turns them off, and **LSP: Show or hide type and parameter hints** switches them in this window.
 - Hover, completion with snippets and auto-imports (one undo takes back the word and its import together), signature help, go to definition, references, implementations, document and workspace symbols, rename, code actions, formatting and Organize Imports.
 
 ![Ruff and ty findings with the Problems panel](../screenshots/lsp-lint.png)

@@ -1562,11 +1562,11 @@ impl WorkspaceHost {
         git_request(Request::Git { request }).await
     }
 
-    /// Format a file's text with a program of its project (`choice` is a
-    /// `FormatChoice` as JSON): `{formatter, text}`, `formatter` null when none takes it.
-    pub async fn format_text(path: String, text: String, choice: String) -> Result<String, String> {
-        let choice = serde_json::from_str(&choice).map_err(|error| error.to_string())?;
-        background_request(&LANGUAGE_CLIENT, Request::FormatText { path, text, choice }).await
+    /// Send a request to the daemon beside the window's own, so that a slow
+    /// one holds nothing up: `src/daemon.ts` has the types.
+    pub async fn ask(request: String) -> Result<String, String> {
+        let request = serde_json::from_str(&request).map_err(|error| error.to_string())?;
+        background_request(&LANGUAGE_CLIENT, request).await
     }
 
     /// List Git worktrees for the open repository, including dirty and upstream counts.

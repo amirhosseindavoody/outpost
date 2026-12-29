@@ -6,18 +6,14 @@
 use anyhow::{Context, Result, bail};
 use outpost_protocol::{Response, format::FormatChoice};
 use rustix::process::{Pid, Signal, kill_process_group};
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a formatter may take.
 const TIMEOUT: Duration = Duration::from_secs(20);
-/// How long a project's environment is kept before it is read again.
-const ENVIRONMENT_AGE: Duration = Duration::from_secs(60);
 const OUTPUT_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub struct Formatter {
@@ -103,7 +99,7 @@ pub fn format(
     let mut fits = FORMATTERS
         .iter()
         .filter(|formatter| formatter.extensions.contains(&extension.as_str()));
-    let environment = environment(root);
+    let environment = crate::trust::kept_env(root);
     let found = match choice {
         FormatChoice::Named { name } => {
             let formatter = fits
@@ -192,26 +188,6 @@ fn program(
                 .map(|folder| folder.join(formatter.program))
                 .find(runs)
         })
-}
-
-type Environment = Vec<(String, String)>;
-
-/// The environment a terminal of the workspace has, kept for a minute since
-/// some tools take a while to say it.
-fn environment(root: &Path) -> Environment {
-    static KEPT: LazyLock<Mutex<HashMap<PathBuf, (Instant, Environment)>>> =
-        LazyLock::new(Mutex::default);
-    let now = Instant::now();
-    if let Some((read, environment)) = KEPT.lock().unwrap().get(root)
-        && now.duration_since(*read) < ENVIRONMENT_AGE
-    {
-        return environment.clone();
-    }
-    let environment = crate::trust::terminal_env(root, crate::trust::choice_for(root));
-    let mut kept = KEPT.lock().unwrap();
-    kept.retain(|_, (read, _)| now.duration_since(*read) < ENVIRONMENT_AGE);
-    kept.insert(root.to_owned(), (now, environment.clone()));
-    environment
 }
 
 /// Runs a filter over `text`. The program is stopped, with what it started,

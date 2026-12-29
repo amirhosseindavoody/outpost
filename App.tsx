@@ -66,6 +66,7 @@ import { SettingsView, type SettingsScope } from "./src/SettingsView";
 import { gitEntryStatus, type GitStatusSnapshot } from "./src/gitTree";
 import { languageChoices } from "./src/languages";
 import {
+  WORKSPACE_SETTINGS_FILE,
   clampZoom,
   isHiddenEntry,
   isPlainObject,
@@ -141,6 +142,7 @@ import { ActivityList } from "./src/workspace/ActivityList";
 import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
 import { createFileTree, type FileTree } from "./src/state/fileTree";
 import { createInlayHints } from "./src/editor/inlayHints";
+import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
 import { createFormatter } from "./src/format";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
 import { trustState, type WorkspaceTrustState } from "./src/state/trust";
@@ -445,6 +447,11 @@ function App() {
   const changes = createChanges({ editor, version: gitStatus, reportError });
   const blame = createBlame({ editor, repo: () => Boolean(gitStatus()?.repo), commits: () => graphRows()[0]?.sha });
 
+  const projectServers = createProjectServers({
+    version: () => connectionState() === "connected" && workspaceTrust()?.choice === "trusted" ? `${workspace()?.root}\n${workspaceConfig().json}` : null,
+    notify: (message) => serverNotice.set(message),
+    onError: reportError,
+  });
   const inlayHints = createInlayHints({ editor, enabled: () => effective().inlayHints && workspaceTrust()?.choice === "trusted" });
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
@@ -749,6 +756,9 @@ function App() {
       for (const [id, tree] of explorerBlocks) if (!hostExplorers.get(id)?.target) await tree.follow(change);
       const files = filesToCheck(change, editor.files().map((file) => file.path));
       if (files.length) await editor.checkFiles(files);
+      const own = filesToCheck(change, [WORKSPACE_SETTINGS_FILE, COMMANDS_FILE]);
+      if (own.includes(WORKSPACE_SETTINGS_FILE)) await loadRemoteConfigs();
+      if (own.includes(COMMANDS_FILE)) scriptsReload.set(scriptsReload() + 1);
       if (touchesGit(change) && repositories.several()) await repositories.load();
       if (touchesGit(change) && gitStatus() !== null) await loadGitStatus(change.git || change.rescan);
     } catch (failure) {
@@ -4368,6 +4378,7 @@ function App() {
           onDocumentSymbols={() => editorToolActions?.documentSymbols() ?? Promise.resolve([])}
           onWorkspaceSymbols={(q) => editorToolActions?.workspaceSymbols(q) ?? Promise.resolve([])} />}
       </Each>
+      <ProjectServersBar servers={projectServers} />
       <If when={urlOffer()}>
         <View testID="url-offer" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
           <Icon name="link" size={layout.iconSm} color={colors.muted} />

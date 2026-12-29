@@ -64,7 +64,9 @@ export function modules() {
       "WorkspaceHost.clientState": () => "{}",
       "WorkspaceHost.clientStateUpdate": (json: string) => json,
       // One repository, around the workspace, that nobody has written in.
-      "WorkspaceHost.formatText": () => JSON.stringify({ formatter: null, text: "" }),
+      "WorkspaceHost.ask": (request: string) => JSON.stringify(JSON.parse(request).type === "lsp_select"
+        ? { selection: { state: "none", choices: [], problems: [] } }
+        : { formatter: null, text: "" }),
       "WorkspaceHost.git": (request: string) => {
         const { op } = JSON.parse(request);
         return JSON.stringify({
