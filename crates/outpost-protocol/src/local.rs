@@ -6,7 +6,6 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -77,42 +76,6 @@ pub fn nobody(error: &io::Error) -> bool {
         || (cfg!(windows) && error.kind() == InvalidInput)
 }
 
-/// Keeps this program's own input and output from the programs it starts. A
-/// daemon that held them would keep the SSH session open that started it.
-#[cfg(windows)]
-fn keep_own_handles() {
-    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
-    use windows_sys::Win32::System::Console::{
-        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
-    };
-    for name in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-        // SAFETY: both calls take any handle, and fail on none or a closed one.
-        unsafe { SetHandleInformation(GetStdHandle(name), HANDLE_FLAG_INHERIT, 0) };
-    }
-}
-
-/// Starts a program that outlives the one that started it.
-fn detached(program: &OsStr) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    #[cfg(windows)]
-    {
-        keep_own_handles();
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
-        const CREATE_NO_WINDOW: u32 = 0x800_0000;
-        std::os::windows::process::CommandExt::creation_flags(
-            &mut command,
-            CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-        );
-        // The folder it starts in can't be removed while it runs.
-        if let Some(home) = env::home_dir() {
-            command.current_dir(home);
-        }
-    }
-    command
-}
-
 pub fn connect_existing() -> io::Result<Stream> {
     let socket = runtime_dir()?.join("outpostd.sock");
     Stream::connect(&socket)
@@ -162,12 +125,7 @@ pub fn connect_or_start(daemon: &OsStr) -> io::Result<Stream> {
         Err(error) if nobody(&error) => {}
         Err(error) => return Err(error),
     }
-    let mut child = detached(daemon)
-        .arg("--socket")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let mut child = crate::detached::start(daemon, "--socket")?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match Stream::connect(&socket) {
