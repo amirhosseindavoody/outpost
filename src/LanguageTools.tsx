@@ -1544,12 +1544,12 @@ export function createLanguageTools(
   async function organizeImports() {
     const path = editor.selected();
     const noAction = () => t("lsp.noOrganizeImports");
-    if (!path || editor.large() || isUntitledPath(path) || isVirtualBufferPath(path) || !toolsAllowed()) return noAction();
+    if (!path || editor.large.of(path) || isUntitledPath(path) || isVirtualBufferPath(path) || !toolsAllowed()) return noAction();
     const lang = fileLanguage(path);
     if (!lang) return noAction();
     const file = await editor.synchronize(path);
     if (!file) return;
-    const isCurrentDocument = () => !editor.large() && isCurrent(path, file.revision);
+    const isCurrentDocument = () => isCurrent(path, file.revision);
     if (!isCurrentDocument()) return;
     if (file.readOnly || editor.viewReadOnly(path)) throw new Error(t("lsp.formatReadOnly"));
 

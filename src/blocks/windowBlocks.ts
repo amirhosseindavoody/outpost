@@ -113,6 +113,10 @@ export const VIEWER_KINDS: Readonly<Record<string, string>> = {
   "dev.outpost.hex": "hex",
   "dev.outpost.ansi": "ansi",
   "dev.outpost.archive": "archive",
+  "dev.outpost.pdf": "pdf",
+  "dev.outpost.word": "word",
+  "dev.outpost.sheet": "sheet",
+  "dev.outpost.large": "large",
 };
 
 const PLACE = { type: "string", description: "tab (default), right or below" };
@@ -159,6 +163,10 @@ export const WINDOW_KINDS: readonly BlockKindInfo[] = [
   kind("hex", "Hex", "A file shown as bytes.", COMMON, ["viewer"]),
   kind("ansi", "Colored output", "Text with terminal color codes, such as a build log.", COMMON, ["viewer"]),
   kind("archive", "Archive", "A zip or tar archive shown as a folder.", COMMON, ["viewer"]),
+  kind("pdf", "PDF", "The pages of a PDF file.", COMMON, ["viewer"]),
+  kind("word", "Word document", "A Word document as text.", COMMON, ["viewer"]),
+  kind("sheet", "Spreadsheet", "The sheets of an Excel file.", COMMON, ["viewer"]),
+  kind("large", "Large file", "A file too large for the text editor, a stretch at a time.", COMMON, ["viewer"]),
   kind("preview", "Markdown preview", "A Markdown file drawn, following the editor's text as you type.", COMMON, ["preview"]),
   kind("diff", "Diff", "The changes to one file."),
   kind("changes", "Changes", "Every changed file of a comparison, one under the other."),

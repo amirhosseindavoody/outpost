@@ -242,7 +242,11 @@ impl LargeDoc {
                 query,
                 from,
                 ignore_case,
-            } => (answer.offset, answer.next) = self.search(&query, from, ignore_case, STEP)?,
+                back,
+            } => {
+                let search = if back { Self::search_back } else { Self::search };
+                (answer.offset, answer.next) = search(self, &query, from, ignore_case, STEP)?;
+            }
             LargeOp::Open { .. } | LargeOp::Close => bail!("not a step on an open document"),
         }
         Ok(answer)
@@ -532,6 +536,37 @@ impl LargeDoc {
             pos = end;
         }
         Ok((None, (pos < self.size).then_some(pos)))
+    }
+
+    /// The last match that starts before `from`, or where to go on from.
+    fn search_back(
+        &self,
+        query: &str,
+        from: u64,
+        ignore_case: bool,
+        budget: u64,
+    ) -> Result<(Option<u64>, Option<u64>)> {
+        ensure!(!query.is_empty(), "nothing to search for");
+        ensure!(from <= self.size, "offset is past the end");
+        let mut needle = query.as_bytes().to_vec();
+        if ignore_case {
+            needle.make_ascii_lowercase();
+        }
+        let finder = memchr::memmem::FinderRev::new(&needle);
+        let overlap = needle.len() as u64 - 1;
+        let mut pos = from;
+        while pos > 0 && from - pos < budget {
+            let start = pos.saturating_sub(CHECKPOINT);
+            let mut bytes = self.range(start, (pos + overlap).min(self.size))?;
+            if ignore_case {
+                bytes.make_ascii_lowercase();
+            }
+            if let Some(index) = finder.rfind(&bytes) {
+                return Ok((Some(start + index as u64), None));
+            }
+            pos = start;
+        }
+        Ok((None, (pos > 0).then_some(pos)))
     }
 }
 
@@ -943,6 +978,13 @@ mod tests {
             document.search("needle", CHECKPOINT, false, STEP).unwrap(),
             (Some(3 * CHECKPOINT + 5), None)
         );
+        // Backward: the last one before, and the stretch's end when there is none.
+        let back = |query, from, budget| document.search_back(query, from, false, budget).unwrap();
+        assert_eq!(back("needle", document.size, STEP), (Some(3 * CHECKPOINT + 5), None));
+        assert_eq!(back("Needle", document.size, CHECKPOINT), (None, Some(document.size - CHECKPOINT)));
+        assert_eq!(back("Needle", 2 * CHECKPOINT, STEP), (Some(CHECKPOINT - 2), None));
+        assert_eq!(back("Needle", CHECKPOINT - 1, STEP), (Some(CHECKPOINT - 2), None));
+        assert_eq!(back("Needle", CHECKPOINT - 2, STEP), (None, None));
         f.edit(doc, 5, 5, "needle");
         let document = f.docs.docs.get(&doc).unwrap();
         assert_eq!(

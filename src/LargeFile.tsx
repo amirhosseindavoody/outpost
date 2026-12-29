@@ -25,7 +25,7 @@ export type LargeOp =
   | { kind: "index" }
   | { kind: "line_of"; offset: number }
   | { kind: "line_start"; line: number }
-  | { kind: "search"; query: string; from: number; ignore_case?: boolean }
+  | { kind: "search"; query: string; from: number; ignore_case?: boolean; back?: boolean }
   | { kind: "close" };
 
 export type LargeText = { offset: number; end: number; text: string; lossy?: boolean };
@@ -140,6 +140,8 @@ export function createLargeFile(path: string, onError: (error: unknown) => void)
   const lossy = signal(false);
   const position = signal("");
   const searchStatus = signal("");
+  /** The numbers beside the lines on screen: the first one, how many, and how far the first is scrolled off. */
+  const numbers = signal<{ first: number; count: number; top: number } | null>(null);
   let windowStart = 0;
   let windowEnd = 0;
   /** The window's text as the daemon has it. */
@@ -236,6 +238,7 @@ export function createLargeFile(path: string, onError: (error: unknown) => void)
 
   /** The view moved: slide the window when it nears an edge. */
   function scrolled(event: { offset: { x: number; y: number }; contentSize: { height: number }; size: { height: number } }) {
+    showNumbers(event.offset.y, event.size.height);
     void updatePosition();
     if (sliding || closed) return;
     const margin = event.size.height * 2;
@@ -246,6 +249,19 @@ export function createLargeFile(path: string, onError: (error: unknown) => void)
       sliding = true;
       void serial(slideBackward).catch(onError).finally(() => { sliding = false; });
     }
+  }
+
+  let view = { y: 0, height: 0 };
+  function showNumbers(y = view.y, height = view.height) {
+    view = { y, height };
+    if (windowStartLine === null || !height) {
+      numbers.set(null);
+      return;
+    }
+    const row = Math.max(0, Math.floor(y / lineHeight));
+    const last = windowStartLine + countLines(text());
+    const first = windowStartLine + row + 1;
+    numbers.set({ first, count: Math.min(Math.ceil(height / lineHeight) + 1, last - first + 2), top: row * lineHeight - y });
   }
 
   async function slideForward() {
@@ -357,6 +373,7 @@ export function createLargeFile(path: string, onError: (error: unknown) => void)
       const range = await ref.visibleRange();
       if (windowStartLine === null && current.indexed >= windowStart && !closed) {
         windowStartLine = (await serial(() => call({ kind: "line_of", offset: windowStart }))).line ?? null;
+        showNumbers();
       }
       const where = windowStartLine !== null
         ? `Line ${formatCount(windowStartLine + range.start.line + 1)}`
@@ -377,39 +394,41 @@ export function createLargeFile(path: string, onError: (error: unknown) => void)
     });
   }
 
-  /** Finds the next `query` after the caret (or the last match), wrapping at the end. */
-  async function findNext(query: string, ignoreCase = false) {
+  /** Finds the next `query` after the caret (or the last match), wrapping at the end; `back` finds the one before. */
+  async function find(query: string, back = false, ignoreCase = false) {
     if (!query) return;
     const generation = ++searchGeneration;
     await serial(flush);
-    const from = Math.min(lastMatch !== null ? lastMatch + 1 : await caretOffset(), info().size);
+    const size = info().size;
+    const from = Math.min(lastMatch !== null ? lastMatch + (back ? 0 : 1) : await caretOffset(), size);
     let next = from;
     let wrapped = false;
     let found: number | undefined;
+    // After wrapping, what the first pass already ruled out is not looked at again.
+    const past = (offset: number) => wrapped && (back ? offset < from : offset >= from);
     for (;;) {
       if (generation !== searchGeneration || closed) return;
-      const reply = await serial(() => call({ kind: "search", query, from: next, ignore_case: ignoreCase }));
+      const reply = await serial(() => call({ kind: "search", query, from: next, ignore_case: ignoreCase, back: back || undefined }));
       if (reply.offset !== undefined) {
-        // After wrapping, a match at or past `from` is one the first pass already ruled out.
-        if (!wrapped || reply.offset < from) found = reply.offset;
+        if (!past(reply.offset)) found = reply.offset;
         break;
       }
-      if (reply.next !== undefined && !(wrapped && reply.next >= from)) {
+      if (reply.next !== undefined && !past(reply.next)) {
         next = reply.next;
-        const done = wrapped ? (info().size - from + next) / Math.max(1, info().size) : (next - from) / Math.max(1, info().size);
-        searchStatus.set(`Searching… ${Math.floor(done * 100)}%`);
+        const gone = back ? from - next : next - from;
+        searchStatus.set(`Searching… ${Math.floor(((wrapped ? size + gone : gone) / Math.max(1, size)) * 100)}%`);
         continue;
       }
-      if (wrapped || from === 0 || reply.next !== undefined) break;
+      if (wrapped || from === (back ? size : 0) || reply.next !== undefined) break;
       wrapped = true;
-      next = 0;
+      next = back ? size : 0;
     }
     if (found === undefined) {
       searchStatus.set("No match");
       lastMatch = null;
       return;
     }
-    searchStatus.set(wrapped ? "Wrapped to the start" : "");
+    searchStatus.set(wrapped ? (back ? "Wrapped to the end" : "Wrapped to the start") : "");
     lastMatch = found;
     const at = found;
     await serial(() => load(at, LARGE_CHUNK / 2, query.length));
@@ -462,7 +481,9 @@ export function createLargeFile(path: string, onError: (error: unknown) => void)
     scrolled,
     flush: () => serial(flush),
     goToLine,
-    findNext,
+    find,
+    numbers,
+    startLine: () => windowStartLine,
     resetSearch,
     save,
     recover,
@@ -482,7 +503,7 @@ export function LargeFileView(props: {
   language?: string;
   fontSize: number;
   lineHeight: number;
-  onClose: () => void;
+  onCaret?: (line: number, column: number) => void;
   onError: (error: unknown) => void;
 }) {
   const file = props.file;
@@ -490,11 +511,12 @@ export function LargeFileView(props: {
   const findQuery = signal("");
   const perform = (action: Promise<unknown>) => void action.catch(props.onError);
   file.setLineHeight(props.lineHeight);
+  /** Wide enough for the last line's number, so that it stays put while scrolling. */
+  const gutter = () => String(file.info().lines ?? 1_000_000).length * props.fontSize * 0.62 + space.base * 2;
   const blocked = () => Boolean(file.info().recoverable || file.info().stale_journal);
   return (
     <View testID="large-file" style={{ flex: 1, minHeight: 0 }}>
       <View style={{ ...bar, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
-        <Text testID="large-file-name" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: "600" }}>{file.path}</Text>
         <Text testID="large-file-position" style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1 }}>
           {`${file.position()}${file.info().dirty ? " · unsaved" : ""}`}
         </Text>
@@ -520,15 +542,15 @@ export function LargeFileView(props: {
             findQuery.set(value);
             file.resetSearch();
           }}
-          onSubmit={() => perform(file.findNext(findQuery()))}
+          onSubmit={() => perform(file.find(findQuery()))}
           style={field}
         />
-        <IconButton testID="large-file-find-next" icon="arrow-down" label="Find next" size={layout.controlSm} iconSize={layout.iconSm} disabled={!findQuery()} onPress={() => perform(file.findNext(findQuery()))} />
+        <IconButton testID="large-file-find-previous" icon="chevron-up" label={t("ui.previousMatch")} size={layout.controlSm} iconSize={layout.iconSm} disabled={!findQuery()} onPress={() => perform(file.find(findQuery(), true))} />
+        <IconButton testID="large-file-find-next" icon="chevron-down" label={t("ui.nextMatch")} size={layout.controlSm} iconSize={layout.iconSm} disabled={!findQuery()} onPress={() => perform(file.find(findQuery()))} />
         <If when={file.searchStatus()}>
           <Text testID="large-file-search-status" style={{ color: colors.muted, fontSize: fontSize.sm }}>{file.searchStatus()}</Text>
         </If>
         <IconButton testID="large-file-save" icon="save" label={t("menu.save")} color={file.info().dirty && !blocked() ? colors.primary : undefined} disabled={!file.info().dirty || blocked()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(file.save())} />
-        <IconButton testID="large-file-close" icon="x" label="Close file" size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
       </View>
       <If when={file.info().recoverable}>
         <View testID="large-file-recovery" style={{ ...bar, backgroundColor: colors.warningBg }}>
@@ -552,21 +574,39 @@ export function LargeFileView(props: {
           </Text>
         </View>
       </If>
-      <Editor
-        testID="large-file-view"
-        ref={(editor) => file.setRef(editor)}
-        value={file.text()}
-        language={props.language}
-        fontFamily={font.mono}
-        fontSize={props.fontSize}
-        lineHeight={props.lineHeight}
-        lineNumbers={false}
-        softWrap={false}
-        readOnly={blocked() || file.lossy()}
-        onChange={({ value }) => file.changed(value)}
-        onScroll={(event) => file.scrolled(event)}
-        style={{ flex: 1, minHeight: 0 }}
-      />
+      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
+        <View testID="large-file-numbers" aria-hidden={true} style={{ width: gutter(), overflow: "hidden" }}>
+          <If when={file.numbers()}>
+            <View style={{ position: "absolute", top: file.numbers()!.top, right: space.snug, alignItems: "flex-end" }}>
+              <Each of={Array.from({ length: file.numbers()!.count }, (_, index) => file.numbers()!.first + index)}>
+                {(number) => <Text style={{ height: props.lineHeight, lineHeight: props.lineHeight, color: colors.subtle, fontFamily: font.mono, fontSize: props.fontSize }}>{String(number())}</Text>}
+              </Each>
+            </View>
+          </If>
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Editor
+            testID="large-file-view"
+            ref={(editor) => file.setRef(editor)}
+            value={file.text()}
+            language={props.language}
+            fontFamily={font.mono}
+            fontSize={props.fontSize}
+            lineHeight={props.lineHeight}
+            lineNumbers={false}
+            softWrap={false}
+            readOnly={blocked() || file.lossy()}
+            onChange={({ value }) => file.changed(value)}
+            onSelectionChange={({ selections }) => {
+              const head = selections[selections.length - 1]?.head;
+              const start = file.startLine();
+              if (head && start !== null) props.onCaret?.(start + head.line + 1, head.column + 1);
+            }}
+            onScroll={(event) => file.scrolled(event)}
+            style={{ flex: 1, minHeight: 0 }}
+          />
+        </View>
+      </View>
     </View>
   );
 }

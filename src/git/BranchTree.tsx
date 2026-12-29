@@ -1,3 +1,4 @@
+import { endsHold, holdMenu } from "../ui/holdMenu";
 import { Clipboard, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Menu } from "nsh/desktop";
@@ -39,7 +40,7 @@ export function BranchTree(props: {
     const active = () => props.selected === branch().name;
     return (
       <Button class="group" testID={"branch-row-" + branch().name} selected={active()} accessibilityLabel={branch().name}
-        onPress={() => props.onSelect(branch().name)} onContextMenu={(event) => openMenu(row(), event.pagePosition)}
+        onPress={() => { if (!endsHold()) props.onSelect(branch().name); }} {...holdMenu((at) => openMenu(row(), at))}
         hoverStyle={{ backgroundColor: colors.accent }}
         style={{ ...rowStyle(row().depth), backgroundColor: active() ? colors.selected : "transparent" }}>
         <Icon name={branch().is_current ? "check" : branch().kind === "tag" ? "pin" : "git-branch"} size={layout.iconXs} color={branch().is_current ? colors.primary : colors.muted} />

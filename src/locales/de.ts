@@ -690,6 +690,8 @@ export const de: Catalog = {
   "settings.description.updates": "Fragt GitHub einmal am Tag, ob es ein neueres outpost gibt.",
   "command.checkUpdates": "Updates: Nach einer neuen Version suchen",
   "command.whatsNew": "Updates: Neues in dieser Version zeigen",
+  "preview.edit": "Hier bearbeiten",
+  "preview.read": "Zurück zum Lesen",
   "servers.ask": "Dieses Projekt wählt seine Sprachserver ({choice}). Verwenden?",
   "servers.own": "der des Projekts",
   "servers.use": "Verwenden",

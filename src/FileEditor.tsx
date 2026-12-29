@@ -28,8 +28,10 @@ import {
   type PersistedSearchOptions,
 } from "./editorSearch";
 import { remapMovedPath } from "./explorerOps";
+import { LargeFileView } from "./LargeFile";
+import { holdMenu } from "./ui/holdMenu";
 import { openEditorMenu } from "./editor/contextMenu";
-import { LargeFileView, openLargeFile, type LargeFile } from "./LargeFile";
+import { createLargeFiles } from "./editor/largeFiles";
 import {
   BUILT_IN_OPENERS,
   EDITOR_OPENER,
@@ -171,7 +173,7 @@ export function createFileEditor(
   const bookmarks = signal<Record<string, number[]>>({});
   const macro = signal<EditorCommand[]>([]);
   const recording = signal(false);
-  const large = signal<LargeFile | null>(null);
+  const large = createLargeFiles(onError);
   let playingMacro = false;
   const dockLayout = signal<DockAreaLayout | null>(null);
   const closing = signal<string | null>(null);
@@ -491,6 +493,11 @@ export function createFileEditor(
     const nextLayout = selectPanelInLayout(dockLayout(), path);
     if (nextLayout !== dockLayout()) dockLayout.set(nextLayout);
     if (location?.line === undefined) return;
+    const huge = large.of(path);
+    if (huge) {
+      void huge.goToLine(location.line).catch(onError);
+      return;
+    }
     recordCursor(path, location.line, location.column ?? 1);
     const position = { line: location.line - 1, column: (location.column ?? 1) - 1 };
     setTimeout(() => {
@@ -500,16 +507,10 @@ export function createFileEditor(
     }, 30);
   }
 
-  /** Opens `path` as a large file in place of the one open now. */
-  async function openLarge(path: string) {
-    await closeLarge();
-    large.set(await openLargeFile(path, onError));
-  }
-
-  async function closeLarge() {
-    const file = large();
-    large.set(null);
-    await file?.close();
+  /** Opens `path` as a large file in a tab, whose path it returns. */
+  async function openLarge(path: string, stat?: FileStat | null) {
+    await large.open(viewerPath(path), path);
+    return openViewer(path, LARGE_OPENER, stat ?? { path, kind: "file", size: 0, content: "text", mtime_ms: 0 } as FileStat);
   }
 
   function promotePreview(path: string | null) {
@@ -583,8 +584,9 @@ export function createFileEditor(
       return (openerId ? ranked.find((opener) => opener.id === openerId) : undefined) ?? ranked[0] ?? null;
     };
     let opener: Opener | null = null;
+    let stat: FileStat | null = null;
     if (!existing) {
-      const stat = await statOf(path);
+      stat = await statOf(path);
       if (stat?.kind === "directory") throw new Error(`${path} is a folder`);
       if (stat?.kind === "broken_link") {
         targetPath = openViewer(path, HEX_OPENER, stat);
@@ -593,10 +595,7 @@ export function createFileEditor(
         if (opener && VIEWER_OPENERS.includes(opener.id) && stat) targetPath = openViewer(path, opener.id, stat);
       }
     }
-    if (opener?.id === LARGE_OPENER) {
-      await openLarge(path);
-      return;
-    }
+    if (opener?.id === LARGE_OPENER) targetPath = await openLarge(path, stat);
     if (isPreviewOpener(opener?.id) && markdownPreviewHandler) {
       markdownPreviewHandler(path);
       return;
@@ -613,11 +612,13 @@ export function createFileEditor(
         const message = failure instanceof Error ? failure.message : String(failure);
         const learned = resourceFromOpenError(path, message);
         opener = learned ? pick(learned) : null;
-        if (opener?.id === LARGE_OPENER) {
-          await openLarge(path);
-          return;
-        }
-        throw failure;
+        if (opener?.id !== LARGE_OPENER) throw failure;
+        openedText = "";
+        targetPath = await openLarge(path);
+      }
+      if (targetPath) {
+        select(targetPath, location);
+        return;
       }
       const snapshot = parseSnapshot(openedText);
       if (!find(snapshot.path)) store({ ...snapshot, value: snapshot.text });
@@ -877,7 +878,7 @@ export function createFileEditor(
   function applyDocumentEdit(file: Snapshot, value: string, editorEdit: EditorEdit) {
     return enqueue(file.path, async () => {
       const current = active();
-      if (!connected() || large() || current?.path !== file.path || current.stale
+      if (!connected() || current?.path !== file.path || current.stale
         || current.revision !== file.revision || current.value !== file.text) {
         throw new Error(t("lsp.staleCodeAction"));
       }
@@ -1008,8 +1009,8 @@ export function createFileEditor(
   }
 
   function save(path?: string, byHand = true) {
-    const file = large();
-    if (file && (path === undefined || path === file.path)) return file.save();
+    const file = large.of(path ?? selected());
+    if (file) return file.save();
     const target = path ?? selected();
     return target ? enqueue(target, () => saveNow(target, byHand)) : Promise.resolve();
   }
@@ -1022,7 +1023,7 @@ export function createFileEditor(
 
   async function saveAll() {
     for (const file of files()) {
-      if (!isUntitledPath(file.path) && dirty(file)) await save(file.path);
+      if (!isUntitledPath(file.path) && (dirty(file) || large.dirty(file.path))) await save(file.path);
     }
     const untitled = files().find((file) => isUntitledPath(file.path) && dirty(file));
     if (untitled) savePathRequest.set({ path: untitled.path, closeAfter: false });
@@ -1187,6 +1188,7 @@ export function createFileEditor(
       const next = { ...viewers() };
       delete next[path];
       viewers.set(next);
+      large.close(path);
     }
     clearTimeout(timers.get(path));
     timers.delete(path);
@@ -1417,7 +1419,7 @@ export function createFileEditor(
     cursors.set({});
     nav.clear();
     applyPersistedExtras(undefined);
-    void closeLarge();
+    large.closeAll();
     for (const path of closed) onClosed?.(path);
   }
 
@@ -1672,7 +1674,7 @@ export function createFileEditor(
   return {
     active, files, selected, select, open, showVirtual, goBack: () => goHistory("back"), goForward: () => goHistory("forward"),
     nav, cursors, recordCursor, recordSelections, selections, newUntitled, edit, save, saveAll, saveAs, savePathRequest, close, closeBulk, format, runCommand,
-    bookmarks, recording, macro, large, openLarge, closeLarge, toggleBookmarkAtCaret, jumpBookmark, startMacro, stopMacro, playMacro, persistedExtras, applyPersistedExtras,
+    bookmarks, recording, macro, large, toggleBookmarkAtCaret, jumpBookmark, startMacro, stopMacro, playMacro, persistedExtras, applyPersistedExtras,
     showWhitespaces, indentGuides, activeLineHighlight, rulersFor, viewReadOnly, foldCount, savedFolds, rememberFolds,
     toggleWhitespace, toggleIndentGuides, toggleActiveLine, toggleRuler, toggleViewReadOnly, setViewDefaults,
     persistedViews, applyPersistedViews,
@@ -2228,14 +2230,8 @@ export function FileEditor(props: {
           );
         })()}
       </If>
-      {() => {
-        const file = editor.large();
-        return file
-          ? <LargeFileView file={file} language={editor.languageHint(file.path)} fontSize={editorFontSize()} lineHeight={editorLineHeight()} onClose={() => perform(editor.closeLarge())} onError={props.onError} />
-          : null;
-      }}
-      <If when={!editor.large() && !props.dashboardOpen?.() && editor.files().length > 0 && editor.dockLayout()} else={
-        <If when={!editor.large() && (editor.files().length === 0 || props.dashboardOpen?.()) && props.dashboard}>
+      <If when={!props.dashboardOpen?.() && editor.files().length > 0 && editor.dockLayout()} else={
+        <If when={(editor.files().length === 0 || props.dashboardOpen?.()) && props.dashboard}>
           <View style={{ flex: 1, minHeight: 0 }}>{props.dashboard}</View>
         </If>
       }>
@@ -2332,10 +2328,8 @@ export function FileEditor(props: {
             const isGlobalSelected = () => editor.selected() === tab.panel;
             const isActiveTab = () => isGlobalSelected() || tab.active;
             return (
-              <View
-                class="group"
-                testID={"editor-tab-" + tab.panel}
-                onContextMenu={(event) => openTabMenu(tab.panel, event.pagePosition)}
+              <View class="group" testID={"editor-tab-" + tab.panel}
+                {...holdMenu((at) => openTabMenu(tab.panel, at))}
                 onPressDown={() => {
                   if (editor.selected() !== tab.panel) editor.select(tab.panel);
                 }}
@@ -2359,7 +2353,7 @@ export function FileEditor(props: {
                 <Text class="truncate" testID={editor.isPreview(tab.panel) ? "editor-preview-" + tab.panel : undefined} style={{ color: isActiveTab() ? colors.foreground : colors.muted, fontSize: fontSize.sm, maxWidth: 132, fontStyle: editor.isPreview(tab.panel) ? "italic" : "normal" }}>
                   {editor.blockInfo(tab.panel)?.title ?? tabLabel(tab.panel)}
                 </Text>
-                <If when={tabFile() && dirty(tabFile()!)}>
+                <If when={tabFile() && (dirty(tabFile()!) || editor.large.dirty(tab.panel))}>
                   <View testID={"editor-tab-dirty-" + tab.panel} accessibilityLabel={t("editor.unsaved")} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary }} />
                 </If>
                 <IconButton testID={"close-file-" + tab.panel} onRowHover={!isActiveTab()} icon="x" label={t("ui.closeFile")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
@@ -2399,6 +2393,9 @@ export function FileEditor(props: {
               return (
                 <If when={viewer()}>
                   <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "column", minHeight: 0, minWidth: 0 }}>
+                    <If when={!editor.large.of(panel.id)} else={
+                      <LargeFileView file={editor.large.of(panel.id)!} language={editor.languageHint(viewerTarget(panel.id))} fontSize={editorFontSize()} lineHeight={editorLineHeight()} onCaret={(line, column) => editor.recordCursor(panel.id, line, column)} onError={props.onError} />
+                    }>
                     <FileViewer
                       opener={viewer()!.opener}
                       path={viewerTarget(panel.id)}
@@ -2413,6 +2410,7 @@ export function FileEditor(props: {
                         onError: props.onError, openFile: (path) => editor.open(path),
                       }}
                     />
+                    </If>
                   </View>
                 </If>
               );

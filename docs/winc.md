@@ -30,7 +30,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 2 | Editing | Find and replace | has | Case, word, regex, selection, one-by-one review |
 | 3 | Editing | Split panes | has | Dock groups |
 | 4 | Editing | Native input methods | has | Native Shell's editor; not tested by hand here |
-| 5 | Editing | Smooth scrolling in gigabyte files | part | Large file view slides a 1 MiB window; no line numbers, colors or find previous |
+| 5 | Editing | Smooth scrolling in gigabyte files | has | In tabs, with line numbers, colors and find both ways |
 | 6 | Editing | Color picker on colors in code | has | A square before each color opens it |
 | 7 | Editing | Vim mode in the editor | has | `editor.vim`; see [Vim keys](ui/vim.md) for what is left out |
 | 8 | Editing | Vim keys in previews, file tree and Git log | has | Moving, opening and the tree's filter |
@@ -48,7 +48,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 20 | LSP | Server from the project's own environment | has | `"environment"` in `lsp.select` |
 | 21 | LSP | Allowed commands on save | has | `commandsOnSave` in the daemon config, with organize imports and fixes on save |
 | 22 | Formatting | rustfmt, Prettier, Black, Ruff, gofmt and others | has | Those and clang-format, shfmt, StyLua, Taplo, zig and terraform; `editor.formatters` picks one |
-| 23 | Preview | Markdown edited in the preview | lacks | Preview is read-only but for task boxes |
+| 23 | Preview | Markdown edited in the preview | has | The pencil on a preview |
 | 24 | Preview | Outline | has | Contents list |
 | 25 | Preview | Math | has | |
 | 26 | Preview | Mermaid | has | |
@@ -103,9 +103,9 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 75 | Modules | Turn Git, terminal, SSH, LSP, plugins off | has | Settings, Parts; agents too |
 | 76 | Modules | First-launch setup page | has | Theme, language and parts |
 | 77 | Updates | Signed updates in the app | part | `outpost update` on Linux checks a SHA-256; nothing on Windows |
-| 78 | Updates | Release notes after an update | lacks | |
-| 79 | Touch | Tap, double-tap, swipe, drag, hold for a menu | part | What Native Shell gives; not tested |
-| 80 | Touch | Windows title bar and edges by touch | part | Native Shell's own title bar; not tested |
+| 78 | Updates | Release notes after an update | has | |
+| 79 | Touch | Tap, double-tap, swipe, drag, hold for a menu | has | Tested with simulated fingers, not on a touchscreen |
+| 80 | Touch | Windows title bar and edges by touch | has | Windows draws the title bar and edges itself; not tried on a touchscreen |
 | 81 | Command line | Open a folder, `file:line:column`, `--wait`, standard input | has | `outpost open`, `outpost show` |
 | 82 | Command line | Add a folder to the current window | has | `outpost open <folder>`, or `outpost -a <folder>` |
 | 83 | Command line | `file line column` as separate words | has | |
@@ -114,7 +114,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 86 | Platforms | Linux ARM64 | part | Daemon builds; not released or run |
 | 87 | Platforms | Windows installers (NSIS, MSI) | lacks | Portable ZIP and a PowerShell line |
 | 88 | Platforms | Windows portable ZIP | has | |
-| 89 | Platforms | Portable `data` folder beside the program | lacks | |
+| 89 | Platforms | Portable `data` folder beside the program | has | [Make the folder](building.md#a-portable-copy-on-windows) |
 | 90 | Platforms | Windows ARM64 | lacks | |
 | 91 | Platforms | Homebrew, winget, Scoop, Arch repository | lacks | |
 | 92 | Speed | Published startup, memory, scrolling and typing numbers | part | The daemon's are measured in CI; the window's aren't |

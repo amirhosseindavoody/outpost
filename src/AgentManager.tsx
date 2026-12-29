@@ -1,3 +1,4 @@
+import { endsHold, holdMenu } from "./ui/holdMenu";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { PanelHeader } from "./ui";
 import { Clipboard, List, Scroll, Text, View, computed, effect, keymap, openUrl, signal } from "nsh";
@@ -320,8 +321,7 @@ function SessionRow(props: {
         selected={props.selected}
         accessibilityLabel={props.elsewhere}
         tooltip={`${agentStatusLabel(info().status)} · ${info().agent} · ${workspaceFolderLabel(info().cwd, props.root)}`}
-        onPress={props.onOpen}
-        onContextMenu={(event) => props.onMenu?.(event.pagePosition)}
+        onPress={() => { if (!endsHold()) props.onOpen(); }} {...holdMenu((at) => props.onMenu?.(at))}
         hoverStyle={{ backgroundColor: props.selected ? colors.selected : colors.accent }}
         style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
       >
