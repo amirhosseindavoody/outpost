@@ -131,6 +131,14 @@ impl Workspace {
             .canonicalize(parent)
             .context("resolve buffer parent directory")?;
         let path = parent.join(name);
+        // Except on Linux, resolving a path opens it, and opening a named pipe
+        // waits for a writer.
+        if let Ok(metadata) = self.dir.metadata(&path) {
+            ensure!(
+                metadata.is_file() || metadata.is_dir(),
+                "only regular files can be edited"
+            );
+        }
         let path = match self.dir.canonicalize(&path) {
             Ok(existing) => existing,
             Err(error) if error.kind() == io::ErrorKind::NotFound => path,

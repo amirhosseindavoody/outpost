@@ -4,10 +4,11 @@
 use super::{Added, Event, Read, What, Woke};
 use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 enum Message {
     Told(notify::Result<notify::Event>),
@@ -20,8 +21,17 @@ pub struct Source {
     waiting: VecDeque<notify::Result<notify::Event>>,
     /// Trees the system reports on.
     trees: Vec<PathBuf>,
-    folders: HashMap<PathBuf, i32>,
+    folders: HashMap<PathBuf, Watched>,
     last: i32,
+    /// When the watch began. Reports of what happened just before still come.
+    began: SystemTime,
+}
+
+struct Watched {
+    place: i32,
+    /// The entries it has. A report on a write often repeats that the file was
+    /// created, so only a name that isn't here has come.
+    names: HashSet<OsString>,
 }
 
 pub struct Stopper(Sender<Message>);
@@ -33,6 +43,7 @@ impl Stopper {
 }
 
 pub fn open(root: &Path) -> notify::Result<(Source, Stopper)> {
+    let began = SystemTime::now();
     let (tell, told) = channel();
     let teller = tell.clone();
     let mut watcher = notify::recommended_watcher(move |event| {
@@ -46,6 +57,7 @@ pub fn open(root: &Path) -> notify::Result<(Source, Stopper)> {
         trees: vec![root.to_owned()],
         folders: HashMap::new(),
         last: 0,
+        began,
     };
     Ok((source, Stopper(tell)))
 }
@@ -63,15 +75,22 @@ impl Source {
             self.trees.push(path.to_owned());
         }
         if let Some(known) = self.folders.get(path) {
-            return Added::Watched(*known);
+            return Added::Watched(known.place);
         }
         self.last += 1;
-        self.folders.insert(path.to_owned(), self.last);
+        let names = std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        let place = self.last;
+        self.folders.insert(path.to_owned(), Watched { place, names });
         Added::Watched(self.last)
     }
 
     pub fn remove(&mut self, place: i32) {
-        self.folders.retain(|_, known| *known != place);
+        self.folders.retain(|_, known| known.place != place);
     }
 
     /// Waits for something to read, for the stop, or for `timeout` to pass.
@@ -104,24 +123,52 @@ impl Source {
                 }
             }
         }
+        if read.lost {
+            // Entries came and left unseen.
+            for folder in self.folders.values_mut() {
+                folder.names.clear();
+            }
+        }
         read
     }
 
     /// What a report about `path` means. Reports are merged and come late, so
     /// what is on the disk now decides whether an entry came or left.
-    fn event(&self, path: &Path, kind: &EventKind) -> Option<Event> {
-        let place = *self.folders.get(path.parent()?)?;
+    fn event(&mut self, path: &Path, kind: &EventKind) -> Option<Event> {
+        let watched = self.folders.contains_key(path);
+        let folder = self.folders.get_mut(path.parent()?)?;
+        let place = folder.place;
         let name = path.file_name()?.to_owned();
-        let known = self.folders.contains_key(path);
-        let event = |what, folder| Some(Event { place, name, what, folder });
         let Ok(found) = path.symlink_metadata() else {
-            return event(What::Left, known);
+            folder.names.remove(&name);
+            return Some(Event { place, name, what: What::Left, folder: watched });
         };
-        let came = matches!(kind, EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)));
-        match kind {
-            EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_)) => None,
-            _ if found.is_dir() => (came && !known).then(|| event(What::Came, true)).flatten(),
-            _ => event(if came { What::Came } else { What::Written }, false),
+        let moved = matches!(kind, EventKind::Modify(ModifyKind::Name(_)));
+        if !moved && changed(&found).is_some_and(|at| at < self.began) {
+            return None;
         }
+        let came = folder.names.insert(name.clone());
+        let written = !matches!(kind, EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_)));
+        let what = if came { What::Came } else { What::Written };
+        let folder = found.is_dir();
+        let counts = if folder { came && !watched } else { came || written };
+        counts.then_some(Event { place, name, what, folder })
     }
+}
+
+/// When the entry or its details last changed, which no program can set back.
+#[cfg(unix)]
+fn changed(found: &std::fs::Metadata) -> Option<SystemTime> {
+    use std::os::unix::fs::MetadataExt;
+    if found.ctime_nsec() == 0 {
+        // This disk counts in whole seconds, so it can't tell before from after.
+        return None;
+    }
+    let since = Duration::new(found.ctime().try_into().ok()?, found.ctime_nsec().try_into().ok()?);
+    Some(SystemTime::UNIX_EPOCH + since)
+}
+
+#[cfg(not(unix))]
+fn changed(_: &std::fs::Metadata) -> Option<SystemTime> {
+    None
 }
