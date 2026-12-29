@@ -65,6 +65,8 @@ fn described(found: release::Release) -> String {
         "notes": found.notes,
         "page": found.page,
         "installable": program().is_some(),
+        // Only there does the command line that came along know how.
+        "command": cfg!(target_os = "linux"),
     })
     .to_string()
 }

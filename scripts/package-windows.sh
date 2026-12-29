@@ -58,6 +58,10 @@ if [ -z "$daemon" ] || [ ! -f "$daemon" ]; then
   exit 1
 fi
 
+# Signed when the keys for it are there; see scripts/sign-windows.sh.
+sign() { if [ -n "${OUTPOST_SIGN_ACCOUNT:-}" ]; then sh "$root/scripts/sign-windows.sh" "$1" >&2; fi; }
+sign "$exe"
+
 python3 - "$exe" "$daemon" "$zip" "$version" <<'PY'
 import sys
 import zipfile
@@ -92,6 +96,7 @@ icon=$root/assets/app/outpost.ico
 if command -v makensis >/dev/null; then
   setup=outpost-$version-$triple-setup.exe
   makensis -V2 "-DVERSION=$version" "-DFILES=$files" "-DICON=$icon" "-DOUT=$dist/$setup" "$root/packaging/windows/outpost.nsi" >&2
+  sign "$dist/$setup"
   (cd "$dist" && sha256sum "$setup" > "$setup.sha256")
   printf '%s\n' "$dist/$setup"
 else missing makensis "installer"; fi
@@ -106,6 +111,7 @@ elif command -v wixl >/dev/null && command -v msibuild >/dev/null; then
   msibuild "$dist/$msi" \
     -q 'INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('"'RemoveEnvironmentStrings'"', 3300)' \
     -q 'INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('"'WriteEnvironmentStrings'"', 5200)'
+  sign "$dist/$msi"
   (cd "$dist" && sha256sum "$msi" > "$msi.sha256")
   printf '%s\n' "$dist/$msi"
 else missing wixl "MSI"; fi

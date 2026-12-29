@@ -17,6 +17,8 @@ export type Release = {
   page: string;
   /** Whether this window can replace itself. */
   installable: boolean;
+  /** `outpost update` in a terminal does it. */
+  command?: boolean;
 };
 
 const EVERY = 24 * 60 * 60 * 1000;
@@ -97,7 +99,7 @@ export function UpdatePanel(props: { updates: Updates; shown: Shown; onError: (f
             <MarkdownPreview testID="update-notes" path="" markdown={release().notes} onEdit={() => {}} onOpenFile={async () => {}} onError={props.onError} />
           </If>
         </View>
-        <If when={props.shown.about === "update" && !release().installable}>
+        <If when={props.shown.about === "update" && !release().installable && release().command}>
           <Text testID="update-how" style={{ color: colors.muted, fontSize: fontSize.sm, marginBottom: space.comfy }}>{t("updates.how")}</Text>
         </If>
         <ButtonRow>
