@@ -37,6 +37,18 @@ outpost asks before it starts a server that a project picks, in a bar under the 
 
 A [package](../concepts/packages.md) can add a server too: a kind with the `language` role, whose `run` is the server's command and whose `languages` say what it serves. It starts beside the configured servers as `<package>/<kind>`, when the package is on and the workspace trusted. The servers are the `lsp` block, so scripts and agents can list them, restart one or read its log with `outpost block call lsp status`, `control` and `logs`.
 
+## Fixes on save
+
+`"editor": {"codeActionsOnSave": ["source.organizeImports", "source.fixAll"]}`, or the two switches in Settings ▸ Local ▸ Editor, runs those code actions each time you save by hand, before the file is formatted. Auto-save doesn't run them. They can change the saved file alone, and one that fails doesn't stop the save.
+
+Some servers answer with a command of theirs instead of an edit. A command can do more than edit, so outpost runs one on save only when its exact name is in that server's `commandsOnSave` in your daemon config:
+
+```json
+{ "lsp": { "servers": [{ "name": "ruff", "commandsOnSave": ["ruff.applyAutofix"] }] } }
+```
+
+A workspace's settings can turn the actions on, but can't allow a command.
+
 ## Formatting
 
 **Format Document** and format on save use the first of these that takes the file:

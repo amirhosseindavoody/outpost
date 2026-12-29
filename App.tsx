@@ -474,6 +474,7 @@ function App() {
   effect(() => {
     const settings = effective();
     editor.setFormatOnSave(settings.formatOnSave && (!workspaceTrust() || workspaceTrust()?.choice === "trusted"));
+    editor.setCodeActionsOnSave(workspaceTrust()?.choice === "trusted" ? settings.codeActionsOnSave : []);
     editor.setSavePolicy({
       autoSave: settings.autoSave,
       trimTrailingWhitespace: settings.trimTrailingWhitespace,

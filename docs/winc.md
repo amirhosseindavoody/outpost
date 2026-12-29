@@ -46,7 +46,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 18 | LSP | Code actions | has | |
 | 19 | LSP | Server picked per project, with a confirmation | has | `lsp.select` in the workspace settings, 19 more servers known by name |
 | 20 | LSP | Server from the project's own environment | has | `"environment"` in `lsp.select` |
-| 21 | LSP | Allowed commands on save | lacks | Format on save only |
+| 21 | LSP | Allowed commands on save | has | `commandsOnSave` in the daemon config, with organize imports and fixes on save |
 | 22 | Formatting | rustfmt, Prettier, Black, Ruff, gofmt and others | has | Those and clang-format, shfmt, StyLua, Taplo, zig and terraform; `editor.formatters` picks one |
 | 23 | Preview | Markdown edited in the preview | lacks | Preview is read-only but for task boxes |
 | 24 | Preview | Outline | has | Contents list |

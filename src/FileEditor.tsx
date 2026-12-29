@@ -3,6 +3,7 @@ import type { PasteEvent, Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
+import { ask } from "./daemon";
 import { changedLines, type FormatAnswer, type FormatPhase } from "./format";
 import { t } from "./i18n";
 import { isDisconnectError } from "./session";
@@ -406,6 +407,7 @@ export function createFileEditor(
   let searchOptionsCustomized = false;
   let wrapChanged = false;
   let formatOnSave = false;
+  let codeActionsOnSave: string[] = [];
   let autoSave = false;
   let trimTrailingWhitespace = false;
   let insertFinalNewline = false;
@@ -720,7 +722,7 @@ export function createFileEditor(
       if (disposed) return;
       const file = find(path);
       if (!file || !dirty(file) || file.conflict || file.stale || file.readOnly) return;
-      void save(path).catch(onError);
+      void save(path, false).catch(onError);
     }, 1000));
   }
 
@@ -949,7 +951,21 @@ export function createFileEditor(
     }) : Promise.resolve();
   }
 
-  async function saveNow(path: string) {
+  /** Runs the code actions that go with a save by hand. One that fails never stops the save. */
+  async function saveActions(path: string) {
+    const id = language(path, languageContext());
+    if (!id) return;
+    try {
+      const { buffers, result } = await ask("lsp_save_actions", { path, language: id, kinds: codeActionsOnSave });
+      applyBufferUpdates(buffers);
+      if (result.skipped.length) onError(new Error(result.skipped.join("; ")));
+    } catch (failure) {
+      if (isDisconnectError(failure)) throw failure;
+      onError(failure);
+    }
+  }
+
+  async function saveNow(path: string, byHand = true) {
     if (notBuffer(path)) return;
     clearTimeout(timers.get(path));
     timers.delete(path);
@@ -970,6 +986,7 @@ export function createFileEditor(
     if (file.stale) throw new Error("Resolve the newer daemon version before saving");
     if (file.readOnly) throw new Error("file is read-only");
     if (!dirty(file)) return;
+    if (byHand && codeActionsOnSave.length) await saveActions(path);
     if (formatOnSave) await formatNow(path, true);
     const current = find(path);
     if (!current || current.stale || !dirty(current)) return;
@@ -985,11 +1002,11 @@ export function createFileEditor(
     }
   }
 
-  function save(path?: string) {
+  function save(path?: string, byHand = true) {
     const file = large();
     if (file && (path === undefined || path === file.path)) return file.save();
     const target = path ?? selected();
-    return target ? enqueue(target, () => saveNow(target)) : Promise.resolve();
+    return target ? enqueue(target, () => saveNow(target, byHand)) : Promise.resolve();
   }
 
   async function synchronize(path: string) {
@@ -1656,6 +1673,7 @@ export function createFileEditor(
     persistedViews, applyPersistedViews,
     reloadAs, saveWithFormat,
     setFormatOnSave: (value: boolean) => { formatOnSave = value; },
+    setCodeActionsOnSave: (kinds: string[]) => { codeActionsOnSave = kinds; },
     languageContext,
     setLanguageContext: (ctx: LanguageContext) => languageContext.set(ctx),
     setOpenerOverrides: (next: OpenerOverrides) => openerOverrides.set(next),

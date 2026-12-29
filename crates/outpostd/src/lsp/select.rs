@@ -186,6 +186,7 @@ impl ServerConfig {
             enabled: true,
             path: None,
             prefer_path: false,
+            commands_on_save: Vec::new(),
         }
     }
 }

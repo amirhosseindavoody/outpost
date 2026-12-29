@@ -116,3 +116,30 @@ test("saving runs the project's formatter, and the setting picks another or none
   await app.keyboard.press("mod+s");
   await app.waitUntil(() => files["a.py"]!.includes(" = "));
 });
+
+test("a save by hand runs the chosen code actions, and says what it left out", async () => {
+  const asked: unknown[] = [];
+  const files: Record<string, string> = { "a.py": "import b, a\n" };
+  const { app } = await scripts(files, {
+    "WorkspaceHost.workspaceTrust": () => JSON.stringify({ choice: "trusted", environment: "none", environment_path: null, applied: false }),
+    "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "", json: '{"editor":{"codeActionsOnSave":["source.organizeImports","rm -rf"]}}' }),
+    "WorkspaceHost.ask": (request: string) => {
+      const { type, ...rest } = JSON.parse(request);
+      if (type === "lsp_select") return JSON.stringify({ selection: { state: "none", choices: [], problems: [] } });
+      if (type !== "lsp_save_actions") return JSON.stringify({ formatter: null, text: "" });
+      asked.push(rest);
+      files["a.py"] = "import a\nimport b\n";
+      return JSON.stringify({
+        result: { skipped: ["ruff wants to run ruff.fix"] },
+        buffers: [{ path: "a.py", text: files["a.py"], revision: 9, dirty: true, conflict: false, exists: true, deleted: false }],
+      });
+    },
+  });
+  await app.press("id:entry-a.py");
+  await app.waitUntil(() => app.value("id:file-view") === "import b, a\n");
+  await app.type("id:file-view", "x=1\n");
+  await app.keyboard.press("mod+s");
+  await app.waitUntil(() => app.value("id:file-view") === "import a\nimport b\n");
+  expect(asked).toEqual([{ path: "a.py", language: "python", kinds: ["source.organizeImports"] }]);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("ruff wants to run ruff.fix")));
+});

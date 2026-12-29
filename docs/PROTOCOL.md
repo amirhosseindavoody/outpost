@@ -56,6 +56,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `workspace_replace_preview` | `query`, `replacement`, options, optional `files`, `known_revisions` | `workspace_replace_previewed` with `proposal_id`, `files`, `total_matches`, and `truncated` |
 | `workspace_replace_apply` | `proposal_id`, `known_revisions`, optional `files` | `workspace_replace_applied` with `proposal_id`, `applied_files`, and `buffers` |
 | `workspace_replace_cancel` | `proposal_id` | `ok` |
+| `lsp_save_actions` | `path`, `language`, `kinds` (such as `source.organizeImports`) | `lsp_command_executed` with the changed buffer in `buffers` and what was left out in `result.skipped` |
 | `lsp_select` | optional `answer`: true allows and false refuses what the project picks | `lsp_selection` with `selection`: `state` (`none`, `asking`, `allowed`, `refused`), `choices` (`language`, `servers`) and `problems`, what could not be followed |
 | `format_text` | `path`, `text`, `choice`: `{"kind":"project"}` (one the project has a configuration for), `{"kind":"any"}` or `{"kind":"named","name":…}` | `formatted` with `formatter` (null when none takes the file) and `text`. Trusted workspaces only. |
 | `git` | `request`, an object with an `op`; see [Git requests with an op](#git-requests-with-an-op) | `git` with `reply`, an object with the same `op` |

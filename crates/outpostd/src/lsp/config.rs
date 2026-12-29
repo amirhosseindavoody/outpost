@@ -124,6 +124,7 @@ impl Config {
                 enabled: true,
                 path: None,
                 prefer_path: false,
+                commands_on_save: Vec::new(),
             });
         }
         self
@@ -154,6 +155,8 @@ struct ServerEntry {
     path: Option<PathBuf>,
     #[serde(rename = "preferPath", default)]
     prefer_path: bool,
+    #[serde(rename = "commandsOnSave", default)]
+    commands_on_save: Vec<String>,
 }
 
 fn deserialize_servers<'de, D: serde::Deserializer<'de>>(
@@ -187,6 +190,7 @@ fn deserialize_servers<'de, D: serde::Deserializer<'de>>(
                 enabled: entry.enabled.unwrap_or(true),
                 path: entry.path,
                 prefer_path: entry.prefer_path,
+                commands_on_save: entry.commands_on_save,
             })
         })
         .collect()
@@ -203,6 +207,8 @@ pub(super) struct ServerConfig {
     pub(super) enabled: bool,
     pub(super) path: Option<PathBuf>,
     pub(super) prefer_path: bool,
+    /// Commands of the server that may run when a file is saved.
+    pub(super) commands_on_save: Vec<String>,
 }
 
 impl ServerConfig {
@@ -285,6 +291,7 @@ fn defaults() -> Vec<ServerConfig> {
         enabled: true,
         path: None,
         prefer_path: false,
+        commands_on_save: Vec::new(),
     })
     .collect()
 }

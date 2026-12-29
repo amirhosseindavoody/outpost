@@ -1551,7 +1551,18 @@ impl Session {
                     command,
                     arguments,
                     known_revisions,
+                    None,
                 )?
+            }
+            Request::LspSaveActions {
+                path,
+                language,
+                kinds,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_config = self.lsp_config(config)?;
+                self.lsp()?
+                    .save_actions(workspace, &lsp_config, buffers, &path, &language, &kinds)?
             }
             Request::LspWorkspaceEditPreview {
                 title,

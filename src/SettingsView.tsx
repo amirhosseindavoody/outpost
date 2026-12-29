@@ -216,6 +216,7 @@ export function SettingsView(props: {
   const localTerminalFontSize = signal("");
   const localWordWrap = signal(false);
   const localFormatOnSave = signal(false);
+  const localSaveActions = signal<string[]>([]);
   const localAutoSave = signal(false);
   const localTrimTrailing = signal(false);
   const localFinalNewline = signal(false);
@@ -263,6 +264,7 @@ export function SettingsView(props: {
     localTerminalFontSize.set(typeof term.fontSize === "number" ? String(term.fontSize) : "");
     localWordWrap.set(ed.wordWrap === true);
     localFormatOnSave.set(ed.formatOnSave === true);
+    localSaveActions.set(Array.isArray(ed.codeActionsOnSave) ? ed.codeActionsOnSave.filter((kind) => typeof kind === "string") : []);
     localAutoSave.set(ed.autoSave === true);
     localTrimTrailing.set(ed.trimTrailingWhitespace === true);
     localFinalNewline.set(ed.insertFinalNewline === true);
@@ -363,6 +365,7 @@ export function SettingsView(props: {
       setOrDelete(editor, "fontSize", parseOptionalFontSize(localEditorFontSize(), "Editor font size"));
       if (localWordWrap()) editor.wordWrap = true;
       else if ("wordWrap" in editor) editor.wordWrap = false;
+      setOrDelete(editor, "codeActionsOnSave", localSaveActions().length ? localSaveActions() : undefined);
       if (localFormatOnSave()) editor.formatOnSave = true;
       else if ("formatOnSave" in editor) editor.formatOnSave = false;
       if (localAutoSave()) editor.autoSave = true;
@@ -695,6 +698,17 @@ export function SettingsView(props: {
                         onChange={(checked) => localFormatOnSave.set(checked)}
                       />
                     </SettingRow>
+                    <Each of={[["source.organizeImports", "organizeOnSave"], ["source.fixAll", "fixOnSave"]] as const} key={([kind]) => kind}>
+                      {(row) => {
+                        const [kind, name] = row();
+                        return (
+                          <SettingRow label={t(`settings.label.${name}`)} description={t(`settings.description.${name}`)}>
+                            <SettingSwitch testID={"settings-local-" + kind} label={t(`settings.label.${name}`)} checked={localSaveActions().includes(kind)}
+                              onChange={(checked) => localSaveActions.set([...localSaveActions().filter((item) => item !== kind), ...(checked ? [kind] : [])])} />
+                          </SettingRow>
+                        );
+                      }}
+                    </Each>
                     <SettingRow label={t("settings.label.autoSave")} description="Save a changed file one second after the last edit.">
                       <SettingSwitch
                         testID="settings-local-auto-save"

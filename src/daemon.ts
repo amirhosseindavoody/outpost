@@ -3,12 +3,18 @@
 // row here.
 
 import { WorkspaceHost } from "outpost-native";
+import type { WorkspaceEditBufferUpdate } from "./FileEditor";
 import type { Selection } from "./lsp/projectServers";
 
 type Requests = {
   format_text: {
     asks: { path: string; text: string; choice: { kind: "project" | "any" } | { kind: "named"; name: string } };
     answers: { formatter: string | null; text: string };
+  };
+  /** `result.skipped` says in words what was not run. */
+  lsp_save_actions: {
+    asks: { path: string; language: string; kinds: string[] };
+    answers: { result: { skipped: string[] }; buffers: WorkspaceEditBufferUpdate[] };
   };
   lsp_select: { asks: { answer: boolean | null }; answers: { selection: Selection } };
 };

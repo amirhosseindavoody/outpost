@@ -454,6 +454,13 @@ pub enum Request {
         #[serde(default)]
         known_revisions: Vec<BufferRevision>,
     },
+    /// Run the code actions of `kinds` over a file about to be saved; answers
+    /// as `LspExecuteCommand` does.
+    LspSaveActions {
+        path: String,
+        language: String,
+        kinds: Vec<String>,
+    },
     LspWorkspaceEditPreview {
         #[serde(default)]
         title: Option<String>,
