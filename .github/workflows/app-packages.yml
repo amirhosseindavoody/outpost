@@ -43,7 +43,7 @@ jobs:
         with:
           key: app-packages
       - name: Install what the build needs
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang lld pkgconf musl-tools rpm zstd squashfs-tools xvfb xauth dbus desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang lld pkgconf musl-tools rpm zstd squashfs-tools xvfb xauth dbus libxtst6 desktop-file-utils
       - name: Install Native Shell
         run: cargo install nsh-cli --version 0.11.1 --locked
       - name: Build the downloads
@@ -58,6 +58,10 @@ jobs:
         run: |
           sudo apt-get remove -y outpost-desktop
           APPIMAGE_EXTRACT_AND_RUN=1 sh scripts/try-app.sh "$(ls "$PWD"/dist/*.AppImage)" "$PWD"
+      - name: Measure the window against its budgets
+        run: |
+          tar -C /tmp -xzf dist/outpost-desktop-*-linux-${{ matrix.arch }}.tar.gz
+          python3 scripts/measure-window.py /tmp/outpost-desktop-*/bin/outpost --check
       # The daemon that goes to hosts with this processor, from any system.
       - name: Set the daemon apart
         run: |

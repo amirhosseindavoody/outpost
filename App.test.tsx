@@ -1203,7 +1203,7 @@ test("organizes imports from the palette with a single undo and reports no actio
   await app.press("id:palette-organize-imports");
   await app.waitFor("id:status-organize-imports");
   expect(requests).toBe(0);
-  await app.press("id:large-file-close");
+  await app.press("id:close-file-view:big.log");
   await app.waitUntil(() => app.value("id:file-view") === original);
   await app.press("id:top-command-trigger");
   await app.press("id:palette-organize-imports");
@@ -5107,6 +5107,11 @@ test("opens a large file as a window: go to line, find, edit, save and recover",
   await app.press("id:large-file-find-next");
   await app.waitUntil(() => app.texts().includes("Wrapped to the start"));
 
+  // Back past the start wraps to the end, where the only match is.
+  await app.press("id:large-file-find-previous");
+  await app.waitUntil(() => app.texts().includes("Wrapped to the end"));
+  await app.waitUntil(() => app.texts().includes("39999"));
+
   // An edit goes to the daemon as the smallest replacement, and Save writes it.
   const before = large.calls.filter((op) => op.kind === "edit").length;
   await app.type("id:large-file-view", "!");
@@ -5121,7 +5126,7 @@ test("opens a large file as a window: go to line, find, edit, save and recover",
   await app.waitUntil(() => large.saved().includes("!"));
   await app.waitUntil(() => !app.texts().some((text) => text.includes("unsaved")));
 
-  await app.press("id:large-file-close");
+  await app.press("id:close-file-view:big.log");
   await app.waitUntil(() => !app.shows("id:large-file-view"));
   expect(large.calls.at(-1)!.kind).toBe("close");
 });
@@ -7202,7 +7207,7 @@ function fakeLargeFile(lines: number) {
         return reply({ offset: at });
       }
       case "search": {
-        const found = doc.indexOf(op.query, op.from);
+        const found = op.back ? (op.from > 0 ? doc.lastIndexOf(op.query, op.from - 1) : -1) : doc.indexOf(op.query, op.from);
         return reply(found >= 0 ? { offset: found } : {});
       }
       case "save":

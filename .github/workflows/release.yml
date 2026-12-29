@@ -182,6 +182,12 @@ jobs:
           done
           (cd dist && sha256sum -c ./*.sha256)
           ls -l dist
+      - name: Write the files that package stores ask for
+        run: scripts/store-files.sh dist store-files
+      - uses: actions/upload-artifact@v6
+        with:
+          name: store-files
+          path: store-files
       # Once crates/outpost/update-key.pub holds a key, outpost takes no update
       # without a signature by it (see docs/building.md).
       - name: Sign the updates

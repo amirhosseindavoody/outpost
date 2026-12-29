@@ -10,7 +10,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | --- | --- | --- |
 | Watch folders on the machine that holds them, batch the changes, and ask for a rescan when notices are lost | **Take, first** | Done. The daemon sits beside the files, so it watches them and pushes changes on the event stream. The tree, Source Control and open files follow it. See [the folder watch](behavior/files-and-saving.md#changes-made-outside-outpost). |
 | One search engine for every kind of search: a shared walker, several threads, a budget shared between them | **Take** | Done. Outpost walked the whole tree for each Quick Open keystroke and stopped after 20,000 entries or 16 MiB of text. Now every file is looked at, on several threads, from one list. |
-| `xtask bench`: startup, memory, scrolling and typing measured against numbers written down, failing when one is over | **Take** | Done for the daemon, in CI. The window's start and typing are still unmeasured. |
+| `xtask bench`: startup, memory, scrolling and typing measured against numbers written down, failing when one is over | **Take** | Done, in CI: the daemon with `cargo xtask bench`, the window with `scripts/measure-window.py`. |
 | Logic with no interface in it: the editor, Vim, key table and search are separate from the window and tested alone | **Take, as we go** | `App.tsx` is 5,409 lines and `FileEditor.tsx` 2,579. New features go in their own modules with a plain interface, and each one that touches those files moves its part out. |
 | A limit of 1,500 lines per source file, checked by a tool | **Take, as a ratchet** | Done, in CI. Files over the limit today may only shrink; new ones may not cross it. |
 | Optional modules: Git, terminal, SSH, language servers and plugins can be off, and then do nothing | **Take** | One module table in outpost that the activity bar, palette, keys and daemon all read, so an unused part costs nothing and shows nothing. |
@@ -30,7 +30,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 2 | Editing | Find and replace | has | Case, word, regex, selection, one-by-one review |
 | 3 | Editing | Split panes | has | Dock groups |
 | 4 | Editing | Native input methods | has | Native Shell's editor; not tested by hand here |
-| 5 | Editing | Smooth scrolling in gigabyte files | part | Large file view slides a 1 MiB window; no line numbers, colors or find previous |
+| 5 | Editing | Smooth scrolling in gigabyte files | has | In tabs, with line numbers, colors and find both ways |
 | 6 | Editing | Color picker on colors in code | has | A square before each color opens it |
 | 7 | Editing | Vim mode in the editor | has | `editor.vim`; see [Vim keys](ui/vim.md) for what is left out |
 | 8 | Editing | Vim keys in previews, file tree and Git log | has | Moving, opening and the tree's filter |
@@ -110,14 +110,14 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 82 | Command line | Add a folder to the current window | has | `outpost open <folder>`, or `outpost -a <folder>` |
 | 83 | Command line | `file line column` as separate words | has | |
 | 84 | Platforms | macOS app | lacks | |
-| 85 | Platforms | Linux app packages (AppImage, deb, rpm, Arch) | part | The deb has the CLI and daemon, not the window |
+| 85 | Platforms | Linux app packages (AppImage, deb, rpm, Arch) | has | From the next release on |
 | 86 | Platforms | Linux ARM64 | part | Daemon builds; not released or run |
-| 87 | Platforms | Windows installers (NSIS, MSI) | lacks | Portable ZIP and a PowerShell line |
+| 87 | Platforms | Windows installers (NSIS, MSI) | has | From the next release on; unsigned |
 | 88 | Platforms | Windows portable ZIP | has | |
 | 89 | Platforms | Portable `data` folder beside the program | has | [Make the folder](building.md#a-portable-copy-on-windows) |
 | 90 | Platforms | Windows ARM64 | lacks | |
-| 91 | Platforms | Homebrew, winget, Scoop, Arch repository | lacks | |
-| 92 | Speed | Published startup, memory, scrolling and typing numbers | part | The daemon's are measured in CI; the window's aren't |
+| 91 | Platforms | Homebrew, winget, Scoop, Arch repository | part | The files to hand in are written with each release; handing them in is yours |
+| 92 | Speed | Published startup, memory, scrolling and typing numbers | has | [How fast outpost is](performance.md) |
 
 ## Out of reach without you
 

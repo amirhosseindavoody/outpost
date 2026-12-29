@@ -56,6 +56,7 @@ Save named SSH targets in `remotes.json`, such as `{"lab": "dev@host:~/project"}
 ```sh
 cargo xtask bench            # builds the daemon with optimizations and measures it against budgets
 cargo xtask bench --files N  # the same with another number of source files (default 50,000)
+scripts/measure-window.py <outpost>  # measures the packaged Linux window; see performance.md
 cargo xtask lines            # checks that no source file is longer than its limit
 cargo xtask lines --update   # lowers the limits of files that got shorter
 ```
@@ -140,7 +141,7 @@ The client embeds the app bundle's assets (icons and fonts). `windows/build.rs` 
 
 `scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When the Rust target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` is installed, the script also builds static musl binaries for that target. It does not need `musl-gcc` for that build. The aarch64 build links with `ld.lld` and the musl C library shipped with Rust. It does not build the desktop app. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.
 
-The archive does not contain the desktop app. The desktop app still needs Native Shell and the source directory. This repository does not build a macOS archive.
+The archive does not contain the desktop app; the scripts in the next section package that.
 
 1. Run `scripts/package.sh`.
 2. Read each archive path that the script prints.
@@ -150,6 +151,24 @@ The archive does not contain the desktop app. The desktop app still needs Native
 6. Run `uninstall.sh --prefix` from the archive, or `scripts/uninstall.sh --prefix`, to remove the binaries.
 
 The install script checks `SHA256SUMS` before it copies files. The uninstall script removes only `bin/outpost` and `bin/outpostd`. It does not remove settings or session state. A `.deb` package installs both binaries in `/usr/bin`. Remove that package with `dpkg -r outpost`. Set `OUTPOST_APP_DIR` to the app directory before you start the desktop app.
+
+## Desktop app downloads
+
+| Script | Runs on | Makes |
+| --- | --- | --- |
+| `scripts/package-linux-app.sh` | Linux, for its own processor | tar.gz, .deb, .rpm, Arch package, AppImage |
+| `scripts/package-mac-app.sh` | macOS, for its own processor | a disk image with `outpost.app` |
+| `scripts/package-windows.sh` | Linux, from an `outpost.exe` that Windows built | zip, setup program (NSIS), MSI (x86_64) |
+
+The first two run `nsh package` for the window and add the command line and the daemon. In every Linux format the files have one shape: `bin/outpost`, `bin/outpostd` and `lib/outpost/window/`, under `/usr` in a package. `outpost` looks for the window beside itself, so the same program opens it from all of them; see `crates/outpost/src/desktop.rs`. An AppImage is gone from the disk once it closes, while the daemon goes on, so the daemon is copied to `~/.local/share/outpost/<version>` first.
+
+`OUTPOST_ALL_FORMATS=1` makes a missing tool an error instead of a format left out. The tools are `dpkg-deb`, `rpmbuild` (package `rpm`), `zstd`, `mksquashfs` (`squashfs-tools`), and for Windows `makensis` (`nsis`), `wixl` and `msitools`.
+
+`.github/workflows/app-packages.yml` builds all of them on x86_64 and ARM64, installs the .deb, opens the window from it, from the AppImage and from the Mac disk image, runs the daemon's tests on macOS, and measures the Linux window (see [how fast outpost is](performance.md)). It runs for a pull request that touches the packaging, and the release workflow calls it.
+
+`scripts/store-files.sh <dist> <out>` writes a Homebrew cask, a Scoop manifest, winget manifests and an Arch PKGBUILD for a release. The release workflow keeps them as the artifact `store-files`. Handing them in is the maintainer's to do, since each store wants to know who publishes under a name.
+
+macOS opens an app without a warning only when it is signed with a Developer ID certificate and notarized by Apple, which needs a paid Apple Developer account. Set `OUTPOST_MAC_SIGN` to the certificate's name to sign with it; notarizing is a step to add then.
 
 ## Update a published release
 
@@ -167,11 +186,14 @@ Publish these files with the release:
 
 - `outpost-<version>-<target>.tar.gz` and `outpost-<version>-<target>.tar.gz.sha256`
 - `outpost_<version>_<arch>.deb` for Debian and Ubuntu
-- `outpost-<version>-x86_64-pc-windows-msvc.zip` and its `.sha256` file for the portable Windows client
+- `outpost-<version>-<target>.zip`, `-setup.exe` and `.msi` for Windows
+- the `outpost-desktop-…` files for Linux and macOS
+
+Each has a `.sha256` file beside it.
 
 `<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`. `.github/workflows/ci.yml` builds and tests every push to `main` and every pull request.
 
-`.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It builds the glibc and musl tar.gz files and the .deb on Linux, and `outpost.exe` on Windows. Then it zips the Windows client, checks every `.sha256` file, and creates the tag and the GitHub release with all the files. It builds x86_64 only; an ARM64 build would be a new job.
+`.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It builds the tar.gz files and the .deb on Linux, and the desktop apps with the workflow above. Then it makes the Windows zip and installers, checks that every file is there and matches its `.sha256` file, and creates the tag and the GitHub release with all of them.
 
 After the release is out, the same run records the intro video of the new version and publishes the website with it. See [The intro video](intro-video.md).
 

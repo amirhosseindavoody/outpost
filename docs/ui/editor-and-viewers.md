@@ -41,7 +41,7 @@ Every viewer has a bar with what the file is (rows and columns, pixel size, byte
 
 ## Large files
 
-A file over 1 MiB opens in the **large file view**: one page of the file at a time, with go to line and search, and edits saved in place. See [files and saving](../behavior/files-and-saving.md#large-files).
+A file over 1 MiB opens in the **large file view**, in a tab like any other: a stretch of the file at a time as you scroll, with line numbers, colors, go to line, find in both directions, and edits saved in place. See [files and saving](../behavior/files-and-saving.md#large-files).
 
 ## Diffs
 

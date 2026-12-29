@@ -24,27 +24,36 @@ irm https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.ps
 
 Both scripts download the latest release, check it against its `.sha256` file and stop if it doesn't match. Set `OUTPOST_VERSION=v0.6.0` to install a given release. On Linux, `PREFIX` changes the install folder and `OUTPOST_LIBC=gnu` picks the glibc build in place of the static musl one. On Windows, `OUTPOST_INSTALL_DIR` changes the folder and `OUTPOST_NO_PATH=1` leaves your PATH alone.
 
-To install by hand instead:
+These two install the command line on Linux and the Windows app. For the **desktop app on Linux and macOS**, or an installer on Windows, take a file from the [releases page](https://github.com/amirhosseindavoody/outpost/releases/latest) (from the version after 0.11.0 on):
 
-1. Download the archive for your system from the GitHub Releases page. Use a Linux tar.gz or .deb file. Use a Windows zip file for the client.
-2. Check the SHA256 file.
-3. On Linux, run the included `install.sh`, or install the .deb package. On Windows, unzip the archive and run `outpost.exe`. The Windows client connects to a Linux daemon over SSH.
+| System | File |
+| --- | --- |
+| Debian, Ubuntu | `outpost-desktop_<version>_amd64.deb` (or `arm64`): `sudo apt install ./outpost-desktop_…deb` |
+| Fedora, openSUSE | `outpost-desktop-<version>-1.<processor>.rpm` |
+| Arch | `outpost-desktop-<version>-1-<processor>.pkg.tar.zst`: `sudo pacman -U …` |
+| Any Linux with GTK 4 | `outpost-desktop-<version>-linux-<processor>.AppImage`, made runnable, or the `.tar.gz` |
+| macOS 11 or later | `outpost-desktop-<version>-macos-arm64.dmg` (Apple silicon) or `x86_64` (Intel): drag outpost to Applications |
+| Windows | `outpost-<version>-<processor>-pc-windows-msvc-setup.exe` for you, the `.msi` for everyone on the computer, or the `.zip` |
+
+The Linux app needs GTK 4 and a system from 2024 or later (Ubuntu 24.04, Debian 13, Fedora 40). The files aren't signed yet: macOS blocks the first start until you allow outpost under **System Settings ▸ Privacy & Security**, and Windows may ask before it runs the installer. Every file has a `.sha256` file beside it to check it against.
 
 ### Update
 
-- **Linux:** run `outpost update`. The running daemon and its terminals carry on with the old version until you run `outpost restart`, which ends those terminals.
+- **Linux:** run `outpost update`; it also updates the AppImage and the desktop app from the tar.gz. An app from a .deb, .rpm or Arch package is updated with the new package. The running daemon and its terminals carry on with the old version until you run `outpost restart`, which ends those terminals.
 - **Windows:** when a new version is out, its number shows in the status bar. Click it, read what changed, and press **Update and restart**. **Check for updates** in the command palette looks at once. From 0.11 or older, close outpost and run the PowerShell install line above once more.
+- **macOS:** when the status bar shows a new version, open the new disk image and drag outpost to Applications again.
 - **SSH hosts:** the daemon on the host has to match the app's version, so the app updates it when you connect. If an older daemon is running there, the app asks first, because replacing it ends its terminals.
 
 ### What each release file contains
 
 | File | Contains | Desktop app |
 | --- | --- | --- |
-| Linux tar.gz (glibc or musl, x86_64) | `outpost` CLI, `outpostd` daemon, `install.sh`, `uninstall.sh` | Not included |
-| Linux .deb (x86_64) | `outpost` and `outpostd` in `/usr/bin` | Not included |
-| Windows zip (x86_64) | portable `outpost.exe` with the desktop app built in, and the static Linux `outpostd` it installs on SSH hosts | Included; connects to a Linux daemon over SSH |
+| `outpost-desktop-…` for Linux and macOS | The window, `outpost` and `outpostd` | Included |
+| Linux tar.gz (x86_64 glibc or musl, ARM64 musl) | `outpost` CLI, `outpostd` daemon, `install.sh`, `uninstall.sh` | Not included |
+| `outpost_…deb` (x86_64) | `outpost` and `outpostd` in `/usr/bin` | Not included |
+| Windows zip, setup and MSI (the MSI for x86_64 only) | `outpost.exe` with the desktop app built in, and the static Linux `outpostd` it installs on SSH hosts | Included; connects to a Linux host over SSH |
 
-On Linux, the release files are enough to run `outpostd` as an SSH host and to use the CLI. To use the desktop app on Linux, build it from a source checkout with Native Shell as described in [docs/building.md](docs/building.md), and point `OUTPOST_APP_DIR` at that checkout. There is no macOS release.
+The files without the window are enough to run `outpostd` as an SSH host and to use the CLI there.
 
 ## Run
 

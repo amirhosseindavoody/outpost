@@ -1448,7 +1448,7 @@ function App() {
     const id = askSessionId();
     const answer = id ? askAnswer(askView()?.transcript.items ?? []) : agents.answer();
     const path = editor.selected();
-    if (!answer.trim() || !path || editor.large()?.path === path) return;
+    if (!answer.trim() || !path || editor.large.of(path)) return;
     const file = editor.files().find((item) => item.path === path);
     if (!file || file.readOnly || editor.viewReadOnly(path)) return;
     const selection = editor.selections(path).at(-1) ?? null;
@@ -4714,7 +4714,7 @@ function App() {
                     colorTools={colorTools}
                     vim={vim}
                     packageDecorations={(path, value) => [...packageColors(path, value), ...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...vim.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
-                    dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
+                    dashboardOpen={() => dashboardPinned() && editor.files().length > 0}
                     renderBlock={renderCenterBlock}
                     canRun={(path) => modules().terminal && runs.canRun(path)}
                     onRun={(path) => { void runs.runFile(path).catch(reportError); }}
