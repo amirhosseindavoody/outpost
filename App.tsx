@@ -145,6 +145,8 @@ import { agentActivity, attentionCount, sortActivity, type Activity, type Activi
 import { createFileTree, type FileTree } from "./src/state/fileTree";
 import { ColorPanel, createColorTools } from "./src/editor/ColorPanel";
 import { createInlayHints } from "./src/editor/inlayHints";
+import { createVimMode } from "./src/vim/mode";
+import { runWindowCommand } from "./src/vim/windowCommands";
 import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
 import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
 import { Welcome } from "./src/welcome/Welcome";
@@ -160,7 +162,7 @@ import {
   worktreeFolderName,
   worktreeRailName,
 } from "./src/worktrees";
-import { emacsBindings, extrasStatus, vimNormalBindings } from "./src/editorExtras";
+import { emacsBindings, extrasStatus } from "./src/editorExtras";
 import { isMarkdownFile } from "./src/MarkdownPreview";
 import { isLatexFile, LatexPreview } from "./src/documents/LatexPreview";
 import { PreviewBlock, previewBlockId, previewTarget } from "./src/blocks/PreviewBlock";
@@ -381,6 +383,8 @@ function App() {
     | {
         toggleProblems: () => void;
         toggleServers: () => void;
+        problemLines: (path: string) => number[];
+        showHover: () => Promise<void>;
         restartLanguageServers: () => Promise<void>;
         showSignatureHelp: () => Promise<void>;
         goToDefinition: () => Promise<void>;
@@ -468,6 +472,15 @@ function App() {
     onError: reportError,
   });
   const colorTools = createColorTools({ editor, enabled: () => effective().colorSwatches });
+  const vim = createVimMode({
+    editor, enabled: () => effective().vim, onError: reportError,
+    open: (path) => { void openFile(path).catch(reportError); },
+    run: (command, path) => {
+      void Promise.resolve(runWindowCommand(command, path, {
+        editor, palette: runCommandById, problems: (file) => editorToolActions?.problemLines(file) ?? [], hover: () => { void editorToolActions?.showHover().catch(reportError); },
+      })).catch(reportError);
+    },
+  });
   const inlayHints = createInlayHints({ editor, enabled: () => effective().inlayHints && modules().lsp && workspaceTrust()?.choice === "trusted" });
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
@@ -2748,6 +2761,7 @@ function App() {
     "git-switch": openBranches,
     "git-blame": blame.toggle,
     "toggle-inlay-hints": inlayHints.toggle,
+    "toggle-vim": () => saveSetting("editor", "vim", effective().vim ? undefined : true),
     "pick-color": () => colorTools.pick(),
     "git-changes": () => changes.show("all"),
     "git-pull": gitActions.pull,
@@ -2784,13 +2798,6 @@ function App() {
           id: "emacs-" + item.command,
           label: item.label,
           detail: "Emacs",
-          icon: "code" as const,
-          run: () => editor.runCommand(item.command),
-        })),
-      vim: vimNormalBindings.map((item) => ({
-          id: "vim-" + item.command,
-          label: item.label,
-          detail: "Vim",
           icon: "code" as const,
           run: () => editor.runCommand(item.command),
         })),
@@ -4873,7 +4880,8 @@ function App() {
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientCommands.waitPaths}
                     colorTools={colorTools}
-                    packageDecorations={(path, value) => [...packageColors(path, value), ...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
+                    vim={vim}
+                    packageDecorations={(path, value) => [...packageColors(path, value), ...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...vim.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
                     canRun={(path) => modules().terminal && runs.canRun(path)}
@@ -5028,6 +5036,9 @@ function App() {
                 label={isCommitted(blame.atCaret()!) ? `${blame.atCaret()!.summary} (${blame.atCaret()!.sha.slice(0, 7)})` : t("blame.uncommitted")}
                 text={blameLabel(blame.atCaret()!)}
                 onPress={() => { const commit = blame.atCaret(); if (commit && isCommitted(commit)) void selectGraphCommit(commit.sha).catch(reportError); }} />
+            </If>
+            <If when={vim.status()}>
+              <StatusItem testID="status-vim" label={t("settings.label.vim")} text={vim.status()} />
             </If>
             <If when={editor.foldCount() > 0}>
               <StatusItem testID="status-folds" label="Folded regions" text={t("status.folded", { count: editor.foldCount() })} />

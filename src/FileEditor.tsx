@@ -84,6 +84,9 @@ import {
   type EditorSplitSide,
   type PersistedEditorLayout,
 } from "./dockLayout";
+import type { VimMode } from "./vim/mode";
+import { hoverAtCaret } from "./vim/windowCommands";
+import { Breadcrumbs } from "./editor/Breadcrumbs";
 import type { ColorTools } from "./editor/ColorPanel";
 import { isUntitledPath, bufferLabel, tabLabel, pathBreadcrumbSegments, type TextEncoding, type LineEnding } from "./editor/labels";
 
@@ -1760,6 +1763,8 @@ export function FileEditor(props: {
     renameSymbol: () => Promise<void>;
     showCodeActions: () => Promise<void>;
     organizeImports: () => Promise<string | undefined>;
+    problemLines: (path: string) => number[];
+    showHover: () => Promise<void>;
   }) => void;
   onWorkspaceFilesMutated?: (paths: string[]) => void;
   onOpenPalette?: (mode: "documentSymbols" | "workspaceSymbols") => void;
@@ -1773,6 +1778,7 @@ export function FileEditor(props: {
   onFileAdded?: (path: string) => void;
   languageToolsEnabled?: () => boolean;
   colorTools?: ColorTools;
+  vim?: VimMode;
   dashboardOpen?: () => boolean;
   /** Draws a block tab's content (settings, a diff, history...). */
   renderBlock?: (id: string) => JSX.Element;
@@ -1803,6 +1809,8 @@ export function FileEditor(props: {
     renameSymbol: () => tools.startRename(),
     showCodeActions: () => tools.triggerCodeActions(),
     organizeImports: () => tools.organizeImports(),
+    problemLines: (path) => tools.items(path).map((item) => item.range.start.line),
+    showHover: () => hoverAtCaret(editor, tools),
   });
   const form = signal<"new" | "save-as" | null>(null);
   const formSource = signal<{ path: string | null; closeAfter: boolean }>({ path: null, closeAfter: false });
@@ -2407,7 +2415,6 @@ export function FileEditor(props: {
           renderPanel={(panel) => {
             const file = () => editor.files().find((entry) => entry.path === panel.id);
             const isSelected = () => editor.selected() === panel.id;
-            const segments = () => pathBreadcrumbSegments(panel.id);
             const viewer = () => editor.viewerOf(panel.id);
             if (isBlockPath(panel.id)) {
               return (
@@ -2441,61 +2448,12 @@ export function FileEditor(props: {
             return (
               <If when={file()}>
                 <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "column", minHeight: 0, minWidth: 0 }}>
-                  <View
-                    testID={isSelected() ? "file-breadcrumbs" : "file-breadcrumbs-" + panel.id}
-                    style={{
-                      height: 24,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: space.base,
-                      paddingHorizontal: space.comfy,
-                      backgroundColor: colors.background,
-                    }}
-                  >
-                    <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.tight }}>
-                      <Each of={segments()} key={(seg) => seg.folderPath ?? seg.label}>
-                        {(seg, idx) => (
-                          <>
-                            <If when={idx() > 0}>
-                              <Icon name="chevron-right" size={layout.iconXs} color={colors.subtle} />
-                            </If>
-                            <If when={seg().folderPath !== null} else={
-                              <View
-                                testID={isSelected() ? "breadcrumb-current" : "breadcrumb-current-" + panel.id}
-                                style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.tight, minWidth: 0 }}
-                              >
-                                <If when={!isUntitledPath(panel.id)}>
-                                  <FileIcon name={seg().label} kind="file" size={layout.iconXs} />
-                                </If>
-                                <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{seg().label}</Text>
-                              </View>
-                            }>
-                              <Button
-                                testID={(isSelected() ? "breadcrumb-" : "breadcrumb-" + panel.id + "-") + seg().folderPath!}
-                                accessibilityLabel={"Reveal folder " + seg().folderPath!}
-                                onPress={() => props.onRevealFolder?.(seg().folderPath!)}
-                                hoverStyle={{ backgroundColor: colors.accent }}
-                                style={{ height: 20, paddingHorizontal: space.snug, borderRadius: radius.sm, justifyContent: "center" }}
-                              >
-                                <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>{seg().label}</Text>
-                              </Button>
-                            </If>
-                          </>
-                        )}
-                      </Each>
-                    </View>
-                    <If when={props.canRun?.(panel.id)}>
-                      <IconButton testID={isSelected() ? "run-file" : "run-file-" + panel.id} icon="play" label={t("run.file")} tooltip={t("run.file")}
-                        size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onRun?.(panel.id)} />
-                    </If>
-                    <If when={isPreviewable(panel.id)}>
-                      <IconButton testID={isSelected() ? "markdown-open-preview" : "markdown-open-preview-" + panel.id} icon="columns-2" label={t("command.toggleMarkdownSplit")} tooltip={t("command.toggleMarkdownSplit")}
-                        size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenPreview?.(panel.id)} />
-                    </If>
-                  </View>
+                  <Breadcrumbs path={panel.id} selected={isSelected()} canRun={props.canRun?.(panel.id) ?? false}
+                    onRevealFolder={(folder) => props.onRevealFolder?.(folder)} onRun={() => props.onRun?.(panel.id)} onOpenPreview={() => props.onOpenPreview?.(panel.id)} />
                   <View style={{ flex: 1, flexDirection: "row", minHeight: 0, minWidth: 0 }}>
                     <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}
                       onMouseUp={(event) => { if (event.button === "left") void props.colorTools?.pressed(panel.id, event.position).catch(props.onError); }}>
+                      {props.vim?.keys(panel.id, props.onFocusChange)}
                       <Editor
                         testID={isSelected() ? "file-view" : "file-view-" + panel.id}
                         ref={(ref) => {
@@ -2522,8 +2480,12 @@ export function FileEditor(props: {
                         onFocus={() => {
                           if (editor.selected() !== panel.id) editor.select(panel.id);
                           props.onFocusChange?.(true);
+                          props.vim?.focused(panel.id);
                         }}
-                        onBlur={() => props.onFocusChange?.(false)}
+                        onBlur={() => {
+                          props.onFocusChange?.(false);
+                          props.vim?.blurred(panel.id);
+                        }}
                         diagnostics={tools.items(panel.id)}
                         decorations={editorDecorations(panel.id, file()!.value)}
                         search={isSelected() && editor.findOpen() && editor.findQuery() ? { query: editor.findQuery(), ...editor.findOptions() } : undefined}
@@ -2550,6 +2512,7 @@ export function FileEditor(props: {
                           const head = selections[selections.length - 1]?.head;
                           if (head) editor.recordCursor(panel.id, head.line + 1, head.column + 1);
                           tools.onSelectionChange(panel.id, selections);
+                          props.vim?.selected(panel.id, selections);
                           if (isSelected() && editor.findOpen()) void editor.refreshCurrentMatchText();
                         }}
                         onContextMenu={(event) => openEditorMenu(panel.id, event.position, { x: event.x, y: event.y })}
@@ -2562,6 +2525,7 @@ export function FileEditor(props: {
                       />
                     </View>
                   </View>
+                  {props.vim?.line(panel.id)}
                 </View>
               </If>
             );

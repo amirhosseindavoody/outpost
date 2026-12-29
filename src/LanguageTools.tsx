@@ -827,7 +827,7 @@ export function createLanguageTools(
 
   function clearHover() { tooltipSequence++; hoverCard.set(null); }
 
-  async function hover(path: string, event: EditorHoverEvent) {
+  async function hover(path: string, event: Pick<EditorHoverEvent, "position" | "diagnostics" | "pageBounds">) {
     const sequence = ++tooltipSequence;
     if (!toolsAllowed() || editor.selected() !== path) return;
     const messages = event.diagnostics.map(({ message, source, code }) =>

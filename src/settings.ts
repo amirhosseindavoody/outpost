@@ -64,6 +64,8 @@ export type EffectiveSettings = {
   trimTrailingWhitespace: boolean;
   insertFinalNewline: boolean;
   showWhitespaces: boolean;
+  /** `editor.vim`: Vim's keys in the editor. */
+  vim: boolean;
   /** `editor.inlayHints`: types and parameter names from the language server, on unless turned off. */
   inlayHints: boolean;
   /** `editor.colorSwatches`: a square before each color in the text, on unless turned off. */
@@ -306,6 +308,7 @@ export function resolveEffectiveSettings(
     insertFinalNewline,
     showWhitespaces,
     inlayHints,
+    vim: clientEditor.vim === true,
     indentGuides,
     colorSwatches: clientEditor.colorSwatches !== false,
     rulers,

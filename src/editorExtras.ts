@@ -26,17 +26,6 @@ export const emacsBindings: KeyBinding[] = [
   { key: "alt+b", command: "moveWordLeft", label: "Emacs: move word left" },
 ];
 
-export const vimNormalBindings: KeyBinding[] = [
-  { key: "h", command: "moveLeft", label: "Vim: move left" },
-  { key: "l", command: "moveRight", label: "Vim: move right" },
-  { key: "j", command: "moveDown", label: "Vim: move down" },
-  { key: "k", command: "moveUp", label: "Vim: move up" },
-  { key: "0", command: "moveLineStart", label: "Vim: move to line start" },
-  { key: "w", command: "moveWordRight", label: "Vim: move word right" },
-  { key: "b", command: "moveWordLeft", label: "Vim: move word left" },
-  { key: "x", command: "deleteForward", label: "Vim: delete character" },
-];
-
 const commandPattern = /^[a-zA-Z]{1,40}$/;
 
 export function sanitizeKeymapMode(value: unknown): KeymapMode {
