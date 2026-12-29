@@ -2,6 +2,7 @@
 
 pub mod desktop;
 pub mod devcontainer;
+pub mod hosts;
 pub mod portable;
 pub mod release;
 pub mod remote;
@@ -267,6 +268,15 @@ impl Target {
 }
 
 fn remote_parts(value: &str) -> Option<(&str, &str)> {
+    // `wsl:<distribution>:<path>`, unless what follows is a path already.
+    if let Some(rest) = value.strip_prefix("wsl:")
+        && let Some(colon) = rest.find(':')
+        && colon > 0
+        && !rest[..colon].contains(['/', '\\', '~'])
+    {
+        let (host, path) = value.split_at("wsl:".len() + colon);
+        return Some((host, &path[1..]));
+    }
     let first_colon = value.find(':')?;
     let delimiter = match value[..first_colon].find('[') {
         Some(open) => value[open..].find("]:")? + open + 1,
@@ -464,28 +474,14 @@ impl Client {
     }
 
     fn ssh(host: &str) -> Result<Self> {
-        let mut command = Command::new("ssh");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let destination = ssh_destination(host);
-        let mut child = command
-            .args([
-                "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "--",
-                &destination,
-                r#"sh -c 'if [ -x "$HOME/.local/share/outpost/bin/outpostd" ]; then exec "$HOME/.local/share/outpost/bin/outpostd" --stdio; else exec outpostd --stdio; fi'"#,
-            ])
+        let mut child = hosts::shell(
+            host,
+            r#"if [ -x "$HOME/.local/share/outpost/bin/outpostd" ]; then exec "$HOME/.local/share/outpost/bin/outpostd" --stdio; else exec outpostd --stdio; fi"#,
+        )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .context("launch OpenSSH client")?;
+            .with_context(|| format!("start {}", if hosts::distribution(host).is_some() { "wsl.exe" } else { "the OpenSSH client" }))?;
         let input = child.stdout.take().unwrap();
         let output = child.stdin.take().unwrap();
         Ok(Self::new(input, output, Some(child)))

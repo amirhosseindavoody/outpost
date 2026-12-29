@@ -5,7 +5,7 @@ use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn expected_version() -> String {
     format!(
@@ -185,40 +185,14 @@ fn parse_probe(output: &str) -> Result<Probe> {
     })
 }
 
-fn command(host: &str, script: &str) -> Command {
-    let mut command = Command::new("ssh");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    command.args([
-        "-T",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "--",
-        &super::ssh_destination(host),
-        &format!(
-            "sh -c \"{}\"",
-            script
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('$', "\\$")
-                .replace('`', "\\`")
-        ),
-    ]);
-    command
-}
-
 fn run(host: &str, script: &str) -> Result<String> {
-    let output = command(host, script)
+    let output = crate::hosts::shell(host, script)
         .output()
         .context("launch OpenSSH client")?;
     ensure!(
         output.status.success(),
-        "SSH command failed: {}",
+        "{} command failed: {}",
+        crate::hosts::way(host),
         String::from_utf8_lossy(&output.stderr).trim()
     );
     String::from_utf8(output.stdout).context("remote output is not UTF-8")
@@ -389,7 +363,7 @@ fn upload_and_install(
     let temp = run(host, CREATE_TEMP)?.trim().to_owned();
     ensure!(temp.starts_with('/'), "invalid remote temporary file path");
     let upload = format!("umask 077; cat > {}", quote(&temp));
-    let mut child = command(host, &upload)
+    let mut child = crate::hosts::shell(host, &upload)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
@@ -433,6 +407,8 @@ fn upload_and_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use std::process::Command;
 
     /// Stands in for the uploaded daemon. Its `--install-into` step uses
     /// flock(1) in place of the real binary's own lock-then-rename, which

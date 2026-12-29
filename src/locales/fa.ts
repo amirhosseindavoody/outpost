@@ -692,6 +692,7 @@ export const fa: Catalog = {
   "command.whatsNew": "به‌روزرسانی: نمایش تازه‌های این نسخه",
   "preview.edit": "ویرایش همین‌جا",
   "preview.read": "بازگشت به خواندن",
+  "workspace.openInWsl": "پوشه‌ای در {name} (WSL)",
   "servers.ask": "این پروژه کارسازهای زبان خود را انتخاب می‌کند ({choice}). استفاده شوند؟",
   "servers.own": "کارساز خود پروژه",
   "servers.use": "استفاده شوند",

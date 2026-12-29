@@ -692,6 +692,7 @@ export const zhHant: Catalog = {
   "command.whatsNew": "更新：顯示此版本的新內容",
   "preview.edit": "在此編輯",
   "preview.read": "返回閱讀",
+  "workspace.openInWsl": "{name} (WSL) 中的資料夾",
   "servers.ask": "此專案指定了語言伺服器（{choice}）。要使用嗎？",
   "servers.own": "專案自帶的",
   "servers.use": "使用",

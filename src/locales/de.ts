@@ -692,6 +692,7 @@ export const de: Catalog = {
   "command.whatsNew": "Updates: Neues in dieser Version zeigen",
   "preview.edit": "Hier bearbeiten",
   "preview.read": "Zurück zum Lesen",
+  "workspace.openInWsl": "Ein Ordner in {name} (WSL)",
   "servers.ask": "Dieses Projekt wählt seine Sprachserver ({choice}). Verwenden?",
   "servers.own": "der des Projekts",
   "servers.use": "Verwenden",

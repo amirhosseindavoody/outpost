@@ -826,6 +826,11 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// The WSL distributions of this computer, for opening a folder in one.
+    pub async fn wsl_distributions() -> Result<Vec<String>, String> {
+        blocking(outpost::hosts::distributions).await.map_err(|error| error.to_string())
+    }
+
     /// Whether outpost has never run here: neither its settings nor its state
     /// are on disk yet.
     pub fn first_launch() -> bool {

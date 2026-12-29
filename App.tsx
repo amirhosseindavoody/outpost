@@ -152,6 +152,7 @@ import { runWindowCommand } from "./src/vim/windowCommands";
 import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
 import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
 import { Welcome } from "./src/welcome/Welcome";
+import { WslChoices, distributionOf } from "./src/workspace/WslChoices";
 import { createFormatter } from "./src/format";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
 import { trustState, type WorkspaceTrustState } from "./src/state/trust";
@@ -1178,7 +1179,7 @@ function App() {
 
   async function switchWorkspace(item: NamedWorkspace, approveUpgrade = false) {
     if (!approveUpgrade && isActiveWorkspaceItem(item)) return;
-    if (!modules().ssh && !item.target.startsWith("/")) {
+    if (!modules().ssh && !/^(\/|wsl:)/.test(item.target)) {
       reportError(new Error(t("module.sshOff")));
       return;
     }
@@ -4030,6 +4031,10 @@ function App() {
                       onChange={({ value }) => workspaceTargetInput.set(value)}
                       onSubmit={saveWorkspaceForm}
                       style={styles.compactInput} />
+                    <WslChoices onPick={(target) => {
+                      workspaceTargetInput.set(target);
+                      if (!workspaceName().trim()) workspaceName.set(distributionOf(target) ?? "");
+                    }} />
                     <View style={{ flexDirection: "row", gap: space.cozy }}>
                       <Button testID="workspace-save" onPress={saveWorkspaceForm} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
                         <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Save</Text>

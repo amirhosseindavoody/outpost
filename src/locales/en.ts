@@ -692,6 +692,7 @@ export const en: Catalog = {
   "command.whatsNew": "Updates: Show what's new in this version",
   "preview.edit": "Edit here",
   "preview.read": "Back to reading",
+  "workspace.openInWsl": "A folder in {name} (WSL)",
   "servers.ask": "This project picks its language servers ({choice}). Use them?",
   "servers.own": "the project's own",
   "servers.use": "Use them",
