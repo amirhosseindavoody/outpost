@@ -22,6 +22,9 @@ mod memory;
 mod names;
 mod packages;
 mod ports;
+#[cfg(all(test, unix))]
+#[path = "../tests/support/program.rs"]
+mod program;
 mod pty;
 mod runtime;
 mod search;

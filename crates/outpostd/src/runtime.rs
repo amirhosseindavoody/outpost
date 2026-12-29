@@ -598,13 +598,7 @@ mod tests {
 
     fn echo_kind(dir: &Path) -> crate::packages::Kind {
         let script = dir.join("echo");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nread start\necho '{\"type\":\"view\",\"tree\":{\"items\":[{\"type\":\"text\",\"text\":\"hi\"}]}}'\necho '{\"type\":\"activity\",\"activity\":\"working\"}'\necho 'oops' >&2\nwhile read line; do\n  req=$(echo \"$line\" | sed -n 's/.*\"req\":\\([0-9]*\\).*/\\1/p')\n  echo \"{\\\"type\\\":\\\"result\\\",\\\"req\\\":$req,\\\"value\\\":{\\\"echo\\\":true}}\"\ndone\n",
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&script, "#!/bin/sh\nread start\necho '{\"type\":\"view\",\"tree\":{\"items\":[{\"type\":\"text\",\"text\":\"hi\"}]}}'\necho '{\"type\":\"activity\",\"activity\":\"working\"}'\necho 'oops' >&2\nwhile read line; do\n  req=$(echo \"$line\" | sed -n 's/.*\"req\":\\([0-9]*\\).*/\\1/p')\n  echo \"{\\\"type\\\":\\\"result\\\",\\\"req\\\":$req,\\\"value\\\":{\\\"echo\\\":true}}\"\ndone\n");
         crate::packages::Kind {
             kind: "dev.test.echo/echo".into(),
             package: "dev.test.echo".into(),

@@ -3,12 +3,14 @@
 
 #![allow(dead_code)]
 
+mod program;
+pub use program::write_program;
+
 use outpost_protocol::{
     Request, Response, StreamEvent, TrustChoice, VERSION, read_frame, write_frame,
 };
 use std::fs;
 use std::io::{self, BufReader};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -46,12 +48,7 @@ impl Daemon {
         fs::create_dir_all(&bin).unwrap();
         let curl = bin.join("curl");
         if !curl.exists() {
-            fs::write(
-                &curl,
-                "#!/bin/sh\necho 'downloads are disabled in daemon tests' >&2\nexit 1\n",
-            )
-            .unwrap();
-            fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&curl, "#!/bin/sh\necho 'downloads are disabled in daemon tests' >&2\nexit 1\n");
         }
         let command = Self::command(temp.path());
         Self::launch(temp, command)

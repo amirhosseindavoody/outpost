@@ -5102,19 +5102,14 @@ fn managed_lsp_prefetches_on_open_and_reports_install_failure() {
     let bin = temp.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let curl = bin.join("curl");
-    fs::write(
-        &curl,
-        r#"#!/bin/sh
+    support::write_program(&curl, r#"#!/bin/sh
 marker="${0%/*}/../finish-download"
 while [ -d "${0%/*}" ] && [ ! -f "$marker" ]; do
   sleep 0.05
 done
 echo 'fake download error' >&2
 exit 7
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+"#);
     let daemon = Daemon::start_with_config(
         temp,
         serde_json::json!({
@@ -5195,9 +5190,7 @@ fn managed_lsp_starts_the_cached_executable() {
     let install = temp.path().join("cache/outpost/lsp/json/0.1.0");
     fs::create_dir_all(&install).unwrap();
     let binary = install.join("light-json-lsp");
-    fs::write(
-        &binary,
-        r#"#!/usr/bin/env python3
+    support::write_program(&binary, r#"#!/usr/bin/env python3
 import json, sys
 while True:
     header = sys.stdin.buffer.readline()
@@ -5215,9 +5208,7 @@ while True:
     payload = json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': replies.get(request['method'])}).encode()
     sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(payload) + payload)
     sys.stdout.buffer.flush()
-"#,
-    ).unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+"#);
     let daemon = Daemon::start_with_config(
         temp,
         serde_json::json!({

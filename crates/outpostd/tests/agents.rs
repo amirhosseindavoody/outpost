@@ -178,9 +178,7 @@ fn copilot_default_uses_recorded_acp_sessions() {
     )
     .unwrap();
     let program = bin.join("copilot");
-    fs::write(
-        &program,
-        r#"#!/usr/bin/python3
+    support::write_program(&program, r#"#!/usr/bin/python3
 import json, pathlib, sys
 
 root = pathlib.Path(__file__).parent
@@ -203,10 +201,7 @@ for line in sys.stdin:
         response = recorded["unauthenticated"]
     response["id"] = request["id"]
     print(json.dumps(response), flush=True)
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+"#);
     let mut daemon = Daemon::start_with_config(temp, serde_json::json!({}));
     let workspace = daemon.workspace();
     let mut client = daemon.stdio();
@@ -723,19 +718,14 @@ fn one_shot_agent_finishes_after_its_process_exits() {
 fn codex_replays_context_if_the_interrupted_process_holds_the_thread() {
     let temp = support::folder();
     let command = temp.path().join("mock-codex");
-    fs::write(
-        &command,
-        r#"#!/usr/bin/python3
+    support::write_program(&command, r#"#!/usr/bin/python3
 import json, sys
 if sys.argv[1:3] == ["exec", "resume"]:
     sys.exit("Error: thread/resume failed: thread already has an active writer")
 print(json.dumps({"type": "thread.started", "thread_id": "test-thread"}))
 print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": sys.argv[-1]}}))
 print(json.dumps({"type": "turn.completed"}))
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+"#);
     let config = serde_json::json!({
         "agents": [{"name": "Mock Codex", "command": command, "backend": "codex"}]
     });
@@ -892,10 +882,7 @@ for raw in sys.stdin:
         break
 "#
     );
-    fs::write(&program, script).unwrap();
-    let mut permissions = fs::metadata(&program).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&program, permissions).unwrap();
+    support::write_program(&program, &script);
     program
 }
 
