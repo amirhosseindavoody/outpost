@@ -350,6 +350,32 @@ mod system {
             .output();
     }
 
+    /// Every process: its parent and the name of its program.
+    pub fn processes() -> std::collections::HashMap<u32, (u32, String)> {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+        };
+        let mut found = std::collections::HashMap::new();
+        // SAFETY: the entry says its own size, as the calls need, and the snapshot is closed once.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return found;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                let name = entry.szExeFile.split(|unit| *unit == 0).next().unwrap_or_default();
+                found.insert(entry.th32ProcessID, (entry.th32ParentProcessID, String::from_utf16_lossy(name)));
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+        }
+        found
+    }
+
     /// Ends a program, and the one behind it where it is a `.cmd` file.
     pub fn stop(child: &mut Child) -> io::Result<()> {
         kill_group(child);

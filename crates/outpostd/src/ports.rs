@@ -2,7 +2,8 @@
 //! server in a terminal shows up here, so the window can offer to open it
 //! (forwarded over SSH when the workspace is remote). Linux reads
 //! `/proc/net/tcp*` for sockets in the LISTEN state and `/proc/<pid>/fd` to
-//! find the process that holds each one. macOS asks `lsof` and `ps`.
+//! find the process that holds each one. macOS asks `lsof` and `ps`,
+//! and Windows `netstat`.
 
 #[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
@@ -168,7 +169,7 @@ fn root_of(mut pid: u32, roots: &[u32], parents: &HashMap<u32, u32>) -> Option<u
     None
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 pub fn find(roots: &[u32]) -> Vec<Found> {
     let run = |program: &str, args: &[&str]| {
         let output = std::process::Command::new(program).args(args).output().ok()?;
@@ -187,7 +188,7 @@ pub fn find(roots: &[u32]) -> Vec<Found> {
 }
 
 /// `ps -axo pid=,ppid=` as each process's parent.
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, target_os = "macos"))]
 fn parse_ps(text: &str) -> HashMap<u32, u32> {
     text.lines()
         .filter_map(|line| {
@@ -198,7 +199,7 @@ fn parse_ps(text: &str) -> HashMap<u32, u32> {
 }
 
 /// `lsof -Fpcn`: a line per field, its first letter saying which.
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, target_os = "macos"))]
 fn parse_lsof(text: &str, roots: &[u32], parents: &HashMap<u32, u32>) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
     let (mut pid, mut command) = (0, "");
@@ -226,6 +227,39 @@ fn parse_lsof(text: &str, roots: &[u32], parents: &HashMap<u32, u32>) -> Vec<Fou
     found
 }
 
+#[cfg(windows)]
+pub fn find(roots: &[u32]) -> Vec<Found> {
+    if roots.is_empty() {
+        return Vec::new();
+    }
+    let Ok(output) = std::process::Command::new("netstat").args(["-ano", "-p", "TCP"]).output() else {
+        return Vec::new();
+    };
+    parse_netstat(&String::from_utf8_lossy(&output.stdout), roots, &crate::host::processes())
+}
+
+/// `netstat -ano -p TCP`: address, other end, state and pid. A listener has no
+/// other end; its state is a word of the system's language.
+#[cfg(any(test, windows))]
+fn parse_netstat(text: &str, roots: &[u32], processes: &HashMap<u32, (u32, String)>) -> Vec<Found> {
+    let parents = processes.iter().map(|(pid, (parent, _))| (*pid, *parent)).collect();
+    let mut found: Vec<Found> = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let ["TCP", address, "0.0.0.0:0", .., pid] = fields[..] else { continue };
+        let Some((address, port)) = address.rsplit_once(':') else { continue };
+        let (Ok(port), Ok(pid)) = (port.parse(), pid.parse()) else { continue };
+        let Some(root_pid) = root_of(pid, roots, &parents) else { continue };
+        if found.iter().any(|known| known.port == port) {
+            continue;
+        }
+        let command = processes.get(&pid).map(|(_, name)| name.trim_end_matches(".exe").to_owned());
+        found.push(Found { port, address: address.into(), pid, command: command.unwrap_or_default(), root_pid });
+    }
+    found.sort_by_key(|port| port.port);
+    found
+}
+
 /// The parent pid from `/proc/<pid>/stat` (the field after the command name).
 #[cfg(target_os = "linux")]
 fn parent_of(pid: u32) -> Option<u32> {
@@ -244,6 +278,18 @@ fn command_of(pid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_netstat_in_any_language() {
+        let text = "\r\nAktive Verbindungen\r\n\r\n  Proto  Lokale Adresse  Remoteadresse  Status  PID\r\n  TCP    127.0.0.1:5173         0.0.0.0:0              ABH\u{d6}REN       30\r\n  TCP    0.0.0.0:445  0.0.0.0:0  LISTENING  4\r\n  TCP    127.0.0.1:5200  127.0.0.1:5173  HERGESTELLT  30\r\n";
+        let processes = HashMap::from([
+            (30, (20, "node.exe".to_owned())),
+            (20, (10, "cmd.exe".to_owned())),
+            (4, (0, "System".to_owned())),
+        ]);
+        let found = parse_netstat(text, &[10], &processes);
+        assert_eq!(found, [Found { port: 5173, address: "127.0.0.1".into(), pid: 30, command: "node".into(), root_pid: 10 }]);
+    }
 
     #[test]
     fn reads_what_lsof_and_ps_print_on_a_mac() {

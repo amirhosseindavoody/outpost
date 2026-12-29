@@ -4,7 +4,7 @@ The app reaches a daemon in one of four ways. Whichever it uses, the protocol on
 
 | Target | How you open it | How the app connects |
 | --- | --- | --- |
-| Local folder (Linux, macOS) | `outpost /path` | The per-user Unix socket. The app starts the daemon if none is running. |
+| Local folder | `outpost /path`, or `outpost.exe C:\path` | The per-user Unix socket, which Windows has too. The app starts the daemon if none is running; on Windows from a copy in `%LOCALAPPDATA%\outpost\daemon`, so that an update never meets a running program. |
 | SSH host | `outpost ssh user@host:/path`, or a name from `remotes.json` | `ssh host outpostd --stdio`. The gateway relays frames to that host's daemon socket. |
 | WSL, from Windows | `outpost.exe wsl:<distribution>:<path>`, or a distribution's name in the project menu's **Add** form | As an SSH host, with `wsl.exe` in place of `ssh`: the distribution needs no SSH server. Its ports are already on this computer's `localhost`. |
 | Dev container | Palette: **Dev Container: Reopen in Container**, or `outpost devcontainer open` | The app copies `outpostd` into the container and runs it with `docker exec`. The target is `container:<id>:<path>`. |
@@ -17,9 +17,11 @@ SSH carries only frames: it allocates no terminal, uses stdout for frames and st
 
 Before it opens the stream, the app makes sure the host has a daemon that speaks its protocol version:
 
-1. It probes the host: Linux or macOS on x86-64 or ARM64, and whether `outpostd` is already in `~/.local/share/outpost/bin` or on `PATH`.
+1. It probes the host: Linux, macOS or Windows on x86-64 or ARM64, and whether `outpostd` is already in `~/.local/share/outpost/bin` or on `PATH`.
 2. If the daemon is missing or a different version, it uploads one (a local build, one that came with the app, or this version's from the GitHub release, checked and kept in `~/.cache/outpost`) and installs it under a lock.
 3. If an older daemon is running with clients attached, the window asks before it replaces it, because that ends those clients' terminals.
+
+A **Windows host** needs its [OpenSSH server](https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse), with cmd or PowerShell as its shell. The probe for Linux fails there, so the app asks for the system's name and goes on with PowerShell scripts, sent encoded so that both shells read them the same (`crates/outpost/src/windows_host.rs`). The daemon goes to `%LOCALAPPDATA%\outpost\bin`. `outpost ssh me@pc:C:/work` opens a folder there. Paths have `/` everywhere in outpost.
 
 Saved names live in `remotes.json` next to `client.json` and are listed by `outpost remotes`. The workspace rail in the project menu also keeps named local and SSH workspaces.
 

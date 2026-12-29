@@ -85,7 +85,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 57 | Terminal | Run the current Python or shell file | has | The ▷ button above the text, or the palette |
 | 58 | Remote | Linux hosts over SSH | has | Edit, search, format, Git, terminals |
 | 59 | Remote | macOS hosts | has | Tested on GitHub's Macs, not from another computer yet |
-| 60 | Remote | Windows hosts | lacks | The daemon needs Unix sockets and terminals |
+| 60 | Remote | Windows hosts | part | Built, and being tried |
 | 61 | Remote | WSL folders from Windows | has | `wsl:<distribution>:<path>`, no SSH server needed |
 | 62 | Plugins | Commands | has | Packages |
 | 63 | Plugins | Themes | has | A package lists theme files |

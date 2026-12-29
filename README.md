@@ -51,7 +51,7 @@ The Linux app needs GTK 4 and a system from 2024 or later (Ubuntu 24.04, Debian 
 | `outpost-desktop-…` for Linux and macOS | The window, `outpost` and `outpostd` | Included |
 | Linux tar.gz (x86_64 glibc or musl, ARM64 musl) | `outpost` CLI, `outpostd` daemon, `install.sh`, `uninstall.sh` | Not included |
 | `outpost_…deb` (x86_64) | `outpost` and `outpostd` in `/usr/bin` | Not included |
-| Windows zip, setup and MSI (the MSI for x86_64 only) | `outpost.exe` with the desktop app built in, and the static Linux `outpostd` it installs on SSH hosts | Included; connects to a Linux host over SSH |
+| Windows zip, setup and MSI (the MSI for x86_64 only) | `outpost.exe` with the desktop app built in, `outpostd.exe` for folders of the computer itself, and the static Linux `outpostd` it installs on SSH hosts | Included |
 
 The files without the window are enough to run `outpostd` as an SSH host and to use the CLI there.
 

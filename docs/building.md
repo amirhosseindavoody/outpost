@@ -106,14 +106,16 @@ JSON and JSONC use standalone [light-json-lsp](https://github.com/libkakashi/lig
 
 ## Portable Windows client
 
-On Windows, use Native Shell 0.11.1 and the MSVC Rust toolchain. Build the embedded client to connect to a Linux daemon over OpenSSH.
+On Windows, use Native Shell 0.11.1 and the MSVC Rust toolchain. Build the embedded client, and the daemon for folders of the computer itself.
 
 1. Run these commands from your Windows checkout:
 
 ```powershell
 nsh build --release -o .nsh/out/windows-portable-bundle
 cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path windows/Cargo.toml
-.\windows\target\x86_64-pc-windows-msvc\release\outpost.exe ssh user@host:/path/to/project
+cargo build --locked --release -p outpostd
+Copy-Item target\release\outpostd.exe windows\target\x86_64-pc-windows-msvc\release\
+.\windows\target\x86_64-pc-windows-msvc\release\outpost.exe C:\path\to\project
 ```
 
 ### Build the Windows client on Linux
