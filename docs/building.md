@@ -206,7 +206,7 @@ Run these commands to check and test the workspace:
 
 ```sh
 nsh check
-nsh test
+python3 scripts/test-app.py
 cargo build --locked
 cargo test --locked
 ```
