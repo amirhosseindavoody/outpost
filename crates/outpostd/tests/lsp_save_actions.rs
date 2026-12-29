@@ -51,7 +51,7 @@ while True:
 "#;
 
 fn save_actions(target: &str, allowed: &[&str]) -> (Vec<WorkspaceEditBufferUpdate>, Value, String) {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::folder();
     let script = temp.path().join("server.py");
     fs::write(&script, SERVER).unwrap();
     let daemon = Daemon::start_with_config(
