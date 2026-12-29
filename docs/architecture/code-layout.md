@@ -77,5 +77,5 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 ## Tests
 
 - `cargo test --locked` covers the crates; `cargo test --manifest-path ext/outpost-native/Cargo.toml` covers the native module.
-- `nsh check` type-checks the TSX app, and `nsh test` runs the `*.test.tsx` and `*.test.ts` files headless.
+- `nsh check` type-checks the TSX app, and `nsh test` runs the `*.test.tsx` and `*.test.ts` files headless. `python3 scripts/test-app.py` runs them all side by side, which takes a few minutes instead of a quarter of an hour.
 - `ci/live/*.live.tsx` drive the running app on a debug runner. `ci/live/docs-screenshots.live.tsx` takes the screenshots in `docs/images`.
