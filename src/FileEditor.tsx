@@ -28,6 +28,7 @@ import {
   type PersistedSearchOptions,
 } from "./editorSearch";
 import { remapMovedPath } from "./explorerOps";
+import { openEditorMenu } from "./editor/contextMenu";
 import { LargeFileView, openLargeFile, type LargeFile } from "./LargeFile";
 import {
   BUILT_IN_OPENERS,
@@ -2060,35 +2061,6 @@ export function FileEditor(props: {
     }
   }
 
-  function openEditorMenu(path: string, position: { line: number; column: number }, at: Point) {
-    void Menu.popup([
-      { label: "Fold", onSelect: () => editor.runCommand("fold", path) },
-      { label: "Unfold", onSelect: () => editor.runCommand("unfold", path) },
-      { label: "Toggle Line Comment", onSelect: () => editor.runCommand("toggleComment", path) },
-      { label: "Add Cursor Above", onSelect: () => editor.runCommand("addCaretAbove", path) },
-      { label: "Add Cursor Below", onSelect: () => editor.runCommand("addCaretBelow", path) },
-      { label: "Select Next Occurrence", onSelect: () => editor.runCommand("selectNextOccurrence", path) },
-      { type: "separator" },
-      { label: "Find in File...", onSelect: () => { void editor.openFind("find"); } },
-      { label: "Replace in File...", onSelect: () => { void editor.openFind("replace"); } },
-      { label: "Query Replace...", onSelect: () => { void editor.openFind("queryReplace"); } },
-      { type: "separator" },
-      { label: t("command.goToDefinition"), onSelect: () => { void tools.goToDefinitionAt(path, position); } },
-      { label: "Find References", onSelect: () => { void tools.findLocations("references", path, position); } },
-      { label: "Go to Implementation", onSelect: () => { void tools.findLocations("implementation", path, position); } },
-      { type: "separator" },
-      ...(props.colorTools?.canChange(path, position) ? [{ label: t("color.change"), onSelect: () => perform(props.colorTools!.pick(path, position)) }] : []),
-      { label: "Rename Symbol...", onSelect: () => { void tools.startRename(path, position); } },
-      { label: t("lsp.codeActionsMenu"), onSelect: () => { void tools.requestCodeActionsAt(path, position, { origin: at, size: { width: 1, height: 1 } }); } },
-      { type: "separator" },
-      { label: "Go to Symbol in Editor...", onSelect: () => props.onOpenPalette?.("documentSymbols") },
-      { label: "Go to Symbol in Workspace...", onSelect: () => props.onOpenPalette?.("workspaceSymbols") },
-      { type: "separator" },
-      { label: "Back", disabled: !editor.nav.canGoBack(), onSelect: () => perform(editor.goBack()) },
-      { label: "Forward", disabled: !editor.nav.canGoForward(), onSelect: () => perform(editor.goForward()) },
-    ], at).catch(props.onError);
-  }
-
   return (
     <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
       <If when={!editor.files().length}>
@@ -2512,7 +2484,7 @@ export function FileEditor(props: {
                           props.vim?.selected(panel.id, selections);
                           if (isSelected() && editor.findOpen()) void editor.refreshCurrentMatchText();
                         }}
-                        onContextMenu={(event) => openEditorMenu(panel.id, event.position, { x: event.x, y: event.y })}
+                        onContextMenu={(event) => openEditorMenu({ editor, tools, colorTools: props.colorTools, perform, onOpenPalette: props.onOpenPalette, onError: props.onError }, panel.id, event.position, { x: event.x, y: event.y })}
                         onChange={({ value }) => {
                           const previous = editor.files().find((entry) => entry.path === panel.id)?.value ?? "";
                           editor.edit(panel.id, value);
