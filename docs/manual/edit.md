@@ -52,9 +52,9 @@ To select all places in one step, use **Select all occurrences**.
 
 To add a cursor on the line above or below, use **Add cursor above** or **Add cursor below**.
 
-To select a column of text, hold <kbd>Alt+Shift</kbd> and drag.
+To select a column of text, hold <kbd>Alt+Shift</kbd> and drag. On Linux, hold <kbd>Ctrl+Alt</kbd> and drag.
 
-Press <kbd>Esc</kbd> to go back to one cursor.
+To go back to one cursor, click in the text.
 
 ## Change lines
 
