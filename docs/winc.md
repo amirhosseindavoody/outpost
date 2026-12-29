@@ -85,7 +85,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 57 | Terminal | Run the current Python or shell file | has | The ▷ button above the text, or the palette |
 | 58 | Remote | Linux hosts over SSH | has | Edit, search, format, Git, terminals |
 | 59 | Remote | macOS hosts | has | Tested on GitHub's Macs, not from another computer yet |
-| 60 | Remote | Windows hosts | part | Built, and being tried |
+| 60 | Remote | Windows hosts | has | With Windows' own OpenSSH server; tried on a Windows Server 2025, connecting to itself |
 | 61 | Remote | WSL folders from Windows | has | `wsl:<distribution>:<path>`, no SSH server needed |
 | 62 | Plugins | Commands | has | Packages |
 | 63 | Plugins | Themes | has | A package lists theme files |
@@ -109,13 +109,14 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 81 | Command line | Open a folder, `file:line:column`, `--wait`, standard input | has | `outpost open`, `outpost show` |
 | 82 | Command line | Add a folder to the current window | has | `outpost open <folder>`, or `outpost -a <folder>` |
 | 83 | Command line | `file line column` as separate words | has | |
-| 84 | Platforms | macOS app | lacks | |
+| 93 | Command line | Install the command from the app, on macOS and for the AppImage | has | "Terminal command: Install outpost" in the palette |
+| 84 | Platforms | macOS app | has | From the next release on, for Apple silicon and Intel; built, tested and opened on GitHub's Macs. Unsigned, so macOS asks before the first start |
 | 85 | Platforms | Linux app packages (AppImage, deb, rpm, Arch) | has | From the next release on |
-| 86 | Platforms | Linux ARM64 | part | Daemon builds; not released or run |
+| 86 | Platforms | Linux ARM64 | has | From the next release on; built, installed and opened on an ARM64 computer |
 | 87 | Platforms | Windows installers (NSIS, MSI) | has | From the next release on; unsigned |
 | 88 | Platforms | Windows portable ZIP | has | |
 | 89 | Platforms | Portable `data` folder beside the program | has | [Make the folder](building.md#a-portable-copy-on-windows) |
-| 90 | Platforms | Windows ARM64 | lacks | |
+| 90 | Platforms | Windows ARM64 | has | From the next release on; built and its daemon tested on an ARM64 computer |
 | 91 | Platforms | Homebrew, winget, Scoop, Arch repository | part | The files to hand in are written with each release; handing them in is yours |
 | 92 | Speed | Published startup, memory, scrolling and typing numbers | has | [How fast outpost is](performance.md) |
 
