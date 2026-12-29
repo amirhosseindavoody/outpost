@@ -291,6 +291,7 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
     let dist = root.join("dist");
     let output = Command::new("sh")
         .arg(repo_root().join("scripts/package-windows.sh"))
+        .env_remove("OUTPOST_ALL_FORMATS")
         .env("OUTPOST_WINDOWS_EXE", &exe)
         .env("OUTPOST_WINDOWS_DAEMON", &daemon)
         .env("OUTPOST_PACKAGE_DIST", &dist)
