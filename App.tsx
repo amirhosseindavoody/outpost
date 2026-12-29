@@ -3237,7 +3237,11 @@ function App() {
     generation: () => workspaceGeneration(),
     root: () => workspace()?.root ?? null,
     openFile: (path, location) => openFile(path, location),
-    openFolder: showFolder,
+    openFolder: async (path) => {
+      // A command can arrive while the window still loads its workspace.
+      for (let wait = 0; wait < 100 && (busy() || switchingWorkspace()); wait++) await new Promise((done) => setTimeout(() => done(null), 50));
+      return await showFolder(path);
+    },
     isFileOpen: (path) => editor.files().some((file) => file.path === path),
     lastError: () => error(),
     actions: () => commands(),
