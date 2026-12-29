@@ -54,7 +54,9 @@ function utf8Text(bytes: Uint8Array): string | undefined {
 }
 
 export function sanitizeOscTitle(value: string): string {
-  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, "").trim()
+    // Windows names a console after its program: "Administrator: C:\…\pwsh.exe".
+    .replace(/^(?:[^:\\]+: )?[A-Za-z]:\\(?:[^\\]+\\)*([^\\]+)\.exe$/i, "$1");
   return cleaned.length > TITLE_LIMIT ? cleaned.slice(0, TITLE_LIMIT) : cleaned;
 }
 
