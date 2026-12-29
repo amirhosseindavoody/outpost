@@ -4,6 +4,10 @@ description: Puts the nsh command on PATH, from the cache where there is one. Bu
 runs:
   using: composite
   steps:
+    # A program built on a newer Linux doesn't start on an older one.
+    - id: image
+      shell: bash
+      run: echo "name=${ImageOS:-$RUNNER_OS}" >> "$GITHUB_OUTPUT"
     - name: Restore Native Shell
       id: nsh
       uses: actions/cache/restore@v4
@@ -11,7 +15,7 @@ runs:
         path: |
           ~/.cargo/bin/nsh
           ~/.cargo/bin/nsh.exe
-        key: nsh-cli-0.11.1-${{ runner.os }}-${{ runner.arch }}
+        key: nsh-cli-0.11.1-${{ steps.image.outputs.name }}-${{ runner.arch }}
     - name: Install Native Shell
       if: steps.nsh.outputs.cache-hit != 'true'
       shell: bash
@@ -23,4 +27,4 @@ runs:
         path: |
           ~/.cargo/bin/nsh
           ~/.cargo/bin/nsh.exe
-        key: nsh-cli-0.11.1-${{ runner.os }}-${{ runner.arch }}
+        key: nsh-cli-0.11.1-${{ steps.image.outputs.name }}-${{ runner.arch }}
