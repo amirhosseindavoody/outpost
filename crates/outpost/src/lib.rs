@@ -1,6 +1,8 @@
 //! Shared launcher arguments and synchronous daemon client.
 
 pub mod devcontainer;
+pub mod portable;
+pub mod release;
 pub mod remote;
 pub mod remotes;
 pub mod update;

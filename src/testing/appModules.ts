@@ -62,6 +62,8 @@ export function modules() {
       "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" }),
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
       "WorkspaceHost.firstLaunch": false,
+      "Releases.justUpdated": false,
+      "Releases.latest": () => { throw new Error("no network"); },
       "WorkspaceHost.clientState": () => "{}",
       "WorkspaceHost.clientStateUpdate": (json: string) => json,
       // One repository, around the workspace, that nobody has written in.

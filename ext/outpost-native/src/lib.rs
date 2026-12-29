@@ -6,6 +6,7 @@
 //! - `stream`: the pushed event stream for terminals and workspace events,
 //! - `config`: client-side state, configuration, theme and locale files,
 //! - `terminal`: terminal output decoding,
+//! - `updates`: new releases of outpost itself,
 //! - `devcontainer`: background dev container jobs,
 //! - `paste`: images pasted into a file, saved beside it,
 //! - `peers`: other hosts open in the same window, and copies between hosts.
@@ -22,6 +23,7 @@ mod peers;
 mod repositories;
 mod stream;
 mod terminal;
+mod updates;
 mod viewer;
 
 use nsh_core::prelude::*;
@@ -32,4 +34,5 @@ pub use host::WorkspaceHost;
 #[native_module("outpost-native")]
 fn native(registry: &mut Registry) {
     registry.module::<WorkspaceHost>();
+    registry.module::<updates::Releases>();
 }
