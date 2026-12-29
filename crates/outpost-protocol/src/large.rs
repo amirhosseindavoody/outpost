@@ -41,12 +41,15 @@ pub enum LargeOp {
     LineStart {
         line: u64,
     },
-    /// Looks for `query` from `from` through the next stretch of the document.
+    /// Looks for `query` from `from` through the next stretch of the document, or
+    /// with `back` for the last one that starts before `from`.
     Search {
         query: String,
         from: u64,
         #[serde(default, skip_serializing_if = "is_false")]
         ignore_case: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        back: bool,
     },
     Close,
 }

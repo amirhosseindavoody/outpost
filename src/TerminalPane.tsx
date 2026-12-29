@@ -1,3 +1,4 @@
+import { holdMenu } from "./ui/holdMenu";
 import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, platform, signal } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
@@ -62,7 +63,6 @@ const terminalInset = { x: space.base, y: space.snug };
 /** Windows terminals paste with Ctrl+V; elsewhere Ctrl+V stays the shell's literal-next key. */
 const pasteKeys = platform.os === "windows" ? ["ctrl+shift+v", "ctrl+v"] : ["ctrl+shift+v"];
 const buttonText = { color: colors.primary, fontSize: fontSize.sm };
-
 /** How long a primary release waits for drag motion that shows the button is still down. */
 const PRIMARY_RELEASE_DELAY_MS = 80;
 
@@ -706,8 +706,8 @@ export function TerminalPane(props: {
                       <Each of={pane().tabs} key={(tab) => tab.id}>
                         {(tab) => (
                           <View class="group" style={{ flexDirection: "row", alignItems: "center", height: 24, paddingRight: space.tight, borderRadius: radius.base, backgroundColor: pane().active === tab().id ? colors.selected : "transparent" }}>
-                            <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)} tooltip={tabLabel(tab())}
-                              onContextMenu={(event) => openTabMenu(tab().id, event.pagePosition)} style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: 24, paddingLeft: space.base, paddingRight: space.snug }}>
+                            <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)} tooltip={tabLabel(tab())} {...holdMenu((at) => openTabMenu(tab().id, at))}
+                              style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: 24, paddingLeft: space.base, paddingRight: space.snug }}>
                               <Icon name="terminal" size={layout.iconXs} color={colors.muted} />
                               <Text testID={"terminal-tab-label-" + tab().id} style={{ color: pane().active === tab().id ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{shortLabel(tab())}</Text>
                             </Button>

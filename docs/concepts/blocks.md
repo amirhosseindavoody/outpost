@@ -10,7 +10,7 @@ Everything in the [dock](#the-dock) has a dock id inside the window, and a block
 
 | Dock id | Block id | Block |
 | --- | --- | --- |
-| a workspace path, such as `src/main.rs` | `editor:src/main.rs`, or the viewer's kind (`table:`, `image:`, `hex:`, `ansi:`, `archive:`) | A file, shown by the opener the [opener registry](openers.md) picks. |
+| a workspace path, such as `src/main.rs` | `editor:src/main.rs`, or the viewer's kind (`table:`, `image:`, `hex:`, `ansi:`, `archive:`, `pdf:`, `word:`, `sheet:`, `large:`) | A file, shown by the opener the [opener registry](openers.md) picks. |
 | `untitled:<n>` | `editor:untitled:<n>` | An untitled buffer. |
 | `block:settings` | `settings` | The settings form. |
 | `block:changes:<key>` | `changes` | Every changed file of a comparison: `all`, `staged`, `unstaged`, `commit:<sha>` or `against:<sha>`. |
@@ -39,7 +39,7 @@ The registry describes the workspace as typed blocks with methods, so that a scr
 | `lsp` | `lsp` | `status`, `control` (start, stop or restart a server), `logs` |
 | `<package>/<kind>:<n>` | a [package](packages.md)'s kind | `view`, `close` and the methods its manifest declares |
 | `editor:<path>` (window) | `editor` | `describe`, `focus`, `close`, `text`, `selection`, `goto`, `save` |
-| `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:` (window) | the viewer's kind | `describe`, `focus`, `close` |
+| `table:<path>`, `image:`, `hex:`, `ansi:`, `archive:`, `pdf:`, `word:`, `sheet:`, `large:` (window) | the viewer's kind | `describe`, `focus`, `close` |
 | `explorer` (the sidebar's tree) and `explorer:<n>` (window) | `explorer` | `describe`, `focus`, `close`, `reveal`, `selection` |
 | `preview:<path>`, `diff:<key>`, `changes:<key>`, `settings`, `history`, `replace`, `activity`, `ports` (window) | the same name | `describe`, `focus`, `close` |
 

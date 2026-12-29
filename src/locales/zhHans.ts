@@ -690,6 +690,8 @@ export const zhHans: Catalog = {
   "settings.description.updates": "每天向 GitHub 查询一次是否有新版 outpost。",
   "command.checkUpdates": "更新：检查新版本",
   "command.whatsNew": "更新：显示此版本的新内容",
+  "preview.edit": "在此编辑",
+  "preview.read": "返回阅读",
   "servers.ask": "此项目指定了语言服务器（{choice}）。要使用吗？",
   "servers.own": "项目自带的",
   "servers.use": "使用",

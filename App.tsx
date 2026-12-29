@@ -153,6 +153,7 @@ import { runWindowCommand } from "./src/vim/windowCommands";
 import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
 import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
 import { Welcome } from "./src/welcome/Welcome";
+import { endsHold, holdMenu } from "./src/ui/holdMenu";
 import { createFormatter } from "./src/format";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
 import { trustState, type WorkspaceTrustState } from "./src/state/trust";
@@ -1432,7 +1433,7 @@ function App() {
     const id = askSessionId();
     const answer = id ? askAnswer(askView()?.transcript.items ?? []) : agents.answer();
     const path = editor.selected();
-    if (!answer.trim() || !path || editor.large()?.path === path) return;
+    if (!answer.trim() || !path || editor.large.of(path)) return;
     const file = editor.files().find((item) => item.path === path);
     if (!file || file.readOnly || editor.viewReadOnly(path)) return;
     const selection = editor.selections(path).at(-1) ?? null;
@@ -2244,12 +2245,10 @@ function App() {
     void listFolder(relative).catch(reportError);
   }
 
+  const outlinedFile = () => previewTarget(editor.selected() ?? "") ?? editor.selected() ?? "";
   function outlineHeadings() {
-    if (!markdownContents()) return [];
-    const path = editor.selected();
-    if (!path || !isMarkdownFile(path)) return [];
-    const file = editor.files().find((entry) => entry.path === path);
-    return file ? markdownHeadings(file.value) : [];
+    if (!markdownContents() || !isMarkdownFile(outlinedFile())) return [];
+    return markdownHeadings(editor.files().find((entry) => entry.path === outlinedFile())?.value ?? "");
   }
 
   function jumpMarkdownHeading(line: number) {
@@ -4379,7 +4378,7 @@ function App() {
                       </If>
                       <Each of={outlineHeadings()} key={(heading) => `${heading.line}:${heading.text}`}>
                         {(heading, index) => {
-                          const active = () => index() === activeHeadingIndex(outlineHeadings(), editor.cursors()[editor.selected() ?? ""]?.line ?? 1);
+                          const active = () => index() === activeHeadingIndex(outlineHeadings(), editor.cursors()[outlinedFile()]?.line ?? 1);
                           return (
                             <Button
                               testID={"markdown-heading-" + heading().line}
@@ -4458,7 +4457,7 @@ function App() {
                           <View
                             testID={"entry-" + path()}
                             role="treeitem"
-                            onContextMenu={(event) => openEntryMenu(path(), event.pagePosition)}
+                            {...holdMenu((at) => openEntryMenu(path(), at))}
                             onPressDown={(event) => { dragGrab = { path: path(), offsetY: event.position.y }; }}
                             onPanStart={() => startEntryDrag(path())}
                             onPanEnd={(event) => { void endEntryDrag(path(), event).catch(reportError); }}
@@ -4469,6 +4468,7 @@ function App() {
                             disabled={busy() || entry().kind === "other"}
                             accessibilityState={{ selected: isRowHighlighted(), expanded: isFolder() ? row().open : undefined }}
                             onPress={(event) => {
+                              if (endsHold()) return;
                               if (event.modifiers.control || event.modifiers.platform) {
                                 toggleExplorerSelection(path());
                                 return;
@@ -4645,7 +4645,7 @@ function App() {
                     colorTools={colorTools}
                     vim={vim}
                     packageDecorations={(path, value) => [...packageColors(path, value), ...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...vim.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
-                    dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
+                    dashboardOpen={() => dashboardPinned() && editor.files().length > 0}
                     renderBlock={renderCenterBlock}
                     canRun={(path) => modules().terminal && runs.canRun(path)}
                     onRun={(path) => { void runs.runFile(path).catch(reportError); }}

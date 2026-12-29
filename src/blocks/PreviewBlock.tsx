@@ -6,9 +6,12 @@
 // kind instead (see App's openMarkdownPreview).
 import { effect, signal, Text, View } from "nsh";
 import { WorkspaceHost } from "outpost-native";
+import { IconButton } from "../Icon";
+import { t } from "../i18n";
+import { LiveEditor } from "../markdown/LiveEditor";
 import { MarkdownPreview } from "../MarkdownPreview";
 import type { FileLocation } from "../terminal/locations";
-import { colors, fontSize, space } from "../theme";
+import { colors, fontSize, layout, space } from "../theme";
 
 export const PREVIEW_PREFIX = "block:preview:";
 
@@ -35,6 +38,8 @@ export function PreviewBlock(props: {
 }) {
   const loaded = signal<string | null>(null);
   const failure = signal("");
+  /** Edited as it looks, in place of only being read. */
+  const editing = signal(false);
 
   async function load() {
     try {
@@ -59,15 +64,17 @@ export function PreviewBlock(props: {
           <Text testID="preview-error" style={{ color: colors.destructive, fontSize: fontSize.sm }}>{failure()}</Text>
         </View>
       ) : (
-        <MarkdownPreview
-          path={props.path}
-          markdown={text() ?? ""}
-          fontSize={props.fontSize}
-          shown={props.shown()}
-          onEdit={props.onEdit}
-          onOpenFile={props.onOpenFile}
-          onError={props.onError}
-        />
+        <>
+          <If when={editing()} else={
+            <MarkdownPreview path={props.path} markdown={text() ?? ""} fontSize={props.fontSize} shown={props.shown()} onEdit={props.onEdit} onOpenFile={props.onOpenFile} onError={props.onError} />
+          }>
+            <LiveEditor path={props.path} text={text() ?? ""} fontSize={props.fontSize} onEdit={props.onEdit} />
+          </If>
+          <View style={{ position: "absolute", top: space.base, right: space.comfy }}>
+            <IconButton testID="preview-edit" icon={editing() ? "eye" : "pencil"} label={t(editing() ? "preview.read" : "preview.edit")} tooltip={t(editing() ? "preview.read" : "preview.edit")}
+              size={layout.controlSm} iconSize={layout.iconSm} onPress={() => editing.set(!editing())} />
+          </View>
+        </>
       )}
     </View>
   );

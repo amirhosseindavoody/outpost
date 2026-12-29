@@ -110,7 +110,7 @@ outpost block call workspace run '{"action":"open-settings"}'
 
 ## What the window shows
 
-The window serves blocks of its own: every file open in the editor (`editor:<path>`), viewers (`table:`, `image:`, `hex:`, `ansi:`, `archive:` and the path), diffs, explorers in the dock, and `settings`, `history`, `ports`. They show in `outpost block list` while the window has them open, and calls on them go to the window, so they need one open on the workspace.
+The window serves blocks of its own: every file open in the editor (`editor:<path>`), viewers (`table:`, `image:`, `hex:`, `ansi:`, `archive:`, `pdf:`, `word:`, `sheet:`, `large:` and the path), diffs, explorers in the dock, and `settings`, `history`, `ports`. They show in `outpost block list` while the window has them open, and calls on them go to the window, so they need one open on the workspace.
 
 ```sh
 outpost block call editor:src/main.rs text        # the buffer, unsaved edits included

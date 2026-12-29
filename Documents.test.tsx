@@ -22,7 +22,7 @@ function host(names: string[], asked: Asked[], typeset: () => object = () => ({}
       ...base,
       "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries }),
       "WorkspaceHost.list": () => JSON.stringify(entries),
-      "WorkspaceHost.fsStat": (path: string) => JSON.stringify({ path, kind: "file", size: 5000, content: path.endsWith(".pdf") ? "binary" : path.endsWith(".tex") ? "text" : "archive", mtime_ms: 0 }),
+      "WorkspaceHost.fsStat": (path: string) => JSON.stringify({ path, kind: "file", size: 5000, content: path.endsWith(".pdf") ? "binary" : /\.(tex|md)$/.test(path) ? "text" : "archive", mtime_ms: 0 }),
       "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({ path, text: "\\documentclass{article}\n\\foo\n", revision: 1, dirty: false }),
       "WorkspaceHost.ask": (request: string) => {
         const wanted = JSON.parse(request) as Asked;
@@ -87,4 +87,21 @@ test("a LaTeX file is typeset when its preview opens, and again when it is saved
   await app.press("id:latex-run");
   await app.waitFor("id:latex-messages");
   expect(app.texts()).toContain("2: Undefined control sequence.");
+});
+
+test("a Markdown preview is edited as it looks", async () => {
+  const app = await open("./App.tsx", { platform: "linux", width: 1200, height: 760, modules: host(["notes.md"], []) });
+  await app.waitFor("id:entry-notes.md");
+  await app.press("id:entry-notes.md");
+  await app.waitFor("id:markdown-open-preview");
+  await app.press("id:markdown-open-preview");
+  await app.waitFor("id:markdown-preview");
+  await app.press("id:preview-edit");
+  await app.waitFor("id:markdown-live-notes-md");
+  await app.type("id:markdown-live-notes-md", "# Plan\n\nWith **care**.");
+  // The change is in the file: its tab beside the preview is marked unsaved, and its headings are the ones listed.
+  await app.waitUntil(() => app.shows("id:editor-tab-dirty-notes.md") && app.shows("id:markdown-heading-1"));
+  await app.press("id:preview-edit");
+  await app.waitFor("id:markdown-preview");
+  expect(app.shows("id:markdown-live-notes-md")).toBe(false);
 });

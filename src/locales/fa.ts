@@ -690,6 +690,8 @@ export const fa: Catalog = {
   "settings.description.updates": "روزی یک بار از GitHub می‌پرسد که outpost تازه‌تری هست یا نه.",
   "command.checkUpdates": "به‌روزرسانی: جست‌وجوی نسخهٔ تازه",
   "command.whatsNew": "به‌روزرسانی: نمایش تازه‌های این نسخه",
+  "preview.edit": "ویرایش همین‌جا",
+  "preview.read": "بازگشت به خواندن",
   "servers.ask": "این پروژه کارسازهای زبان خود را انتخاب می‌کند ({choice}). استفاده شوند؟",
   "servers.own": "کارساز خود پروژه",
   "servers.use": "استفاده شوند",

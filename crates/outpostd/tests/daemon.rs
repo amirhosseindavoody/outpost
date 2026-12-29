@@ -3930,6 +3930,7 @@ fn large_files_read_edit_count_search_and_save_over_the_socket() {
             query: "row 299999".into(),
             from: 0,
             ignore_case: false,
+            back: false,
         },
     );
     assert_eq!(found.offset, Some(299_999 * 11));
