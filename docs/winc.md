@@ -84,9 +84,9 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 56 | Terminal | Saved run configurations | has | `.outpost/commands.json`, with a form, a folder and environment variables |
 | 57 | Terminal | Run the current Python or shell file | has | The ▷ button above the text, or the palette |
 | 58 | Remote | Linux hosts over SSH | has | Edit, search, format, Git, terminals |
-| 59 | Remote | macOS hosts | lacks | The daemon reads Linux's `/proc` |
+| 59 | Remote | macOS hosts | has | Tested on GitHub's Macs, not from another computer yet |
 | 60 | Remote | Windows hosts | lacks | The daemon needs Unix sockets and terminals |
-| 61 | Remote | WSL folders from Windows | part | Only if the distribution runs an SSH server |
+| 61 | Remote | WSL folders from Windows | has | `wsl:<distribution>:<path>`, no SSH server needed |
 | 62 | Plugins | Commands | has | Packages |
 | 63 | Plugins | Themes | has | A package lists theme files |
 | 64 | Plugins | Languages | has | With rules for its own colors, or a built-in language's |
@@ -104,8 +104,8 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 76 | Modules | First-launch setup page | has | Theme, language and parts |
 | 77 | Updates | Signed updates in the app | part | In the window on Windows, `outpost update` on Linux; signatures are checked once you [make a key](building.md#signed-updates-needs-your-key) |
 | 78 | Updates | Release notes after an update | has | |
-| 79 | Touch | Tap, double-tap, swipe, drag, hold for a menu | part | What Native Shell gives; not tested |
-| 80 | Touch | Windows title bar and edges by touch | part | Native Shell's own title bar; not tested |
+| 79 | Touch | Tap, double-tap, swipe, drag, hold for a menu | has | Tested with simulated fingers, not on a touchscreen |
+| 80 | Touch | Windows title bar and edges by touch | has | Windows draws the title bar and edges itself; not tried on a touchscreen |
 | 81 | Command line | Open a folder, `file:line:column`, `--wait`, standard input | has | `outpost open`, `outpost show` |
 | 82 | Command line | Add a folder to the current window | has | `outpost open <folder>`, or `outpost -a <folder>` |
 | 83 | Command line | `file line column` as separate words | has | |

@@ -152,6 +152,7 @@ import { runWindowCommand } from "./src/vim/windowCommands";
 import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
 import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
 import { Welcome } from "./src/welcome/Welcome";
+import { endsHold, holdMenu } from "./src/ui/holdMenu";
 import { WslChoices, distributionOf } from "./src/workspace/WslChoices";
 import { createFormatter } from "./src/format";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
@@ -4532,7 +4533,7 @@ function App() {
                           <View
                             testID={"entry-" + path()}
                             role="treeitem"
-                            onContextMenu={(event) => openEntryMenu(path(), event.pagePosition)}
+                            {...holdMenu((at) => openEntryMenu(path(), at))}
                             onPressDown={(event) => { dragGrab = { path: path(), offsetY: event.position.y }; }}
                             onPanStart={() => startEntryDrag(path())}
                             onPanEnd={(event) => { void endEntryDrag(path(), event).catch(reportError); }}
@@ -4543,6 +4544,7 @@ function App() {
                             disabled={busy() || entry().kind === "other"}
                             accessibilityState={{ selected: isRowHighlighted(), expanded: isFolder() ? row().open : undefined }}
                             onPress={(event) => {
+                              if (endsHold()) return;
                               if (event.modifiers.control || event.modifiers.platform) {
                                 toggleExplorerSelection(path());
                                 return;

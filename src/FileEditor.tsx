@@ -29,6 +29,7 @@ import {
 } from "./editorSearch";
 import { remapMovedPath } from "./explorerOps";
 import { LargeFileView } from "./LargeFile";
+import { holdMenu } from "./ui/holdMenu";
 import { openEditorMenu } from "./editor/contextMenu";
 import { createLargeFiles } from "./editor/largeFiles";
 import {
@@ -2327,10 +2328,8 @@ export function FileEditor(props: {
             const isGlobalSelected = () => editor.selected() === tab.panel;
             const isActiveTab = () => isGlobalSelected() || tab.active;
             return (
-              <View
-                class="group"
-                testID={"editor-tab-" + tab.panel}
-                onContextMenu={(event) => openTabMenu(tab.panel, event.pagePosition)}
+              <View class="group" testID={"editor-tab-" + tab.panel}
+                {...holdMenu((at) => openTabMenu(tab.panel, at))}
                 onPressDown={() => {
                   if (editor.selected() !== tab.panel) editor.select(tab.panel);
                 }}

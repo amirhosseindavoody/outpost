@@ -1,6 +1,7 @@
 // An explorer as a dock block: a file tree that starts at any folder, with a
 // path bar to move up, a button to reveal the active file, and the same rows
 // as the sidebar Explorer.
+import { endsHold, holdMenu } from "../ui/holdMenu";
 import { Scroll, Text, View, signal } from "nsh";
 import { Button } from "nsh/base";
 import { isMutedDirectory } from "../fileIcons";
@@ -110,9 +111,10 @@ export function ExplorerBlock(props: ExplorerBlockProps) {
                   accessibilityState={{ selected: highlighted(), expanded: isFolder() ? row().open : undefined }}
                   disabled={row().entry.kind === "other"}
                   onMouseEnter={() => hovered.set({ path: row().path, folder: isFolder() })}
-                  onContextMenu={(event) => props.onEntryMenu?.(row().path, isFolder(), event.pagePosition)}
+                  {...holdMenu((at) => props.onEntryMenu?.(row().path, isFolder(), at))}
                   onPanStart={() => props.onDragEntry?.(row().path)}
                   onPress={() => {
+                    if (endsHold()) return;
                     const path = row().path;
                     props.tree.select(path);
                     if (isFolder()) { act(props.tree.toggle(path)); return; }
