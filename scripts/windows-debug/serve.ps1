@@ -134,6 +134,11 @@ function Invoke-DebugCommand([IO.FileInfo] $script) {
             & kill -KILL -- "-$($process.Id)" 2>&1 | Out-Null
         } else {
             & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null
+            # A daemon that a test started has left that tree, and would keep
+            # the output files open.
+            Get-Process | Where-Object {
+                $_.StartTime -gt $process.StartTime -and "$($_.Path)" -like "$env:GITHUB_WORKSPACE\*"
+            } | Stop-Process -Force -ErrorAction SilentlyContinue
         }
         $process.WaitForExit(10000) | Out-Null
     }

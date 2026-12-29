@@ -1,4 +1,4 @@
-4869 App.tsx
+4860 App.tsx
 2798 crates/outpost-protocol/src/lib.rs
 1774 crates/outpost/src/devcontainer.rs
 2316 crates/outpostd/src/agent/mod.rs
