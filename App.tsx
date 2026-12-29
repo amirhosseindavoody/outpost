@@ -459,6 +459,7 @@ function App() {
   const showPackages = (entries: PackageEntry[]) => packages.set(modules().packages ? entries : entries.map((entry) => ({ ...entry, enabled: false })));
   const updates = createUpdates({
     enabled: () => Boolean(clientConfig().path) && effective().checkUpdates,
+    target: () => workspaceTargetString(workspace()?.root ?? "", workspace()?.host ?? null),
     notify: (message) => serverNotice.set(message),
     onError: reportError,
   });

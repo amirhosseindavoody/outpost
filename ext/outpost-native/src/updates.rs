@@ -31,10 +31,11 @@ impl Releases {
         blocking(install).await.map_err(|error| error.to_string())?
     }
 
-    /// Has the release that `install` put in place open once this window has
-    /// ended, and says whether it will: elsewhere the window restarts itself.
-    pub fn open_after() -> Result<bool, String> {
-        open_after()
+    /// Has the release that `install` put in place open `target` once this
+    /// window has ended, and says whether it will: elsewhere the window
+    /// restarts itself.
+    pub fn open_after(target: String) -> Result<bool, String> {
+        open_after(&target)
     }
 
     /// Lets terminals find `outpost`, and says where it is and whether they
@@ -122,9 +123,9 @@ fn install() -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn open_after() -> Result<bool, String> {
+fn open_after(target: &str) -> Result<bool, String> {
     let Some(program) = copy() else { return Ok(false) };
-    desktop::open_after(&program, std::process::id()).map(|()| true).map_err(|error| format!("{error:#}"))
+    desktop::open_after(&program, target, std::process::id()).map(|()| true).map_err(|error| format!("{error:#}"))
 }
 
 #[cfg(unix)]
@@ -142,7 +143,7 @@ fn install_command() -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn open_after() -> Result<bool, String> {
+fn open_after(_: &str) -> Result<bool, String> {
     Ok(false)
 }
 

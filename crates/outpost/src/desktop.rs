@@ -174,17 +174,16 @@ pub fn can_update(program: &Path) -> bool {
     folder.is_some_and(|folder| new_folder(&folder).map(Cleanup).is_ok())
 }
 
-/// Opens the copy that `program` is part of once the process `running` has ended.
+/// Opens `target` with the copy that `program` is part of, once the process
+/// `running` has ended.
 #[cfg(unix)]
-pub fn open_after(program: &Path, running: u32) -> Result<()> {
+pub fn open_after(program: &Path, target: &str, running: u32) -> Result<()> {
     use std::process::{Command, Stdio};
     let mut command = Command::new("sh");
     command.args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; shift; exec "$@""#, "sh"]);
     command.arg(running.to_string());
-    match app_of(program).filter(|_| cfg!(target_os = "macos")) {
-        Some(app) => command.arg("open").arg(app),
-        None => command.arg(image_of(program).unwrap_or_else(|| program.to_path_buf())),
-    };
+    command.arg(image_of(program).unwrap_or_else(|| program.to_path_buf()));
+    command.args(Some(target).filter(|target| !target.is_empty()));
     // These belong to the version that closes.
     for name in ["OUTPOST_DAEMON", "APPDIR", "APPIMAGE", "ARGV0"] {
         command.env_remove(name);
@@ -414,19 +413,19 @@ mod tests {
         let hold = Cleanup(temp_dir("open-after").unwrap());
         app_in(&hold.0, "");
         let (program, opened) = (hold.0.join("bin/outpost"), hold.0.join("opened"));
-        fs::write(&program, format!("#!/bin/sh\necho opened > '{}'\n", opened.display())).unwrap();
+        fs::write(&program, format!("#!/bin/sh\necho \"$1\" > '{}'\n", opened.display())).unwrap();
         set_executable(&program).unwrap();
         let mut window = Command::new("sleep").arg("60").spawn().unwrap();
-        open_after(&program, window.id()).unwrap();
+        open_after(&program, "lab:/a folder", window.id()).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(400));
         assert!(!opened.exists());
         window.kill().unwrap();
         window.wait().unwrap();
         for _ in 0..100 {
-            if opened.exists() { return; }
+            if fs::read_to_string(&opened).is_ok_and(|target| target == "lab:/a folder\n") { return; }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        panic!("the new copy didn't open");
+        panic!("the new copy didn't open the folder");
     }
 
     #[test]

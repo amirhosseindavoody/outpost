@@ -42,14 +42,14 @@ test("on Linux the copy that was replaced opens again once the window has closed
     platform: "linux", width: 1100, height: 720,
     modules: host({
       "Releases.install": () => { done.push("install"); },
-      "Releases.openAfter": () => { done.push("open"); return true; },
+      "Releases.openAfter": (target: string) => { done.push(target); return true; },
     }),
   });
   await app.waitFor("id:status-update", { timeout: 8000 });
   await app.press("id:status-update");
   await app.press("id:update-install");
   await app.waitUntil(() => done.length === 2);
-  expect(done).toEqual(["install", "open"]);
+  expect(done).toEqual(["install", "/home/dev/project"]);
 });
 
 test("the palette puts the command where terminals find it, except on Windows", async () => {

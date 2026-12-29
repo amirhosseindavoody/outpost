@@ -26,7 +26,7 @@ const EVERY = 24 * 60 * 60 * 1000;
 /** What a panel shows: a release to get, or what the one that runs brought. */
 export type Shown = { release: Release; about: "update" | "notes" };
 
-export function createUpdates(options: { enabled: () => boolean; notify: (message: string) => void; onError: (failure: unknown) => void }) {
+export function createUpdates(options: { enabled: () => boolean; /** The folder to open again after an update. */ target: () => string; notify: (message: string) => void; onError: (failure: unknown) => void }) {
   const available = signal<Release | null>(null);
   const shown = signal<Shown | null>(null);
   const working = signal(false);
@@ -81,7 +81,7 @@ export function createUpdates(options: { enabled: () => boolean; notify: (messag
       working.set(true);
       try {
         await Releases.install();
-        if (Releases.openAfter() === true) Application.quit();
+        if (Releases.openAfter(options.target()) === true) Application.quit();
         else Application.restart();
       } catch (failure) {
         working.set(false);
