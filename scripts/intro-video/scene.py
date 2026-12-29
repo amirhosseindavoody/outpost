@@ -105,8 +105,9 @@ def write_function(app):
 @step("Back in main.py the error is gone, so finish the script")
 def finish_main(app):
     app.go("id:editor-tab-main.py")
-    pause(1)
-    hover(app, 6, 17, "highest tide of the day")
+    # The type beside `best` moves the rest of the line six columns to the right.
+    app.wait_text(": Tide", 30)
+    hover(app, 6, 22, "highest tide of the day")
     click_blank(app)
     app.keys.press("ctrl+End")
     app.keys.type('print(f"Best tide: {best.hour:02d}:00, {best.height_m} m")')

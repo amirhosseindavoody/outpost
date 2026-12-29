@@ -78,21 +78,12 @@ pub(crate) fn daemon_config_request(request: Request) -> Result<String, String> 
     })
 }
 
-pub(crate) fn package_entries(request: Request) -> Result<String, String> {
+pub(crate) fn package_reply(request: Request) -> Result<String, String> {
     with_client_request(request, |response| match response {
-        Response::Packages { .. } => {
+        Response::Packages { .. } | Response::PackageSettings { .. } => {
             serde_json::to_string(&response).map_err(|error| error.to_string())
         }
         _ => Err("Unexpected packages response".into()),
-    })
-}
-
-pub(crate) fn package_settings_reply(request: Request) -> Result<String, String> {
-    with_client_request(request, |response| match response {
-        Response::PackageSettings { .. } => {
-            serde_json::to_string(&response).map_err(|error| error.to_string())
-        }
-        _ => Err("Unexpected package settings response".into()),
     })
 }
 
@@ -835,6 +826,13 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Whether outpost has never run here: neither its settings nor its state
+    /// are on disk yet.
+    pub fn first_launch() -> bool {
+        let there = |path: Option<std::path::PathBuf>| path.is_none_or(|path| path.exists());
+        !there(client_config_path()) && !there(crate::config::client_state_path())
+    }
+
     /// Saved `theme` name from the client config. Missing values are empty.
     pub fn client_theme() -> String {
         read_client_theme_at(client_config_path().as_deref())
@@ -963,14 +961,14 @@ impl WorkspaceHost {
 
     /// The packages of this host and the open workspace, with their kinds.
     pub async fn list_packages() -> Result<String, String> {
-        blocking(move || package_entries(Request::PackageList))
+        blocking(move || package_reply(Request::PackageList))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Turn one package on or off in the open workspace.
     pub async fn set_package_enabled(id: String, enabled: bool) -> Result<String, String> {
-        blocking(move || package_entries(Request::SetPackageEnabled { id, enabled }))
+        blocking(move || package_reply(Request::SetPackageEnabled { id, enabled }))
             .await
             .map_err(|error| error.to_string())?
     }
@@ -982,7 +980,7 @@ impl WorkspaceHost {
         update: bool,
     ) -> Result<String, String> {
         blocking(move || {
-            package_entries(Request::InstallPackage {
+            package_reply(Request::InstallPackage {
                 url,
                 git_ref: (!git_ref.is_empty()).then_some(git_ref),
                 update,
@@ -994,14 +992,14 @@ impl WorkspaceHost {
 
     /// Remove a package that was installed from a URL.
     pub async fn uninstall_package(id: String) -> Result<String, String> {
-        blocking(move || package_entries(Request::UninstallPackage { id }))
+        blocking(move || package_reply(Request::UninstallPackage { id }))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// A package's settings: `{id, values, secrets_set}`.
     pub async fn package_settings(id: String) -> Result<String, String> {
-        blocking(move || package_settings_reply(Request::PackageSettings { id }))
+        blocking(move || package_reply(Request::PackageSettings { id }))
             .await
             .map_err(|error| error.to_string())?
     }
@@ -1012,7 +1010,7 @@ impl WorkspaceHost {
         blocking(move || {
             let values: std::collections::BTreeMap<String, serde_json::Value> =
                 serde_json::from_str(&values).map_err(|error| error.to_string())?;
-            package_settings_reply(Request::SetPackageSettings { id, values })
+            package_reply(Request::SetPackageSettings { id, values })
         })
         .await
         .map_err(|error| error.to_string())?

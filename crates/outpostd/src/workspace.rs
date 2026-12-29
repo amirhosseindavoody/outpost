@@ -344,6 +344,7 @@ impl Workspace {
     pub fn list(&self, path: &str) -> Result<Vec<Entry>> {
         let path = file_path(path)?;
         let matcher = ignore_matcher(&self.path, path)?;
+        let exclude = crate::exclude::Exclude::of(&self.path);
         let mut entries = Vec::new();
         for (index, entry) in self
             .dir
@@ -372,6 +373,10 @@ impl Workspace {
             } else {
                 path.join(&name)
             };
+            let excluded = exclude.as_ref().zip(child.to_str());
+            if excluded.is_some_and(|(exclude, child)| exclude.leaves_out(child)) {
+                continue;
+            }
             let ignored = matcher
                 .matched_path_or_any_parents(&child, kind == EntryKind::Directory)
                 .is_ignore();
@@ -1188,6 +1193,7 @@ fn validate_workspace_config(json: &str) -> Result<()> {
             }
         }
     }
+    crate::exclude::validate(&value)?;
     if let Some(explorer) = obj.get("explorer") {
         let explorer = explorer
             .as_object()

@@ -61,7 +61,8 @@ import {
   type GitWorktree,
 } from "./src/gitReview";
 import { isConflictedGitEntry } from "./src/mergeConflicts";
-import { SearchPanel, WorkspaceReplacePreviewView, type WorkspaceReplacePreviewState } from "./src/SearchPanel";
+import { WorkspaceReplacePreviewView, type WorkspaceReplacePreviewState } from "./src/search/ReplacePreview";
+import { createSearchPlace } from "./src/search/place";
 import { SettingsView, type SettingsScope } from "./src/SettingsView";
 import { gitEntryStatus, type GitStatusSnapshot } from "./src/gitTree";
 import { languageChoices } from "./src/languages";
@@ -134,7 +135,7 @@ import { answerAgentPermission } from "./src/agentClient";
 import { answeredElsewhere, barPrompts, listPrompts, promptKey, promptsAvailable, type PendingPrompt } from "./src/state/prompts";
 import { PortsList } from "./src/workspace/PortsList";
 import { baseName, closePeer, copyBetween, copyLocal, dropTarget, listOn, localPathFromUri, openPeer, readTextOn, statOn, type HostResource } from "./src/state/hosts";
-import { buildCommands, type CommandHandler } from "./src/state/commands";
+import { buildCommands, commandForKey, type CommandHandler } from "./src/state/commands";
 import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
 import { agentTouches, agentTouchesAvailable, fileMarks, folderBadges, mentionText, mergeTouchSessions, reportSelection, type AgentTouches, type FileMark, type FolderBadge } from "./src/state/agentTouches";
 import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
@@ -143,6 +144,8 @@ import { agentActivity, attentionCount, sortActivity, type Activity, type Activi
 import { createFileTree, type FileTree } from "./src/state/fileTree";
 import { createInlayHints } from "./src/editor/inlayHints";
 import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
+import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
+import { Welcome } from "./src/welcome/Welcome";
 import { createFormatter } from "./src/format";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
 import { trustState, type WorkspaceTrustState } from "./src/state/trust";
@@ -286,8 +289,16 @@ function App() {
   let liveBaseMap: Record<string, string> = {};
   let conflictStageMap: Record<string, { base: string | null; current: string | null; incoming: string | null }> = {};
   const searchReplacePreview = signal<WorkspaceReplacePreviewState | null>(null);
-  const searchFocusSeq = signal(0);
-  const searchWithReplace = signal(false);
+  const search = createSearchPlace({
+    connected: () => connectionState() === "connected",
+    knownRevisions: () => editor.knownRevisions(),
+    onPreviewReplace: (next) => searchReplacePreview.set(next),
+    onError: reportError,
+    settings: () => effective(),
+    save: (name, value) => saveSetting("search", name, value),
+    showSidebar: () => switchSidebar("search"),
+    openFile: (path, location) => openFile(path, location),
+  });
   const error = signal("");
   const organizeImportsStatus = signal("");
   effect(() => {
@@ -428,13 +439,14 @@ function App() {
   });
   const runs = createRuns({
     editor,
-    trusted: () => workspaceTrust()?.choice === "trusted",
+    trusted: () => workspaceTrust()?.choice === "trusted" && effective().modules.terminal,
     runLine: async (line) => {
       if (!terminalActions) throw new Error("Terminal is unavailable");
       panelHidden.set(false);
       await terminalActions.runLine(line);
     },
   });
+  const runnable = () => (modules().terminal ? runs.list() : []);
   const repositories = createRepositories();
   /** Every changed file, whichever repository it is in. */
   const changedEntries = () => [...(gitStatus()?.entries ?? []), ...repositories.elsewhere()];
@@ -452,9 +464,28 @@ function App() {
     notify: (message) => serverNotice.set(message),
     onError: reportError,
   });
-  const inlayHints = createInlayHints({ editor, enabled: () => effective().inlayHints && workspaceTrust()?.choice === "trusted" });
+  const inlayHints = createInlayHints({ editor, enabled: () => effective().inlayHints && modules().lsp && workspaceTrust()?.choice === "trusted" });
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
+  const modules = () => effective().modules;
+  /** Turns a part of outpost on or off; the daemon stops the ones that run there. */
+  async function setModule(name: ModuleName, on: boolean) {
+    await saveSetting("modules", name, on ? undefined : false);
+    if (DAEMON_MODULES.includes(name) && connectionState() === "connected") {
+      const document = tryParseJsonObject((JSON.parse(await WorkspaceHost.daemonConfig()) as ConfigPayload).json);
+      const { [name]: _, ...rest } = isPlainObject(document.modules) ? document.modules : {};
+      document.modules = on ? rest : { ...rest, [name]: false };
+      daemonConfig.set(JSON.parse(await WorkspaceHost.daemonConfigUpdate(JSON.stringify(document))));
+    }
+    if (name === "git" && workspace()) await loadGitStatus();
+    if (name === "packages") await reloadPackages();
+  }
+  effect(() => {
+    if ((sidebar() === "git" && !modules().git) || (sidebar() === "agents" && !modules().agents)) sidebar.set("explorer");
+  });
+  /** Packages that are turned off as a whole are listed, and nothing of them is used. */
+  const showPackages = (entries: PackageEntry[]) => packages.set(modules().packages ? entries : entries.map((entry) => ({ ...entry, enabled: false })));
+  const welcome = signal(typeof WorkspaceHost.firstLaunch === "function" && WorkspaceHost.firstLaunch() === true);
   effect(() => {
     setAnimationStyle(effective().animation);
   });
@@ -758,7 +789,12 @@ function App() {
       const files = filesToCheck(change, editor.files().map((file) => file.path));
       if (files.length) await editor.checkFiles(files);
       const own = filesToCheck(change, [WORKSPACE_SETTINGS_FILE, COMMANDS_FILE]);
-      if (own.includes(WORKSPACE_SETTINGS_FILE)) await loadRemoteConfigs();
+      if (own.includes(WORKSPACE_SETTINGS_FILE)) {
+        const excluded = () => JSON.stringify(tryParseJsonObject(workspaceConfig().json).files);
+        const before = excluded();
+        await loadRemoteConfigs();
+        if (excluded() !== before) await refreshExplorer();
+      }
       if (own.includes(COMMANDS_FILE)) scriptsReload.set(scriptsReload() + 1);
       if (touchesGit(change) && repositories.several()) await repositories.load();
       if (touchesGit(change) && gitStatus() !== null) await loadGitStatus(change.git || change.rescan);
@@ -976,7 +1012,7 @@ function App() {
   function openDashboardShortcut(action: DashboardShortcut) {
     if (action === "quickOpen") showPalette("files");
     else if (action === "commands") showPalette("commands");
-    else if (action === "search") openSearchSidebar(false);
+    else if (action === "search") search.open();
     else openSettings("local");
   }
 
@@ -1032,6 +1068,11 @@ function App() {
   }
 
   async function loadGitStatus(commits = true) {
+    if (!modules().git) {
+      gitStatus.set(null);
+      clearGraph();
+      return;
+    }
     const next: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus());
     gitStatus.set(next);
     if (!next.repo) clearGraph();
@@ -1084,12 +1125,7 @@ function App() {
     sidebar.set(tab);
     sidebarVisible.set(true);
     if (tab === "git") void runGit(() => loadGitStatus());
-    if (tab === "search") searchFocusSeq.set(searchFocusSeq() + 1);
-  }
-
-  function openSearchSidebar(withReplace = false) {
-    searchWithReplace.set(withReplace);
-    switchSidebar("search");
+    if (tab === "search") search.focus();
   }
 
   function activeWorkspaceName(): string {
@@ -1151,6 +1187,10 @@ function App() {
 
   async function switchWorkspace(item: NamedWorkspace, approveUpgrade = false) {
     if (!approveUpgrade && isActiveWorkspaceItem(item)) return;
+    if (!modules().ssh && !item.target.startsWith("/")) {
+      reportError(new Error(t("module.sshOff")));
+      return;
+    }
     projectMenuOpen.set(false);
     await run(async () => {
       switchingWorkspace.set(true);
@@ -1197,6 +1237,7 @@ function App() {
         recentFiles.set([]);
         dashboardPinned.set(false);
         workspaceGeneration.set(workspaceGeneration() + 1);
+        search.reset();
         searchReplacePreview.set(null);
         diffs.clear();
         historyOpen.set(false);
@@ -2286,7 +2327,7 @@ function App() {
       try {
         const next = await listPackages();
         if (cancelled || disposed || workspace()?.root !== root) return;
-        packages.set(next);
+        showPackages(next);
       } catch (failure) {
         if (!cancelled && !disposed) reportError(failure);
       }
@@ -2297,7 +2338,7 @@ function App() {
   async function reloadPackages() {
     packagesBusy.set(true);
     try {
-      packages.set(await listPackages());
+      showPackages(await listPackages());
     } catch (failure) {
       reportError(failure);
     } finally {
@@ -2308,7 +2349,7 @@ function App() {
   async function setPackageEnabled(id: string, enabled: boolean) {
     packagesBusy.set(true);
     try {
-      packages.set(await savePackageEnabled(id, enabled));
+      showPackages(await savePackageEnabled(id, enabled));
     } catch (failure) {
       reportError(failure);
     } finally {
@@ -2351,136 +2392,13 @@ function App() {
     if (workspace()) palette.set(palette() === mode ? null : mode);
   }
 
+  /** What a key runs: the command that lists it, or one of the few that have none. */
   function runKeyAction(action: string) {
-    switch (action) {
-      case "quickOpen":
-        showPalette("files");
-        break;
-      case "commands":
-        showPalette("commands");
-        break;
-      case "search":
-        openSearchSidebar(false);
-        break;
-      case "replaceInFiles":
-        openSearchSidebar(true);
-        break;
-      case "settings":
-        openSettings();
-        break;
-      case "save":
-        void editor.save().catch(reportError);
-        break;
-      case "saveAll":
-        void editor.saveAll().catch(reportError);
-        break;
-      case "newUntitled":
-        void editor.newUntitled().catch(reportError);
-        break;
-      case "format":
-        void editor.format().catch(reportError);
-        break;
-      case "explorer":
-        switchSidebar("explorer");
-        break;
-      case "sourceControl":
-        switchSidebar("git");
-        break;
-      case "toggleWrap":
-        void editor.toggleWrap().catch(reportError);
-        break;
-      case "toggleMarkdownPreview":
-        toggleMarkdownPreview();
-        break;
-      case "pinTab":
-        editor.togglePin();
-        break;
-      case "splitEditorRight":
-        editor.split("right");
-        break;
-      case "splitEditorDown":
-        editor.split("bottom");
-        break;
-      case "closeOtherTabs":
-        editor.closeBulk("others");
-        break;
-      case "closeTabsToRight":
-        editor.closeBulk("right");
-        break;
-      case "closeSavedTabs":
-        editor.closeBulk("saved");
-        break;
-      case "closeAllTabs":
-        editor.closeBulk("all");
-        break;
-      case "newTerminal":
-        panelHidden.set(false);
-        void terminalActions?.spawn();
-        break;
-      case "splitTerminal":
-        panelHidden.set(false);
-        void terminalActions?.splitRight();
-        break;
-      case "splitTerminalDown":
-        panelHidden.set(false);
-        void terminalActions?.splitDown();
-        break;
-      case "refreshExplorer":
-        if (workspace()) void run(() => refreshExplorer());
-        break;
-      case "gitRefresh":
-        if (workspace()) void runGit(() => loadGitStatus());
-        break;
-      case "workspaceNext":
-        stepWorkspace(1);
-        break;
-      case "workspacePrevious":
-        stepWorkspace(-1);
-        break;
-      case "signatureHelp":
-        void editorToolActions?.showSignatureHelp();
-        break;
-      case "rename":
-        void editorToolActions?.renameSymbol();
-        break;
-      case "references":
-        void editorToolActions?.findReferences();
-        break;
-      case "implementation":
-        void editorToolActions?.findImplementations();
-        break;
-      case "documentSymbols":
-        showPalette("documentSymbols");
-        break;
-      case "workspaceSymbols":
-        showPalette("workspaceSymbols");
-        break;
-      case "navigateBack":
-        void run(async () => {
-          await editor.goBack();
-        });
-        break;
-      case "navigateForward":
-        void run(async () => {
-          await editor.goForward();
-        });
-        break;
-      case "find":
-        void editor.openFind("find");
-        break;
-      case "replace":
-        void editor.openFind("replace");
-        break;
-      case "queryReplace":
-        void editor.openFind("queryReplace");
-        break;
-      case "findNext":
-        editor.findNext();
-        break;
-      case "findPrevious":
-        editor.findPrevious();
-        break;
-    }
+    if (action === "commands") return showPalette("commands");
+    if (action === "findNext") return editor.findNext();
+    if (action === "findPrevious") return editor.findPrevious();
+    const command = commandForKey(action);
+    if (command && groupOn(command.group, modules())) (async () => { await commandHandlers[command.id]?.(); })().catch(reportError);
   }
 
   function refreshDevcontainerLink(host: string | null) {
@@ -2687,6 +2605,8 @@ function App() {
     serverNotice.set(t("message.restartTheme"));
   }
 
+  const themeChoice = () => String(tryParseJsonObject(clientConfig().json).theme ?? "");
+  const localeChoice = () => String(tryParseJsonObject(clientConfig().json).locale ?? "auto");
   const displayLanguageChoices = [
     ["auto", "language.auto"],
     ["en", "language.en"],
@@ -2733,8 +2653,9 @@ function App() {
   const commandHandlers: Record<string, CommandHandler> = {
     "quick-open": () => showPalette("files"),
     "search": () => showPalette("search"),
-    "workspace-search": () => openSearchSidebar(false),
-    "workspace-replace": () => openSearchSidebar(true),
+    "workspace-search": () => search.open(),
+    "workspace-replace": () => search.open(true),
+    "search-place": () => search.place(),
     "editor-find": () => editor.openFind("find"),
     "editor-replace": () => editor.openFind("replace"),
     "editor-query-replace": () => editor.openFind("queryReplace"),
@@ -2842,6 +2763,7 @@ function App() {
     "git-new-worktree": openWorktreeForm,
     "workspace-next": () => stepWorkspace(1),
     "workspace-previous": () => stepWorkspace(-1),
+    "welcome": () => { welcome.set(true); },
     "run-current-file": () => runs.runFile(),
     "new-run-configuration": () => runs.edit(),
     "open-run-configurations": () => openFile(COMMANDS_FILE),
@@ -2858,6 +2780,7 @@ function App() {
   const commands = (query = ""): Command[] => palette() === "branches" ? branches.commands(query) : palette() === "themes" ? themeCommands() : palette() === "languages" ? languageModeCommands() : palette() === "displayLanguages" ? displayLanguageCommands() : buildCommands({
     shortcut,
     handlers: commandHandlers,
+    groupOn: (group) => groupOn(group, modules()),
     detail: { "change-language-mode": editor.selected() ? "Editor" : "Open a file first" },
     disabled: { "change-language-mode": !editor.selected(), "open-with": !editor.selected() },
     slots: {
@@ -2906,7 +2829,7 @@ function App() {
           icon: "command" as const,
           run: () => runPackageCommand(item),
         }))],
-      workspaceCommands: runs.list().map((item) => {
+      workspaceCommands: runnable().map((item) => {
           const trusted = workspaceTrust()?.choice === "trusted";
           return {
             id: workspaceCommandActionId(item.id),
@@ -3612,6 +3535,7 @@ function App() {
 
   /** Opens another workspace's files beside this window's own, in an explorer block. */
   async function openHostExplorer(item: NamedWorkspace) {
+    if (!modules().ssh) throw new Error(t("module.sshOff"));
     const opened = await openPeer(item.target);
     explorerBlockCount += 1;
     const id = blockId("files", `host-${explorerBlockCount}`);
@@ -3910,9 +3834,11 @@ function App() {
                   hasWorkspace={workspace() !== null}
                   packages={packages}
                   packagesBusy={packagesBusy}
+                  modules={modules()}
+                  onModule={(name, on) => { void setModule(name, on).catch(reportError); }}
                   onSetPackageEnabled={(id, enabled) => { void setPackageEnabled(id, enabled); }}
                   onReloadPackages={() => { void reloadPackages(); }}
-                  onPackagesChanged={(entries) => packages.set(entries)}
+                  onPackagesChanged={(entries) => showPackages(entries)}
                   daemonHost={workspace()?.host ?? "this computer"}
                   onClientSaved={(payload) => {
                     clientConfig.set(payload);
@@ -4331,6 +4257,7 @@ function App() {
             </Button>
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy }}>
+            <If when={modules().terminal}>
             <IconButton
               testID="toggle-panel"
               icon="panel-bottom"
@@ -4340,6 +4267,7 @@ function App() {
               selected={!panelHidden()}
               onPress={() => panelHidden.set(!panelHidden())}
             />
+            </If>
           </View>
         </If>
       </View>
@@ -4370,6 +4298,16 @@ function App() {
           />
         )}
       </Each>
+      <If when={welcome()}>
+        <Welcome
+          themes={themeCommands().filter((item) => !item.disabled).map((item) => ({ id: item.id.replace(/^theme-/, ""), label: item.label, chosen: (themeChoice() || "Light") === item.label, choose: () => { void item.run(); } }))}
+          languages={displayLanguageChoices.map(([id, key]) => ({ id, label: t(key), chosen: localeChoice() === id, choose: () => { void selectDisplayLanguage(id).catch(reportError); } }))}
+          modules={modules()}
+          onModule={(name, on) => { void setModule(name, on).catch(reportError); }}
+          onClose={() => welcome.set(false)}
+        />
+      </If>
+      {search.overlay()}
       <Each of={runs.form() ? [runs.form()!] : []} key={(draft) => draft.id ?? ""}>
         {(draft) => <RunForm draft={draft()} onSave={runs.save} onClose={() => runs.form.set(null)} />}
       </Each>
@@ -4486,6 +4424,7 @@ function App() {
                 selected={sidebarVisible() && sidebar() === "explorer"}
                 onPress={() => switchSidebar("explorer")}
               />
+              <If when={modules().git}>
               <IconButton
                 testID="tab-source-control"
                 icon="git-branch"
@@ -4518,6 +4457,8 @@ function App() {
                   </View>
                 </If>
               </IconButton>
+              </If>
+              <If when={modules().agents}>
               <IconButton
                 testID="tab-agents"
                 icon="bot"
@@ -4544,6 +4485,7 @@ function App() {
                   />
                 </If>
               </IconButton>
+              </If>
               <IconButton
                 testID="activity-search"
                 icon="search"
@@ -4553,7 +4495,7 @@ function App() {
                 size={layout.controlLg}
                 iconSize={layout.activityIcon}
                 selected={sidebarVisible() && sidebar() === "search"}
-                onPress={() => openSearchSidebar(false)}
+                onPress={() => search.open()}
               />
 <If when={tours.list().length > 0 || sidebar() === "tours"}>
               <IconButton
@@ -4884,21 +4826,7 @@ function App() {
               />
             </View>
             <View style={{ flex: 1, minHeight: 0, display: sidebar() === "search" ? "flex" : "none" }}>
-              <Each of={[workspaceGeneration()]} key={(generation) => generation}>
-                {() => (
-                  <SearchPanel
-                    connected={() => connectionState() === "connected"}
-                    focusSeq={searchFocusSeq}
-                    openWithReplace={searchWithReplace}
-                    knownRevisions={() => editor.knownRevisions()}
-                    onOpenMatch={(location) => openFile(location.path, location)}
-                    onPreviewReplace={(next) => {
-                      searchReplacePreview.set(next);
-                    }}
-                    onError={reportError}
-                  />
-                )}
-              </Each>
+              {search.sidebar()}
             </View>
           </View>
             </ResizablePanel>
@@ -4935,7 +4863,7 @@ function App() {
                 {() => (
                   <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
                     onFileAdded={() => { void refreshExplorer().catch(reportError); }}
-                    languageToolsEnabled={() => !workspaceTrust() || workspaceTrust()!.choice === "trusted"}
+                    languageToolsEnabled={() => (!workspaceTrust() || workspaceTrust()!.choice === "trusted") && modules().lsp}
                     liveBaseText={(path) => {
                       const bases = liveBases();
                       return Object.prototype.hasOwnProperty.call(bases, path) ? bases[path] : undefined;
@@ -4961,7 +4889,7 @@ function App() {
                     packageDecorations={(path, value) => [...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
-                    canRun={runs.canRun}
+                    canRun={(path) => modules().terminal && runs.canRun(path)}
                     onRun={(path) => { void runs.runFile(path).catch(reportError); }}
                     onOpenPreview={(path) => { void openMarkdownPreview(path, true).catch(reportError); }}
                     paneStyle={() => effective().panes}
@@ -4969,7 +4897,7 @@ function App() {
                       <Dashboard
                         name={activeWorkspaceName()}
                         recent={recentFiles()}
-                        commands={runs.list()}
+                        commands={runnable()}
                         tours={tours.list()}
                         trusted={workspaceTrust()?.choice === "trusted"}
                         closable={editor.files().length > 0}
@@ -4987,7 +4915,7 @@ function App() {
           </View>
                 </ResizablePanel>
                 <ResizablePanel
-                  visible={!panelHidden()}
+                  visible={!panelHidden() && modules().terminal}
                   size={terminalOpen() ? terminalHeight() : TERMINAL_COLLAPSED}
                   minSize={terminalOpen() ? TERMINAL_MIN : TERMINAL_COLLAPSED}
                   maxSize={terminalOpen() ? TERMINAL_MAX : TERMINAL_COLLAPSED}

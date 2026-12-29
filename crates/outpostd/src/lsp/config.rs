@@ -29,9 +29,19 @@ type Resolved = (Instant, Config, Config);
 pub struct Config {
     #[serde(default = "defaults", deserialize_with = "deserialize_servers")]
     pub(super) servers: Vec<ServerConfig>,
+    #[serde(skip)]
+    off: bool,
 }
 
 impl Config {
+    /// No servers at all, whatever packages and projects add.
+    pub fn off() -> Self {
+        Self {
+            servers: Vec::new(),
+            off: true,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.servers.len() <= 32,
@@ -81,6 +91,9 @@ impl Config {
     /// The servers of the workspace at `root`: the configured ones, those its
     /// packages run, and what the project picks where that was allowed.
     pub fn for_workspace(self, root: &Path) -> Self {
+        if self.off {
+            return self;
+        }
         let config = self
             .clone()
             .with_package_servers(crate::packages::language_servers(root));
@@ -139,6 +152,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             servers: defaults(),
+            off: false,
         }
     }
 }

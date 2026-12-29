@@ -1,4 +1,5 @@
 import { sanitizeRulers } from "./editorView";
+import { modulesFrom, type Modules } from "./modules";
 import { parseAnimationStyle, parsePaneStyle, type AnimationStyle, type PaneStyle } from "./ui/tokens";
 import { parseOpenerOverrides, type OpenerOverrides } from "./blocks/openers";
 
@@ -80,10 +81,15 @@ export type EffectiveSettings = {
   fileAssociations: Record<string, string>;
   /** `editor.codeActionsOnSave`: kinds such as `source.organizeImports` to run on a save by hand. */
   codeActionsOnSave: string[];
+  /** `modules`: the parts of outpost that are on. */
+  modules: Modules;
   /** `editor.formatters`: a program, `server` or `off` by extension, the workspace's over the client's. */
   formatters: Record<string, string>;
   /** `git.commitWith`: commits hold what is staged, or the files ticked in Source Control. */
   commitWith: "staged" | "ticked";
+  /** `search.view` and `search.results`: where the search shows, and its results as files or under their folders. */
+  searchView: "sidebar" | "dialog";
+  searchResults: "list" | "tree";
 };
 
 /** The workspace's own settings, in the workspace. */
@@ -309,7 +315,10 @@ export function resolveEffectiveSettings(
     codeActionsOnSave: (validStringList(workspaceEditor.codeActionsOnSave) ?? validStringList(clientEditor.codeActionsOnSave) ?? [])
       .filter((kind) => /^source(\.\w+)+$/.test(kind)).slice(0, 8),
     formatters: { ...formatterChoices(clientEditor.formatters), ...formatterChoices(workspaceEditor.formatters) },
+    modules: modulesFrom(client),
     commitWith: isPlainObject(client.git) && client.git.commitWith === "ticked" ? "ticked" : "staged",
+    searchView: isPlainObject(client.search) && client.search.view === "dialog" ? "dialog" : "sidebar",
+    searchResults: isPlainObject(client.search) && client.search.results === "tree" ? "tree" : "list",
   };
 }
 

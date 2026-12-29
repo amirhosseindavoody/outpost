@@ -221,7 +221,7 @@ impl WorkspaceState {
             if let Ok(mut servers) = self.servers.try_lock() {
                 let languages = std::mem::take(&mut *self.prefetch.lock().unwrap());
                 if (!languages.is_empty() || servers.has_work())
-                    && let Ok(config) = config.lock().map(|state| state.config().lsp.clone())
+                    && let Ok(config) = config.lock().map(|state| state.config().servers())
                 {
                     let config = config.for_workspace_lately(&servers.root);
                     if !languages.is_empty() && crate::trust::is_trusted(&servers.root) {

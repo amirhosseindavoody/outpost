@@ -11,12 +11,10 @@ use std::sync::Mutex;
 
 /// The language servers in the daemon's configuration.
 pub fn read_config(config: &Mutex<ConfigState>) -> Result<Config> {
-    Ok(config
+    let state = config
         .lock()
-        .map_err(|_| anyhow!("daemon configuration unavailable"))?
-        .config()
-        .lsp
-        .clone())
+        .map_err(|_| anyhow!("daemon configuration unavailable"))?;
+    Ok(state.config().servers())
 }
 
 /// The path and text of a file a language request is about, and the servers
