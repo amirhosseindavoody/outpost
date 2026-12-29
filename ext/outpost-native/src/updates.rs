@@ -1,7 +1,7 @@
 //! New releases of outpost itself: looking for one, putting it in place, and
 //! noticing on the first start afterwards that there is something new to read.
 
-use crate::config::client_state_path;
+use crate::config::{client_state_path, private_folder};
 use nsh_core::prelude::*;
 use outpost::{RELEASE, release, update};
 use serde_json::{Value, json};
@@ -106,7 +106,7 @@ fn updated_since(file: &std::path::Path, version: &str) -> bool {
     });
     if known.as_deref() != Some(version) {
         if let Some(folder) = file.parent() {
-            let _ = fs::create_dir_all(folder);
+            let _ = private_folder(folder);
         }
         let _ = fs::write(file, json!({ "version": version }).to_string());
     }
@@ -122,6 +122,12 @@ mod tests {
         let folder = env::temp_dir().join(format!("outpost-version-{}", std::process::id()));
         let file = folder.join("version.json");
         assert!(!updated_since(&file, "0.11.0"), "a first launch has nothing new to it");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&folder).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "the daemon keeps drafts there only when it is private");
+        }
         assert!(!updated_since(&file, "0.11.0"));
         assert!(updated_since(&file, "0.12.0"));
         assert!(!updated_since(&file, "0.12.0"));

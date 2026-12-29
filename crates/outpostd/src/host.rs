@@ -40,6 +40,12 @@ pub fn state_dir() -> Result<PathBuf> {
     fs::create_dir_all(&state).context("create state directory")?;
     let dir = state.join("outpost");
     private_dir(&dir)?;
+    // The window keeps its own state there too, and may have made it.
+    #[cfg(unix)]
+    if fs::symlink_metadata(&dir).is_ok_and(|found| found.is_dir() && is_own(&found)) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
     ensure!(
         is_private(&dir)?,
         "{} must be a private directory owned by the daemon user",

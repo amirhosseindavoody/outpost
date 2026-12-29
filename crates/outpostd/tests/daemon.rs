@@ -3609,6 +3609,17 @@ fn workspace_configuration_roundtrip_and_safety() {
 }
 
 #[test]
+fn the_folder_that_the_window_made_first_is_closed_to_others() {
+    let temp = support::folder();
+    let state = temp.path().join("state/outpost");
+    fs::create_dir_all(&state).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap();
+    let _daemon = Daemon::start_with_config(temp, serde_json::json!({}));
+    let mode = fs::metadata(&state).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[test]
 fn daemon_status_reports_metadata_and_stop_shuts_down_cleanly() {
     let mut daemon = Daemon::start(None);
     let expected_pid = daemon.process.id();

@@ -95,6 +95,16 @@ pub(crate) fn client_state_path() -> Option<PathBuf> {
     Some(directory.join("outpost/state.json"))
 }
 
+/// Makes a folder of outpost's own that others can't open. The daemon shares it
+/// and refuses to keep drafts in an open one.
+pub(crate) fn private_folder(folder: &Path) -> Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder).map_err(|error| format!("Create {}: {error}", folder.display()))
+}
+
 pub(crate) fn read_json_file_at(path: Option<&Path>, label: &str) -> Result<String, String> {
     let Some(path) = path else {
         return Ok("{}".into());
@@ -154,20 +164,7 @@ pub(crate) fn write_json_file_at(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or_else(|| format!("{label} path must have a parent directory"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .map_err(|error| format!("Create {}: {error}", parent.display()))?;
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("Create {}: {error}", parent.display()))?;
-    }
+    private_folder(parent)?;
     let temp = parent.join(format!(
         ".outpost-tmp-{}-{}.tmp",
         std::process::id(),
@@ -516,20 +513,7 @@ pub(crate) fn write_client_config_at(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or("Client configuration path must have a parent directory")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .map_err(|error| format!("Create {}: {error}", parent.display()))?;
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("Create {}: {error}", parent.display()))?;
-    }
+    private_folder(parent)?;
     let temp = parent.join(format!(
         ".outpost-client-{}-{}.tmp",
         std::process::id(),
