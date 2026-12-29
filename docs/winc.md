@@ -31,11 +31,11 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 3 | Editing | Split panes | has | Dock groups |
 | 4 | Editing | Native input methods | has | Native Shell's editor; not tested by hand here |
 | 5 | Editing | Smooth scrolling in gigabyte files | part | Large file view slides a 1 MiB window; no line numbers, colors or find previous |
-| 6 | Editing | Color picker on colors in code | lacks | |
+| 6 | Editing | Color picker on colors in code | has | A square before each color opens it |
 | 7 | Editing | Vim mode in the editor | lacks | 8 palette commands named after Vim, no modes or keys |
 | 8 | Editing | Vim keys in previews, file tree and Git log | lacks | |
 | 9 | Syntax | Highlighting for common languages | has | 55 or so built into Native Shell; Winc lists about 110 |
-| 10 | Syntax | Go to definition and usages with no language server | lacks | Both need a server |
+| 10 | Syntax | Go to definition and usages with no language server | has | By name, among the files of the same language |
 | 11 | LSP | Completions | has | |
 | 12 | LSP | Hover | has | |
 | 13 | LSP | Diagnostics | has | |
@@ -78,8 +78,8 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 50 | Project | Search in the sidebar or a dialog | has | One search, moved between the two |
 | 51 | Project | Results as a list or a tree | has | |
 | 52 | Terminal | Split panes | has | |
-| 53 | Terminal | Tab groups | part | Two panes in the panel; full groups only in the dock |
-| 54 | Terminal | Its own light or dark theme | part | Through a theme file, no switch |
+| 53 | Terminal | Tab groups | has | Up to four in the panel; the dock's own groups as well |
+| 54 | Terminal | Its own light or dark theme | has | "…", Colors |
 | 55 | Terminal | Project's Python environment | has | `.venv`, pipenv, poetry, mise, direnv |
 | 56 | Terminal | Saved run configurations | has | `.outpost/commands.json`, with a form, a folder and environment variables |
 | 57 | Terminal | Run the current Python or shell file | has | The ▷ button above the text, or the palette |
@@ -99,7 +99,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 71 | Plugins | Update checks | lacks | Update by hand |
 | 72 | Interface | Light and dark themes | has | |
 | 73 | Interface | Themes from JSON | has | Needs a restart |
-| 74 | Interface | English, Simplified and Traditional Chinese | part | English, German, Persian |
+| 74 | Interface | English, Simplified and Traditional Chinese | has | And German and Persian |
 | 75 | Modules | Turn Git, terminal, SSH, LSP, plugins off | has | Settings, Parts; agents too |
 | 76 | Modules | First-launch setup page | has | Theme, language and parts |
 | 77 | Updates | Signed updates in the app | part | `outpost update` on Linux checks a SHA-256; nothing on Windows |

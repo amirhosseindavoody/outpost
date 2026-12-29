@@ -1,3 +1,4 @@
+import { MAX_GROUPS } from "./terminal/groups";
 import type { PersistedEditorLayout, PersistedEditorNode } from "./dockLayout";
 import { sanitizeEditorViews, type EditorViewState } from "./editorView";
 import { sanitizeDiffTabs, type PersistedDiffTab } from "./gitReview";
@@ -419,7 +420,7 @@ function terminalLayout(value: unknown): TerminalLayout | undefined {
   const seen = new Set<string>();
   const panes: string[][] = [];
   for (const pane of value.panes) {
-    if (panes.length >= 2 || !Array.isArray(pane)) return;
+    if (panes.length >= MAX_GROUPS || !Array.isArray(pane)) return;
     const ids: string[] = [];
     for (const id of pane) {
       if (typeof id !== "string" || !id || seen.has(id)) return;

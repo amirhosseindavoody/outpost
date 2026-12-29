@@ -17,7 +17,7 @@
 │   ├── search/              the workspace search, its dialog and the replace preview
 │   ├── settings/            the package manager and the switches for whole parts
 │   ├── testing/             stand-ins for the native module, for tests that open the whole app
-│   └── locales/             English, German and Persian strings
+│   └── locales/             English, German, Persian and Chinese strings
 ├── crates/
 │   ├── outpost-protocol/    frames, requests, responses, events, block CLI
 │   ├── outpostd/            the daemon
@@ -46,6 +46,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `pty.rs`, `shell.rs` | Terminals, the shell to start, and the environment it gets. |
 | `git.rs`, `git/`, `graph.rs`, `worktree.rs` | Git status, diffs, hunks, blame, branches, patches of many files, the commit graph and worktrees. |
 | `files.rs` | The workspace's file list and its ignore rules, and work on many files over several threads. |
+| `names.rs` | Definitions and usages by name, where no language server answers. |
 | `search.rs`, `workspace_edit.rs` | Quick open, search and replace, and multi-file edits with rollback. |
 | `lsp.rs`, `lsp/` | Language server processes, installs and their lifecycle. |
 | `agent/` | Agent sessions: ACP, Codex and Claude JSON lines, processes, the mock agent. |

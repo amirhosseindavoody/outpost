@@ -125,8 +125,16 @@ const active = loadTheme();
 /** The active palette, resolved once at startup. Light is the default. */
 export const colors: typeof lightColors = active.colors;
 
+export type TerminalTheme = "light" | "dark";
+
 /** The active theme's terminal colors. */
-export const terminalColors = terminalPalette(colors);
+const terminalColors = terminalPalette(colors);
+
+/** The terminal's colors: the window's, or light or dark ones of its own. */
+export function terminalColorsFor(theme: TerminalTheme | undefined): typeof terminalColors {
+  if (!theme || (theme === "dark") === active.dark) return terminalColors;
+  return terminalPalette(theme === "dark" ? darkColors : lightColors);
+}
 
 /** Maps a Git short status code to its Athas Dark semantic color. */
 export function gitStatusColor(status: string, staged = false): string {

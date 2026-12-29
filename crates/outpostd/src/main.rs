@@ -33,6 +33,7 @@ mod large;
 mod lsp;
 #[cfg(unix)]
 mod memory;
+mod names;
 #[cfg(unix)]
 mod packages;
 mod ports;

@@ -1447,16 +1447,16 @@ impl Session {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
                     crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
-                self.lsp()?.request(
+                let reply = self.lsp()?.request(
                     workspace,
                     &lsp_config,
-                    path,
+                    path.clone(),
                     language,
-                    text,
+                    text.clone(),
                     revision,
-                    feature,
-                    position,
-                )?
+                    feature, position)?;
+                let asked = (path.as_str(), text.as_str(), feature, position);
+                crate::names::complete(reply, workspace, buffers, asked)?
             }
             Request::LspPrepareRename {
                 path,
