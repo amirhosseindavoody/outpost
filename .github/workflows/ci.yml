@@ -51,7 +51,18 @@ jobs:
         run: cargo xtask bench
       - name: Test the native bridge
         run: cargo test --locked --manifest-path ext/outpost-native/Cargo.toml
+      # Native Shell builds a program that runs the app's tests, which takes
+      # minutes. rust-cache throws it away, since no crate of ours needs it.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/nsh-tests
+          key: nsh-tests-0.11.1-${{ hashFiles('ext/outpost-native/Cargo.lock') }}
+          restore-keys: nsh-tests-0.11.1-
       - name: Check and test the app
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/nsh-tests
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           nsh check
           python3 scripts/test-app.py
