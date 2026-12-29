@@ -835,6 +835,13 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Whether outpost has never run here: neither its settings nor its state
+    /// are on disk yet.
+    pub fn first_launch() -> bool {
+        let there = |path: Option<std::path::PathBuf>| path.is_none_or(|path| path.exists());
+        !there(client_config_path()) && !there(crate::config::client_state_path())
+    }
+
     /// Saved `theme` name from the client config. Missing values are empty.
     pub fn client_theme() -> String {
         read_client_theme_at(client_config_path().as_deref())

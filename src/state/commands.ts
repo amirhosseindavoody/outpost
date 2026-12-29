@@ -147,7 +147,9 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "git-pull", label: "Git: Pull", group: "Git", icon: "download" },
   { id: "git-push", label: "Git: Push", group: "Git", icon: "upload" },
   { id: "git-history", label: "Git: Show history", group: "Git", icon: "history" },
-  { id: "git-file-history", label: "Git: Show file history", group: "Git", icon: "history" },];
+  { id: "git-file-history", label: "Git: Show file history", group: "Git", icon: "history" },
+  { id: "welcome", label: "Preferences: Set up theme, language and parts", labelKey: "command.welcome", group: "Preferences", icon: "sparkles" },
+];
 
 export const COMMAND_SPECS: readonly CommandSpec[] = COMMANDS.filter((entry): entry is CommandSpec => "id" in entry);
 
@@ -157,12 +159,19 @@ export function commandSpec(id: string): CommandSpec | undefined {
   return byId.get(id);
 }
 
+/** The command a key runs. */
+export function commandForKey(action: string): CommandSpec | undefined {
+  return COMMAND_SPECS.find((spec) => spec.key === action);
+}
+
 export interface CommandContext {
   shortcut: (action: KeyAction) => string | undefined;
   handlers: Record<string, CommandHandler>;
   /** A group to show in place of the table's, for commands whose note depends on state. */
   detail?: Record<string, string>;
   disabled?: Record<string, boolean>;
+  /** Whether a group shows, for the parts of outpost that are turned off. */
+  groupOn?: (group: string) => boolean;
   slots: Partial<Record<CommandSlotName, Command[]>>;
 }
 
@@ -175,7 +184,7 @@ export function buildCommands(context: CommandContext): Command[] {
       continue;
     }
     const run = context.handlers[entry.id];
-    if (!run) continue;
+    if (!run || context.groupOn?.(entry.group) === false) continue;
     const command: Command = {
       id: entry.id,
       label: entry.labelKey ? t(entry.labelKey) : entry.label,

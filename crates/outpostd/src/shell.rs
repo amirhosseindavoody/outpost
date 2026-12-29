@@ -22,9 +22,40 @@ pub struct Config {
     #[serde(default)]
     terminal: TerminalConfig,
     #[serde(default)]
-    pub lsp: crate::lsp::Config,
+    lsp: crate::lsp::Config,
     #[serde(default = "default_agents")]
     pub agents: Vec<AgentConfig>,
+    #[serde(default)]
+    pub modules: Modules,
+}
+
+impl Config {
+    /// The language servers, or none while they are turned off.
+    pub fn servers(&self) -> crate::lsp::Config {
+        if self.modules.lsp {
+            self.lsp.clone()
+        } else {
+            crate::lsp::Config::off()
+        }
+    }
+}
+
+/// The parts of the daemon that can be turned off, as `modules` in its
+/// configuration. The window turns its own parts off in `client.json`.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default)]
+pub struct Modules {
+    pub lsp: bool,
+    pub packages: bool,
+}
+
+impl Default for Modules {
+    fn default() -> Self {
+        Self {
+            lsp: true,
+            packages: true,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -140,6 +171,7 @@ impl ConfigState {
             });
         };
         let (json, config) = Self::read_file(path, required)?;
+        crate::packages::set_on(config.modules.packages);
         Ok(Self {
             path: Some(path.to_owned()),
             required,
@@ -166,11 +198,13 @@ impl ConfigState {
         let Some(path) = self.path.as_ref() else {
             self.json = "{}".to_owned();
             self.config = Self::parse(&self.json)?;
+            crate::packages::set_on(self.config.modules.packages);
             return Ok(());
         };
         let (json, config) = Self::read_file(path, self.required)?;
         self.json = json;
         self.config = config;
+        crate::packages::set_on(self.config.modules.packages);
         Ok(())
     }
 
@@ -221,6 +255,7 @@ impl ConfigState {
         result.with_context(|| format!("write {}", path.display()))?;
         self.json = json;
         self.config = config;
+        crate::packages::set_on(self.config.modules.packages);
         Ok(())
     }
 

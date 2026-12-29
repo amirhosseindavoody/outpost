@@ -75,6 +75,9 @@ case ${1:-} in
         dir=${1:-$work/demo}
         [ -d "$dir" ] || demo "$dir" >/dev/null
         "$0" stop
+        # With settings on disk it is no first launch, which would ask first.
+        settings=${XDG_CONFIG_HOME:-$HOME/.config}/outpost/client.json
+        [ -e "$settings" ] || { mkdir -p "$(dirname "$settings")" && echo '{}' >"$settings"; }
         # The first start builds the desktop app, which takes many minutes.
         limit=${DBG_START_MINUTES:-15}
         nohup dbus-run-session -- ./target/debug/outpost "$dir" >"$work/app.log" 2>&1 &

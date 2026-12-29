@@ -117,6 +117,17 @@ pub fn start(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result
     spawn(root, kind, params)
 }
 
+/// [`sync_packages`] of `open` and of every workspace whose packages run.
+pub fn sync_all(open: Option<&Path>) {
+    let mut roots: Vec<_> = instances().values().map(|item| item.root.clone()).collect();
+    roots.extend(open.map(Path::to_owned));
+    roots.sort();
+    roots.dedup();
+    for root in roots {
+        sync_packages(&root);
+    }
+}
+
 /// Brings `root`'s package blocks in line with its packages: stops blocks
 /// whose kind can't run any more (turned off, removed, workspace not
 /// trusted) and starts one block of each kind that starts with the
