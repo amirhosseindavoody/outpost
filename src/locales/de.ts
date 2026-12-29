@@ -265,6 +265,7 @@ export const de: Catalog = {
   "lsp.formatChanged": "Die Datei wurde während der Formatierung geändert.",
   "lsp.definitionOutside": "Die Definition liegt außerhalb des geöffneten Arbeitsbereichs.",
   "lsp.definitions": "Definitionen",
+  "lsp.referencesByName": "Verweise nach Namen (kein Language-Server hat geantwortet)",
   "lsp.noDefinitions": "Keine Definitionen gefunden",
   "lsp.codeActionsMenu": "Codeaktionen…",
   "lsp.codeActions": "Codeaktionen",

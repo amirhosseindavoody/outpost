@@ -265,6 +265,7 @@ export const en: Catalog = {
   "lsp.formatChanged": "The file changed during formatting.",
   "lsp.definitionOutside": "The definition is outside the open workspace.",
   "lsp.definitions": "Definitions",
+  "lsp.referencesByName": "References by name (no language server answered)",
   "lsp.noDefinitions": "No definitions found",
   "lsp.codeActionsMenu": "Code Actions…",
   "lsp.codeActions": "Code Actions",

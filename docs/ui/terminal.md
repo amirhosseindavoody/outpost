@@ -8,8 +8,8 @@ Terminals are shells the daemon runs (see [terminals](../concepts/terminals.md))
 
 - **Tabs**: one per terminal, named by the shell (OSC 0 or 2) and shortened to the folder or program; point at a tab for the full title and the close button. A terminal that reports a state (OSC 7501) shows a colored dot.
 - **New terminal** (`+`) at the right end of the tabs. The panel collapses when it has no terminals; **New terminal** in the palette (or `Ctrl+Shift+T` in a terminal) opens one.
-- **"…"** holds the rest: **Split right**, **Split down**, **Move to the other split**, **Move to Editor Area**, **Run** (see [run configurations](#run-configurations)), **Find in scrollback**, **Send selected line**, **Hold output**, **Send every key to the shell** (`Escape` leaves), **Restart shell** and **Close terminal**.
-- **Splits**: each pane shows one terminal. Drag the panel's top edge to change its height, or hide the whole panel with its button in the title bar.
+- **"…"** holds the rest: **Split right**, **Split down**, **Move to the other split**, **Move to Editor Area**, **Run** (see [run configurations](#run-configurations)), **Colors** (the window's, or light or dark ones for terminals alone, kept as `terminal.theme` in `client.json`), **Find in scrollback**, **Send selected line**, **Hold output**, **Send every key to the shell** (`Escape` leaves), **Restart shell** and **Close terminal**.
+- **Splits**: up to four groups of tabs, side by side or stacked. **Move to a new split** gives the current tab a group of its own, and **Move to the other split** takes it to the next one. Drag the panel's top edge to change its height, or hide the whole panel with its button in the title bar.
 - **A small note** in the corner appears only when there is something to say, such as output being held, with a button to follow it again.
 - **Right-click** a tab for **Move to Editor Area** and **Close terminal**.
 

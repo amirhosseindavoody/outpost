@@ -1816,7 +1816,7 @@ fn command_exists(path: &Path) -> bool {
     }
 }
 
-fn file_uri(path: &Path) -> Result<String> {
+pub fn file_uri(path: &Path) -> Result<String> {
     use std::os::unix::ffi::OsStrExt;
     ensure!(path.is_absolute(), "language server path must be absolute");
     let mut uri = String::from("file://");

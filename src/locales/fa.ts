@@ -265,6 +265,7 @@ export const fa: Catalog = {
   "lsp.formatChanged": "پرونده هنگام قالب‌بندی تغییر کرد.",
   "lsp.definitionOutside": "تعریف خارج از فضای کاری باز است.",
   "lsp.definitions": "تعریف‌ها",
+  "lsp.referencesByName": "ارجاع‌ها بر پایهٔ نام (هیچ سرور زبانی پاسخ نداد)",
   "lsp.noDefinitions": "تعریفی پیدا نشد",
   "lsp.codeActionsMenu": "عملیات کد…",
   "lsp.codeActions": "عملیات کد",
