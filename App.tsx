@@ -153,6 +153,7 @@ import { runWindowCommand } from "./src/vim/windowCommands";
 import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
 import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
 import { Welcome } from "./src/welcome/Welcome";
+import { isAbsolutePath } from "./src/absolutePath";
 import { endsHold, holdMenu } from "./src/ui/holdMenu";
 import { WslChoices, distributionOf } from "./src/workspace/WslChoices";
 import { createFormatter } from "./src/format";
@@ -1164,7 +1165,7 @@ function App() {
 
   async function switchWorkspace(item: NamedWorkspace, approveUpgrade = false) {
     if (!approveUpgrade && isActiveWorkspaceItem(item)) return;
-    if (!modules().ssh && !/^(\/|wsl:)/.test(item.target)) {
+    if (!modules().ssh && !isAbsolutePath(item.target) && !item.target.startsWith("wsl:")) {
       reportError(new Error(t("module.sshOff")));
       return;
     }
