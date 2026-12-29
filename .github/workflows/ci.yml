@@ -33,8 +33,8 @@ jobs:
             ext/outpost-native
       - name: Install desktop build dependencies
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang pkgconf
-      - name: Install Native Shell
-        run: cargo install nsh-cli --version 0.11.1 --locked
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
       - name: Build
         run: cargo build --locked
       - name: Clippy
@@ -86,8 +86,8 @@ jobs:
             .
             windows
             ext/outpost-native
-      - name: Install Native Shell
-        run: cargo install nsh-cli --version 0.11.1 --locked
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
       - name: Build the app bundle
         run: nsh build --release -o .nsh/out/windows-portable-bundle
       - name: Build the Windows client

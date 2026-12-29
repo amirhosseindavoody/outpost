@@ -42,12 +42,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: app-packages
-          # Native Shell alone takes ten minutes to build.
           cache-on-failure: true
       - name: Install what the build needs
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang lld pkgconf musl-tools rpm zstd squashfs-tools xvfb xauth dbus libxtst6 desktop-file-utils
-      - name: Install Native Shell
-        run: cargo install nsh-cli --version 0.11.1 --locked
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
       - name: Build the downloads
         run: scripts/package-linux-app.sh dist
       - name: Install the Debian package and open the window
@@ -104,8 +103,8 @@ jobs:
           path: daemons
       - name: Test the daemon and the client on macOS
         run: cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol
-      - name: Install Native Shell
-        run: cargo install nsh-cli --version 0.11.1 --locked
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
       - name: Build the app and its disk image
         env:
           OUTPOST_LINUX_DAEMONS: ${{ github.workspace }}/daemons
@@ -144,8 +143,8 @@ jobs:
             windows
           key: app-packages
           cache-on-failure: true
-      - name: Install Native Shell
-        run: cargo install nsh-cli --version 0.11.1 --locked
+      - name: Get Native Shell
+        uses: ./.github/actions/native-shell
       - name: Build the app bundle
         run: nsh build --release -o .nsh/out/windows-portable-bundle
       - name: Build the Windows client
