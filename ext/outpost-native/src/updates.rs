@@ -5,7 +5,7 @@ use crate::config::client_state_path;
 use nsh_core::prelude::*;
 use outpost::{RELEASE, desktop, release, update};
 use serde_json::{Value, json};
-use std::{env, fs, path::PathBuf};
+use std::{env, fs, path::PathBuf, sync::OnceLock};
 
 /// New releases of outpost.
 #[module]
@@ -45,6 +45,7 @@ impl Releases {
 
     /// Whether this is the first start since an update. Asking remembers the version.
     pub fn just_updated() -> bool {
+    copy();
         just_updated()
     }
 }
@@ -57,12 +58,17 @@ fn manifest() -> String {
 }
 
 /// The command line that came with this window on Linux and macOS. An update
-/// replaces the whole copy that both are part of.
+/// replaces the whole copy that both are part of, and Linux then tells of this
+/// window's old place, so the first answer is kept.
 fn copy() -> Option<PathBuf> {
-    if cfg!(windows) {
-        return None;
-    }
-    desktop::program_of(&desktop::this_program().ok()?)
+    static COPY: OnceLock<Option<PathBuf>> = OnceLock::new();
+    COPY.get_or_init(|| {
+        if cfg!(windows) {
+            return None;
+        }
+        desktop::program_of(&desktop::this_program().ok()?)
+    })
+    .clone()
 }
 
 /// The program that an update replaces on Windows, where the client is one file.
@@ -142,6 +148,7 @@ fn open_after() -> Result<bool, String> {
 
 /// Whether this is the first start of a newer version than the last one that ran.
 fn just_updated() -> bool {
+    copy();
     if let Some(program) = program() {
         update::clear_replaced(&program);
         update::clear_replaced(&program.with_file_name("outpostd"));
