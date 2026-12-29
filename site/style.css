@@ -635,6 +635,11 @@ pre {
   .nav-links {
     justify-content: space-between;
   }
+
+  /* The next section down the page, so that the other links stay on one line. */
+  .nav-links li:has([href="#how"]) {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

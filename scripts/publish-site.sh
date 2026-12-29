@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the website from site/ into a checkout of the gh-pages branch and
-# commits it there. It does not push.
+# Builds the website from site/ and docs/manual into a checkout of the gh-pages
+# branch and commits it there. It does not push.
 #
 #   scripts/publish-site.sh PAGES [VIDEO]
 #
@@ -20,10 +20,11 @@ if [ ! -f "$pages/index.html" ] || [ ! -e "$pages/.git" ] || [ "$pages" = "$repo
   exit 1
 fi
 
-# Everything but the video comes from site/, so files that left site/ go too.
+# Everything but the video is made from this repository, so files that left it go too.
 find "$pages" -mindepth 1 -maxdepth 1 \
   ! -name .git ! -name .nojekyll ! -name CNAME ! -name video -exec rm -rf {} +
 cp -R "$repo/site/." "$pages/"
+python3 "$repo/scripts/manual/build.py" "$pages/manual"
 
 complete() {
   [ -s "$1/intro.mp4" ] && [ -s "$1/poster.jpg" ] && [ -s "$1/VERSION" ]

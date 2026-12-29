@@ -7,7 +7,7 @@ The website opens with a video of the real desktop app: one take, a visible poin
 The last job of `.github/workflows/release.yml` calls `.github/workflows/intro-video.yml` once the GitHub release is out:
 
 1. **Record.** An Ubuntu runner builds outpost from the released commit, starts it on a virtual display and films it while `scripts/intro-video/record.py` works in it.
-2. **Publish.** `scripts/publish-site.sh` copies `site/` and the video into the `gh-pages` branch. The job pushes it and waits until GitHub Pages has built it.
+2. **Publish.** `scripts/publish-site.sh` copies `site/`, the [user manual](user-manual.md) and the video into the `gh-pages` branch. The job pushes it and waits until GitHub Pages has built it.
 
 So a release publishes the whole of `site/`, not only the video. Only the newest video stays in the branch's files, at `video/intro.mp4`.
 
@@ -31,7 +31,7 @@ The first start downloads the language servers and builds the desktop app. That 
 
 ## Change the scene
 
-A pull request that touches the recorder, `site/` or the workflow records a video and puts the site together, and publishes nothing. Both are on the run's page, as `intro-video` and `website`. When a recording fails, `recording-failure` has the raw takes, a picture of the screen where each one stopped, and the logs.
+A pull request that touches the recorder, `site/`, the manual or the workflow records a video and puts the site together, and publishes nothing. Both are on the run's page, as `intro-video` and `website`. When a recording fails, `recording-failure` has the raw takes, a picture of the screen where each one stopped, and the logs.
 
 To try it on a Linux computer, install what the workflow's install step lists, then:
 
