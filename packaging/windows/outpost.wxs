@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The MSI, for computers that an administrator sets up: outpost for every
+     user, in Program Files. Built by scripts/package-windows.sh, which adds the folder to
+     PATH afterwards: wixl has no word for that. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="outpost" Language="1033" Version="$(var.VERSION)" Manufacturer="outpost" UpgradeCode="6B0C9D53-3E0B-4B0B-9E63-0E7C0B9A5D11">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Description="Code editor for folders on other computers"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of outpost is installed."/>
+    <Media Id="1" Cabinet="outpost.cab" EmbedCab="yes"/>
+    <Icon Id="outpost.ico" SourceFile="$(var.ICON)"/>
+    <Property Id="ARPPRODUCTICON" Value="outpost.ico"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="outpost">
+          <Component Id="Program" Guid="0F5C6C4E-2E0F-4B0A-8D0E-5D6C0E5A7B21" Win64="yes">
+            <File Id="OutpostExe" Name="outpost.exe" Source="$(var.FILES)/outpost.exe" KeyPath="yes">
+              <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="outpost" Icon="outpost.ico" WorkingDirectory="INSTALLDIR" Advertise="yes"/>
+            </File>
+          </Component>
+          <Component Id="Daemon" Guid="B2C0A2D9-7C2E-4C55-9A3B-61F4C7E0D322" Win64="yes">
+            <File Id="Outpostd" Name="outpostd" Source="$(var.FILES)/outpostd" KeyPath="yes"/>
+          </Component>
+          <Component Id="License" Guid="7E1B6F70-52C4-4F0B-8E57-3C9E1A0B6433" Win64="yes">
+            <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.FILES)/LICENSE.txt" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
+    </Directory>
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Program"/>
+      <ComponentRef Id="Daemon"/>
+      <ComponentRef Id="License"/>
+    </Feature>
+  </Product>
+</Wix>

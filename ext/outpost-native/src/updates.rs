@@ -46,7 +46,15 @@ fn manifest() -> String {
 /// update` replaces both.
 fn program() -> Option<PathBuf> {
     let program = env::current_exe().ok()?;
-    (cfg!(windows) && program.file_name()? == "outpost.exe").then_some(program)
+    (cfg!(windows) && program.file_name()? == "outpost.exe" && writable(program.parent()?)).then_some(program)
+}
+
+/// An MSI puts the program where only an administrator can change it.
+fn writable(folder: &std::path::Path) -> bool {
+    let probe = folder.join(format!(".outpost-{}", std::process::id()));
+    let made = fs::write(&probe, "").is_ok();
+    let _ = fs::remove_file(probe);
+    made
 }
 
 fn described(found: release::Release) -> String {

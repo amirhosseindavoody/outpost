@@ -710,6 +710,7 @@ fn platform_triple(os: &str, arch: &str, abi: &str) -> Result<&'static str> {
         ("linux", "aarch64", "gnu") => Ok("aarch64-unknown-linux-gnu"),
         ("linux", "aarch64", "musl") => Ok("aarch64-unknown-linux-musl"),
         ("windows", "x86_64", _) => Ok("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64", _) => Ok("aarch64-pc-windows-msvc"),
         _ => bail!("This platform has no release archive ({os}, {arch}, {abi})."),
     }
 }
