@@ -16,12 +16,12 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -714,10 +714,21 @@ pub fn infos(root: &Path) -> Vec<outpost_protocol::PackageInfo> {
         .collect()
 }
 
+/// Set while the daemon's configuration turns packages off: they are still
+/// listed, but none of their kinds is usable and nothing of theirs runs.
+static OFF: AtomicBool = AtomicBool::new(false);
+
+pub fn set_on(on: bool) {
+    OFF.store(!on, Ordering::Relaxed);
+}
+
 /// The kinds of the packages that can run here: loaded, with what they
 /// need, and on for this workspace.
 pub fn kinds(root: &Path) -> Vec<Kind> {
     let mut out = Vec::new();
+    if OFF.load(Ordering::Relaxed) {
+        return out;
+    }
     for package in list(root) {
         let Some(manifest) = package.manifest else {
             continue;

@@ -126,3 +126,28 @@ fn a_projects_server_runs_once_it_is_allowed_and_keeps_running() {
     assert_eq!(selection(&mut client, Some(false)).state, LspSelectionState::Refused);
     assert_eq!(names(hover(&mut client)), ["usual"]);
 }
+
+#[test]
+fn language_servers_turned_off_do_not_run_until_they_are_on_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let usual = temp.path().join("usual-server");
+    program(&usual);
+    let config = |on: bool| {
+        json!({"modules": {"lsp": on}, "lsp": {"servers": [
+            {"name": "usual", "command": usual, "languages": ["python"], "features": ["hover"], "timeout_ms": 30_000}
+        ]}})
+    };
+    let daemon = Daemon::start_with_config(temp, config(false));
+    let root = daemon.workspace().canonicalize().unwrap();
+    fs::write(root.join("main.py"), "x = 1\n").unwrap();
+    let mut client = daemon.stdio();
+    client.open(&root);
+    client.trust();
+    assert_eq!(hover(&mut client), []);
+    for (on, servers) in [(true, 1), (false, 0)] {
+        let json = config(on).to_string();
+        let reply = client.request(Request::DaemonConfigUpdate { json });
+        assert!(matches!(reply, Response::DaemonConfig { .. }), "{reply:?}");
+        assert_eq!(hover(&mut client).len(), servers);
+    }
+}

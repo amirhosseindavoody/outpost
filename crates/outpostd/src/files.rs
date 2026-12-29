@@ -5,6 +5,7 @@
 //! walked again only after an entry appeared, moved or went away. Quick Open
 //! then answers each keystroke from memory.
 
+use crate::exclude::Exclude;
 use ignore::{WalkBuilder, WalkState};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,15 @@ pub struct FileList {
 /// What counts as a workspace's files, in one place: the file list and the
 /// watcher both walk by these rules.
 pub fn rules(builder: &mut WalkBuilder, respect_ignore: bool) {
+    excluding(builder, respect_ignore, None);
+}
+
+/// The same, without the entries of the root that `files.exclude` names.
+fn excluding(
+    builder: &mut WalkBuilder,
+    respect_ignore: bool,
+    exclude: Option<(PathBuf, Arc<Exclude>)>,
+) {
     builder
         .hidden(false)
         .parents(false)
@@ -40,10 +50,20 @@ pub fn rules(builder: &mut WalkBuilder, respect_ignore: bool) {
         .git_ignore(respect_ignore)
         .git_global(respect_ignore)
         .git_exclude(respect_ignore)
-        .filter_entry(|entry| {
-            entry.depth() == 0
-                || !(entry.file_type().is_some_and(|kind| kind.is_dir())
-                    && SKIPPED.iter().any(|name| entry.file_name() == *name))
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let skipped = entry.file_type().is_some_and(|kind| kind.is_dir())
+                && SKIPPED.iter().any(|name| entry.file_name() == *name);
+            let excluded = || {
+                exclude.as_ref().is_some_and(|(root, exclude)| {
+                    let path = entry.path().strip_prefix(root).ok();
+                    path.and_then(Path::to_str)
+                        .is_some_and(|path| exclude.leaves_out(path))
+                })
+            };
+            !skipped && !excluded()
         });
 }
 
@@ -68,13 +88,23 @@ pub fn threads() -> usize {
 struct Kept {
     /// The watch generation the list is good for.
     generation: u64,
+    /// The `files.exclude` patterns the list was made with.
+    excluded: String,
     list: Arc<FileList>,
 }
 
 static KEPT: LazyLock<Mutex<HashMap<PathBuf, Kept>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The files of `root`. Without the ignore rules the list is walked each time.
+/// The files of `root`. Without the ignore rules, which `files.exclude` counts
+/// as one of, the list is walked each time.
 pub fn list(root: &Path, respect_ignore: bool) -> Arc<FileList> {
+    let exclude = respect_ignore
+        .then(|| Exclude::of(root))
+        .flatten()
+        .map(Arc::new);
+    let excluded = exclude
+        .as_ref()
+        .map_or_else(String::new, |exclude| exclude.key.clone());
     let watched = respect_ignore
         .then(|| crate::watch::current(root))
         .flatten()
@@ -83,13 +113,13 @@ pub fn list(root: &Path, respect_ignore: bool) -> Arc<FileList> {
         KEPT.lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .remove(root);
-        return Arc::new(walk(root, respect_ignore));
+        return Arc::new(walk(root, respect_ignore, exclude));
     };
     // Taken before the walk: a change during it makes the list stale, not lost.
     let generation = watched.generation();
     {
         let mut kept = KEPT.lock().unwrap_or_else(|poison| poison.into_inner());
-        if let Some(entry) = kept.get_mut(root) {
+        if let Some(entry) = kept.get_mut(root).filter(|kept| kept.excluded == excluded) {
             let (change, now) = watched.since(entry.generation);
             if !change.rescan && change.folders.is_empty() && now >= entry.generation {
                 entry.generation = now;
@@ -97,13 +127,14 @@ pub fn list(root: &Path, respect_ignore: bool) -> Arc<FileList> {
             }
         }
     }
-    let list = Arc::new(walk(root, true));
+    let list = Arc::new(walk(root, true, exclude));
     KEPT.lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .insert(
             root.to_owned(),
             Kept {
                 generation,
+                excluded,
                 list: Arc::clone(&list),
             },
         );
@@ -117,9 +148,10 @@ pub fn forget(root: &Path) {
         .remove(root);
 }
 
-fn walk(root: &Path, respect_ignore: bool) -> FileList {
+fn walk(root: &Path, respect_ignore: bool, exclude: Option<Arc<Exclude>>) -> FileList {
     let mut builder = WalkBuilder::new(root);
-    rules(&mut builder, respect_ignore);
+    let exclude = exclude.map(|exclude| (root.to_owned(), exclude));
+    excluding(&mut builder, respect_ignore, exclude);
     let (sender, receiver) = mpsc::channel();
     let found = AtomicUsize::new(0);
     builder.threads(threads()).build_parallel().run(|| {

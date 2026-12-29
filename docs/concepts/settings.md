@@ -10,6 +10,35 @@ Settings are split across three files by **who should control them**. The Settin
 
 The daemon refuses `terminal.shell`, `terminal.args` and `lsp` in a workspace file, whether or not the workspace is trusted. Anything that starts a program is set by the host's user, not by the repository you opened.
 
+The first time outpost starts it asks for a theme, a language and the parts you want. **Preferences: Set up theme, language and parts** in the palette opens the same page later.
+
+## Turning parts off
+
+Settings ▸ Local ▸ Parts has a switch for each part you may not need. A part that is off leaves the window with its buttons, commands and shortcuts, and does no work.
+
+| Part | `modules` name | Off means |
+| --- | --- | --- |
+| Git | `git` | No Source Control, blame or change marks |
+| Terminal | `terminal` | No terminal panel, and no running of commands or scripts |
+| Agents | `agents` | No Agents panel |
+| SSH | `ssh` | Folders on other computers don't open from the window |
+| Language servers | `lsp` | No server is installed or started |
+| Packages | `packages` | Packages stay installed, and nothing of theirs runs |
+
+They are kept as `{"modules": {"agents": false}}` in `client.json`. The daemon does the work of the last two, so turning one off also writes `modules` in the daemon config of the folder's host, for every window there.
+
+## Leaving files out
+
+`files.exclude` in the workspace settings keeps files and folders out of search, Quick Open and the explorer, besides what the ignore files name:
+
+```json
+{
+  "files": { "exclude": ["*.snap", "fixtures/large"] }
+}
+```
+
+The object that other editors write, `{"**/*.snap": true}`, works too. Turning off **Skip ignored files** in the search looks through them again. `explorer.hiddenPatterns` hides entries in the explorer alone.
+
 Where a setting exists in more than one scope, the workspace value wins over the local one for that workspace. Saving in Settings applies at once; daemon changes reach new shells and changed language servers without a restart (`outpost reload` does the same from a terminal).
 
 ![The Local scope of the Settings form](../images/settings-local-editor.png)

@@ -8,7 +8,7 @@ import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayo
 import { fileIconAsset } from "./src/fileIcons";
 import { createNavigationHistory } from "./src/navigation";
 import { formatEditorSearchStatus, previewReplacementText } from "./src/editorSearch";
-import { groupSearchMatches, parseGlobList } from "./src/SearchPanel";
+import { groupSearchMatches, parseGlobList } from "./src/search/matches";
 import { colors, darkColors } from "./src/theme";
 import { duration, motion, parseAnimationStyle } from "./src/ui";
 import { resolveEffectiveSettings } from "./src/settings";

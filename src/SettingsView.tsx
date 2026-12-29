@@ -41,6 +41,8 @@ import { PackageInstallCard, PackageRowTools } from "./settings/PackageManager";
 import { rtlLabel, t } from "./i18n";
 import { agentSetupLine, parseAgentSetup, setupOn, type AgentSetup } from "./state/agentSetup";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
+import type { ModuleName, Modules } from "./modules";
+import { ModuleSwitches } from "./settings/ModuleSwitches";
 import { parseAnimationStyle, parsePaneStyle, Segmented, Switch as UiSwitch, type AnimationStyle, type PaneStyle } from "./ui";
 
 export type SettingsScope = "local" | "daemon" | "workspace";
@@ -52,6 +54,7 @@ const SCOPE_CATEGORIES: Record<SettingsScope, CategoryItem[]> = {
     { id: "terminal", label: t("settings.category.terminal"), icon: "terminal" },
     { id: "explorer", label: t("settings.category.explorer"), icon: "folder-open" },
     { id: "interface", label: t("settings.category.interface"), icon: "sparkles" },
+    { id: "modules", label: t("settings.category.modules"), icon: "list-checks" },
     { id: "keybindings", label: t("settings.category.keybindings"), icon: "command" },
     { id: "packages", label: t("settings.category.packages"), icon: "package" },
   ],
@@ -160,6 +163,8 @@ export function SettingsView(props: {
   hasWorkspace: boolean;
   packages: () => PackageEntry[];
   packagesBusy: () => boolean;
+  modules: Modules;
+  onModule: (name: ModuleName, on: boolean) => void;
   onSetPackageEnabled: (id: string, enabled: boolean) => void;
   onReloadPackages: () => void;
   /** Installing, removing or updating a package gave a new list. */
@@ -821,6 +826,15 @@ export function SettingsView(props: {
                         onChange={(value) => localPanes.set(value)}
                       />
                     </SettingRow>
+                  </View>
+                </View>
+              </If>
+
+              <If when={scope() === "local" && category() === "modules"}>
+                <View style={{ gap: space.cozy }}>
+                  <Text style={sectionHeaderStyle}>{t("settings.category.modules")}</Text>
+                  <View style={cardStyle}>
+                    <ModuleSwitches modules={props.modules} onChange={props.onModule} />
                   </View>
                 </View>
               </If>

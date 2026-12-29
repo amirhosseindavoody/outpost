@@ -12,7 +12,10 @@
 │   ├── state/               logic without UI: commands, hosts, ports, prompts, activity
 │   ├── workspace/           dock blocks: explorer block, activity list, ports list
 │   ├── ui/                  design system: tokens, buttons, controls, panels
-│   ├── settings/            the package manager in Settings
+│   ├── lsp/                 the question about a project's language servers
+│   ├── welcome/             the page of the first launch
+│   ├── search/              the workspace search, its dialog and the replace preview
+│   ├── settings/            the package manager and the switches for whole parts
 │   ├── testing/             stand-ins for the native module, for tests that open the whole app
 │   └── locales/             English, German and Persian strings
 ├── crates/

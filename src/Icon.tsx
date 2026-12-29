@@ -39,13 +39,16 @@ import history from "../assets/icons/history.svg";
 import info from "../assets/icons/info.svg";
 import laptop from "../assets/icons/laptop.svg";
 import link from "../assets/icons/link.svg";
+import list from "../assets/icons/list.svg";
 import listChecks from "../assets/icons/list-checks.svg";
+import listTree from "../assets/icons/list-tree.svg";
 import map from "../assets/icons/map.svg";
 import messageCircleQuestion from "../assets/icons/message-circle-question-mark.svg";
 import packageIcon from "../assets/icons/package.svg";
 import panelLeft from "../assets/icons/panel-left.svg";
 import pencil from "../assets/icons/pencil.svg";
 import pinOff from "../assets/icons/pin-off.svg";
+import pictureInPicture from "../assets/icons/picture-in-picture-2.svg";
 import pin from "../assets/icons/pin.svg";
 import plus from "../assets/icons/plus.svg";
 import refreshCw from "../assets/icons/refresh-cw.svg";
@@ -114,7 +117,9 @@ export const ICONS = {
   info,
   laptop,
   link,
+  list,
   "list-checks": listChecks,
+  "list-tree": listTree,
   map,
   "message-circle-question-mark": messageCircleQuestion,
   package: packageIcon,
@@ -123,6 +128,7 @@ export const ICONS = {
   pin,
   "pin-off": pinOff,
   minus,
+  "picture-in-picture": pictureInPicture,
   plus,
   "refresh-cw": refreshCw,
   "rotate-ccw": rotateCcw,
