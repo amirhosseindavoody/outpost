@@ -1,0 +1,35 @@
+{
+  "outpost": 1,
+  "packages": [
+    {
+      "commit": "e72a68ceb9af001808de5c64ce4bd42c84f10dca",
+      "description": "Colors for Verilog-A, Verilog, VHDL, SPICE, Lua, R, Julia, MATLAB, Nix, Dockerfiles and Makefiles.",
+      "id": "outpost.languages",
+      "name": "More languages",
+      "path": "packages/outpost.languages",
+      "sha256": "6e386229126d50de0ef11bf68eee190a21e8026be77f6b5296f9b09984cc55cc",
+      "url": "https://github.com/amirhosseindavoody/outpost",
+      "version": "1.0.0"
+    },
+    {
+      "commit": "e72a68ceb9af001808de5c64ce4bd42c84f10dca",
+      "description": "Colors TODO, FIXME, HACK and XXX wherever they stand.",
+      "id": "outpost.marks",
+      "name": "Marks for notes to self",
+      "path": "packages/outpost.marks",
+      "sha256": "ed4ae2b25f87af593d7fe9a657b818df28bc63218607b4794aa830ecb248ef11",
+      "url": "https://github.com/amirhosseindavoody/outpost",
+      "version": "1.0.0"
+    },
+    {
+      "commit": "e72a68ceb9af001808de5c64ce4bd42c84f10dca",
+      "description": "Harbor and Ember are dark, Linen is light, and High contrast is black and white with strong edges.",
+      "id": "outpost.themes",
+      "name": "Four themes",
+      "path": "packages/outpost.themes",
+      "sha256": "f96edc9555968d95e7ebbd182cf9ee74416062001222e50de22ab787a7d3b218",
+      "url": "https://github.com/amirhosseindavoody/outpost",
+      "version": "1.0.0"
+    }
+  ]
+}
