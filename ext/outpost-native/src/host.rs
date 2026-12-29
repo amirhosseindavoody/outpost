@@ -1125,6 +1125,7 @@ impl WorkspaceHost {
             "implementation" => LspFeature::Implementation,
             "document_symbols" => LspFeature::DocumentSymbols,
             "formatting" => LspFeature::Formatting,
+            "inlay_hints" => LspFeature::InlayHints,
             _ => return Err("Unknown language server feature".into()),
         };
         let position = line

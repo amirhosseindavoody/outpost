@@ -378,6 +378,7 @@ struct Server {
     pulled: HashMap<String, Value>,
     incremental: bool,
     pull_diagnostics: bool,
+    inlay_hints: bool,
     save: SaveNotice,
     rename_prepare_disabled: bool,
     logs: LogBuffer,
@@ -1112,9 +1113,14 @@ impl Servers {
         }
         let uri = self.validate_doc_request(workspace, config, &path, &text)?;
         let mut results = Vec::new();
+        let listed = if feature == LspFeature::InlayHints {
+            LspFeature::Hover
+        } else {
+            feature
+        };
         for server_config in config.enabled() {
             if !server_config.languages.contains(&language)
-                || !server_config.features.contains(&feature)
+                || !server_config.features.contains(&listed)
             {
                 continue;
             }
@@ -1608,6 +1614,7 @@ impl Server {
             pulled: HashMap::new(),
             incremental: false,
             pull_diagnostics: false,
+            inlay_hints: false,
             save: SaveNotice::None,
             rename_prepare_disabled: false,
             logs,
@@ -1645,6 +1652,7 @@ impl Server {
                     "implementation": {"linkSupport": true},
                     "references": {},
                     "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
+                    "inlayHint": {"dynamicRegistration": false},
                     "rename": {"prepareSupport": true, "prepareSupportDefaultBehavior": 1},
                     "codeAction": {
                         "codeActionLiteralSupport": {
@@ -1671,6 +1679,7 @@ impl Server {
                     "workspaceFolders": true,
                     "symbol": {},
                     "applyEdit": true,
+                    "inlayHint": {"refreshSupport": true},
                     "workspaceEdit": {
                         "documentChanges": true,
                         "resourceOperations": ["create", "rename", "delete"]
@@ -1694,6 +1703,9 @@ impl Server {
         self.pull_diagnostics = result
             .pointer("/capabilities/diagnosticProvider")
             .is_some_and(Value::is_object);
+        self.inlay_hints = result
+            .pointer("/capabilities/inlayHintProvider")
+            .is_some_and(|provider| provider.is_object() || provider == &Value::Bool(true));
         self.rename_prepare_disabled = result
             .pointer("/capabilities/renameProvider/prepareProvider")
             .and_then(Value::as_bool)
@@ -2126,12 +2138,27 @@ impl Server {
             LspFeature::Implementation => "textDocument/implementation",
             LspFeature::DocumentSymbols => "textDocument/documentSymbol",
             LspFeature::Formatting => "textDocument/formatting",
+            LspFeature::InlayHints => "textDocument/inlayHint",
             LspFeature::Diagnostics
             | LspFeature::WorkspaceSymbols
             | LspFeature::Rename
             | LspFeature::CodeActions => unreachable!(),
         };
         let mut params = json!({"textDocument":{"uri":uri}});
+        if feature == LspFeature::InlayHints {
+            if !self.inlay_hints {
+                return Ok(Value::Null);
+            }
+            let text = self.documents.get(uri).map_or("", |document| &document.text);
+            let last = text.rsplit('\n').next().unwrap_or("");
+            params["range"] = json!({
+                "start": {"line": 0, "character": 0},
+                "end": {
+                    "line": text.matches('\n').count(),
+                    "character": last.encode_utf16().count(),
+                },
+            });
+        }
         if let Some(position) = position {
             params["position"] = json!({"line":position.line,"character":position.character});
         }

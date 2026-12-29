@@ -220,6 +220,7 @@ export function SettingsView(props: {
   const localTrimTrailing = signal(false);
   const localFinalNewline = signal(false);
   const localShowWhitespaces = signal(false);
+  const localInlayHints = signal(true);
   const localIndentGuides = signal(true);
   const localRulers = signal("");
   const localHiddenPatterns = signal("");
@@ -266,6 +267,7 @@ export function SettingsView(props: {
     localTrimTrailing.set(ed.trimTrailingWhitespace === true);
     localFinalNewline.set(ed.insertFinalNewline === true);
     localShowWhitespaces.set(ed.showWhitespaces === true);
+    localInlayHints.set(ed.inlayHints !== false);
     localIndentGuides.set(ed.indentGuides !== false);
     localRulers.set(Array.isArray(ed.rulers) ? formatRulerText(ed.rulers.filter((item): item is number => typeof item === "number")) : "");
     localHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
@@ -369,6 +371,7 @@ export function SettingsView(props: {
       else if ("trimTrailingWhitespace" in editor) editor.trimTrailingWhitespace = false;
       if (localFinalNewline()) editor.insertFinalNewline = true;
       else if ("insertFinalNewline" in editor) editor.insertFinalNewline = false;
+      setOrDelete(editor, "inlayHints", localInlayHints() ? undefined : false);
       if (localShowWhitespaces()) editor.showWhitespaces = true;
       else if ("showWhitespaces" in editor) editor.showWhitespaces = false;
       if (localIndentGuides()) delete editor.indentGuides;
@@ -707,6 +710,9 @@ export function SettingsView(props: {
                         checked={localTrimTrailing()}
                         onChange={(checked) => localTrimTrailing.set(checked)}
                       />
+                    </SettingRow>
+                    <SettingRow label={t("settings.label.inlayHints")} description={t("settings.description.inlayHints")}>
+                      <SettingSwitch testID="settings-local-inlay-hints" label={t("settings.label.inlayHints")} checked={localInlayHints()} onChange={(checked) => localInlayHints.set(checked)} />
                     </SettingRow>
                     <SettingRow label={t("settings.label.showWhitespace")} description="Show spaces and tabs in the editor.">
                       <SettingSwitch

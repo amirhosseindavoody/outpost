@@ -36,6 +36,9 @@ pub enum LspFeature {
     Rename,
     CodeActions,
     Formatting,
+    /// Types and parameter names for the whole file. Asked of the servers that
+    /// have `Hover`.
+    InlayHints,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

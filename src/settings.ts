@@ -58,6 +58,8 @@ export type EffectiveSettings = {
   trimTrailingWhitespace: boolean;
   insertFinalNewline: boolean;
   showWhitespaces: boolean;
+  /** `editor.inlayHints`: types and parameter names from the language server, on unless turned off. */
+  inlayHints: boolean;
   indentGuides: boolean;
   rulers: number[];
   hiddenPatterns: string[];
@@ -254,6 +256,7 @@ export function resolveEffectiveSettings(
     : typeof clientEditor.insertFinalNewline === "boolean"
       ? clientEditor.insertFinalNewline
       : false;
+  const inlayHints = (typeof workspaceEditor.inlayHints === "boolean" ? workspaceEditor.inlayHints : clientEditor.inlayHints) !== false;
   const showWhitespaces = typeof workspaceEditor.showWhitespaces === "boolean"
     ? workspaceEditor.showWhitespaces
     : typeof clientEditor.showWhitespaces === "boolean"
@@ -283,6 +286,7 @@ export function resolveEffectiveSettings(
     trimTrailingWhitespace,
     insertFinalNewline,
     showWhitespaces,
+    inlayHints,
     indentGuides,
     rulers,
     hiddenPatterns,

@@ -140,6 +140,7 @@ import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
 import { ActivityList } from "./src/workspace/ActivityList";
 import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
 import { createFileTree, type FileTree } from "./src/state/fileTree";
+import { createInlayHints } from "./src/editor/inlayHints";
 import { createFormatter } from "./src/format";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
 import { trustState, type WorkspaceTrustState } from "./src/state/trust";
@@ -443,6 +444,8 @@ function App() {
   const branches = createBranches({ runGit, switched: () => gitActions.showChanged() });
   const changes = createChanges({ editor, version: gitStatus, reportError });
   const blame = createBlame({ editor, repo: () => Boolean(gitStatus()?.repo), commits: () => graphRows()[0]?.sha });
+
+  const inlayHints = createInlayHints({ editor, enabled: () => effective().inlayHints && workspaceTrust()?.choice === "trusted" });
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
   effect(() => {
@@ -2833,6 +2836,7 @@ function App() {
     "open-run-configurations": () => openFile(COMMANDS_FILE),
     "git-switch": openBranches,
     "git-blame": blame.toggle,
+    "toggle-inlay-hints": inlayHints.toggle,
     "git-changes": () => changes.show("all"),
     "git-pull": gitActions.pull,
     "git-push": gitActions.push,
@@ -4942,7 +4946,7 @@ function App() {
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientCommands.waitPaths}
-                    packageDecorations={(path, value) => [...blame.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
+                    packageDecorations={(path, value) => [...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
                     canRun={runs.canRun}
