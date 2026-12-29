@@ -1,5 +1,6 @@
 //! Download one release archive, check its SHA256 sum, and replace binaries.
 
+use crate::release;
 use anyhow::{Context, Result, bail, ensure};
 use std::env;
 use std::ffi::OsStr;
@@ -128,12 +129,17 @@ fn download_release(manifest_url: &str, triple: &str) -> Result<Downloaded> {
     let cleanup = Cleanup(temp_dir("asset")?);
     let archive_path = cleanup.0.join(&selected.archive_name);
     fs::write(&archive_path, &archive_bytes).context("write the release archive")?;
-    let digest = sha256_file(&archive_path)?;
+    let digest = sha256(&archive_bytes);
     ensure!(
         checksum_accepts(&checksum, &selected.archive_name, &digest),
         "SHA256 mismatch for {}",
         selected.archive_name
     );
+    if release::signed() {
+        let signature = read_url(&format!("{}.sig", selected.archive_url))
+            .with_context(|| format!("{} has no signature", selected.archive_name))?;
+        release::check_signature(&selected.archive_name, &digest, &String::from_utf8_lossy(&signature))?;
+    }
     let files = unpack(
         &archive_path,
         &selected.archive_name,
@@ -146,7 +152,7 @@ fn download_release(manifest_url: &str, triple: &str) -> Result<Downloaded> {
     })
 }
 
-fn read_url(url: &str) -> Result<Vec<u8>> {
+pub(crate) fn read_url(url: &str) -> Result<Vec<u8>> {
     if let Some(path) = file_url_path(url)? {
         let bytes = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
         ensure!(bytes.len() <= MAX_ASSET, "release asset is too large");
@@ -202,7 +208,7 @@ fn release_assets(manifest_url: &str, triple: &str) -> Result<Vec<ReleaseAsset>>
 }
 
 /// `https://github.com/<owner>/<repo>` when `url` is that repo's latest release page.
-fn github_latest_page(url: &str) -> Option<&str> {
+pub(crate) fn github_latest_page(url: &str) -> Option<&str> {
     let repo = url.strip_suffix("/releases/latest")?;
     let path = repo.strip_prefix("https://github.com/")?;
     let mut parts = path.split('/');
@@ -213,7 +219,7 @@ fn github_latest_page(url: &str) -> Option<&str> {
 }
 
 /// Reads the tag out of `<repo_url>/releases/tag/<tag>`.
-fn tag_from_release_url(repo_url: &str, url: &str) -> Result<String> {
+pub(crate) fn tag_from_release_url(repo_url: &str, url: &str) -> Result<String> {
     let tag = url
         .strip_prefix(repo_url)
         .and_then(|rest| rest.strip_prefix("/releases/tag/"))
@@ -242,7 +248,7 @@ fn github_release_assets(repo_url: &str, tag: &str, triple: &str) -> Vec<Release
 }
 
 /// Follows redirects from `url` with a HEAD request and returns where they end.
-fn effective_url(url: &str) -> Result<String> {
+pub(crate) fn effective_url(url: &str) -> Result<String> {
     let output = Command::new("curl")
         .args([
             "--fail",
@@ -531,6 +537,7 @@ fn install_files(bin_dir: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
             temps.push((tmp, dest));
         }
         for (tmp, dest) in &temps {
+            step_aside(dest)?;
             fs::rename(tmp, dest).with_context(|| format!("replace {}", dest.display()))?;
         }
         if let Ok(dir) = File::open(bin_dir) {
@@ -544,6 +551,29 @@ fn install_files(bin_dir: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
         }
     }
     result
+}
+
+/// Windows lets a running program be renamed but not replaced, so the old one
+/// makes room; [`clear_replaced`] removes it once it has ended.
+fn step_aside(dest: &Path) -> Result<()> {
+    if cfg!(windows) && dest.exists() {
+        let old = replaced_path(dest)?;
+        let _ = fs::remove_file(&old);
+        fs::rename(dest, &old).with_context(|| format!("move {} aside", dest.display()))?;
+    }
+    Ok(())
+}
+
+fn replaced_path(dest: &Path) -> Result<PathBuf> {
+    let name = dest.file_name().and_then(|value| value.to_str()).context("binary name")?;
+    Ok(dest.with_file_name(format!(".{name}.old")))
+}
+
+/// Removes the program that the last update replaced.
+pub fn clear_replaced(program: &Path) {
+    if let Ok(old) = replaced_path(program) {
+        let _ = fs::remove_file(old);
+    }
 }
 
 fn temp_path(dest: &Path) -> Result<PathBuf> {
@@ -581,23 +611,10 @@ fn set_executable(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
-    let output = Command::new("sha256sum")
-        .arg(path)
-        .output()
-        .context("run sha256sum")?;
-    ensure!(
-        output.status.success(),
-        "sha256sum failed: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    let text = String::from_utf8(output.stdout).context("sha256sum output is not UTF-8")?;
-    let digest = text
-        .split_whitespace()
-        .next()
-        .context("sha256sum returned no digest")?;
-    ensure!(is_hex64(digest), "sha256sum returned a bad digest");
-    Ok(digest.to_ascii_lowercase())
+/// The SHA-256 of `bytes`, in lower-case hexadecimal.
+pub fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn checksum_accepts(file: &str, archive_name: &str, digest: &str) -> bool {
@@ -698,7 +715,7 @@ fn safe_asset_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
 }
 
-fn safe_package_version(version: &str) -> bool {
+pub(crate) fn safe_package_version(version: &str) -> bool {
     !version.is_empty()
         && version.len() <= 64
         && version

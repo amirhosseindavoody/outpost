@@ -145,6 +145,7 @@ import { agentActivity, attentionCount, sortActivity, type Activity, type Activi
 import { createFileTree, type FileTree } from "./src/state/fileTree";
 import { ColorPanel, createColorTools } from "./src/editor/ColorPanel";
 import { createInlayHints } from "./src/editor/inlayHints";
+import { createUpdates, UpdatePanel } from "./src/updates/updates";
 import { createVimMode } from "./src/vim/mode";
 import { bindPlaceKeys, takeKeys, type Place } from "./src/vim/places";
 import { runWindowCommand } from "./src/vim/windowCommands";
@@ -469,6 +470,11 @@ function App() {
   });
   /** Packages that are turned off as a whole are listed, and nothing of them is used. */
   const showPackages = (entries: PackageEntry[]) => packages.set(modules().packages ? entries : entries.map((entry) => ({ ...entry, enabled: false })));
+  const updates = createUpdates({
+    enabled: () => Boolean(clientConfig().path) && effective().checkUpdates,
+    notify: (message) => serverNotice.set(message),
+    onError: reportError,
+  });
   const welcome = signal(typeof WorkspaceHost.firstLaunch === "function" && WorkspaceHost.firstLaunch() === true);
   effect(() => {
     setAnimationStyle(effective().animation);
@@ -2590,6 +2596,8 @@ function App() {
     "git-switch": openBranches,
     "git-blame": blame.toggle,
     "toggle-inlay-hints": inlayHints.toggle,
+    "check-updates": updates.check,
+    "whats-new": updates.notes,
     "toggle-vim": () => saveSetting("editor", "vim", effective().vim ? undefined : true),
     "pick-color": () => colorTools.pick(),
     "git-changes": () => changes.show("all"),
@@ -4119,6 +4127,9 @@ function App() {
           onClose={() => welcome.set(false)}
         />
       </If>
+      <Each of={updates.shown() ? [updates.shown()!] : []} key={(shown) => shown.release.version + shown.about}>
+        {(shown) => <UpdatePanel updates={updates} shown={shown()} onError={reportError} />}
+      </Each>
       {search.overlay()}
       <If when={colorTools.open()}><ColorPanel tools={colorTools} /></If>
       <Each of={runs.form() ? [runs.form()!] : []} key={(draft) => draft.id ?? ""}>
@@ -4897,6 +4908,10 @@ function App() {
               onPress={() => editorToolActions?.toggleServers()} />
             <If when={editor.active() && editorStatus().language && !isBlockPath(editor.selected() ?? "")}>
               <StatusItem testID="status-language" label={t("status.language")} text={editorStatus().language ?? ""} onPress={() => showPalette("languages")} />
+            </If>
+            <If when={updates.available()}>
+              <StatusItem testID="status-update" icon="download" iconColor={colors.primary} color={colors.primary}
+                label={t("updates.available", { version: updates.available()!.version })} text={updates.available()!.version} onPress={updates.show} />
             </If>
             <StatusItem testID="status-activity" textID="status-activity-count" icon="bell"
               label={attentionCount(activityItems()) ? t("activity.waiting", { count: attentionCount(activityItems()) }) : t("activity.title")}
