@@ -67,9 +67,12 @@ fn ask(shell: &OsStr, patience: Duration) -> Option<OsString> {
 }
 
 #[cfg(all(test, unix))]
+#[path = "../../../outpostd/tests/support/program.rs"]
+mod program;
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn knows_the_path_that_macos_gives() {
@@ -82,8 +85,7 @@ mod tests {
         let shell = std::env::temp_dir().join(format!("op-login-{}", std::process::id()));
         let write = |line: &str| {
             let text = format!("#!/bin/sh\n{line}\nexport PATH=/opt/tools:/usr/bin\neval \"$4\"\n");
-            std::fs::write(&shell, text).unwrap();
-            std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+            program::write_program(&shell, &text);
         };
         write("echo Welcome");
         let found = ask(shell.as_os_str(), Duration::from_secs(10));

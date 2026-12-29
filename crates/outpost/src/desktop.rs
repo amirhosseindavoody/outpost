@@ -416,8 +416,7 @@ mod tests {
         let hold = Cleanup(temp_dir("open-after").unwrap());
         app_in(&hold.0, "");
         let (program, opened) = (hold.0.join("bin/outpost"), hold.0.join("opened"));
-        fs::write(&program, format!("#!/bin/sh\necho \"$1\" > '{}'\n", opened.display())).unwrap();
-        set_executable(&program).unwrap();
+        crate::program::write_program(&program, &format!("#!/bin/sh\necho \"$1\" > '{}'\n", opened.display()));
         let mut window = Command::new("sleep").arg("60").spawn().unwrap();
         open_after(&program, "lab:/a folder", window.id()).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(400));
