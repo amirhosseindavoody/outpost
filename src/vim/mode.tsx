@@ -252,8 +252,10 @@ export function createVimMode(options: {
       if (pane.vim.state().mode === "insert") typing.set(path);
       else pane.view?.focus();
     },
+    /** The editor lost the keyboard: whether the file still has it, for its commands. */
     blurred(path: string) {
       if (typing() === path) typing.set(null);
+      return holding() !== null;
     },
     selected(path: string, selections: readonly EditorSelection[]) {
       const pane = options.enabled() ? panes.get(path) : undefined;
@@ -271,7 +273,7 @@ export function createVimMode(options: {
         <View testID={"vim-keys-" + path} focusable captureKeys="all" accessibilityLabel="Vim"
           ref={(view) => { paneOf(path).view = view; }}
           onFocusIn={() => { holding.set(path); onFocusChange?.(true); }}
-          onFocusOut={() => { if (holding() === path) holding.set(null); onFocusChange?.(false); }}
+          onFocusOut={() => { if (holding() === path) holding.set(null); onFocusChange?.(typing() !== null); }}
           onKeyDown={(event) => {
             const key = keyName(event);
             if (key) press(path, key);
@@ -300,7 +302,12 @@ export function createVimMode(options: {
         for (let match = pattern.exec(value); match && items.length < MOST_MARKED; match = pattern.exec(value)) {
           if (match[0] === "") pattern.lastIndex++;
           else if (!match[0].includes("\n")) {
-            items.push({ range: { start: positionOf(value, match.index), end: positionOf(value, match.index + match[0].length) }, style: { backgroundColor: colors.warningBg } });
+            // The caret's own colors would mix with these, so its character is left out.
+            const end = match.index + match[0].length;
+            const cut = state.caret >= match.index && state.caret < end;
+            for (const [from, to] of cut ? [[match.index, state.caret], [state.caret + 1, end]] : [[match.index, end]]) {
+              if (from! < to!) items.push({ range: { start: positionOf(value, from!), end: positionOf(value, to!) }, style: { backgroundColor: colors.warningBg } });
+            }
           }
         }
       }

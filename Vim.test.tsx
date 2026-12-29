@@ -81,3 +81,16 @@ test("Vim keys in the editor: commands, typing, the command line and turning the
   await app.type("id:file-view", "x");
   await app.waitUntil(() => value()?.includes("x") === true);
 });
+
+test("Vim keys move in the file tree", async () => {
+  const app = await open("./App.tsx", { platform: "linux", width: 1100, height: 720, modules: host({ editor: { vim: true } }) });
+  await app.waitFor("id:entry-README.md");
+  await app.keyboard.press("shift+g");
+  await app.keyboard.press("o");
+  await app.waitFor("id:file-view");
+  // The file that opened has the keys now.
+  await app.waitUntil(() => app.shows("NORMAL"));
+  await app.wait(100);
+  await app.keyboard.press("x");
+  await app.waitUntil(() => app.value("id:file-view") === TEXT.slice(1));
+});

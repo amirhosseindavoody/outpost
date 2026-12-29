@@ -37,7 +37,8 @@ export function startOfLine(text: string, line: number): number {
   let at = 0;
   for (let i = 0; i < line; i++) {
     const next = text.indexOf("\n", at);
-    if (next < 0) return at;
+    // A line break at the end starts no line of its own.
+    if (next < 0 || next + 1 >= text.length) return at;
     at = next + 1;
   }
   return at;

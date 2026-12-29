@@ -146,6 +146,7 @@ import { createFileTree, type FileTree } from "./src/state/fileTree";
 import { ColorPanel, createColorTools } from "./src/editor/ColorPanel";
 import { createInlayHints } from "./src/editor/inlayHints";
 import { createVimMode } from "./src/vim/mode";
+import { bindPlaceKeys, takeKeys, type Place } from "./src/vim/places";
 import { runWindowCommand } from "./src/vim/windowCommands";
 import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
 import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
@@ -1712,6 +1713,27 @@ function App() {
   }
 
   /** Up and Down: the row above or below the cursor, or the first row when none is selected. */
+  function openExplorerSelection() {
+    const path = explorerSelection()[0] || selectionAnchor;
+    const entry = path ? treeRows().find((row) => row.path === path)?.entry : undefined;
+    if (!entry || entry.kind === "other") return;
+    if (entry.kind === "directory") void run(() => toggleFolder(path!));
+    else void openFile(path!).then(() => { if (effective().vim) setTimeout(() => editor.refs.get(path!)?.focus(), 50); });
+  }
+
+  const treePlace: Place = {
+    move: moveExplorerCursor,
+    side: (steps) => stepExplorerTree(steps > 0),
+    half: (direction) => moveExplorerCursor(direction * 12),
+    edge: (end) => {
+      const row = treeRows()[end ? treeRows().length - 1 : 0];
+      if (row) selectExplorerPath(row.path);
+    },
+    open: openExplorerSelection,
+    find: () => runCommandById("filter-explorer"),
+  };
+  bindPlaceKeys({ enabled: () => effective().vim && !editorFocused() && !terminalFocused(), tree: () => (sidebarVisible() && sidebar() === "explorer" ? treePlace : null) });
+
   function moveExplorerCursor(direction: number) {
     const paths = treeRows().map((row) => row.path);
     if (!paths.length) return;
@@ -2242,14 +2264,7 @@ function App() {
       "up": () => moveExplorerCursor(-1),
       "right": () => stepExplorerTree(true),
       "left": () => stepExplorerTree(false),
-      "enter": () => {
-        const path = explorerSelection()[0] || selectionAnchor;
-        if (!path) return;
-        const entry = treeRows().find((row) => row.path === path)?.entry;
-        if (!entry || entry.kind === "other") return;
-        if (entry.kind === "directory") void run(() => toggleFolder(path));
-        else void openFile(path);
-      },
+      "enter": openExplorerSelection,
     }, { when: "notEditing", overFocused: true }));
     return () => {
       for (const dispose of disposers) dispose();
@@ -4543,7 +4558,7 @@ function App() {
             borderRightWidth: 1,
             borderColor: colors.border,
           }}>
-            <View style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
+            <View onMouseUp={() => takeKeys(null)} style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
               <PanelHeader title={t("activity.explorer")}>
                 <IconButton testID="explorer-new-file" icon="file-plus" label={t("menu.newFile")} size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(false)} />
                 <IconButton testID="explorer-new-folder" icon="folder-plus" label={t("menu.newFolder")} size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(true)} />

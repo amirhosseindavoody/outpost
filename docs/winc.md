@@ -32,8 +32,8 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 4 | Editing | Native input methods | has | Native Shell's editor; not tested by hand here |
 | 5 | Editing | Smooth scrolling in gigabyte files | part | Large file view slides a 1 MiB window; no line numbers, colors or find previous |
 | 6 | Editing | Color picker on colors in code | has | A square before each color opens it |
-| 7 | Editing | Vim mode in the editor | lacks | 8 palette commands named after Vim, no modes or keys |
-| 8 | Editing | Vim keys in previews, file tree and Git log | lacks | |
+| 7 | Editing | Vim mode in the editor | has | `editor.vim`; see [Vim keys](ui/vim.md) for what is left out |
+| 8 | Editing | Vim keys in previews, file tree and Git log | has | Moving, opening and the tree's filter |
 | 9 | Syntax | Highlighting for common languages | has | 55 or so built into Native Shell; Winc lists about 110 |
 | 10 | Syntax | Go to definition and usages with no language server | has | By name, among the files of the same language |
 | 11 | LSP | Completions | has | |

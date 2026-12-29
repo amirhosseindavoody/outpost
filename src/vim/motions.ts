@@ -102,7 +102,7 @@ export function motion(key: string, c: MotionContext): Motion | null {
       const last = nextWord(text, to, big);
       // With an operator the last word ends with its line, not at the next one's text.
       if (c.operator && text.slice(to, last).includes("\n") && lineEnd(text, to) > to) return { to: lineEnd(text, to) };
-      to = c.operator ? last : Math.min(last, Math.max(0, text.length - 1));
+      to = c.operator ? last : Math.min(last, Math.max(at, text.length - 1));
       return to === at ? null : { to };
     }
     case "e": case "E": return { to: repeat(count, at, (from) => wordEnd(text, from, key === "E")), inclusive: true };

@@ -2482,10 +2482,7 @@ export function FileEditor(props: {
                           props.onFocusChange?.(true);
                           props.vim?.focused(panel.id);
                         }}
-                        onBlur={() => {
-                          props.onFocusChange?.(false);
-                          props.vim?.blurred(panel.id);
-                        }}
+                        onBlur={() => props.onFocusChange?.(props.vim?.blurred(panel.id) ?? false)}
                         diagnostics={tools.items(panel.id)}
                         decorations={editorDecorations(panel.id, file()!.value)}
                         search={isSelected() && editor.findOpen() && editor.findQuery() ? { query: editor.findQuery(), ...editor.findOptions() } : undefined}

@@ -1,9 +1,10 @@
-import { Scroll, Text, View } from "nsh";
+import { effect, Scroll, Text, untracked, View, type ViewRef } from "nsh";
 import { Button } from "nsh/base";
 import { formatGitDate, type GitCommitFile, type GitLogEntry } from "./gitReview";
 import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
+import { takeKeys, type Place } from "./vim/places";
 
 export function GitHistory(props: {
   title: string;
@@ -25,8 +26,25 @@ export function GitHistory(props: {
 }) {
   const selectedEntry = () => props.entries.find((entry) => entry.sha === props.selected) ?? null;
 
+  const rows = new Map<string, ViewRef>();
+  const goTo = (index: number) => {
+    const entry = props.entries[Math.max(0, Math.min(props.entries.length - 1, index))];
+    if (!entry) return;
+    if (entry.sha !== props.selected) props.onSelect(entry.sha);
+    rows.get(entry.sha)?.reveal({ vertical: "nearest", animated: false });
+  };
+  const at = () => props.entries.findIndex((entry) => entry.sha === props.selected);
+  const place: Place = {
+    move: (steps) => goTo(at() + steps), half: (direction) => goTo(at() + direction * 6), edge: (end) => goTo(end ? props.entries.length - 1 : 0),
+    open: () => { if (props.selected) props.onOpenChanges(props.selected); },
+  };
+  effect(() => {
+    untracked(() => takeKeys(place));
+    return () => takeKeys(null);
+  });
+
   return (
-    <View testID="git-history" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
+    <View testID="git-history" onMouseUp={() => takeKeys(place)} style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
       <View style={{
         flexDirection: "row",
         alignItems: "center",
@@ -55,6 +73,7 @@ export function GitHistory(props: {
                   const active = () => props.selected === entry().sha;
                   return (
                     <Button
+                      ref={(ref) => { rows.set(entry().sha, ref); }}
                       testID={"git-history-commit-" + entry().short_sha}
                       selected={active()}
                       disabled={props.loading}

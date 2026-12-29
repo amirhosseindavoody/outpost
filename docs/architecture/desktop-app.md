@@ -48,6 +48,8 @@ A transport failure on either connection drops both and starts the reconnect des
 ## How the TSX side is organized
 
 - `App.tsx` composes the window: title bar, activity bar, sidebar, the dock, the terminal panel, the status bar and the notice bars.
+- `src/vim/` is [Vim's keys](../ui/vim.md): the text, motions, key grammar, command line and modes have no interface in them (`text.ts`, `motions.ts`, `keys.ts`, `ex.ts`, `engine.ts`) and are tested alone; `mode.tsx` puts what they do into the editor, and `places.tsx` moves in the tree, previews and Git log.
+- `src/documents/` shows PDF, LaTeX, Word and Excel files, which the daemon reads.
 - `src/blocks/` is the client half of [blocks](../concepts/blocks.md): the block registry (`registry.ts`), the [opener registry](../concepts/openers.md) (`openers.ts`), the built-in viewers, package views, and calls to the daemon's block API (`daemon.ts`).
 - `src/state/` holds logic with no UI: the command table every palette entry comes from (`commands.ts`), hosts, ports, prompts, activity, agent touches, package installs.
 - `src/workspace/` holds the dock blocks drawn from that state: the explorer block, the activity list and the ports list.
