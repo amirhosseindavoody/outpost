@@ -1,6 +1,8 @@
 //! Finding this computer's daemon, and starting it. It listens on a Unix socket,
 //! which Windows has too.
 
+mod detached;
+
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -125,7 +127,7 @@ pub fn connect_or_start(daemon: &OsStr) -> io::Result<Stream> {
         Err(error) if nobody(&error) => {}
         Err(error) => return Err(error),
     }
-    let mut child = crate::detached::start(daemon, "--socket")?;
+    let mut child = detached::start(daemon, "--socket")?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match Stream::connect(&socket) {
