@@ -1,3 +1,7 @@
+//! The scripts that pack the downloads, which run on Linux and macOS.
+
+#![cfg(unix)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

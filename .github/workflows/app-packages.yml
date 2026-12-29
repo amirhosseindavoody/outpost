@@ -42,6 +42,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: app-packages
+          # Native Shell alone takes ten minutes to build.
+          cache-on-failure: true
       - name: Install what the build needs
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang lld pkgconf musl-tools rpm zstd squashfs-tools xvfb xauth dbus libxtst6 desktop-file-utils
       - name: Install Native Shell
@@ -94,6 +96,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: app-packages
+          cache-on-failure: true
       - uses: actions/download-artifact@v7
         with:
           pattern: daemon-*
@@ -140,6 +143,7 @@ jobs:
             .
             windows
           key: app-packages
+          cache-on-failure: true
       - name: Install Native Shell
         run: cargo install nsh-cli --version 0.11.1 --locked
       - name: Build the app bundle

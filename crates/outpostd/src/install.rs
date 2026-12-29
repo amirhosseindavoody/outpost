@@ -11,6 +11,8 @@ use std::path::Path;
 /// keep running the old binary unnoticed.
 pub fn install(lock: &Path, source: &Path, destination: &Path) -> Result<()> {
     let file = fs::OpenOptions::new()
+        // Windows locks only a file that is open for reading or writing it all.
+        .read(true)
         .append(true)
         .create(true)
         .private()

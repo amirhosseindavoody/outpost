@@ -628,7 +628,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let fixture = temp.path().join("fixture");
         fs::create_dir(&fixture).unwrap();
-        fs::write(fixture.join("server"), "#!/bin/sh\nprintf 'fake server'\n").unwrap();
+        let (server, script) = if cfg!(windows) {
+            ("server.cmd", "@echo fake server")
+        } else {
+            ("server", "#!/bin/sh\necho 'fake server'\n")
+        };
+        fs::write(fixture.join(server), script).unwrap();
         let archive = temp.path().join("server.tar.gz");
         assert!(
             Command::new("tar")
@@ -636,7 +641,7 @@ mod tests {
                 .arg(&archive)
                 .arg("-C")
                 .arg(&fixture)
-                .arg("server")
+                .arg(server)
                 .status()
                 .unwrap()
                 .success()
@@ -654,7 +659,7 @@ mod tests {
         let mut release = Release {
             version: "test",
             asset,
-            executable: "server",
+            executable: server,
             script: None,
         };
         let dir = install_dir(temp.path(), "fake", release.version);
@@ -688,10 +693,8 @@ mod tests {
             [Stage::Downloading, Stage::Verifying, Stage::Extracting]
         );
         let executable = installed(&dir, release).unwrap().program;
-        assert_eq!(
-            Command::new(executable).output().unwrap().stdout,
-            b"fake server"
-        );
+        let output = Command::new(executable).output().unwrap().stdout;
+        assert_eq!(output.trim_ascii(), b"fake server");
         install(&dir, release, fetch, |_| {
             panic!("cache hit has no install stages")
         })

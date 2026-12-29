@@ -268,14 +268,6 @@ impl Target {
     }
 }
 
-/// `C:`, `C:\work` or `C:/work`, which is no host called C.
-fn on_a_drive(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.first().is_some_and(u8::is_ascii_alphabetic)
-        && bytes.get(1) == Some(&b':')
-        && bytes.get(2).is_none_or(|next| matches!(next, b'/' | b'\\'))
-}
-
 fn remote_parts(value: &str) -> Option<(&str, &str)> {
     // `wsl:<distribution>:<path>`, unless what follows is a path already.
     if let Some(rest) = value.strip_prefix("wsl:")
@@ -285,9 +277,6 @@ fn remote_parts(value: &str) -> Option<(&str, &str)> {
     {
         let (host, path) = value.split_at("wsl:".len() + colon);
         return Some((host, &path[1..]));
-    }
-    if cfg!(windows) && on_a_drive(value) {
-        return None;
     }
     let first_colon = value.find(':')?;
     let delimiter = match value[..first_colon].find('[') {

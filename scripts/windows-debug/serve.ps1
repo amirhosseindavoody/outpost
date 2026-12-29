@@ -115,8 +115,10 @@ function Invoke-DebugCommand([IO.FileInfo] $script) {
     # On Linux the script runs in its own session (setsid), so that a timeout
     # can kill every process it started by its process group.
     $run = @{ FilePath = 'setsid'; ArgumentList = @('bash', $script.FullName) }
-    $stdout = Join-Path $dir 'stdout.txt'
-    $stderr = Join-Path $dir 'stderr.txt'
+    # Outside the repository, because a program that the command left running
+    # keeps them open, and Git can't rebase over an open file on Windows.
+    $stdout = Join-Path $work "$id-stdout.txt"
+    $stderr = Join-Path $work "$id-stderr.txt"
     $process = if ($IsLinux) {
         Start-Process @run -PassThru -NoNewWindow -WorkingDirectory $work `
             -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -139,6 +141,8 @@ function Invoke-DebugCommand([IO.FileInfo] $script) {
     }
     $clock.Stop()
 
+    Copy-Item $stdout (Join-Path $dir 'stdout.txt')
+    Copy-Item $stderr (Join-Path $dir 'stderr.txt')
     Limit-File (Join-Path $dir 'stdout.txt')
     Limit-File (Join-Path $dir 'stderr.txt')
     [ordered]@{
