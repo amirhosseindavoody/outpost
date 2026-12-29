@@ -396,11 +396,10 @@ fn fetch_listed(staging: &Path, listed: &Listed) -> Result<(Vec<Found>, InstallR
         &["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", &listed.commit],
         INSTALL_TIMEOUT,
     )?;
-    git(
-        staging,
-        &["checkout", "--quiet", "FETCH_HEAD", "--", &listed.path],
-        INSTALL_TIMEOUT,
-    )?;
+    // The files come with this checkout, all at once. Git for Windows fails to
+    // read those that `checkout <commit> -- <path>` gets one by one.
+    git(staging, &["sparse-checkout", "set", "--no-cone", &format!("/{}/", listed.path)], COMMAND_TIMEOUT)?;
+    git(staging, &["checkout", "--quiet", "--detach", "FETCH_HEAD"], INSTALL_TIMEOUT)?;
     let dir = staging.join(&listed.path);
     ensure!(
         digest(&dir)?.eq_ignore_ascii_case(&listed.sha256),
