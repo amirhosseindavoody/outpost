@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods, reason = "writes language servers, in the cache")]
+
 use super::manifest::{self, Archive, Asset, Release, Target};
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{LspInstallStage as Stage, LspInstallStatus};

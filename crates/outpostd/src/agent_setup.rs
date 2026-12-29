@@ -15,6 +15,8 @@
 //! The same layout as Rex's and nex's integrations, so the three can sit side
 //! by side.
 
+#![allow(clippy::disallowed_methods, reason = "writes the settings of agent programs")]
+
 use outpost_protocol::AgentSetupEntry;
 use outpost_protocol::agentguide::{HOOK_MARK, SKILL_MARK, SKILL_STUB, hook_command};
 use serde_json::{Map, Value, json};

@@ -1,6 +1,8 @@
 //! Final step of a daemon upgrade, run by the freshly uploaded binary itself
 //! so the host needs no extra tools (it used to need Perl).
 
+#![allow(clippy::disallowed_methods, reason = "writes the daemon itself")]
+
 use anyhow::{Context, Result, bail, ensure};
 use crate::host::{Careful, Private};
 use std::fs;

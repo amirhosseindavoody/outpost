@@ -3,6 +3,8 @@
 //! settings. A project's file must not start a program by itself, so the
 //! choice counts once the person allows it, and is asked again when it changes.
 
+#![allow(clippy::disallowed_methods, reason = "writes which servers were allowed")]
+
 use super::config::{Config, ServerConfig};
 use anyhow::{Context, Result};
 use outpost_protocol::{LspChoice, LspFeature, LspSelection, LspSelectionState};

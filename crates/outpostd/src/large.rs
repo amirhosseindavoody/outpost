@@ -4,6 +4,8 @@
 //! lost connection or daemon loses nothing. Counting lines and searching go a bounded
 //! stretch per request, so one request never holds the connection for long.
 
+#![allow(clippy::disallowed_methods, reason = "writes the journal of edits")]
+
 use crate::host::{Private, read_exact_at};
 use crate::workspace::{PageStamp, Workspace};
 use anyhow::{Context, Result, bail, ensure};

@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods, reason = "writes unsaved text")]
+
 use crate::host::{Careful, Private};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

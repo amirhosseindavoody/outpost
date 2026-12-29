@@ -7,6 +7,8 @@
 //! installed (see packages/install.rs), and have settings and secrets kept in a file only
 //! the daemon's user can read.
 
+#![allow(clippy::disallowed_methods, reason = "writes packages and their state")]
+
 mod check;
 mod install;
 

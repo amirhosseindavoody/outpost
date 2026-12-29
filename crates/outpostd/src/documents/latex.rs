@@ -1,6 +1,8 @@
 //! Typesets a LaTeX file with the TeX the host has, into a folder of the
 //! user's cache, so that nothing is written beside the source.
 
+#![allow(clippy::disallowed_methods, reason = "writes what LaTeX makes, in the cache")]
+
 use super::{not_installed, run};
 use anyhow::{Context, Result, bail};
 use outpost_protocol::{DocumentReply, TypesetMessage};

@@ -1,6 +1,6 @@
 // New releases: a look for one now and then, a panel with what changed in it,
 // and the same panel for this version on the first start after an update.
-import { effect, keymap, openUrl, Overlay, signal, Text, untracked, View } from "nsh";
+import { effect, keymap, openUrl, Overlay, platform, signal, Text, untracked, View } from "nsh";
 import { Application } from "nsh/desktop";
 import { Releases } from "outpost-native";
 import { t } from "../i18n";
@@ -26,7 +26,7 @@ const EVERY = 24 * 60 * 60 * 1000;
 /** What a panel shows: a release to get, or what the one that runs brought. */
 export type Shown = { release: Release; about: "update" | "notes" };
 
-export function createUpdates(options: { enabled: () => boolean; notify: (message: string) => void; onError: (failure: unknown) => void }) {
+export function createUpdates(options: { enabled: () => boolean; /** The folder to open again after an update. */ target: () => string; notify: (message: string) => void; onError: (failure: unknown) => void }) {
   const available = signal<Release | null>(null);
   const shown = signal<Shown | null>(null);
   const working = signal(false);
@@ -57,12 +57,21 @@ export function createUpdates(options: { enabled: () => boolean; notify: (messag
     };
   });
 
+  async function installCommand() {
+    const { path, folder, found } = JSON.parse(await Promise.resolve(Releases.installCommand())) as { path: string; folder: string; found: boolean };
+    options.notify(t(found ? "command.installed" : "command.installedApart", { path, folder }));
+  }
+
   return {
     available,
     shown,
     working,
-    check: () => look(true),
-    notes,
+    /** What the command palette offers. Windows' installers put the command in place. */
+    commands: {
+      "check-updates": () => look(true),
+      "whats-new": notes,
+      ...(platform.os === "windows" ? {} : { "install-command": installCommand }),
+    } as Record<string, () => Promise<void>>,
     show: () => {
       const release = available();
       if (release) shown.set({ release, about: "update" });
@@ -72,7 +81,8 @@ export function createUpdates(options: { enabled: () => boolean; notify: (messag
       working.set(true);
       try {
         await Releases.install();
-        Application.restart();
+        if (Releases.openAfter(options.target()) === true) Application.quit();
+        else Application.restart();
       } catch (failure) {
         working.set(false);
         options.onError(failure);

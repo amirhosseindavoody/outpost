@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods, reason = "writes which folders are trusted")]
+
 use anyhow::{Context, Result};
 use outpost_protocol::TrustChoice;
 use std::collections::{BTreeMap, HashMap};

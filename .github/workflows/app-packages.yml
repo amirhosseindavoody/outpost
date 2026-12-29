@@ -105,6 +105,13 @@ jobs:
         run: cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol
       - name: Get Native Shell
         uses: ./.github/actions/native-shell
+      # The program around the app, which takes 15 to 35 minutes on these
+      # computers. rust-cache throws it away, since no crate of ours needs it.
+      - uses: actions/cache@v4
+        with:
+          path: target/runner
+          key: nsh-runner-0.11.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ext/outpost-native/Cargo.lock') }}
+          restore-keys: nsh-runner-0.11.1-${{ runner.os }}-${{ runner.arch }}-
       - name: Build the app and its disk image
         env:
           OUTPOST_LINUX_DAEMONS: ${{ github.workspace }}/daemons

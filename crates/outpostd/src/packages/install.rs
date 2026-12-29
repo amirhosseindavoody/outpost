@@ -4,6 +4,8 @@
 //! installed package has a record of where it came from, which updates and
 //! removing go by.
 
+#![allow(clippy::disallowed_methods, reason = "writes packages")]
+
 use super::check::{valid_package_id, validate};
 use super::{
     COMMAND_TIMEOUT, MANIFEST, OUTPUT_LIMIT, Roots, lock, read_manifest, roots,

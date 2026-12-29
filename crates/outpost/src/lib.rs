@@ -26,7 +26,7 @@ use std::fmt;
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -486,7 +486,7 @@ impl Client {
         let binary = container_daemon_binary()?;
         install_container_daemon(container, &binary)?;
         let args = container_stdio_args(container, user);
-        let mut command = Command::new(devcontainer::docker_program());
+        let mut command = outpost_protocol::local::command(devcontainer::docker_program());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -886,7 +886,7 @@ struct DockerOutput {
 }
 
 fn run_docker(args: &[String]) -> Result<DockerOutput> {
-    let output = Command::new(devcontainer::docker_program())
+    let output = outpost_protocol::local::command(devcontainer::docker_program())
         .args(args)
         .output()
         .with_context(|| {

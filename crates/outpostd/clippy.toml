@@ -1,0 +1,14 @@
+# A path from a client goes through `workspace::Workspace`, which can't leave the
+# folder that is open. These write wherever they are told, so a module that keeps
+# files of outpost's own says so with an `allow` at its top.
+disallowed-methods = [
+    { path = "std::fs::write", reason = "write a workspace's files through `Workspace`" },
+    { path = "std::fs::File::create", reason = "write a workspace's files through `Workspace`" },
+    { path = "std::fs::create_dir", reason = "make a workspace's folders through `Workspace`" },
+    { path = "std::fs::create_dir_all", reason = "make a workspace's folders through `Workspace`" },
+    { path = "std::fs::copy", reason = "copy a workspace's files through `Workspace`" },
+    { path = "std::fs::rename", reason = "move a workspace's files through `Workspace`" },
+    { path = "std::fs::remove_file", reason = "remove a workspace's files through `Workspace`" },
+    { path = "std::fs::remove_dir", reason = "remove a workspace's folders through `Workspace`" },
+    { path = "std::fs::remove_dir_all", reason = "remove a workspace's folders through `Workspace`" },
+]

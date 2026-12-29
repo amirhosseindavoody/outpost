@@ -7,7 +7,7 @@ use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 
@@ -492,7 +492,7 @@ fn stream_docker(
     args: &[String],
     log: &mut dyn FnMut(&str),
 ) -> Result<(ExitStatus, String)> {
-    let mut child = Command::new(program)
+    let mut child = outpost_protocol::local::command(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

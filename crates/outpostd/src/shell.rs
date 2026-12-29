@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods, reason = "writes the shell's start files, in the state folder")]
+
 use crate::host::{Careful, Private};
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};

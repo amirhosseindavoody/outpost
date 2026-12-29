@@ -3,9 +3,9 @@
 
 use crate::config::{client_state_path, private_folder};
 use nsh_core::prelude::*;
-use outpost::{RELEASE, release, update};
+use outpost::{RELEASE, desktop, release, update};
 use serde_json::{Value, json};
-use std::{env, fs, path::PathBuf};
+use std::{env, fs, path::PathBuf, sync::OnceLock};
 
 /// New releases of outpost.
 #[module]
@@ -28,8 +28,23 @@ impl Releases {
         blocking(install).await.map_err(|error| error.to_string())?
     }
 
+    /// Has the release that `install` put in place open `target` once this
+    /// window has ended, and says whether it will: elsewhere the window
+    /// restarts itself.
+    pub fn open_after(target: String) -> Result<bool, String> {
+        open_after(&target)
+    }
+
+    /// Lets terminals find `outpost`, and says where it is and whether they
+    /// look there.
+    pub fn install_command() -> Result<String, String> {
+        install_command()
+    }
+
     /// Whether this is the first start since an update. Asking remembers the version.
     pub fn just_updated() -> bool {
+        // Before an update can move this window's own files.
+        copy();
         just_updated()
     }
 }
@@ -41,9 +56,21 @@ fn manifest() -> String {
         .unwrap_or_else(|| update::RELEASE_MANIFEST.to_owned())
 }
 
-/// The program that an update replaces: the Windows client, which is one
-/// file. Elsewhere the window comes with the command line, and `outpost
-/// update` replaces both.
+/// The command line that came with this window on Linux and macOS. An update
+/// replaces the whole copy that both are part of, and Linux then tells of this
+/// window's old place, so the first answer is kept.
+fn copy() -> Option<PathBuf> {
+    static COPY: OnceLock<Option<PathBuf>> = OnceLock::new();
+    COPY.get_or_init(|| {
+        if cfg!(windows) {
+            return None;
+        }
+        desktop::program_of(&desktop::this_program().ok()?)
+    })
+    .clone()
+}
+
+/// The program that an update replaces on Windows, where the client is one file.
 fn program() -> Option<PathBuf> {
     let program = env::current_exe().ok()?;
     (cfg!(windows) && program.file_name()? == "outpost.exe" && writable(program.parent()?)).then_some(program)
@@ -64,9 +91,9 @@ fn described(found: release::Release) -> String {
         "newer": release::newer(&found.version, RELEASE),
         "notes": found.notes,
         "page": found.page,
-        "installable": program().is_some(),
-        // Only there does the command line that came along know how.
-        "command": cfg!(target_os = "linux"),
+        "installable": program().is_some() || copy().is_some_and(|program| desktop::can_update(&program)),
+        // A window that `nsh run` opened, with a command line elsewhere.
+        "command": cfg!(target_os = "linux") && copy().is_none(),
     })
     .to_string()
 }
@@ -82,6 +109,9 @@ fn current() -> Result<String, String> {
 
 /// Puts the latest release in place of this program. It runs from the next start.
 fn install() -> Result<(), String> {
+    if let Some(program) = copy() {
+        return desktop::update(&manifest(), &program).map(|_| ()).map_err(|error| format!("{error:#}"));
+    }
     let program = program().ok_or("This window can't replace itself. Run `outpost update` in a terminal.")?;
     let folder = program.parent().ok_or("The program has no folder")?;
     update::host_triple()
@@ -90,8 +120,33 @@ fn install() -> Result<(), String> {
         .map_err(|error| format!("{error:#}"))
 }
 
+#[cfg(unix)]
+fn open_after(target: &str) -> Result<bool, String> {
+    let Some(program) = copy() else { return Ok(false) };
+    desktop::open_after(&program, target, std::process::id()).map(|()| true).map_err(|error| format!("{error:#}"))
+}
+
+#[cfg(unix)]
+fn install_command() -> Result<String, String> {
+    let program = copy().ok_or("This window came with no command line.")?;
+    let link = desktop::install_command(&program).map_err(|error| format!("{error:#}"))?;
+    let found = link.parent().is_some_and(desktop::on_path);
+    Ok(json!({ "path": link, "folder": link.parent(), "found": found }).to_string())
+}
+
+#[cfg(windows)]
+fn install_command() -> Result<String, String> {
+    Err("The installer puts outpost on PATH.".to_owned())
+}
+
+#[cfg(windows)]
+fn open_after(_: &str) -> Result<bool, String> {
+    Ok(false)
+}
+
 /// Whether this is the first start of a newer version than the last one that ran.
 fn just_updated() -> bool {
+    copy();
     if let Some(program) = program() {
         update::clear_replaced(&program);
         update::clear_replaced(&program.with_file_name("outpostd"));
