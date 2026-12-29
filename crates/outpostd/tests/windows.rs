@@ -23,7 +23,9 @@ impl Daemon {
         // SAFETY: nothing else reads or writes the environment meanwhile.
         unsafe {
             std::env::set_var("OUTPOST_RUNTIME_DIR", folder.path().join("run"));
-            std::env::set_var("HOME", folder.path());
+            for name in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+                std::env::set_var(name, folder.path());
+            }
         }
         let stream = local::connect_or_start(env!("CARGO_BIN_EXE_outpostd").as_ref()).unwrap();
         let mut daemon = Self { stream, _folder: folder, project };

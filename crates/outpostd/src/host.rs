@@ -8,11 +8,34 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
-/// The daemon's private state directory: `outpost` in `$XDG_STATE_HOME` or `~/.local/state`.
+fn absolute(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute())
+}
+
+/// The user's home folder.
+pub fn home() -> Option<PathBuf> {
+    absolute("HOME").or_else(|| absolute("USERPROFILE").filter(|_| cfg!(windows)))
+}
+
+/// `$XDG_CONFIG_HOME`, `~/.config` or `%APPDATA%`.
+pub fn config_home() -> Option<PathBuf> {
+    absolute("XDG_CONFIG_HOME").or_else(|| own_place("APPDATA", ".config"))
+}
+
+/// `$XDG_CACHE_HOME`, `~/.cache` or `%LOCALAPPDATA%`.
+pub fn cache_home() -> Option<PathBuf> {
+    absolute("XDG_CACHE_HOME").or_else(|| own_place("LOCALAPPDATA", ".cache"))
+}
+
+fn own_place(windows: &str, other: &str) -> Option<PathBuf> {
+    if cfg!(windows) { absolute(windows) } else { Some(home()?.join(other)) }
+}
+
+/// The daemon's private state directory: `outpost` in `$XDG_STATE_HOME`,
+/// `~/.local/state` or `%LOCALAPPDATA%`.
 pub fn state_dir() -> Result<PathBuf> {
-    let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
     let state = absolute("XDG_STATE_HOME")
-        .or_else(|| Some(absolute("HOME")?.join(".local/state")))
+        .or_else(|| own_place("LOCALAPPDATA", ".local/state"))
         .context("XDG_STATE_HOME or HOME is required for the daemon's own files")?;
     fs::create_dir_all(&state).context("create state directory")?;
     let dir = state.join("outpost");

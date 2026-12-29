@@ -21,6 +21,9 @@
           <Component Id="Daemon" Guid="B2C0A2D9-7C2E-4C55-9A3B-61F4C7E0D322" Win64="yes">
             <File Id="Outpostd" Name="outpostd" Source="$(var.FILES)/outpostd" KeyPath="yes"/>
           </Component>
+          <Component Id="OwnDaemon" Guid="4A9D3C1E-6F58-4D27-8B1C-92E07F6A5C44" Win64="yes">
+            <File Id="OutpostdExe" Name="outpostd.exe" Source="$(var.FILES)/outpostd.exe" KeyPath="yes"/>
+          </Component>
           <Component Id="License" Guid="7E1B6F70-52C4-4F0B-8E57-3C9E1A0B6433" Win64="yes">
             <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.FILES)/LICENSE.txt" KeyPath="yes"/>
           </Component>
@@ -31,6 +34,7 @@
     <Feature Id="Main" Level="1">
       <ComponentRef Id="Program"/>
       <ComponentRef Id="Daemon"/>
+      <ComponentRef Id="OwnDaemon"/>
       <ComponentRef Id="License"/>
     </Feature>
   </Product>

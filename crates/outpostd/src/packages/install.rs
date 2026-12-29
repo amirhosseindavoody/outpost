@@ -366,7 +366,7 @@ fn fetch(staging: &Path, source: &str, git_ref: Option<&str>) -> Result<InstallR
 /// An absolute path, or one in the home folder.
 fn local_path(source: &str) -> Option<PathBuf> {
     if let Some(rest) = source.strip_prefix("~/") {
-        return Some(PathBuf::from(std::env::var_os("HOME")?).join(rest));
+        return Some(crate::host::home()?.join(rest));
     }
     Path::new(source).is_absolute().then(|| PathBuf::from(source))
 }

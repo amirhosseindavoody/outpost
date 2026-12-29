@@ -47,12 +47,6 @@ fn places(home: &Path) -> Vec<Place> {
     ]
 }
 
-pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-}
-
 fn has_skill(path: &Path) -> bool {
     fs::read_to_string(path).is_ok_and(|text| text.contains(SKILL_MARK))
 }

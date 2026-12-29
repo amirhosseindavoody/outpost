@@ -33,6 +33,15 @@ mkdir -p "$dist"
 name="outpost-$version-$triple"
 zip=$dist/$name.zip
 
+# The daemon for folders of this computer and of Windows hosts.
+own=${OUTPOST_WINDOWS_OWN_DAEMON:-$(dirname "$exe")/outpostd.exe}
+if [ ! -f "$own" ]; then own=$root/target/$triple/release/outpostd.exe; fi
+if [ ! -f "$own" ]; then
+  echo "No outpostd.exe for $triple. Set OUTPOST_WINDOWS_OWN_DAEMON." >&2
+  if [ -z "${OUTPOST_WINDOWS_EXE:-}" ]; then exit 0; fi
+  exit 1
+fi
+
 # The client installs a Linux outpostd on the SSH host, and looks for it next
 # to outpost.exe. Ship the static musl build: it runs on any x86_64 Linux.
 daemon=${OUTPOST_WINDOWS_DAEMON:-}
@@ -61,14 +70,16 @@ fi
 # Signed when the keys for it are there; see scripts/sign-windows.sh.
 sign() { if [ -n "${OUTPOST_SIGN_ACCOUNT:-}" ]; then sh "$root/scripts/sign-windows.sh" "$1" >&2; fi; }
 sign "$exe"
+sign "$own"
 
-python3 - "$exe" "$daemon" "$zip" "$version" <<'PY'
+python3 - "$exe" "$own" "$daemon" "$zip" "$version" <<'PY'
 import sys
 import zipfile
 
-exe, daemon, zip_path, version = sys.argv[1:]
+exe, own, daemon, zip_path, version = sys.argv[1:]
 with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
     archive.write(exe, "outpost.exe")
+    archive.write(own, "outpostd.exe")
     archive.write(daemon, "outpostd")
     archive.writestr("VERSION", version + "\n")
 PY
@@ -89,6 +100,7 @@ missing() {
 files=$tmp/files
 mkdir "$files"
 cp "$exe" "$files/outpost.exe"
+cp "$own" "$files/outpostd.exe"
 cp "$daemon" "$files/outpostd"
 cp "$root/LICENSE" "$files/LICENSE.txt"
 icon=$root/assets/app/outpost.ico

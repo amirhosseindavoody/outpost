@@ -136,7 +136,9 @@ jobs:
           targets: ${{ matrix.arch }}-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: windows
+          workspaces: |
+            .
+            windows
           key: app-packages
       - name: Install Native Shell
         run: cargo install nsh-cli --version 0.11.1 --locked
@@ -144,8 +146,15 @@ jobs:
         run: nsh build --release -o .nsh/out/windows-portable-bundle
       - name: Build the Windows client
         run: cargo build --locked --release --target ${{ matrix.arch }}-pc-windows-msvc --manifest-path windows/Cargo.toml
+      - name: Build and test the daemon
+        run: |
+          cargo build --locked --release --target ${{ matrix.arch }}-pc-windows-msvc -p outpostd
+          Copy-Item target/${{ matrix.arch }}-pc-windows-msvc/release/outpostd.exe windows/target/${{ matrix.arch }}-pc-windows-msvc/release/
+          cargo test --locked -p outpostd -p outpost -p outpost-protocol
       - uses: actions/upload-artifact@v6
         with:
           name: windows-exe-${{ matrix.arch }}
-          path: windows/target/${{ matrix.arch }}-pc-windows-msvc/release/outpost.exe
+          path: |
+            windows/target/${{ matrix.arch }}-pc-windows-msvc/release/outpost.exe
+            windows/target/${{ matrix.arch }}-pc-windows-msvc/release/outpostd.exe
           if-no-files-found: error

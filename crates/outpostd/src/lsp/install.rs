@@ -483,6 +483,7 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
+    #[cfg(unix)]
     #[test]
     fn cache_paths_on_linux_and_windows() {
         let home = Some(PathBuf::from("/home/builder"));

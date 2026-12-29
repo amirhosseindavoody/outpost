@@ -37,12 +37,6 @@ mod worktree;
 
 fn main() -> anyhow::Result<()> {
     use std::env;
-    #[cfg(windows)]
-    if let Some(home) = env::home_dir().filter(|_| env::var_os("HOME").is_none()) {
-        // The daemon keeps its settings under HOME, as Git and other programs from Linux do.
-        // SAFETY: no other thread runs yet.
-        unsafe { env::set_var("HOME", home) };
-    }
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args.first().map(String::as_str) == Some("--agent-mock") {
         return agent::mock_main(&args[1..]);

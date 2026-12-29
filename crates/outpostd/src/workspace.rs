@@ -11,7 +11,7 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
-use std::{env, fs};
+use std::fs;
 
 const FILE_LIMIT: usize = 1024 * 1024;
 
@@ -64,8 +64,8 @@ impl Workspace {
             input.to_owned()
         } else {
             let home =
-                env::var_os("HOME").context("HOME is required for a relative workspace path")?;
-            PathBuf::from(home).join(input.strip_prefix("~").unwrap_or(input))
+                crate::host::home().context("HOME is required for a relative workspace path")?;
+            home.join(input.strip_prefix("~").unwrap_or(input))
         };
         let path = crate::host::canonicalize(&path)
             .with_context(|| format!("open workspace {}", path.display()))?;

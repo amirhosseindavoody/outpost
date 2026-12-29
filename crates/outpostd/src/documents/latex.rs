@@ -32,11 +32,7 @@ fn main_file(root: &Path, file: &Path) -> PathBuf {
 }
 
 fn folder(main: &Path) -> Result<PathBuf> {
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")))
-        .context("this host has no cache folder")?;
+    let cache = crate::host::cache_home().context("this host has no cache folder")?;
     let hash = Sha256::digest(main.as_os_str().as_encoded_bytes());
     let name: String = hash.iter().take(12).map(|byte| format!("{byte:02x}")).collect();
     Ok(cache.join("outpost/latex").join(name))

@@ -48,6 +48,7 @@ Section "outpost"
   Delete "$INSTDIR\.outpost.exe.old"
   Rename "$INSTDIR\outpost.exe" "$INSTDIR\.outpost.exe.old"
   File "${FILES}/outpost.exe"
+  File "${FILES}/outpostd.exe"
   File "${FILES}/outpostd"
   File "${FILES}/LICENSE.txt"
   Delete "$INSTDIR\.outpost.exe.old"
@@ -68,11 +69,17 @@ SectionEnd
 
 ; Settings in your profile stay: they are yours, and a later install finds them.
 Section "Uninstall"
+  ; The daemon of folders on this computer runs from a copy, which goes with it.
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process outpostd -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$LOCALAPPDATA\outpost\daemon\*' } | Stop-Process -Force"`
+  Pop $0
+  RMDir /r "$LOCALAPPDATA\outpost\daemon"
   !insertmacro ChangePath "@()"
   Delete "$SMPROGRAMS\outpost.lnk"
   Delete "$INSTDIR\outpost.exe"
   Delete "$INSTDIR\.outpost.exe.old"
   Delete "$INSTDIR\outpostd"
+  Delete "$INSTDIR\outpostd.exe"
+  Delete "$INSTDIR\.outpostd.exe.old"
   Delete "$INSTDIR\.outpostd.old"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\uninstall.exe"

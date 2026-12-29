@@ -206,7 +206,7 @@ fn update_installs_a_windows_zip_for_that_target() {
     let status = Command::new("python3")
         .args([
             "-c",
-            "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z:\n    z.writestr('outpost.exe', b'MZ-new')\n    z.writestr('outpostd', b'ELF-new')\n    z.writestr('VERSION', '0.9.3\\n')\n",
+            "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as z:\n    z.writestr('outpost.exe', b'MZ-new')\n    z.writestr('outpostd.exe', b'MZ-daemon')\n    z.writestr('outpostd', b'ELF-new')\n    z.writestr('VERSION', '0.9.3\\n')\n",
             archive.to_str().unwrap(),
         ])
         .status()
@@ -229,7 +229,8 @@ fn update_installs_a_windows_zip_for_that_target() {
     let updated = outpost::update::apply_release(&file_url(&manifest), &bin, triple).unwrap();
     assert_eq!(updated.version, "0.9.3");
     assert_eq!(fs::read(bin.join("outpost.exe")).unwrap(), b"MZ-new");
-    // The daemon for SSH hosts beside it has to be of the same version.
+    // The daemons for this computer and for SSH hosts have to be of the same version.
+    assert_eq!(fs::read(bin.join("outpostd.exe")).unwrap(), b"MZ-daemon");
     assert_eq!(fs::read(bin.join("outpostd")).unwrap(), b"ELF-new");
     assert!(!bin.join(".outpost.exe.new").exists());
     let _ = fs::remove_dir_all(&root);
