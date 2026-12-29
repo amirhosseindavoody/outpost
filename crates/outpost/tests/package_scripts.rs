@@ -297,7 +297,8 @@ fn windows_script_zips_a_portable_client_when_the_exe_exists() {
         String::from_utf8_lossy(&output.stderr)
     );
     let zip = String::from_utf8(output.stdout).unwrap();
-    let zip = zip.trim();
+    // Installers follow on lines of their own where their tools are.
+    let zip = zip.lines().next().unwrap_or_default();
     assert!(
         zip.ends_with(&format!("outpost-{VERSION}-x86_64-pc-windows-msvc.zip")),
         "{zip}"
