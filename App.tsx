@@ -119,7 +119,7 @@ import {
   visibleExplorerEntries,
   type ExplorerEntry,
 } from "./src/explorerOps";
-import { rtlLabel, t } from "./src/i18n";
+import { DISPLAY_LANGUAGES, rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, Button as UiButton, PanelHeader, popoverStyle, setAnimationStyle, StatusDot, StatusItem } from "./src/ui";
@@ -2609,17 +2609,8 @@ function App() {
 
   const themeChoice = () => String(tryParseJsonObject(clientConfig().json).theme ?? "");
   const localeChoice = () => String(tryParseJsonObject(clientConfig().json).locale ?? "auto");
-  const displayLanguageChoices = [
-    ["auto", "language.auto"],
-    ["en", "language.en"],
-    ["de", "language.de"],
-    ["fa", "language.fa"],
-    ["zh-Hans", "language.zhHans"],
-    ["zh-Hant", "language.zhHant"],
-  ] as const;
-
   function displayLanguageCommands(): Command[] {
-    return displayLanguageChoices.map(([id, key]) => ({
+    return DISPLAY_LANGUAGES.map(([id, key]) => ({
       id: `display-language-${id}`,
       label: t(key),
       icon: "map" as const,
@@ -4306,7 +4297,7 @@ function App() {
       <If when={welcome()}>
         <Welcome
           themes={themeCommands().filter((item) => !item.disabled).map((item) => ({ id: item.id.replace(/^theme-/, ""), label: item.label, chosen: (themeChoice() || "Light") === item.label, choose: () => { void item.run(); } }))}
-          languages={displayLanguageChoices.map(([id, key]) => ({ id, label: t(key), chosen: localeChoice() === id, choose: () => { void selectDisplayLanguage(id).catch(reportError); } }))}
+          languages={DISPLAY_LANGUAGES.map(([id, key]) => ({ id, label: t(key), chosen: localeChoice() === id, choose: () => { void selectDisplayLanguage(id).catch(reportError); } }))}
           modules={modules()}
           onModule={(name, on) => { void setModule(name, on).catch(reportError); }}
           onClose={() => welcome.set(false)}

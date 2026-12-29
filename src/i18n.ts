@@ -12,6 +12,16 @@ export type MessageParams = Record<string, string | number>;
 export type PluralSelect = (locale: string, count: number) => string | null;
 
 const bundled = { en, de, fa, "zh-Hans": zhHans, "zh-Hant": zhHant } satisfies Record<string, Catalog>;
+/** The languages to pick from: the value of `locale` in client.json, and the key of its name. */
+export const DISPLAY_LANGUAGES = [
+  ["auto", "language.auto"],
+  ["en", "language.en"],
+  ["de", "language.de"],
+  ["fa", "language.fa"],
+  ["zh-Hans", "language.zhHans"],
+  ["zh-Hant", "language.zhHant"],
+] as const;
+
 const RTL = new Set(["fa", "ar", "he"]);
 
 /** `de_AT.UTF-8` becomes `de-AT`. `C` and `POSIX` become empty. */
