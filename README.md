@@ -24,7 +24,7 @@ irm https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.ps
 
 Both scripts download the latest release, check it against its `.sha256` file and stop if it doesn't match. Set `OUTPOST_VERSION=v0.6.0` to install a given release. On Linux, `PREFIX` changes the install folder and `OUTPOST_LIBC=gnu` picks the glibc build in place of the static musl one. On Windows, `OUTPOST_INSTALL_DIR` changes the folder and `OUTPOST_NO_PATH=1` leaves your PATH alone.
 
-These two install the command line on Linux and the Windows app. For the **desktop app on Linux and macOS**, or an installer on Windows, take a file from the [releases page](https://github.com/amirhosseindavoody/outpost/releases/latest) (from the version after 0.11.0 on):
+These two install the command line on Linux and the Windows app. For the **desktop app on Linux and macOS**, or an installer on Windows, take a file from the [releases page](https://github.com/amirhosseindavoody/outpost/releases/latest) (from 0.12.0 on):
 
 | System | File |
 | --- | --- |
