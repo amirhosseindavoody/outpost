@@ -4,7 +4,7 @@
 
 use crate::ClientCommand;
 
-pub const OPEN_USAGE: &str = "Usage: outpost open [--wait] <path[:line[:col]] | http(s)://url>";
+pub const OPEN_USAGE: &str = "Usage: outpost open [--wait] <file[:line[:col]] | file line [col] | folder | http(s)://url>";
 pub const RUN_USAGE: &str = "Usage: outpost run <action-id>";
 pub const SHOW_USAGE: &str = "Usage: outpost show [--title T]";
 
@@ -20,6 +20,9 @@ pub struct OpenRequest {
 impl OpenRequest {
     /// The command for a window, with `path` replaced by its absolute form.
     pub fn command(&self, absolute: String) -> ClientCommand {
+        if self.line.is_none() && std::path::Path::new(&absolute).is_dir() {
+            return ClientCommand::OpenFolder { path: absolute };
+        }
         ClientCommand::Open {
             path: absolute,
             line: self.line,
@@ -30,19 +33,23 @@ impl OpenRequest {
 }
 
 pub fn parse_open(args: &[String]) -> Result<OpenRequest, &'static str> {
-    let mut wait = false;
-    let mut location = None;
-    for arg in args {
-        if arg == "--wait" {
-            wait = true;
-        } else if location.is_none() {
-            location = Some(arg.as_str());
-        } else {
-            return Err(OPEN_USAGE);
-        }
-    }
-    let location = location.ok_or(OPEN_USAGE)?;
-    let (path, line, column) = split_file_location(location);
+    let wait = args.iter().any(|arg| arg == "--wait");
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| *arg != "--wait")
+        .collect();
+    let number = |word: &str| word.parse::<u32>().map_err(|_| OPEN_USAGE);
+    let (path, line, column) = match words[..] {
+        [location] => split_file_location(location),
+        [path, line] => (path.to_owned(), Some(number(line)?), None),
+        [path, line, column] => (
+            path.to_owned(),
+            Some(number(line)?),
+            Some(number(column)?),
+        ),
+        _ => return Err(OPEN_USAGE),
+    };
     Ok(OpenRequest {
         path,
         line,
@@ -149,6 +156,22 @@ mod tests {
         assert!(open.wait);
         assert_eq!(parse_open(&args(&[])), Err(OPEN_USAGE));
         assert_eq!(parse_open(&args(&["a", "b"])), Err(OPEN_USAGE));
+        assert_eq!(parse_open(&args(&["a", "1", "2", "3"])), Err(OPEN_USAGE));
+        let apart = parse_open(&args(&["a b.rs", "12", "4", "--wait"])).unwrap();
+        assert_eq!(
+            (apart.path.as_str(), apart.line, apart.column, apart.wait),
+            ("a b.rs", Some(12), Some(4), true)
+        );
+    }
+
+    #[test]
+    fn a_folder_opens_as_a_workspace() {
+        let folder = std::env::temp_dir().to_str().unwrap().to_owned();
+        let open = parse_open(&args(&[&folder])).unwrap();
+        assert_eq!(
+            open.command(folder.clone()),
+            ClientCommand::OpenFolder { path: folder }
+        );
         assert_eq!(parse_run(&args(&["save"])), Ok("save".into()));
         assert_eq!(parse_run(&args(&[])), Err(RUN_USAGE));
         assert_eq!(parse_show_title(&args(&[])), Ok("outpost".into()));

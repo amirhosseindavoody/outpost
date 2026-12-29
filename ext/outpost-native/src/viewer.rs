@@ -8,7 +8,10 @@ use serde::Serialize;
 
 /// The largest image a viewer shows (32 MiB of file).
 pub(crate) const IMAGE_LIMIT: u64 = 32 * 1024 * 1024;
+/// An SVG is drawn at least twice its size, and a small one with this many
+/// pixels along its longer side, so that it stays sharp zoomed in.
 const SVG_SCALE: f32 = 2.0;
+const SVG_PIXELS: f32 = 2048.0;
 const SVG_MAX_PIXELS: f32 = 8192.0;
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -108,6 +111,7 @@ fn svg(bytes: &[u8]) -> Result<ImageView, String> {
         .map_err(|error| format!("This SVG cannot be drawn: {error}"))?;
     let size = tree.size();
     let scale = SVG_SCALE
+        .max(SVG_PIXELS / size.width().max(size.height()))
         .min(SVG_MAX_PIXELS / size.width())
         .min(SVG_MAX_PIXELS / size.height());
     let width = (size.width() * scale).ceil().max(1.0) as u32;

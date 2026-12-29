@@ -42,7 +42,6 @@ import link from "../assets/icons/link.svg";
 import listChecks from "../assets/icons/list-checks.svg";
 import map from "../assets/icons/map.svg";
 import messageCircleQuestion from "../assets/icons/message-circle-question-mark.svg";
-import minus from "../assets/icons/minus.svg";
 import packageIcon from "../assets/icons/package.svg";
 import panelLeft from "../assets/icons/panel-left.svg";
 import pencil from "../assets/icons/pencil.svg";
@@ -69,6 +68,7 @@ import wrapText from "../assets/icons/wrap-text.svg";
 import x from "../assets/icons/x.svg";
 import externalLink from "../assets/icons/external-link.svg";
 import square from "../assets/icons/square.svg";
+import minus from "../assets/icons/minus.svg";
 import panelBottom from "../assets/icons/panel-bottom.svg";
 import circleX from "../assets/icons/circle-x.svg";
 import bell from "../assets/icons/bell.svg";
@@ -117,12 +117,12 @@ export const ICONS = {
   "list-checks": listChecks,
   map,
   "message-circle-question-mark": messageCircleQuestion,
-  minus,
   package: packageIcon,
   "panel-left": panelLeft,
   pencil,
   pin,
   "pin-off": pinOff,
+  minus,
   plus,
   "refresh-cw": refreshCw,
   "rotate-ccw": rotateCcw,

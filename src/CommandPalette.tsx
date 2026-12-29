@@ -1,7 +1,7 @@
 import { Overlay, Scroll, Text, View, effect, keymap, signal } from "nsh";
 import { Input } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
-import { parseTerminalLocation, type FileLocation } from "./TerminalPane";
+import { parseTerminalLocation, type FileLocation } from "./terminal/locations";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton, type IconName } from "./Icon";
 import { rtlLabel, t } from "./i18n";

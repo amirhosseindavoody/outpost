@@ -19,7 +19,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <path[:line[:col]]>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]\n       outpost devcontainer open [path]\n       outpost block kinds | list | describe <id> | new <kind> [json] | call <id> <method> [json]\n       outpost api list | describe <kind>\n       outpost layout"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <file[:line[:col]] | file line [col] | folder>\n       outpost -a <folder>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]\n       outpost devcontainer open [path]\n       outpost block kinds | list | describe <id> | new <kind> [json] | call <id> <method> [json]\n       outpost api list | describe <kind>\n       outpost layout"
         );
         return Ok(());
     }
@@ -41,7 +41,7 @@ fn main() -> Result<()> {
     }
     if let Some(subcommand) = args.first().map(String::as_str) {
         match subcommand {
-            "open" => return open_in_window(&args[1..]),
+            "open" | "-a" | "--add" => return open_in_window(&args[1..]),
             "run" => return run_in_window(&args[1..]),
             "show" => return show_in_window(&args[1..]),
             "status" | "stop" | "restart" | "reload" => {

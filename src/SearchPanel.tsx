@@ -2,7 +2,7 @@ import { PanelHeader } from "./ui";
 import { Scroll, Text, View, cleanup, effect, signal } from "nsh";
 import { Button, DiffView, Input } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
-import type { FileLocation } from "./TerminalPane";
+import type { FileLocation } from "./terminal/locations";
 import type { BufferRevision, WorkspaceEditBufferUpdate } from "./FileEditor";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton } from "./Icon";

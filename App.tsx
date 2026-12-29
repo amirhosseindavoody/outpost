@@ -6,7 +6,8 @@ import { createClientCommandRunner } from "./src/clientCommandRunner";
 import { createAgentSessions } from "./src/agentSessions";
 import { createGitHistory } from "./src/gitHistoryState";
 import { WorkspaceHost } from "outpost-native";
-import { TerminalPane, TerminalSession, type FileLocation, type PtySession } from "./src/TerminalPane";
+import type { FileLocation } from "./src/terminal/locations";
+import { TerminalPane, TerminalSession, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
 import { AgentChat, AgentSidebar, agentStatusLabel, sessionTitle } from "./src/AgentManager";
 import { createStructuredAgents, structuredAgentsAvailable } from "./src/structuredAgents";
@@ -14,7 +15,8 @@ import { AskOverlay } from "./src/AskOverlay";
 import { askAnswer, askMessage, editorAskContext, insertAnswer } from "./src/askContext";
 import type { AgentListScope, Sidebar } from "./src/session";
 import { workspaceRootName } from "./src/agentWork";
-import { createFileEditor, encodingLabel, eolLabel, FileEditor, tabLabel, type EditorStatusInfo } from "./src/FileEditor";
+import { encodingLabel, eolLabel, tabLabel } from "./src/editor/labels";
+import { createFileEditor, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
 import { editorActions } from "./src/editorCommands";
 import { CommandPalette, type Command, type PaletteMode, type SymbolPaletteItem } from "./src/CommandPalette";
 import { isMutedDirectory } from "./src/fileIcons";
@@ -23,7 +25,9 @@ import { SourceControl } from "./src/SourceControl";
 import { Dashboard, type DashboardShortcut } from "./src/Dashboard";
 import { ToursPanel } from "./src/ToursPanel";
 import { isWorkspaceTourPath, parseCodeTour, type ActiveTour, type CodeTour } from "./src/tours";
-import { parseWorkspaceCommands, workspaceCommandActionId, workspaceCommandInput, type WorkspaceCommand } from "./src/workspaceScripts";
+import { workspaceCommandActionId } from "./src/run/commands";
+import { RunForm } from "./src/run/RunForm";
+import { COMMANDS_FILE, createRuns } from "./src/run/runs";
 import {
   compileHighlighters,
   flattenColorTokens,
@@ -136,6 +140,7 @@ import { ActivityList } from "./src/workspace/ActivityList";
 import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
 import { createFileTree, type FileTree } from "./src/state/fileTree";
 import { fileChangeQueue, filesToCheck, foldersToList, touchesGit } from "./src/state/fileChanges";
+import { trustState, type WorkspaceTrustState } from "./src/state/trust";
 import { watchWorkspaceEvents } from "./src/workspaceEvents";
 import {
   adjacentWorkspaceIndex,
@@ -194,31 +199,10 @@ const RESIZE_HANDLE_CLASS = "bg-border group-hover:bg-primary group-active:bg-pr
 type Workspace = { root: string; host: string | null; entries: Entry[] };
 type RemoteUpgrade = { host: string; pid: number; version: string };
 
-type WorkspaceTrustState = {
-  choice: "restricted" | "trusted" | "blocked";
-  environment: string;
-  environment_path: string | null;
-  applied: boolean;
-};
-
-function trustState(value: unknown): WorkspaceTrustState | null {
-  if (!value || typeof value !== "object") return null;
-  const record = value as Record<string, unknown>;
-  const choice = record.choice;
-  if (choice !== "restricted" && choice !== "trusted" && choice !== "blocked") return null;
-  return {
-    choice,
-    environment: typeof record.environment === "string" ? record.environment : "none",
-    environment_path: typeof record.environment_path === "string" ? record.environment_path : null,
-    applied: record.applied === true,
-  };
-}
-
 function App() {
   const workspace = signal<Workspace | null>(null);
   const workspaceTrust = signal<WorkspaceTrustState | null>(null);
   const sidebar = signal<Sidebar>("explorer");
-  const workspaceCommands = signal<WorkspaceCommand[]>([]);
   /** The packages of the daemon's host and the workspace, with their kinds. */
   const packages = signal<PackageEntry[]>([]);
   const languageModes = signal<Record<string, string>>({});
@@ -429,9 +413,18 @@ function App() {
     const parent = path.split("/").slice(0, -1).join("/");
     if (tree()[parent]) void refreshFolder(parent).catch(reportError);
     if (gitStatus() !== null || sidebar() === "git") void runGit(() => loadGitStatus());
-    if (path === ".outpost/commands.json" || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
+    if (path === COMMANDS_FILE || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
   }, (path) => clientCommands.finishWait(path));
 
+  const runs = createRuns({
+    editor,
+    trusted: () => workspaceTrust()?.choice === "trusted",
+    runLine: async (line) => {
+      if (!terminalActions) throw new Error("Terminal is unavailable");
+      panelHidden.set(false);
+      await terminalActions.runLine(line);
+    },
+  });
   const repositories = createRepositories();
   /** Every changed file, whichever repository it is in. */
   const changedEntries = () => [...(gitStatus()?.entries ?? []), ...repositories.elsewhere()];
@@ -1235,20 +1228,26 @@ function App() {
     }).catch(() => {});
   }
 
+  /** Shows a folder on this host, which joins the workspaces when it isn't one yet. */
+  async function showFolder(path: string): Promise<boolean> {
+    const current = workspace();
+    if (!current || busy() || switchingWorkspace()) return false;
+    const target = workspaceTargetString(path, current.host);
+    const known = workspaces().find((entry) => normalizeTargetString(entry.target) === normalizeTargetString(target));
+    const item = known ?? { name: workspaceRootName(path), target };
+    if (!known) await rememberWorkspace(item);
+    await switchWorkspace(item);
+    return normalizeTargetString(workspace()?.root ?? "") === normalizeTargetString(path);
+  }
+
   /**
    * Opens an agent session that belongs to another workspace on this host:
    * the window switches to that workspace, then shows the session.
    */
   async function openAgentInWorkspace(root: string, id: string) {
-    const current = workspace();
-    if (!current || busy() || switchingWorkspace()) return;
-    const target = workspaceTargetString(root, current.host);
-    const known = workspaces().find((entry) => normalizeTargetString(entry.target) === normalizeTargetString(target));
-    const item = known ?? { name: workspaceRootName(root), target };
+    if (busy() || switchingWorkspace()) return;
     structuredAgents.openAfterSwitch(root, id);
-    if (!known) await rememberWorkspace(item);
-    await switchWorkspace(item);
-    if (normalizeTargetString(workspace()?.root ?? "") !== normalizeTargetString(root)) {
+    if (!await showFolder(root)) {
       structuredAgents.cancelOpenAfterSwitch();
       return;
     }
@@ -2235,14 +2234,6 @@ function App() {
     }
   }
 
-  async function readWorkspaceCommandList(): Promise<WorkspaceCommand[]> {
-    try {
-      return parseWorkspaceCommands(await WorkspaceHost.read(".outpost/commands.json"));
-    } catch {
-      return [];
-    }
-  }
-
   async function readCodeTourList(): Promise<CodeTour[]> {
     const tours: CodeTour[] = [];
     for (const dir of [".tours", ".outpost/tours"]) {
@@ -2277,14 +2268,14 @@ function App() {
     if (!root || !connected) return;
     if (scriptsRoot !== root) {
       scriptsRoot = root;
-      workspaceCommands.set([]);
+      runs.list.set([]);
       codeTours.set([]);
     }
     let cancelled = false;
     void (async () => {
-      const [commands, tours] = await Promise.all([readWorkspaceCommandList(), readCodeTourList()]);
+      const [commands, tours] = await Promise.all([runs.read(), readCodeTourList()]);
       if (cancelled || disposed || workspace()?.root !== root) return;
-      workspaceCommands.set(commands);
+      runs.list.set(commands);
       codeTours.set(tours);
       const active = activeTour();
       if (!active) return;
@@ -2409,16 +2400,6 @@ function App() {
       return;
     }
     serverNotice.set(t("message.packageMethodDone", { label: command.label }));
-  }
-
-  async function runWorkspaceCommand(item: WorkspaceCommand) {
-    if (workspaceTrust()?.choice !== "trusted") {
-      throw new Error("Trust the workspace to run commands");
-    }
-    const runLine = terminalActions?.runLine;
-    if (!runLine) throw new Error("Terminal is unavailable");
-    panelHidden.set(false);
-    await runLine(workspaceCommandInput(item));
   }
 
   function showPalette(mode: PaletteMode) {
@@ -2916,6 +2897,9 @@ function App() {
     "git-new-worktree": openWorktreeForm,
     "workspace-next": () => stepWorkspace(1),
     "workspace-previous": () => stepWorkspace(-1),
+    "run-current-file": () => runs.runFile(),
+    "new-run-configuration": () => runs.edit(),
+    "open-run-configurations": () => openFile(COMMANDS_FILE),
     "git-switch": openBranches,
     "git-blame": blame.toggle,
     "git-changes": () => changes.show("all"),
@@ -2976,7 +2960,7 @@ function App() {
           icon: "command" as const,
           run: () => runPackageCommand(item),
         }))],
-      workspaceCommands: workspaceCommands().map((item) => {
+      workspaceCommands: runs.list().map((item) => {
           const trusted = workspaceTrust()?.choice === "trusted";
           return {
             id: workspaceCommandActionId(item.id),
@@ -2985,7 +2969,7 @@ function App() {
             detail: trusted ? "Workspace command" : "Trust the workspace to run commands",
             icon: "terminal" as const,
             disabled: !trusted,
-            run: () => runWorkspaceCommand(item),
+            run: () => runs.run(item),
           };
         }),
     },
@@ -3253,6 +3237,11 @@ function App() {
     generation: () => workspaceGeneration(),
     root: () => workspace()?.root ?? null,
     openFile: (path, location) => openFile(path, location),
+    openFolder: async (path) => {
+      // A command can arrive while the window still loads its workspace.
+      for (let wait = 0; wait < 100 && (busy() || switchingWorkspace()); wait++) await new Promise((done) => setTimeout(() => done(null), 50));
+      return await showFolder(path);
+    },
     isFileOpen: (path) => editor.files().some((file) => file.path === path),
     lastError: () => error(),
     actions: () => commands(),
@@ -4435,6 +4424,9 @@ function App() {
           />
         )}
       </Each>
+      <Each of={runs.form() ? [runs.form()!] : []} key={(draft) => draft.id ?? ""}>
+        {(draft) => <RunForm draft={draft()} onSave={runs.save} onClose={() => runs.form.set(null)} />}
+      </Each>
       <Each of={palette() ? [palette()!] : []} key={(mode) => mode}>
         {(mode) => <CommandPalette mode={mode()} commands={commands} openPaths={editor.files().map((file) => file.path)}
           close={() => palette.set(null)} onError={reportError} onOpen={(location) => openFile(location.path, location)}
@@ -5022,18 +5014,20 @@ function App() {
                     packageDecorations={(path, value) => [...blame.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
+                    canRun={runs.canRun}
+                    onRun={(path) => { void runs.runFile(path).catch(reportError); }}
                     onOpenPreview={(path) => { void openMarkdownPreview(path, true).catch(reportError); }}
                     paneStyle={() => effective().panes}
                     dashboard={
                       <Dashboard
                         name={activeWorkspaceName()}
                         recent={recentFiles()}
-                        commands={workspaceCommands()}
+                        commands={runs.list()}
                         tours={codeTours()}
                         trusted={workspaceTrust()?.choice === "trusted"}
                         closable={editor.files().length > 0}
                         onOpenFile={(path) => { void openFile(path); }}
-                        onRunCommand={(command) => { void runWorkspaceCommand(command).catch(reportError); }}
+                        onRunCommand={(command) => { void runs.run(command).catch(reportError); }}
                         onStartTour={startTour}
                         onShortcut={openDashboardShortcut}
                         onClose={() => dashboardPinned.set(false)}
@@ -5068,6 +5062,7 @@ function App() {
                   onOpenChange={(open) => terminalOpen.set(open)}
                   agent={agents.selected()} agentAnswer={agents.answer()}
                   onAgentTranscript={agents.rememberAnswer} onInsertAnswer={insertAgentAnswer}
+                  runMenu={() => runs.menu(reportError, () => runCommandById("open-run-configurations"))}
                   onHideAgent={() => agents.selected.set(null)}
                   onFocusChange={(focused) => terminalFocused.set(focused)}
                   onActivity={recordActivity}

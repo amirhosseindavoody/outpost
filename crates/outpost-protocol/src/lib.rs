@@ -741,9 +741,9 @@ pub enum ClientCommand {
         #[serde(default)]
         wait: bool,
     },
-    RunAction {
-        action: String,
-    },
+    /// A folder for the window to add to its workspaces and show.
+    OpenFolder { path: String },
+    RunAction { action: String },
     ShowBuffer {
         title: String,
         text: String,

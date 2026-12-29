@@ -1,7 +1,7 @@
 import { Clipboard, Image, Scroll, Text, View, cleanup, effect, openUrl, signal } from "nsh";
 import { WorkspaceHost } from "outpost-native";
 import { TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
-import type { FileLocation } from "./TerminalPane";
+import type { FileLocation } from "./terminal/locations";
 import { fsImage, fsStat, type FileStat } from "./blocks/fs";
 import { IconButton } from "./Icon";
 import { t } from "./i18n";

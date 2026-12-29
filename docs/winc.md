@@ -59,7 +59,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 31 | Preview | Word documents | lacks | |
 | 32 | Preview | Spreadsheets | part | CSV and TSV; not Excel files |
 | 33 | Preview | Source one click away | has | |
-| 34 | Preview | Zoom, pan and fit for images, SVG and PDF | lacks | Actual size only |
+| 34 | Preview | Zoom, pan and fit for images, SVG and PDF | part | Images and SVG; no PDF yet |
 | 35 | Git | Several repositories in one folder | has | Up to four folders down, submodules included |
 | 36 | Git | Worktrees | has | |
 | 37 | Git | Side-by-side diffs with changed words | has | |
@@ -81,8 +81,8 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 53 | Terminal | Tab groups | part | Two panes in the panel; full groups only in the dock |
 | 54 | Terminal | Its own light or dark theme | part | Through a theme file, no switch |
 | 55 | Terminal | Project's Python environment | has | `.venv`, pipenv, poetry, mise, direnv |
-| 56 | Terminal | Saved run configurations | part | `.outpost/commands.json`, in the palette; no form, no environment |
-| 57 | Terminal | Run the current Python or shell file | lacks | |
+| 56 | Terminal | Saved run configurations | has | `.outpost/commands.json`, with a form, a folder and environment variables |
+| 57 | Terminal | Run the current Python or shell file | has | The ▷ button above the text, or the palette |
 | 58 | Remote | Linux hosts over SSH | has | Edit, search, format, Git, terminals |
 | 59 | Remote | macOS hosts | lacks | The daemon reads Linux's `/proc` |
 | 60 | Remote | Windows hosts | lacks | The daemon needs Unix sockets and terminals |
@@ -107,8 +107,8 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 79 | Touch | Tap, double-tap, swipe, drag, hold for a menu | part | What Native Shell gives; not tested |
 | 80 | Touch | Windows title bar and edges by touch | part | Native Shell's own title bar; not tested |
 | 81 | Command line | Open a folder, `file:line:column`, `--wait`, standard input | has | `outpost open`, `outpost show` |
-| 82 | Command line | Add a folder to the current window | lacks | Only from the palette |
-| 83 | Command line | `file line column` as separate words | lacks | |
+| 82 | Command line | Add a folder to the current window | has | `outpost open <folder>`, or `outpost -a <folder>` |
+| 83 | Command line | `file line column` as separate words | has | |
 | 84 | Platforms | macOS app | lacks | |
 | 85 | Platforms | Linux app packages (AppImage, deb, rpm, Arch) | part | The deb has the CLI and daemon, not the window |
 | 86 | Platforms | Linux ARM64 | part | Daemon builds; not released or run |

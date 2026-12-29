@@ -34,7 +34,8 @@ Daemon commands target the local daemon by default. To target a remote host, pas
 
 ```sh
 outpost status [ssh <target>]   # Show daemon PID, version, protocol, uptime, and sessions
-outpost open [--wait] <path[:line[:col]]>  # Open a file in a local window. GIT_EDITOR="outpost open --wait"
+outpost open [--wait] <file[:line[:col]]>  # Open a file in a local window; `file line col` works too. GIT_EDITOR="outpost open --wait"
+outpost open <folder>  # Add a folder to the open window's workspaces and show it; `outpost -a <folder>` is the same
 outpost run <action-id>                    # Run an action in a local window
 outpost show [--title T]                   # Show stdin text in a local window
 outpost stop [ssh <target>]     # Stop the daemon

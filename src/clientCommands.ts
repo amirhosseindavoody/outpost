@@ -6,6 +6,12 @@ export interface ClientCommandOpen {
   wait: boolean;
 }
 
+/** `outpost open <folder>`: a folder on this host to add to the window's workspaces and show. */
+export interface ClientCommandOpenFolder {
+  type: "open_folder";
+  path: string;
+}
+
 export interface ClientCommandRunAction {
   type: "run_action";
   action: string;
@@ -38,7 +44,7 @@ export interface ClientCommandBlockCall {
   args: Record<string, unknown>;
 }
 
-export type ClientCommand = ClientCommandOpen | ClientCommandRunAction | ClientCommandShowBuffer | ClientCommandOpenUrl | ClientCommandShowBlock | ClientCommandBlockCall;
+export type ClientCommand = ClientCommandOpen | ClientCommandOpenFolder | ClientCommandRunAction | ClientCommandShowBuffer | ClientCommandOpenUrl | ClientCommandShowBlock | ClientCommandBlockCall;
 
 /** A daemon block id a window can show: `terminal:<id>`, `agent:<id>` or a package block's `<package>/<kind>:<n>`. */
 export function isShowableBlockId(id: string): boolean {
@@ -77,6 +83,10 @@ function parseCommand(value: unknown): ClientCommand {
       column: optionalLine(value.column),
       wait: value.wait === true,
     };
+  }
+  if (value.type === "open_folder") {
+    if (typeof value.path !== "string" || !value.path.startsWith("/")) throw new Error("Invalid client commands");
+    return { type: "open_folder", path: value.path };
   }
   if (value.type === "run_action") {
     if (typeof value.action !== "string" || value.action.length === 0) throw new Error("Invalid client commands");

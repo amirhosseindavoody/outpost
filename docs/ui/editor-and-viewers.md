@@ -30,7 +30,7 @@ Every viewer has a bar with what the file is (rows and columns, pixel size, byte
 | Viewer | |
 | --- | --- |
 | ![Table viewer](../images/viewer-table.png) | **Table**: CSV, TSV and similar files, 200 rows a page, with a row number column. Pages through files of any size. |
-| ![Image viewer](../images/viewer-image.png) | **Image**: PNG, JPEG, GIF, WebP and SVG at their size, with **Actual size**. |
+| ![Image viewer](../images/viewer-image.png) | **Image**: PNG, JPEG, GIF, WebP and SVG fitted to the pane. `Ctrl` with the wheel, or a pinch, zooms at the pointer; the wheel or a drag moves. The bar has **−**, the scale and **+**; click the scale to switch between fitted and actual size. |
 | ![Hex viewer](../images/viewer-hex.png) | **Hex**: offsets, bytes and printable text, a page at a time, with **Go to offset**. |
 | ![Archive viewer](../images/viewer-archive.png) | **Archive**: a zip or tar file as a folder tree. Click a text member to read it; **Extract** copies one next to the archive. |
 | ![Colored output viewer](../images/viewer-colored-output.png) | **Colored output**: a log with terminal colors, drawn in color with the other escape codes removed. |

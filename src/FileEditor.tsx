@@ -6,7 +6,7 @@ import { WorkspaceHost } from "outpost-native";
 import { t } from "./i18n";
 import { isDisconnectError } from "./session";
 import { isVirtualBufferPath, virtualBufferPath } from "./clientCommands";
-import type { FileLocation } from "./TerminalPane";
+import type { FileLocation } from "./terminal/locations";
 import type { SymbolPaletteItem } from "./CommandPalette";
 import { createNavigationHistory, type NavLocation } from "./navigation";
 import { createLanguageTools, LanguagePanels, WorkspaceEditPreviewPane, language, languageLabel } from "./LanguageTools";
@@ -82,9 +82,8 @@ import {
   type EditorSplitSide,
   type PersistedEditorLayout,
 } from "./dockLayout";
+import { isUntitledPath, bufferLabel, tabLabel, pathBreadcrumbSegments, type TextEncoding, type LineEnding } from "./editor/labels";
 
-export type TextEncoding = "utf-8" | "utf-16le" | "utf-16be" | "latin1";
-export type LineEnding = "lf" | "crlf" | "cr";
 type Snapshot = {
   path: string;
   text: string;
@@ -102,19 +101,6 @@ type Snapshot = {
 /** Tabs with no daemon buffer behind them: virtual buffers and viewers. */
 function notBuffer(path: string): boolean {
   return isVirtualBufferPath(path) || isViewerPath(path) || isBlockPath(path);
-}
-
-export function encodingLabel(encoding: string, bom: boolean): string {
-  if (encoding === "utf-16le") return "UTF-16 LE";
-  if (encoding === "utf-16be") return "UTF-16 BE";
-  if (encoding === "latin1") return "Latin-1";
-  return bom ? "UTF-8 BOM" : "UTF-8";
-}
-
-export function eolLabel(eol: string): string {
-  if (eol === "crlf") return "CRLF";
-  if (eol === "cr") return "CR";
-  return "LF";
 }
 
 function parseSnapshot(raw: string): Snapshot {
@@ -157,26 +143,8 @@ type CloseAction = "save" | "discard" | "keep";
 type LspPosition = { line: number; character: number };
 type FormatEdit = { range?: { start?: LspPosition; end?: LspPosition }; newText: string };
 const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
-const iconBtn = { paddingHorizontal: space.cozy, paddingVertical: space.snug, borderRadius: radius.base };
 const accent = { color: colors.primary, fontSize: fontSize.sm };
 const muted = { color: colors.muted, fontSize: fontSize.sm };
-
-export function isUntitledPath(path: string | null | undefined): boolean {
-  return Boolean(path && /^untitled:[A-Za-z0-9_-]{1,64}$/.test(path));
-}
-
-export function bufferLabel(path: string): string {
-  const numeric = /^untitled:(\d+)$/.exec(path);
-  if (numeric) return `Untitled-${numeric[1]}`;
-  if (isUntitledPath(path)) return `Untitled (${path.slice("untitled:".length)})`;
-  return path;
-}
-
-export function tabLabel(path: string): string {
-  if (isVirtualBufferPath(path)) return path;
-  if (isViewerPath(path)) return tabLabel(viewerTarget(path));
-  return isUntitledPath(path) ? bufferLabel(path) : path.split("/").pop() ?? path;
-}
 
 function dirty(file: FileBuffer) {
   if (notBuffer(file.path)) return false;
@@ -1756,17 +1724,6 @@ export type EditorStatusInfo = {
   lspErrorCount: number;
 };
 
-export function pathBreadcrumbSegments(path: string): Array<{ label: string; folderPath: string | null }> {
-  if (isUntitledPath(path) || isVirtualBufferPath(path)) {
-    return [{ label: isVirtualBufferPath(path) ? path : bufferLabel(path), folderPath: null }];
-  }
-  const parts = path.split("/").filter(Boolean);
-  return parts.map((label, index) => ({
-    label,
-    folderPath: index < parts.length - 1 ? parts.slice(0, index + 1).join("/") : null,
-  }));
-}
-
 export function FileEditor(props: {
   editor: FileEditorState;
   folder: string;
@@ -1803,6 +1760,9 @@ export function FileEditor(props: {
   renderBlock?: (id: string) => JSX.Element;
   /** Opens the Markdown preview of a file beside it. */
   onOpenPreview?: (path: string) => void;
+  /** Whether a file is a script that runs in a terminal. */
+  canRun?: (path: string) => boolean;
+  onRun?: (path: string) => void;
   /** Pane cards (Comfortable) or edge to edge (Compact). */
   paneStyle?: () => PaneStyle;
   dashboard?: JSX.Element;
@@ -2505,6 +2465,10 @@ export function FileEditor(props: {
                         )}
                       </Each>
                     </View>
+                    <If when={props.canRun?.(panel.id)}>
+                      <IconButton testID={isSelected() ? "run-file" : "run-file-" + panel.id} icon="play" label={t("run.file")} tooltip={t("run.file")}
+                        size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onRun?.(panel.id)} />
+                    </If>
                     <If when={isMarkdownFile(panel.id)}>
                       <IconButton testID={isSelected() ? "markdown-open-preview" : "markdown-open-preview-" + panel.id} icon="columns-2" label={t("command.toggleMarkdownSplit")} tooltip={t("command.toggleMarkdownSplit")}
                         size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenPreview?.(panel.id)} />

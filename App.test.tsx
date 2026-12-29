@@ -1,15 +1,9 @@
 import { expect, open, test } from "nsh/test";
 import { logDecorations } from "./src/logHighlight";
-import {
-  applyTerminalModeSequence,
-  createTerminalModeState,
-  encodeMouseReport,
-  parseTerminalLocation,
-  terminalMouseReports,
-  terminalLocationAt,
-} from "./src/TerminalPane";
+import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, terminalMouseReports } from "./src/terminal/mouse";
+import { parseTerminalLocation, terminalLocationAt } from "./src/terminal/locations";
 import { isMarkdownFile, markdownImageSize, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
-import { pathBreadcrumbSegments } from "./src/FileEditor";
+import { pathBreadcrumbSegments } from "./src/editor/labels";
 import { bulkCloseTargets, collectNodePanels, movePanelInGroup, splitPanelInLayout, syncEditorLayout } from "./src/dockLayout";
 import { fileIconAsset } from "./src/fileIcons";
 import { createNavigationHistory } from "./src/navigation";
@@ -5488,6 +5482,11 @@ test("opens images, binary files, tables and broken links in viewers", async () 
   await app.press("id:entry-data/dunes.txt");
   await app.waitFor("id:image-viewer-image");
   expect(app.texts().some((text) => text.startsWith("160 × 100"))).toBe(true);
+  expect(app.texts()).toContain("100%");
+  await app.press("id:image-viewer-zoom-in");
+  await app.waitUntil(() => app.texts().includes("150%"));
+  await app.press("id:image-viewer-zoom");
+  await app.waitUntil(() => app.texts().includes("100%"));
 
   await app.press("id:entry-data/firmware.bin");
   await app.waitFor("id:hex-viewer");

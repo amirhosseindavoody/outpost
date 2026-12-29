@@ -17,11 +17,11 @@ Type to filter, use the arrow keys to move, Enter to run and Escape to close. Th
 
 ## Where commands come from
 
-Built-in commands are one table in `src/state/commands.ts`, grouped as Navigation, Search, File, Editor, Encoding, Tabs, Terminal, Explorer, View, Git, Agents, Daemon, LSP, Markdown, Appearance, Workspaces and Tours. The same ids work from a terminal: `outpost run <id>` runs one in the window, and `outpost block call workspace run '{"action":"<id>"}'` does the same through the block API.
+Built-in commands are one table in `src/state/commands.ts`, grouped as Navigation, Search, File, Editor, Encoding, Tabs, Terminal, Explorer, View, Git, Agents, Daemon, LSP, Markdown, Appearance, Workspaces, Run and Tours. The same ids work from a terminal: `outpost run <id>` runs one in the window, and `outpost block call workspace run '{"action":"<id>"}'` does the same through the block API.
 
 The palette also lists:
 
 - **Package commands** (methods a package lists with a palette title), and an **Open <block>** entry for each package kind that opens in the dock.
-- **Workspace commands** from `.outpost/commands.json`, which run in a terminal.
+- **[Run configurations](terminal.md#run-configurations)** from `.outpost/commands.json`, which run in a terminal.
 - **Dev container** actions for a local workspace with a dev container config.
 - Small **Emacs** and **Vim** command sets.
