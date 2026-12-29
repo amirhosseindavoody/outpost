@@ -3759,7 +3759,7 @@ function App() {
               startupLine={terminalBlocks()[key]?.startupLine}
               visible
               focused={editor.selected() === id}
-              fontSize={() => effective().terminalFontSize}
+              fontSize={() => effective().terminalFontSize} theme={() => effective().terminalTheme}
               connected={() => connectionState() === "connected"}
               onTitle={(title) => {
                 const entry = terminalBlocks()[key];
@@ -4928,7 +4928,8 @@ function App() {
                 >
             <Each of={[workspaceGeneration()]} key={(generation) => generation}>
               {() => (
-                <TerminalPane fontSize={() => effective().terminalFontSize}
+                <TerminalPane fontSize={() => effective().terminalFontSize} theme={() => effective().terminalTheme}
+                  onTheme={(theme) => { void saveSetting("terminal", "theme", theme).catch(reportError); }}
                   connected={() => connectionState() === "connected"}
                   restored={restored} savedTerminals={savedTerminals} onLayout={terminalLayout.set}
                   savedScrollback={() => initialTerminalScrollback}

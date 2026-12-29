@@ -56,6 +56,8 @@ export type LspUiEntry = {
 export type EffectiveSettings = {
   editorFontSize: number;
   terminalFontSize: number;
+  /** `terminal.theme`: light or dark colors of the terminal's own, the window's unless set. */
+  terminalTheme: "light" | "dark" | undefined;
   wordWrap: boolean;
   formatOnSave: boolean;
   autoSave: boolean;
@@ -293,6 +295,7 @@ export function resolveEffectiveSettings(
 
   return {
     editorFontSize: zoomedFontSize(editorFontSize, contentZoom),
+    terminalTheme: clientTerminal.theme === "light" || clientTerminal.theme === "dark" ? clientTerminal.theme : undefined,
     terminalFontSize: zoomedFontSize(terminalFontSize, contentZoom),
     wordWrap,
     formatOnSave,

@@ -20,7 +20,8 @@ import {
 } from "./terminalScroll";
 import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
-import { colors, font as themeFont, fontSize, layout, radius, space, styles, terminalColors } from "./theme";
+import { MAX_GROUPS, inNewGroup, moveTab, withoutTab, type TerminalGroup } from "./terminal/groups";
+import { colors, font as themeFont, fontSize, layout, radius, space, styles, terminalColorsFor, type TerminalTheme } from "./theme";
 import { parseTerminalLocation, terminalLocationAt, type FileLocation } from "./terminal/locations";
 import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, mouseModifierBits, terminalMouseReports, type TerminalMouseStep } from "./terminal/mouse";
 
@@ -39,7 +40,7 @@ export function agentStatusText(session: PtySession): string {
   }
   return "Running";
 }
-type ShellPane = { key: number; tabs: PtySession[]; active: string | null };
+type ShellPane = TerminalGroup<PtySession>;
 type TerminalUpdate = { text: string; eof: boolean; dropped: number; cwd: string; offset?: number };
 type Size = { rows: number; cols: number };
 /** How long one pushed-output read waits before the pane asks again. */
@@ -72,6 +73,9 @@ type SessionAction = "find" | "capture" | "send" | "follow" | "mouse";
 
 export function TerminalPane(props: {
   fontSize?: () => number;
+  /** Light or dark colors of its own; the window's when undefined. */
+  theme?: () => TerminalTheme | undefined;
+  onTheme?: (theme: TerminalTheme | undefined) => void;
   connected?: () => boolean;
   restored?: () => boolean;
   savedTerminals?: () => TerminalLayout | null | undefined;
@@ -278,7 +282,7 @@ export function TerminalPane(props: {
     const used = new Set<string>();
     const next: ShellPane[] = [];
     const savedPanes = saved?.panes ?? [];
-    for (let index = 0; index < savedPanes.length && next.length < 2; index++) {
+    for (let index = 0; index < savedPanes.length && next.length < MAX_GROUPS; index++) {
       const tabs = savedPanes[index].map((id) => byId.get(id)).filter((shell): shell is PtySession => Boolean(shell));
       if (!tabs.length) continue;
       tabs.forEach((tab) => used.add(tab.id));
@@ -460,48 +464,18 @@ export function TerminalPane(props: {
     axis.set(targetAxis);
     const session = await createShell();
     if (!session) return;
-    const current = panes();
-    if (current.length >= 2) {
-      const focusedIndex = current.findIndex((pane) => pane.active === focused() || pane.tabs.some((tab) => tab.id === focused()));
-      addSession(focusedIndex === 1 ? 0 : 1, session);
-    } else {
-      panes.set([...current, { key: ++paneKey, tabs: [session], active: session.id }]);
-      remember(session.id);
-    }
+    // An empty panel has one group with nothing in it.
+    const current = panes().filter((pane) => pane.tabs.length);
+    panes.set(inNewGroup(current, session, focused(), ++paneKey));
+    remember(session.id);
   }
 
-  function moveToSplit() {
-    const targetId = focused();
-    if (!targetId) return;
-    const current = panes();
-    const sourceIndex = current.findIndex((pane) => pane.tabs.some((tab) => tab.id === targetId));
-    if (sourceIndex < 0) return;
-    const tab = current[sourceIndex].tabs.find((item) => item.id === targetId);
-    if (!tab) return;
-
-    if (current.length < 2) {
-      if (current[sourceIndex].tabs.length < 2) return;
-      const remaining = current[sourceIndex].tabs.filter((item) => item.id !== targetId);
-      panes.set([
-        { ...current[sourceIndex], tabs: remaining, active: mruCandidate(remaining) },
-        { key: ++paneKey, tabs: [tab], active: tab.id },
-      ]);
-      remember(tab.id);
-      return;
-    }
-
-    const destIndex = sourceIndex === 0 ? 1 : 0;
-    const next = current
-      .map((pane, idx) => {
-        if (idx === sourceIndex) {
-          const tabs = pane.tabs.filter((item) => item.id !== targetId);
-          return { ...pane, tabs, active: pane.active === targetId ? mruCandidate(tabs) : pane.active };
-        }
-        return { ...pane, tabs: [...pane.tabs, tab], active: tab.id };
-      })
-      .filter((pane) => pane.tabs.length > 0);
+  function moveToSplit(alone = false) {
+    const id = focused();
+    const next = id ? moveTab(panes(), id, alone, ++paneKey, mruCandidate) : null;
+    if (!next) return;
     panes.set(next);
-    remember(tab.id);
+    remember(id);
   }
 
   async function close(id: string) {
@@ -519,13 +493,7 @@ export function TerminalPane(props: {
     }
     setInputFocus(id, false);
     history = history.filter((item) => item !== id);
-    let next = panes()
-      .map((pane) => {
-        if (!pane.tabs.some((tab) => tab.id === id)) return pane;
-        const tabs = pane.tabs.filter((tab) => tab.id !== id);
-        return { ...pane, tabs, active: pane.active === id ? mruCandidate(tabs) : pane.active };
-      })
-      .filter((pane) => pane.tabs.length);
+    let next = withoutTab(panes(), id, mruCandidate);
     if (!next.length) next = [{ key: ++paneKey, tabs: [], active: null }];
     panes.set(next);
     if (focused() === id) {
@@ -547,13 +515,7 @@ export function TerminalPane(props: {
     docked.add(id);
     setInputFocus(id, false);
     history = history.filter((item) => item !== id);
-    let next = panes()
-      .map((pane) => {
-        if (!pane.tabs.some((item) => item.id === id)) return pane;
-        const tabs = pane.tabs.filter((item) => item.id !== id);
-        return { ...pane, tabs, active: pane.active === id ? mruCandidate(tabs) : pane.active };
-      })
-      .filter((pane) => pane.tabs.length);
+    let next = withoutTab(panes(), id, mruCandidate);
     if (!next.length) next = [{ key: ++paneKey, tabs: [], active: null }];
     panes.set(next);
     if (focused() === id) remember(mruCandidate(next.flatMap((pane) => pane.tabs)));
@@ -644,9 +606,18 @@ export function TerminalPane(props: {
     void Menu.popup([
       { label: t("terminal.splitRight"), onSelect: () => { void split("row"); } },
       { label: t("terminal.splitDown"), onSelect: () => { void split("column"); } },
-      { label: t("terminal.moveSplit"), disabled: !canMove(), onSelect: moveToSplit },
+      { label: t("terminal.moveSplit"), disabled: !canMove(), onSelect: () => moveToSplit() },
+      { label: t("terminal.newSplit"), disabled: !canMove() || panes().length >= MAX_GROUPS, onSelect: () => moveToSplit(true) },
       { label: t("terminal.moveToEditor"), disabled: none, onSelect: () => { const id = focused(); if (id) moveToDock(id); } },
       ...(props.runMenu ? [{ type: "separator" as const }, props.runMenu()] : []),
+      ...(props.onTheme ? [{ type: "separator" as const }, {
+        label: t("terminal.colors"),
+        submenu: ([undefined, "light", "dark"] as const).map((theme) => ({
+          label: t(theme === "light" ? "terminal.colorsLight" : theme === "dark" ? "terminal.colorsDark" : "terminal.colorsWindow"),
+          checked: props.theme?.() === theme,
+          onSelect: () => props.onTheme?.(theme),
+        })),
+      }] : []),
       { type: "separator" },
       { label: t("terminal.find"), disabled: none, onSelect: () => runSessionAction("find") },
       { label: t("terminal.sendLine"), disabled: none, onSelect: () => runSessionAction("send") },
@@ -759,6 +730,7 @@ export function TerminalPane(props: {
                       visible={!props.agent && pane().active === tab().id}
                       focused={focused() === tab().id}
                       fontSize={props.fontSize}
+                      theme={props.theme}
                       connected={props.connected}
                       onActivate={() => activate(tab().id)}
                       onRestart={() => { void restart(tab().id); }}
@@ -792,6 +764,7 @@ export function TerminalPane(props: {
               visible
               focused
               fontSize={props.fontSize}
+              theme={props.theme}
               connected={props.connected}
               onFocusChange={(isFocused) => setInputFocus(agent().id, isFocused)}
               onDirectory={() => {}}
@@ -811,6 +784,7 @@ export function TerminalSession(props: {
   visible: boolean;
   focused: boolean;
   fontSize?: () => number;
+  theme?: () => TerminalTheme | undefined;
   connected?: () => boolean;
   onActivate?: () => void;
   onRestart?: () => void;
@@ -835,6 +809,7 @@ export function TerminalSession(props: {
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
 }) {
+  const palette = () => terminalColorsFor(props.theme?.());
   const termFontSize = () => (props.fontSize ? props.fontSize() : defaultFontSize);
   const termLineHeight = () => Math.round(termFontSize() * 1.385);
   const status = signal("");
@@ -1428,7 +1403,7 @@ export function TerminalSession(props: {
               void openAt(event.position.x, event.position.y).catch(props.onError);
             }
           }}
-          style={{ flex: 1, minHeight: 0, paddingLeft: terminalInset.x, paddingTop: terminalInset.y, backgroundColor: terminalColors.background }}>
+          style={{ flex: 1, minHeight: 0, paddingLeft: terminalInset.x, paddingTop: terminalInset.y, backgroundColor: palette().background }}>
           <Terminal
             testID={"terminal-surface-" + props.id}
             ref={(ref) => {
@@ -1451,7 +1426,7 @@ export function TerminalSession(props: {
             fontSize={termFontSize()}
             lineHeight={termLineHeight()}
             cursorStyle={{ backgroundColor: colors.primary }}
-            palette={terminalColors}
+            palette={palette()}
             onData={({ data }) => send(data)}
             onResize={(next) => {
               size = next;
