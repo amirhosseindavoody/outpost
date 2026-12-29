@@ -8,7 +8,6 @@ use outpost_protocol::{
 };
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -596,8 +595,7 @@ fn managed_servers_route_hover_and_formatting_from_the_cache() {
     ] {
         let path = cache.join(executable);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, FAKE).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        support::write_program(&path, FAKE);
     }
     let daemon = Daemon::start_with_config(temp, json!({}));
     let root = daemon.workspace();

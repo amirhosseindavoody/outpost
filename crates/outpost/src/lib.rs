@@ -3,6 +3,9 @@
 pub mod desktop;
 pub mod devcontainer;
 pub mod hosts;
+#[cfg(all(test, unix))]
+#[path = "../../outpostd/tests/support/program.rs"]
+mod program;
 pub mod portable;
 pub mod release;
 pub mod remote;
@@ -1329,7 +1332,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn installs_container_daemon_only_when_missing_or_stale() {
-        use std::os::unix::fs::PermissionsExt;
 
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1348,10 +1350,7 @@ mod tests {
             .replace("__LOG__", log_path.to_str().unwrap())
             .replace("__MODE__", mode_path.to_str().unwrap())
             .replace("__VERSION__", version);
-        std::fs::write(&script, body).unwrap();
-        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&script, permissions).unwrap();
+        crate::program::write_program(&script, &body);
 
         devcontainer::with_docker_program(&script, || {
             let run = |mode: &str| {

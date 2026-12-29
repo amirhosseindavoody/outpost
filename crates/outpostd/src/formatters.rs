@@ -247,7 +247,6 @@ fn run(mut command: Command, text: &str) -> Result<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn project(name: &str) -> PathBuf {
         let root =
@@ -260,8 +259,7 @@ mod tests {
     fn tool(folder: &Path, name: &str, script: &str) {
         std::fs::create_dir_all(folder).unwrap();
         let file = folder.join(name);
-        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&file, &format!("#!/bin/sh\n{script}\n"));
     }
 
     #[test]
