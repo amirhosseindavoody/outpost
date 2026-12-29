@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>About outpost — outpost manual</title>
+  <meta name="description" content="What outpost is, the words that it uses, and how to read this manual.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="About outpost — outpost manual">
+  <meta property="og:description" content="What outpost is, the words that it uses, and how to read this manual.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/about.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/about.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html" aria-current="page"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 1</p><h1>About outpost</h1>
+        <p class="summary">What outpost is, the words that it uses, and how to read this manual.</p>
+<p>outpost is a program to write software. It has two parts:</p>
+<ul><li><b>The desktop app</b> shows the window. It runs on your computer.</li><li><b>The daemon</b> does the work. It runs on the computer that has your files.</li></ul>
+<p>The daemon keeps your terminals, your agent sessions and your edits. Thus they stay when you close the window or when you lose the network.</p>
+<p>outpost is free software with the MIT license. You can read the source code on <a href="https://github.com/amirhosseindavoody/outpost">GitHub</a>.</p>
+<figure><a href="images/window.webp"><img src="images/window.webp" width="1120" height="720" loading="lazy" alt="The outpost window with the explorer, a Python file and a terminal"></a><figcaption>The outpost window with a small Python project.</figcaption></figure>
+<h2 id="words-to-know">Words to know<a class="anchor" href="#words-to-know" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Word</th><th scope="col">What it means</th></tr></thead><tbody><tr><td>Workspace</td><td>One folder that is open in outpost. A window shows one workspace at a time.</td></tr><tr><td>Host</td><td>The computer that has the workspace. It can be your computer or a different computer.</td></tr><tr><td>Daemon</td><td>The program on the host that does the work. Its name is <code>outpostd</code>.</td></tr><tr><td>Dock</td><td>The center of the window. Files and other views open there as tabs.</td></tr><tr><td>Block</td><td>One view in the window, such as a file, a terminal or an agent session.</td></tr><tr><td>Agent</td><td>A program that writes code for you, such as Claude Code or Codex.</td></tr><tr><td>Package</td><td>A folder that adds functions to outpost.</td></tr><tr><td>Palette</td><td>The box that finds commands and files by name.</td></tr></tbody></table></div>
+<h2 id="how-to-read-this-manual">How to read this manual<a class="anchor" href="#how-to-read-this-manual" aria-label="Link to this section"></a></h2>
+<p><b>Bold</b> text is a name that you see in the window. <code>This type</code> shows text that you type, a file name or a setting.</p>
+<p>These words tell you what to do:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Word</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>Click</td><td>Move the pointer to an item and press the left mouse button one time.</td></tr><tr><td>Right-click</td><td>Move the pointer to an item and press the right mouse button.</td></tr><tr><td>Point at</td><td>Move the pointer to an item and do not press a button.</td></tr><tr><td>Press</td><td>Push a key, or push two or more keys together.</td></tr><tr><td>Drag</td><td>Hold the left mouse button and move the pointer.</td></tr></tbody></table></div>
+<p>The shortcuts in the text are for Linux and Windows. On macOS, use <span class="keys"><kbd>Cmd</kbd></span> when you see <span class="keys"><kbd>Ctrl</kbd></span>. The chapter <a href="shortcuts.html">Shortcuts</a> shows the keys for each system.</p>
+<p>Many buttons are small symbols. Point at a symbol to see its name. Point at a row or a tab to see more buttons.</p>
+<p>This manual uses Simplified Technical English. The sentences are short, and each word has one meaning.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="./"><span>Previous</span>Where to start</a><a rel="next" href="install.html"><span>Next</span>Install and start</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/about.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#words-to-know">Words to know</a></li><li><a href="#how-to-read-this-manual">How to read this manual</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

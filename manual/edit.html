@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Edit and save files — outpost manual</title>
+  <meta name="description" content="Edit with many cursors, fold code, save files, and solve a conflict with the file on the disk.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Edit and save files — outpost manual">
+  <meta property="og:description" content="Edit with many cursors, fold code, save files, and solve a conflict with the file on the disk.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/edit.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/edit.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html" aria-current="page"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 6</p><h1>Edit and save files</h1>
+        <p class="summary">Edit with many cursors, fold code, save files, and solve a conflict with the file on the disk.</p>
+<h2 id="make-a-new-file">Make a new file<a class="anchor" href="#make-a-new-file" aria-label="Link to this section"></a></h2>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>N</kbd></span>.</li><li>Type your text.</li><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>S</kbd></span>.</li><li>Type a path for the file and press <span class="keys"><kbd>Enter</kbd></span>.</li></ol>
+<p>You can also make a file in the <a href="folders.html#make-a-file-or-a-folder">explorer</a>.</p>
+<h2 id="save-a-file">Save a file<a class="anchor" href="#save-a-file" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>Save this file</td><td>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>S</kbd></span>.</td></tr><tr><td>Save all files</td><td>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span>.</td></tr><tr><td>Save a copy with a new name</td><td>Click <b>More</b> (the three dots) above the text and select <b>Save As…</b>.</td></tr><tr><td>Save automatically</td><td>Set <b>Auto-save</b> to on in the settings.</td></tr></tbody></table></div>
+<p>outpost keeps a copy of changes that you did not save. If the window closes, your changes show again when you open the file. To see all such files, click <b>More</b> and select <b>Recovered drafts</b>.</p>
+<p>outpost can also change a file each time you save it:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Format on save</b></td><td>Formats the code</td></tr><tr><td><b>Trim trailing whitespace</b></td><td>Removes spaces at the end of each line</td></tr><tr><td><b>Insert final newline</b></td><td>Adds an empty line at the end of the file</td></tr><tr><td><b>Organize imports on save</b></td><td>Sorts the imports</td></tr><tr><td><b>Fix problems on save</b></td><td>Applies the corrections of the language server</td></tr></tbody></table></div>
+<p>See <a href="settings.html#change-a-setting">Change a setting</a>.</p>
+<h2 id="use-more-than-one-cursor">Use more than one cursor<a class="anchor" href="#use-more-than-one-cursor" aria-label="Link to this section"></a></h2>
+<p>With more than one cursor, you type the same text in many places at the same time.</p>
+<figure><a href="images/cursors.webp"><img src="images/cursors.webp" width="811" height="230" loading="lazy" alt="The same word selected in more than one place"></a><figcaption>Each selected word has a cursor. What you type goes to all of them.</figcaption></figure>
+<p>To add a cursor for each place that has the same word:</p>
+<ol><li>Put the cursor on the word.</li><li>Open the command palette.</li><li>Select <b>Select next occurrence</b>.</li><li>Do step 3 again for each place.</li></ol>
+<p>To select all places in one step, use <b>Select all occurrences</b>.</p>
+<p>To add a cursor on the line above or below, use <b>Add cursor above</b> or <b>Add cursor below</b>.</p>
+<p>To select a column of text, hold <span class="keys"><kbd>Alt</kbd>+<kbd>Shift</kbd></span> and drag. On Linux, hold <span class="keys"><kbd>Ctrl</kbd>+<kbd>Alt</kbd></span> and drag.</p>
+<p>To go back to one cursor, click in the text.</p>
+<h2 id="change-lines">Change lines<a class="anchor" href="#change-lines" aria-label="Link to this section"></a></h2>
+<p>These commands are in the command palette:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Move line up</b>, <b>Move line down</b></td><td>Moves the line</td></tr><tr><td><b>Duplicate line</b></td><td>Makes a copy of the line below</td></tr><tr><td><b>Delete line</b></td><td>Removes the line</td></tr><tr><td><b>Join lines</b></td><td>Puts the next line at the end of this line</td></tr><tr><td><b>Sort lines ascending</b></td><td>Sorts the selected lines from A to Z</td></tr><tr><td><b>Toggle line comment</b></td><td>Makes the line a comment, or makes it code again</td></tr><tr><td><b>Transform to uppercase</b></td><td>Changes the selected text to large letters</td></tr></tbody></table></div>
+<h2 id="fold-code">Fold code<a class="anchor" href="#fold-code" aria-label="Link to this section"></a></h2>
+<p>Folded code shows only its first line. Click the arrow at the left of a line to fold the lines below it. Click the arrow again to open them.</p>
+<p>To fold all of the file, use <b>Fold all</b> in the command palette. To open it, use <b>Unfold all</b>.</p>
+<h2 id="see-more-in-the-text">See more in the text<a class="anchor" href="#see-more-in-the-text" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Toggle word wrap</b> (<span class="keys"><kbd>Alt</kbd>+<kbd>Z</kbd></span>)</td><td>Puts long lines on more than one row</td></tr><tr><td><b>Toggle whitespace</b></td><td>Shows spaces and tabs</td></tr><tr><td><b>Toggle indent guides</b></td><td>Shows vertical lines for the indentation</td></tr><tr><td><b>Toggle ruler at column 80</b></td><td>Shows a vertical line at column 80</td></tr><tr><td><b>Toggle bookmark</b></td><td>Puts a mark on the line</td></tr><tr><td><b>Next bookmark</b></td><td>Goes to the next mark</td></tr></tbody></table></div>
+<h2 id="change-a-color">Change a color<a class="anchor" href="#change-a-color" aria-label="Link to this section"></a></h2>
+<p>outpost shows a small square before each color in your code.</p>
+<ol><li>Click the square.</li><li>Select a color.</li></ol>
+<figure><a href="images/color.webp"><img src="images/color.webp" width="811" height="330" loading="lazy" alt="The color panel above a CSS file"></a></figure>
+<h2 id="record-a-macro">Record a macro<a class="anchor" href="#record-a-macro" aria-label="Link to this section"></a></h2>
+<p>A macro repeats a sequence of editor commands.</p>
+<ol><li>Select <b>Start macro recording</b> in the command palette.</li><li>Use the commands that you want to record.</li><li>Select <b>Stop macro recording</b>.</li><li>Select <b>Play macro</b> to do the commands again.</li></ol>
+<p>A macro can hold 32 commands.</p>
+<h2 id="change-the-encoding-or-the-line-ending">Change the encoding or the line ending<a class="anchor" href="#change-the-encoding-or-the-line-ending" aria-label="Link to this section"></a></h2>
+<p>The status bar shows the encoding and the line ending of the file.</p>
+<ul><li>To read the file with a different encoding, click the encoding and point at <b>Reopen with</b>.</li><li>To write the file with a different encoding, click the encoding and point at <b>Save with</b>.</li><li>To change the line ending, click <code>LF</code> or <code>CRLF</code>.</li></ul>
+<figure><a href="images/encoding.webp"><img src="images/encoding.webp" width="460" height="170" loading="lazy" alt="The menu for the encoding"></a></figure>
+<p>outpost can use UTF-8, UTF-16 and Latin-1.</p>
+<h2 id="solve-a-conflict-with-the-disk">Solve a conflict with the disk<a class="anchor" href="#solve-a-conflict-with-the-disk" aria-label="Link to this section"></a></h2>
+<p>Sometimes a different program changes a file that you edit. Then a bar shows above the text: <b>The file changed on disk</b>.</p>
+<figure><a href="images/disk-conflict.webp"><img src="images/disk-conflict.webp" width="811" height="170" loading="lazy" alt="The bar tells you that the file changed on the disk"></a></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Button</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Compare</b></td><td>Shows your text and the file on the disk side by side</td></tr><tr><td><b>Reload disk</b></td><td>Uses the file on the disk and removes your changes</td></tr><tr><td><b>Keep my edits</b></td><td>Keeps your text. The next save writes it over the file on the disk.</td></tr></tbody></table></div>
+<p>If you have no changes, outpost loads the new file automatically.</p>
+<h2 id="edit-a-very-large-file">Edit a very large file<a class="anchor" href="#edit-a-very-large-file" aria-label="Link to this section"></a></h2>
+<p>A file that is larger than 1 MiB opens in the large file view. It shows a part of the file at a time. Thus a file of some gigabytes opens immediately.</p>
+<p>You can scroll, find text, go to a line, edit and save. Language servers do not work in this view.</p>
+<h2 id="use-vim-keys">Use Vim keys<a class="anchor" href="#use-vim-keys" aria-label="Link to this section"></a></h2>
+<p>If you know Vim, you can use its keys in the editor.</p>
+<ol><li>Open the command palette.</li><li>Select <b>Vim: Turn Vim keys on or off</b>.</li></ol>
+<p>The status bar shows the mode. outpost has the usual modes, motions, text objects, registers and macros, and commands such as <code>:w</code> and <code>:s</code>. The page <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/ui/vim.md">Vim keys</a> has the full list.</p>
+<p>The shortcuts of outpost have priority. For example, <span class="keys"><kbd>Ctrl</kbd>+<kbd>F</kbd></span> opens the find bar.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="find.html"><span>Previous</span>Find and replace</a><a rel="next" href="preview.html"><span>Next</span>View other types of files</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/edit.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#make-a-new-file">Make a new file</a></li><li><a href="#save-a-file">Save a file</a></li><li><a href="#use-more-than-one-cursor">Use more than one cursor</a></li><li><a href="#change-lines">Change lines</a></li><li><a href="#fold-code">Fold code</a></li><li><a href="#see-more-in-the-text">See more in the text</a></li><li><a href="#change-a-color">Change a color</a></li><li><a href="#record-a-macro">Record a macro</a></li><li><a href="#change-the-encoding-or-the-line-ending">Change the encoding or the line ending</a></li><li><a href="#solve-a-conflict-with-the-disk">Solve a conflict with the disk</a></li><li><a href="#edit-a-very-large-file">Edit a very large file</a></li><li><a href="#use-vim-keys">Use Vim keys</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

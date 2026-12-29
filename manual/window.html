@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>The window — outpost manual</title>
+  <meta name="description" content="The parts of the window, the command palette, and the size of the text.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="The window — outpost manual">
+  <meta property="og:description" content="The parts of the window, the command palette, and the size of the text.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/window.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/window.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html" aria-current="page"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 3</p><h1>The window</h1>
+        <p class="summary">The parts of the window, the command palette, and the size of the text.</p>
+<figure><a href="images/window-parts.webp"><img src="images/window-parts.webp" width="1120" height="720" loading="lazy" alt="The parts of the window with numbers"></a><figcaption>The parts of the window.</figcaption></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Number</th><th scope="col">Part</th><th scope="col">What it does</th></tr></thead><tbody><tr><td>1</td><td>Sidebar button and workspace menu</td><td>Shows or hides the sidebar. Opens a different workspace.</td></tr><tr><td>2</td><td>Command palette</td><td>Finds commands and files by name.</td></tr><tr><td>3</td><td>Activity bar</td><td>Selects what the sidebar shows.</td></tr><tr><td>4</td><td>Sidebar</td><td>Shows the explorer, source control, agents or search.</td></tr><tr><td>5</td><td>Dock</td><td>Shows files and other blocks as tabs.</td></tr><tr><td>6</td><td>Terminal panel</td><td>Shows your terminals.</td></tr><tr><td>7</td><td>Status bar</td><td>Shows data about the workspace and the open file.</td></tr></tbody></table></div>
+<p>Drag the edge of the sidebar to change its width. Drag the top edge of the terminal panel to change its height.</p>
+<h2 id="use-the-command-palette">Use the command palette<a class="anchor" href="#use-the-command-palette" aria-label="Link to this section"></a></h2>
+<p>The command palette has all commands. If you do not know where a function is, look here first.</p>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></span>.</li><li>Type a part of the name.</li><li>Press <span class="keys"><kbd>↓</kbd></span> or <span class="keys"><kbd>↑</kbd></span> to select a command.</li><li>Press <span class="keys"><kbd>Enter</kbd></span>.</li></ol>
+<figure><a href="images/palette.webp"><img src="images/palette.webp" width="632" height="353" loading="lazy" alt="The command palette with the commands for a split"></a><figcaption>Type a word to see the commands that have it in their names.</figcaption></figure>
+<p>Press <span class="keys"><kbd>Esc</kbd></span> to close the palette. The chapter <a href="commands.html">Commands</a> has a list of all commands.</p>
+<h2 id="use-the-activity-bar">Use the activity bar<a class="anchor" href="#use-the-activity-bar" aria-label="Link to this section"></a></h2>
+<p>The activity bar is at the left edge of the window.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">View</th><th scope="col">What it shows</th><th scope="col">Shortcut</th></tr></thead><tbody><tr><td><b>Explorer</b></td><td>The files and folders of the workspace</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>B</kbd></span></td></tr><tr><td><b>Source Control</b></td><td>Your changes, the commits and the branches</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></span></td></tr><tr><td><b>Agents</b></td><td>The sessions with coding agents</td><td></td></tr><tr><td><b>Search in workspace</b></td><td>Text in all files</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></span></td></tr><tr><td><b>Tours</b></td><td>Guided tours of the code, if the workspace has some</td><td></td></tr><tr><td><b>Settings</b></td><td>The settings, as a tab in the dock</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>,</kbd></span></td></tr></tbody></table></div>
+<p>A number on <b>Source Control</b> is the number of changed files. A dot on <b>Agents</b> tells you that an agent waits for your answer.</p>
+<h2 id="read-the-status-bar">Read the status bar<a class="anchor" href="#read-the-status-bar" aria-label="Link to this section"></a></h2>
+<p>The left side is about the workspace. The right side is about the open file. An item shows only when it has something to tell you.</p>
+<figure><a href="images/status-left.webp"><img src="images/status-left.webp" width="300" height="28" loading="lazy" alt="The left side of the status bar"></a><figcaption>The left side.</figcaption></figure>
+<figure><a href="images/status-right.webp"><img src="images/status-right.webp" width="470" height="28" loading="lazy" alt="The right side of the status bar"></a><figcaption>The right side.</figcaption></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Item</th><th scope="col">What it shows</th><th scope="col">When you click it</th></tr></thead><tbody><tr><td>Host</td><td>Your computer, or the name of the remote host</td><td>The workspace menu opens</td></tr><tr><td><b>Restricted</b> or <b>Blocked</b></td><td>The trust of the workspace</td><td>You can change the trust</td></tr><tr><td>Branch</td><td>The Git branch, with <code>*</code> if there are changes</td><td>You can go to a different branch</td></tr><tr><td>Arrows</td><td>The number of commits to pull and to push</td><td>You can pull and push</td></tr><tr><td>Problems</td><td>The number of errors and warnings</td><td>The <b>Problems</b> list opens</td></tr><tr><td>Ports</td><td>The ports that your programs use</td><td>The <b>Ports</b> list opens</td></tr><tr><td>Name and time</td><td>Who changed this line last</td><td>The commit opens</td></tr><tr><td>Line and column</td><td>The position of the cursor</td><td>You can go to a line</td></tr><tr><td>Spaces or tabs</td><td>The indentation of the file</td><td></td></tr><tr><td>Encoding</td><td>The encoding of the file, such as <code>UTF-8</code></td><td>You can change the encoding</td></tr><tr><td>Line ending</td><td><code>LF</code> or <code>CRLF</code></td><td>You can change the line ending</td></tr><tr><td>Braces</td><td>The language servers</td><td>The list of servers opens</td></tr><tr><td>Language</td><td>The language of the file</td><td>You can select a different language</td></tr><tr><td>Bell</td><td>The number of items that wait for you</td><td>The <b>Activity</b> list opens</td></tr></tbody></table></div>
+<h2 id="use-the-dashboard">Use the dashboard<a class="anchor" href="#use-the-dashboard" aria-label="Link to this section"></a></h2>
+<p>The dashboard shows when no tab is open. It shows your last files, your saved commands, the tours and some shortcuts. Click an item to open it.</p>
+<figure><a href="images/dashboard.webp"><img src="images/dashboard.webp" width="1120" height="720" loading="lazy" alt="The dashboard with saved commands and shortcuts"></a></figure>
+<p>To open the dashboard at any time, select <b>Dashboard: Open</b> in the command palette.</p>
+<h2 id="change-the-size-of-the-text">Change the size of the text<a class="anchor" href="#change-the-size-of-the-text" aria-label="Link to this section"></a></h2>
+<p>Use these commands in the command palette:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Increase content zoom</b></td><td>Makes the text in the editor and in the terminals larger</td></tr><tr><td><b>Decrease content zoom</b></td><td>Makes the text in the editor and in the terminals smaller</td></tr><tr><td><b>Increase UI zoom</b></td><td>Makes the text in the status bar larger</td></tr><tr><td><b>Reset zoom</b></td><td>Sets the size to 100%</td></tr></tbody></table></div>
+<p>To set an accurate size for the text, see <a href="settings.html#change-a-setting">Settings</a>.</p>
+<h2 id="answer-a-message-bar">Answer a message bar<a class="anchor" href="#answer-a-message-bar" aria-label="Link to this section"></a></h2>
+<p>Sometimes a bar shows below the top edge of the window. It tells you that something waits for you:</p>
+<ul><li>An agent asks for permission. See <a href="agents.html#give-permission-to-an-agent">Give permission to an agent</a>.</li><li>A program wants to open a link. See <a href="remote.html#open-a-link-from-a-remote-program">Open a link from a remote program</a>.</li><li>A program started to use a port. See <a href="terminal.html#open-a-port">Open a port</a>.</li><li>An operation failed. Read the message, then click <b>Retry</b> if the bar has this button.</li></ul>
+<p>Click a button on the bar, or close the bar.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="install.html"><span>Previous</span>Install and start</a><a rel="next" href="open.html"><span>Next</span>Open files and move between them</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/window.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#use-the-command-palette">Use the command palette</a></li><li><a href="#use-the-activity-bar">Use the activity bar</a></li><li><a href="#read-the-status-bar">Read the status bar</a></li><li><a href="#use-the-dashboard">Use the dashboard</a></li><li><a href="#change-the-size-of-the-text">Change the size of the text</a></li><li><a href="#answer-a-message-bar">Answer a message bar</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

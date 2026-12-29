@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Limits — outpost manual</title>
+  <meta name="description" content="The maximum sizes and numbers in outpost.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Limits — outpost manual">
+  <meta property="og:description" content="The maximum sizes and numbers in outpost.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/limits.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/limits.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html" aria-current="page"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">List E</p><h1>Limits</h1>
+        <p class="summary">The maximum sizes and numbers in outpost.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Item</th><th scope="col">Maximum</th></tr></thead><tbody><tr><td>File in the text editor</td><td>1 MiB. Larger files open in the <a href="edit.html#edit-a-very-large-file">large file view</a>.</td></tr><tr><td>Items that the explorer shows in one folder</td><td>4096</td></tr><tr><td>Files in quick open and in the search</td><td>1,000,000</td></tr><tr><td>Results of one search</td><td>500</td></tr><tr><td>Size of a file in the search</td><td>16 MiB</td></tr><tr><td>Picture in the picture view or in Markdown</td><td>32 MiB</td></tr><tr><td>Files in an archive</td><td>10,000</td></tr><tr><td>Changes that outpost shows for one file</td><td>1 MiB of text on each side</td></tr><tr><td>Folders that outpost follows for changes</td><td>30,000 for each workspace</td></tr><tr><td>Copy between two hosts</td><td>2000 files or 1 GiB</td></tr><tr><td>Terminals that show in the panel at the same time</td><td>4</td></tr><tr><td>Output that a terminal keeps</td><td>1 MiB</td></tr><tr><td>Agent sessions</td><td>8 for each workspace</td></tr><tr><td>Side questions</td><td>8 for each session</td></tr><tr><td>Commands in a macro</td><td>32</td></tr><tr><td>Blocks of packages</td><td>32 for each workspace</td></tr></tbody></table></div>
+<p>The page <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/behavior/limits.md">Limits</a> has more limits, for example for the protocol.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="files.html"><span>Previous</span>Files and folders</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/limits.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    
+  </div>
+</body>
+</html>

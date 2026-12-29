@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Git — outpost manual</title>
+  <meta name="description" content="See your changes, make commits, go to a different branch, and solve merge conflicts.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Git — outpost manual">
+  <meta property="og:description" content="See your changes, make commits, go to a different branch, and solve merge conflicts.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/git.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/git.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html" aria-current="page"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 9</p><h1>Git</h1>
+        <p class="summary">See your changes, make commits, go to a different branch, and solve merge conflicts.</p>
+<p>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></span> to show <b>Source Control</b>. It follows your repository. If you use <code>git</code> in a terminal, the view changes automatically.</p>
+<figure><a href="images/source-control.webp"><img src="images/source-control.webp" width="420" height="720" loading="lazy" alt="Source control with changes and the commit graph"></a></figure>
+<h2 id="look-at-your-changes">Look at your changes<a class="anchor" href="#look-at-your-changes" aria-label="Link to this section"></a></h2>
+<p>Click a file in the list to see its changes. The old text is on the left side and the new text is on the right side.</p>
+<figure><a href="images/diff.webp"><img src="images/diff.webp" width="1060" height="190" loading="lazy" alt="The changes in one file, side by side"></a></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Button</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Previous change</b>, <b>Next change</b></td><td>Goes to a change</td></tr><tr><td><b>Edit the file here</b></td><td>Lets you change the new text</td></tr><tr><td><b>Show in one column</b></td><td>Shows the old and the new lines together</td></tr><tr><td><b>Open file</b></td><td>Opens the file in the editor</td></tr></tbody></table></div>
+<p>To see all changes in one tab, select <b>Git: Open all changes</b> in the command palette.</p>
+<figure><a href="images/all-changes.webp"><img src="images/all-changes.webp" width="1060" height="420" loading="lazy" alt="All changes in one tab"></a></figure>
+<h2 id="make-a-commit">Make a commit<a class="anchor" href="#make-a-commit" aria-label="Link to this section"></a></h2>
+<ol><li>Point at a file in <b>Changes</b>.</li><li>Click <b>Stage changes</b> (the plus symbol). The file moves to <b>Staged</b>.</li><li>Do steps 1 and 2 for each file.</li><li>Type a message in the box at the top.</li><li>Press <span class="keys"><kbd>Enter</kbd></span>.</li></ol>
+<p>To stage only one part of a file, open its changes. Point at the part and click <b>Stage this change</b>.</p>
+<h3 id="select-files-with-check-boxes">Select files with check boxes<a class="anchor" href="#select-files-with-check-boxes" aria-label="Link to this section"></a></h3>
+<p>If you do not use the staging area, you can select files with check boxes:</p>
+<ol><li>Click <b>More</b> (the three dots) at the top of the view.</li><li>Select <b>Choose files to commit by ticking them</b>.</li><li>Set the box of each file that you want in the commit.</li><li>Type a message and press <span class="keys"><kbd>Enter</kbd></span>.</li></ol>
+<h2 id="discard-a-change">Discard a change<a class="anchor" href="#discard-a-change" aria-label="Link to this section"></a></h2>
+<ol><li>Point at a file in <b>Changes</b>.</li><li>Click <b>Discard changes</b>.</li><li>Read the question and click <b>Revert</b>.</li></ol>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p>You cannot get a discarded change back.</p></div>
+<h2 id="pull-and-push">Pull and push<a class="anchor" href="#pull-and-push" aria-label="Link to this section"></a></h2>
+<p>The status bar shows two numbers, such as <code>2↓ 1↑</code>. The first number is the commits to pull. The second number is the commits to push.</p>
+<p>Click the numbers. Then select <b>Pull</b> or <b>Push</b>.</p>
+<h2 id="go-to-a-different-branch">Go to a different branch<a class="anchor" href="#go-to-a-different-branch" aria-label="Link to this section"></a></h2>
+<ol><li>Click the branch in the status bar.</li><li>Type a part of the name.</li><li>Press <span class="keys"><kbd>Enter</kbd></span>.</li></ol>
+<p>To make a new branch, type a new name and select <b>Create branch</b>.</p>
+<figure><a href="images/branches.webp"><img src="images/branches.webp" width="632" height="306" loading="lazy" alt="The list of branches"></a></figure>
+<p><b>Branches</b> in the view shows all branches as a tree. Click a branch to see only its commits. Right-click it to compare it with your files.</p>
+<h2 id="look-at-the-history">Look at the history<a class="anchor" href="#look-at-the-history" aria-label="Link to this section"></a></h2>
+<p><b>Graph</b> at the bottom of the view shows the commits of all branches. Click a commit to see its files.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>See the full history</td><td>Click <b>More</b> and select <b>Show history</b>.</td></tr><tr><td>See the history of one file</td><td>Open the file. Then select <b>Git: Show file history</b> in the command palette.</td></tr><tr><td>See all changes of a commit</td><td>Point at the commit and click <b>Open every file of this commit in one tab</b>.</td></tr><tr><td>Compare a commit with your files</td><td>Point at the commit and click <b>Compare this commit with the working tree</b>.</td></tr></tbody></table></div>
+<figure><a href="images/history.webp"><img src="images/history.webp" width="811" height="430" loading="lazy" alt="The history of the repository"></a></figure>
+<h2 id="see-who-changed-a-line">See who changed a line<a class="anchor" href="#see-who-changed-a-line" aria-label="Link to this section"></a></h2>
+<p>The status bar shows who changed the line of the cursor last. Click it to open the commit.</p>
+<p>To show this for all lines, select <b>Git: Show or hide who wrote each line</b> in the command palette.</p>
+<figure><a href="images/blame.webp"><img src="images/blame.webp" width="829" height="470" loading="lazy" alt="The names of the authors beside the lines"></a></figure>
+<h2 id="solve-a-merge-conflict">Solve a merge conflict<a class="anchor" href="#solve-a-merge-conflict" aria-label="Link to this section"></a></h2>
+<p>When a merge stops, the files with a conflict show in the list.</p>
+<ol><li>Click a file with a conflict.</li><li>Click <b>Current</b>, <b>Incoming</b>, <b>Both</b> or <b>Base</b> in the bar above the text.</li><li>Go to the next conflict and do step 2 again.</li><li>Save the file.</li><li>Stage the file.</li><li>Make a commit.</li></ol>
+<figure><a href="images/conflict.webp"><img src="images/conflict.webp" width="829" height="440" loading="lazy" alt="The merge bar above a conflict"></a></figure>
+<h2 id="use-worktrees">Use worktrees<a class="anchor" href="#use-worktrees" aria-label="Link to this section"></a></h2>
+<p>A worktree is a second folder for the same repository, with a different branch. With worktrees, you can work on two branches at the same time.</p>
+<ol><li>Select <b>Git: New worktree</b> in the command palette.</li><li>Type the name of the branch.</li><li>If it is a new branch, set <b>Create new branch</b>.</li><li>Type a path for the folder.</li><li>Click <b>Create</b>.</li></ol>
+<p>The workspace menu at the top left shows all worktrees. Click a worktree to go to it.</p>
+<p>outpost does not remove a worktree that has changes.</p>
+<h2 id="work-with-more-than-one-repository">Work with more than one repository<a class="anchor" href="#work-with-more-than-one-repository" aria-label="Link to this section"></a></h2>
+<p>If the workspace has more than one repository, the view shows the name of one repository. Click the name to select a different one. outpost finds repositories up to four folders below the workspace.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="folders.html"><span>Previous</span>Work with files and folders</a><a rel="next" href="terminal.html"><span>Next</span>Terminals</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/git.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#look-at-your-changes">Look at your changes</a></li><li><a href="#make-a-commit">Make a commit</a></li><li><a href="#discard-a-change">Discard a change</a></li><li><a href="#pull-and-push">Pull and push</a></li><li><a href="#go-to-a-different-branch">Go to a different branch</a></li><li><a href="#look-at-the-history">Look at the history</a></li><li><a href="#see-who-changed-a-line">See who changed a line</a></li><li><a href="#solve-a-merge-conflict">Solve a merge conflict</a></li><li><a href="#use-worktrees">Use worktrees</a></li><li><a href="#work-with-more-than-one-repository">Work with more than one repository</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

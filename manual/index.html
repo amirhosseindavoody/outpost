@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Outpost user manual</title>
+  <meta name="description" content="How to use outpost, from the first start to a full list of shortcuts, commands and settings.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Outpost user manual">
+  <meta property="og:description" content="How to use outpost, from the first start to a full list of shortcuts, commands and settings.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./" aria-current="page"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <h1>Outpost user manual</h1>
+        <p class="summary">How to use outpost, from the first start to a full list of shortcuts, commands and settings.</p>
+<p>This manual tells you how to use outpost 0.12.0 on Linux, Windows and macOS. Each chapter is about one part of the work.</p>
+<p>New to outpost? Do these four steps:</p>
+<ol><li><a href="install.html#install-outpost">Install outpost</a>.</li><li><a href="install.html#open-a-folder">Open a folder</a>.</li><li><a href="window.html">Learn the parts of the window</a>.</li><li><a href="window.html#use-the-command-palette">Open the command palette</a>. It finds all commands by name.</li></ol>
+<div class="note tip" role="note"><p class="note-kind">Tip</p><p>On the website, press <span class="keys"><kbd>/</kbd></span> to search this manual. You can search for a task, a command, a shortcut or a setting.</p></div>
+<h2 id="start">Start<a class="anchor" href="#start" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">Where to start</th></tr></thead><tbody><tr><td>Install, update or remove outpost</td><td><a href="install.html">Install and start</a></td></tr><tr><td>Learn the words that outpost uses</td><td><a href="about.html#words-to-know">Words to know</a></td></tr><tr><td>Learn the parts of the window</td><td><a href="window.html">The window</a></td></tr><tr><td>Let a project run its own tools</td><td><a href="workspaces.html#trust-a-workspace">Trust a workspace</a></td></tr></tbody></table></div>
+<h2 id="edit-and-find">Edit and find<a class="anchor" href="#edit-and-find" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">Where to start</th></tr></thead><tbody><tr><td>Open a file quickly</td><td><a href="open.html#open-a-file-by-name">Open a file by name</a></td></tr><tr><td>Put two files side by side</td><td><a href="open.html#put-tabs-side-by-side">Put tabs side by side</a></td></tr><tr><td>Find text in one file</td><td><a href="find.html#find-text-in-a-file">Find text in a file</a></td></tr><tr><td>Find or replace text in all files</td><td><a href="find.html#find-text-in-all-files">Find text in all files</a></td></tr><tr><td>Edit many places at the same time</td><td><a href="edit.html#use-more-than-one-cursor">Use more than one cursor</a></td></tr><tr><td>Read a Markdown file as a page</td><td><a href="preview.html#read-markdown-as-a-page">Read Markdown as a page</a></td></tr><tr><td>Look at a table, a picture or a PDF</td><td><a href="preview.html">View other types of files</a></td></tr></tbody></table></div>
+<h2 id="build-and-work-together">Build and work together<a class="anchor" href="#build-and-work-together" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">Where to start</th></tr></thead><tbody><tr><td>Commit your changes</td><td><a href="git.html#make-a-commit">Make a commit</a></td></tr><tr><td>Run a program</td><td><a href="terminal.html">Terminals</a></td></tr><tr><td>Give a task to a coding agent</td><td><a href="agents.html">Agents</a></td></tr><tr><td>Work on a folder on a different computer</td><td><a href="remote.html">Remote hosts</a></td></tr><tr><td>Correct errors in your code</td><td><a href="code.html">Code help</a></td></tr></tbody></table></div>
+<h2 id="adjust-and-look-up">Adjust and look up<a class="anchor" href="#adjust-and-look-up" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">Where to start</th></tr></thead><tbody><tr><td>Change the theme, the language or a shortcut</td><td><a href="settings.html">Settings</a></td></tr><tr><td>Add functions to outpost</td><td><a href="packages.html">Packages</a></td></tr><tr><td>Control outpost from a script</td><td><a href="command-line.html">Command line</a></td></tr><tr><td>Solve a problem</td><td><a href="problems.html">Problems and answers</a></td></tr><tr><td>Find a shortcut</td><td><a href="shortcuts.html">Shortcuts</a></td></tr><tr><td>Find a command</td><td><a href="commands.html">Commands</a></td></tr><tr><td>Find a setting</td><td><a href="settings-files.html">Settings files</a></td></tr></tbody></table></div>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="next" href="about.html"><span>Next</span>About outpost</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/index.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#start">Start</a></li><li><a href="#edit-and-find">Edit and find</a></li><li><a href="#build-and-work-together">Build and work together</a></li><li><a href="#adjust-and-look-up">Adjust and look up</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

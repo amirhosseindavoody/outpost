@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Workspaces and trust — outpost manual</title>
+  <meta name="description" content="Go from one workspace to a different one, and control what a project can run.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Workspaces and trust — outpost manual">
+  <meta property="og:description" content="Go from one workspace to a different one, and control what a project can run.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/workspaces.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/workspaces.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html" aria-current="page"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 13</p><h1>Workspaces and trust</h1>
+        <p class="summary">Go from one workspace to a different one, and control what a project can run.</p>
+<p>A window shows one workspace at a time. Each workspace has its own tabs, terminals, agent sessions and trust.</p>
+<h2 id="go-to-a-different-workspace">Go to a different workspace<a class="anchor" href="#go-to-a-different-workspace" aria-label="Link to this section"></a></h2>
+<ol><li>Click the name of the folder at the top left of the window.</li><li>Click a workspace.</li></ol>
+<figure><a href="images/workspace-menu.webp"><img src="images/workspace-menu.webp" width="460" height="400" loading="lazy" alt="The workspace menu"></a><figcaption>The menu shows your workspaces and the Git worktrees.</figcaption></figure>
+<p>outpost keeps the tabs and the layout of the first workspace. Its terminals and agents continue to run.</p>
+<p>You can also press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Page Down</kbd></span> and <span class="keys"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Page Up</kbd></span> to go through the list.</p>
+<h2 id="add-or-remove-a-workspace">Add or remove a workspace<a class="anchor" href="#add-or-remove-a-workspace" aria-label="Link to this section"></a></h2>
+<p>To add a workspace, click <b>Add workspace</b> (the plus symbol) in the menu. See <a href="install.html#open-a-folder">Open a folder</a>.</p>
+<p>To change or remove a workspace, point at it in the menu. Then click the pencil or the <b>×</b>.</p>
+<p>When you remove a workspace from the menu, its folder stays on the disk.</p>
+<p>You can also add a folder from a terminal in outpost:</p>
+<pre tabindex="0"><code>outpost open ~/projects/boats</code></pre>
+<h2 id="trust-a-workspace">Trust a workspace<a class="anchor" href="#trust-a-workspace" aria-label="Link to this section"></a></h2>
+<p>A project can contain settings that start programs. Thus outpost does not start them until you trust the workspace.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Choice</th><th scope="col">What outpost can do</th></tr></thead><tbody><tr><td><b>Restricted</b></td><td>You can read and edit files, use Git, search and use terminals. The tools of the project do not start. This is the choice for each new workspace.</td></tr><tr><td>Trusted</td><td>All functions work. New terminals use the environment of the project.</td></tr><tr><td><b>Blocked</b></td><td>The same as <b>Restricted</b>, but terminals do not start.</td></tr></tbody></table></div>
+<p>To change the trust:</p>
+<ol><li>Click <b>Restricted</b> or <b>Blocked</b> in the status bar.</li><li>Select <b>Trust workspace</b>, <b>Restrict workspace</b> or <b>Block workspace</b>.</li></ol>
+<p>These functions work only in a trusted workspace:</p>
+<ul><li>Language servers and formatters</li><li>Packages</li><li>Run configurations and the button to run a file</li><li>LaTeX pages</li><li>Some agents, such as GitHub Copilot</li></ul>
+<h2 id="the-environment-of-the-project">The environment of the project<a class="anchor" href="#the-environment-of-the-project" aria-label="Link to this section"></a></h2>
+<p>In a trusted workspace, a new terminal uses the tools of the project automatically. outpost knows these tools:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Tool</th><th scope="col">What it looks for</th></tr></thead><tbody><tr><td>Python virtual environment</td><td><code>.venv</code></td></tr><tr><td>mise</td><td><code>mise.toml</code> or <code>.mise.toml</code></td></tr><tr><td>direnv</td><td><code>.envrc</code></td></tr><tr><td>pipenv</td><td><code>Pipfile</code></td></tr><tr><td>Poetry</td><td><code>poetry.lock</code> or <code>pyproject.toml</code></td></tr></tbody></table></div>
+<p>The status bar shows the environment that outpost found.</p>
+<h2 id="work-with-two-windows">Work with two windows<a class="anchor" href="#work-with-two-windows" aria-label="Link to this section"></a></h2>
+<p>You can open the same workspace in two windows. The two windows show the same files, terminals and agent sessions. If you type in one window, the text changes in the other window also.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="remote.html"><span>Previous</span>Remote hosts</a><a rel="next" href="code.html"><span>Next</span>Code help</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/workspaces.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#go-to-a-different-workspace">Go to a different workspace</a></li><li><a href="#add-or-remove-a-workspace">Add or remove a workspace</a></li><li><a href="#trust-a-workspace">Trust a workspace</a></li><li><a href="#the-environment-of-the-project">The environment of the project</a></li><li><a href="#work-with-two-windows">Work with two windows</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

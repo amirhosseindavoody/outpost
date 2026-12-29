@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Problems and answers — outpost manual</title>
+  <meta name="description" content="What to do when a function does not work, and how to get help.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Problems and answers — outpost manual">
+  <meta property="og:description" content="What to do when a function does not work, and how to get help.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/problems.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/problems.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html" aria-current="page"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 18</p><h1>Problems and answers</h1>
+        <p class="summary">What to do when a function does not work, and how to get help.</p>
+<h2 id="a-function-is-missing">A function is missing<a class="anchor" href="#a-function-is-missing" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">What you see</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>A button, a view or a command is missing</td><td>Its part is off. See <a href="settings.html#set-parts-to-off">Set parts to off</a>.</td></tr><tr><td>Language servers or packages do not start</td><td>The workspace is restricted. See <a href="workspaces.html#trust-a-workspace">Trust a workspace</a>.</td></tr><tr><td>The terminal does not start</td><td>The workspace is blocked. Click <b>Blocked</b> in the status bar and change the trust.</td></tr><tr><td>A file does not show in the explorer or in the search</td><td>Git excludes the file, or it is hidden. See <a href="folders.html#change-what-the-explorer-shows">Change what the explorer shows</a>.</td></tr><tr><td>The explorer shows old files</td><td>Click <b>More</b> at the top of the explorer and select <b>Refresh</b>.</td></tr></tbody></table></div>
+<h2 id="the-code-has-no-errors-or-completions">The code has no errors or completions<a class="anchor" href="#the-code-has-no-errors-or-completions" aria-label="Link to this section"></a></h2>
+<ol><li>Look at the status bar. If it shows <b>Restricted</b>, trust the workspace.</li><li>Click the braces symbol in the status bar.</li><li>Look at the status of the server.</li><li>If the server has an error, open its log.</li><li>Correct the problem that the log shows.</li><li>Start the server again.</li></ol>
+<p>If the list has no server for your language, see <a href="code.html#which-languages-have-a-server">Which languages have a server</a>.</p>
+<h2 id="the-formatter-does-not-work">The formatter does not work<a class="anchor" href="#the-formatter-does-not-work" aria-label="Link to this section"></a></h2>
+<ul><li>Make sure that the workspace is trusted.</li><li>Make sure that the program of the formatter is on the host.</li><li>Make sure that the code has no syntax errors.</li></ul>
+<h2 id="a-terminal-program-does-not-get-my-shortcut">A terminal program does not get my shortcut<a class="anchor" href="#a-terminal-program-does-not-get-my-shortcut" aria-label="Link to this section"></a></h2>
+<p>outpost uses the shortcut before the program. Click <b>More</b> in the terminal panel and select <b>Send every key to the shell</b>. Press <span class="keys"><kbd>Esc</kbd></span> to stop this.</p>
+<h2 id="outpost-cannot-connect-to-a-remote-host">outpost cannot connect to a remote host<a class="anchor" href="#outpost-cannot-connect-to-a-remote-host" aria-label="Link to this section"></a></h2>
+<ol><li>Open a terminal on your computer.</li><li>Connect with <code>ssh</code> to the same host.</li><li>If <code>ssh</code> shows an error, correct it first.</li><li>In outpost, click <b>Retry</b>.</li></ol>
+<p>outpost cannot type a password for you. Use an SSH key, or an SSH agent that has the key.</p>
+<h2 id="outpost-asks-to-replace-the-daemon">outpost asks to replace the daemon<a class="anchor" href="#outpost-asks-to-replace-the-daemon" aria-label="Link to this section"></a></h2>
+<p>The daemon on the host has a different version. Click <b>Replace and connect</b> to install the correct version. This stops the programs in the terminals of that host. Click <b>Cancel</b> to keep them.</p>
+<h2 id="my-shortcut-does-not-work">My shortcut does not work<a class="anchor" href="#my-shortcut-does-not-work" aria-label="Link to this section"></a></h2>
+<ul><li>Make sure that the shortcut is for the correct part. A shortcut for the editor does not work in the terminal.</li><li>Your system or your window manager can use the same keys. Then outpost does not get them.</li></ul>
+<h2 id="the-pdf-or-latex-view-shows-an-error">The PDF or LaTeX view shows an error<a class="anchor" href="#the-pdf-or-latex-view-shows-an-error" aria-label="Link to this section"></a></h2>
+<p>These views use programs on the host. See <a href="preview.html#read-a-pdf">Read a PDF</a> and <a href="preview.html#read-latex-as-pages">Read LaTeX as pages</a>.</p>
+<h2 id="my-changes-are-not-in-the-file">My changes are not in the file<a class="anchor" href="#my-changes-are-not-in-the-file" aria-label="Link to this section"></a></h2>
+<p>outpost keeps changes that you did not save. Open the file to see them. If you cannot find the file, click <b>More</b> above the text and select <b>Recovered drafts</b>.</p>
+<h2 id="get-help">Get help<a class="anchor" href="#get-help" aria-label="Link to this section"></a></h2>
+<p>If you find an error in outpost, tell us on <a href="https://github.com/amirhosseindavoody/outpost/issues">GitHub</a>. Give this data:</p>
+<ul><li>The version of outpost. The command <code>outpost --version</code> shows it.</li><li>Your system, and the system of the host.</li><li>The steps that cause the error.</li><li>The text of the error message.</li></ul>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p>The issues on GitHub are public. Do not write passwords or private code in them.</p></div>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="command-line.html"><span>Previous</span>Command line</a><a rel="next" href="shortcuts.html"><span>Next</span>Shortcuts</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/problems.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#a-function-is-missing">A function is missing</a></li><li><a href="#the-code-has-no-errors-or-completions">The code has no errors or completions</a></li><li><a href="#the-formatter-does-not-work">The formatter does not work</a></li><li><a href="#a-terminal-program-does-not-get-my-shortcut">A terminal program does not get my shortcut</a></li><li><a href="#outpost-cannot-connect-to-a-remote-host">outpost cannot connect to a remote host</a></li><li><a href="#outpost-asks-to-replace-the-daemon">outpost asks to replace the daemon</a></li><li><a href="#my-shortcut-does-not-work">My shortcut does not work</a></li><li><a href="#the-pdf-or-latex-view-shows-an-error">The PDF or LaTeX view shows an error</a></li><li><a href="#my-changes-are-not-in-the-file">My changes are not in the file</a></li><li><a href="#get-help">Get help</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

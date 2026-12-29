@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Install and start — outpost manual</title>
+  <meta name="description" content="Install outpost on Linux, Windows or macOS, open the first folder, and keep outpost up to date.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Install and start — outpost manual">
+  <meta property="og:description" content="Install outpost on Linux, Windows or macOS, open the first folder, and keep outpost up to date.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/install.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/install.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html" aria-current="page"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 2</p><h1>Install and start</h1>
+        <p class="summary">Install outpost on Linux, Windows or macOS, open the first folder, and keep outpost up to date.</p>
+<h2 id="before-you-install">Before you install<a class="anchor" href="#before-you-install" aria-label="Link to this section"></a></h2>
+<p>Your computer must have one of these systems:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">System</th><th scope="col">What is necessary</th></tr></thead><tbody><tr><td>Linux</td><td>A system from 2024 or later with GTK 4, such as Ubuntu 24.04, Debian 13 or Fedora 40</td></tr><tr><td>Windows</td><td>64-bit Windows on an x86 or ARM processor</td></tr><tr><td>macOS</td><td>macOS 11 or later on Apple silicon or Intel</td></tr></tbody></table></div>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>The files do not have a signature at this time. Thus macOS and Windows can show a message when you start outpost for the first time.</p></div>
+<h2 id="install-outpost">Install outpost<a class="anchor" href="#install-outpost" aria-label="Link to this section"></a></h2>
+<h3 id="on-windows">On Windows<a class="anchor" href="#on-windows" aria-label="Link to this section"></a></h3>
+<ol><li>Open PowerShell.</li><li>Paste this line and press <span class="keys"><kbd>Enter</kbd></span>:</li></ol>
+<pre tabindex="0"><code>irm https://raw.githubusercontent.com/amirhosseindavoody/outpost/main/install.ps1 | iex</code></pre>
+<p>The script downloads outpost and examines the file for errors. Then it adds the <code>outpost</code> command to your terminals.</p>
+<p>You can also download an installer from the <a href="https://github.com/amirhosseindavoody/outpost/releases/latest">releases page</a>. Use the file that ends in <code>-setup.exe</code> to install outpost for you. Use the file that ends in <code>.msi</code> to install it for all users.</p>
+<h3 id="on-macos">On macOS<a class="anchor" href="#on-macos" aria-label="Link to this section"></a></h3>
+<ol><li>Open the <a href="https://github.com/amirhosseindavoody/outpost/releases/latest">releases page</a>.</li><li>Download the file that ends in <code>macos-arm64.dmg</code> for Apple silicon. For Intel, download the file that ends in <code>macos-x86_64.dmg</code>.</li><li>Open the file.</li><li>Drag outpost to <b>Applications</b>.</li><li>Open outpost.</li></ol>
+<p>macOS blocks the first start. To permit it, open <b>System Settings</b>, then <b>Privacy &amp; Security</b>, and permit outpost.</p>
+<h3 id="on-linux">On Linux<a class="anchor" href="#on-linux" aria-label="Link to this section"></a></h3>
+<p>Download the file for your system from the <a href="https://github.com/amirhosseindavoody/outpost/releases/latest">releases page</a>. The name starts with <code>outpost-desktop</code>.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">System</th><th scope="col">File</th><th scope="col">Command to install it</th></tr></thead><tbody><tr><td>Debian, Ubuntu</td><td><code>.deb</code></td><td><code>sudo apt install ./outpost-desktop_*.deb</code></td></tr><tr><td>Fedora</td><td><code>.rpm</code></td><td><code>sudo dnf install ./outpost-desktop-*.rpm</code></td></tr><tr><td>Arch</td><td><code>.pkg.tar.zst</code></td><td><code>sudo pacman -U outpost-desktop-*.pkg.tar.zst</code></td></tr><tr><td>Other systems</td><td><code>.AppImage</code></td><td><code>chmod +x outpost-desktop-*.AppImage</code>, then start the file</td></tr></tbody></table></div>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>The file <code>install.sh</code> installs only the command and the daemon. Use it on a Linux server that has no screen. See <a href="remote.html">Remote hosts</a>.</p></div>
+<h2 id="open-a-folder">Open a folder<a class="anchor" href="#open-a-folder" aria-label="Link to this section"></a></h2>
+<p>outpost works on one folder at a time. This folder is the workspace.</p>
+<p>To open a folder from a terminal, type <code>outpost</code> and the folder:</p>
+<pre tabindex="0"><code>outpost ~/projects/harbour</code></pre>
+<p>To open the folder that you used last, start outpost from the menu of your system.</p>
+<p>To open a different folder from the window:</p>
+<ol><li>Click the name of the folder at the top left of the window.</li><li>Click <b>Add workspace</b> (the plus symbol).</li><li>Type a name for the workspace.</li><li>Type the path of the folder.</li><li>Click <b>Save</b>.</li><li>Click the new workspace in the list.</li></ol>
+<h2 id="set-up-outpost">Set up outpost<a class="anchor" href="#set-up-outpost" aria-label="Link to this section"></a></h2>
+<p>At the first start, outpost asks for three things: a theme, a language and the parts that you use.</p>
+<figure><a href="images/first-start.webp"><img src="images/first-start.webp" width="552" height="700" loading="lazy" alt="The page of the first start, with a theme, a language and the parts"></a><figcaption>You can change all of these later.</figcaption></figure>
+<ol><li>Select a theme.</li><li>Select a language for the window.</li><li>Set the switch of each part that you do not use to off.</li><li>Click <b>Start</b>.</li></ol>
+<p>A new theme and a new language show the next time you start outpost.</p>
+<p>To see this page again, open the <a href="window.html#use-the-command-palette">command palette</a> and select <b>Preferences: Set up theme, language and parts</b>.</p>
+<h2 id="trust-your-folder">Trust your folder<a class="anchor" href="#trust-your-folder" aria-label="Link to this section"></a></h2>
+<p>A new workspace is <b>Restricted</b>. You can read files, edit files and use terminals. But outpost does not start the tools of the project, such as language servers and packages.</p>
+<p>If you know the source of the project, trust it:</p>
+<ol><li>Click <b>Restricted</b> at the bottom of the window.</li><li>Select <b>Trust workspace</b>.</li></ol>
+<figure><a href="images/trust-menu.webp"><img src="images/trust-menu.webp" width="560" height="190" loading="lazy" alt="The trust menu above the status bar"></a></figure>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p>Trust a workspace only if you know its source. A trusted project can start programs on your computer.</p></div>
+<p>See <a href="workspaces.html#trust-a-workspace">Trust a workspace</a> for more data.</p>
+<h2 id="install-the-terminal-command">Install the terminal command<a class="anchor" href="#install-the-terminal-command" aria-label="Link to this section"></a></h2>
+<p>The packages for Linux and the installers for Windows add the <code>outpost</code> command. The AppImage, the <code>.tar.gz</code> file and the macOS app do not.</p>
+<p>To add the command, open the command palette and select <b>Terminal command: Install outpost</b>.</p>
+<h2 id="update-outpost">Update outpost<a class="anchor" href="#update-outpost" aria-label="Link to this section"></a></h2>
+<p>outpost looks for a new version one time each day. When there is a new version, its number shows at the bottom right of the window.</p>
+<ol><li>Click the version number.</li><li>Read the list of changes.</li><li>Click <b>Update and restart</b>.</li></ol>
+<p>To look for a new version immediately, open the command palette and select <b>Updates: Look for a new version</b>.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">If you installed outpost with</th><th scope="col">Do this to update it</th></tr></thead><tbody><tr><td>AppImage, <code>.tar.gz</code> or <code>.dmg</code></td><td>Use <b>Update and restart</b></td></tr><tr><td>The Windows script, the <code>.zip</code> or the <code>-setup.exe</code> file</td><td>Use <b>Update and restart</b></td></tr><tr><td><code>.deb</code>, <code>.rpm</code>, the Arch package or <code>.msi</code></td><td>Download the new file and install it</td></tr></tbody></table></div>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p>On Linux and macOS, your terminals stay on the old daemon after an update. The command <code>outpost restart</code> starts the new daemon. It also stops all programs in your terminals. Save your work first.</p></div>
+<p>To stop the daily check, open <b>Settings</b> and set <b>Look for updates</b> to off.</p>
+<h2 id="remove-outpost">Remove outpost<a class="anchor" href="#remove-outpost" aria-label="Link to this section"></a></h2>
+<ol><li>Close outpost.</li><li>Stop the daemon with <code>outpost stop</code>.</li><li>Remove the program in the usual way for your system.</li></ol>
+<p>If you used <code>install.sh</code>, remove the files <code>outpost</code> and <code>outpostd</code> from <code>~/.local/bin</code>.</p>
+<p>outpost does not remove your settings. To remove them, delete the folders in <a href="files.html">Files and folders</a>.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="about.html"><span>Previous</span>About outpost</a><a rel="next" href="window.html"><span>Next</span>The window</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/install.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#before-you-install">Before you install</a></li><li><a href="#install-outpost">Install outpost</a></li><li><a href="#open-a-folder">Open a folder</a></li><li><a href="#set-up-outpost">Set up outpost</a></li><li><a href="#trust-your-folder">Trust your folder</a></li><li><a href="#install-the-terminal-command">Install the terminal command</a></li><li><a href="#update-outpost">Update outpost</a></li><li><a href="#remove-outpost">Remove outpost</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

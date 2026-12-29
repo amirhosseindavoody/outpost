@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Settings — outpost manual</title>
+  <meta name="description" content="Change settings, shortcuts, themes and the language of the window.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Settings — outpost manual">
+  <meta property="og:description" content="Change settings, shortcuts, themes and the language of the window.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/settings.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/settings.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html" aria-current="page"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 15</p><h1>Settings</h1>
+        <p class="summary">Change settings, shortcuts, themes and the language of the window.</p>
+<p>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>,</kbd></span> to open <b>Settings</b>. The settings open as a tab, so you can put them beside a file.</p>
+<figure><a href="images/settings.webp"><img src="images/settings.webp" width="829" height="660" loading="lazy" alt="The settings for the editor"></a></figure>
+<h2 id="know-the-three-groups">Know the three groups<a class="anchor" href="#know-the-three-groups" aria-label="Link to this section"></a></h2>
+<p>The tabs at the top select where outpost keeps a setting:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Group</th><th scope="col">What it controls</th><th scope="col">Where it is</th></tr></thead><tbody><tr><td><b>Local</b></td><td>Your editor, shortcuts, theme and language</td><td>Your computer</td></tr><tr><td><b>Daemon</b></td><td>The shell, the agents and the language servers</td><td>The host</td></tr><tr><td><b>Workspace</b></td><td>Changes for this workspace only</td><td>The file <code>.outpost/settings.json</code></td></tr></tbody></table></div>
+<p>If a setting is in <b>Local</b> and in <b>Workspace</b>, outpost uses the value in <b>Workspace</b>.</p>
+<h2 id="change-a-setting">Change a setting<a class="anchor" href="#change-a-setting" aria-label="Link to this section"></a></h2>
+<ol><li>Open <b>Settings</b>.</li><li>Select a group at the top.</li><li>Select a category on the left side.</li><li>Change the setting.</li><li>Click <b>Save</b>.</li></ol>
+<p>To edit the file as text, click <b>Edit JSON</b> (the braces). The list <a href="settings-files.html">Settings files</a> shows all settings.</p>
+<h2 id="change-a-shortcut">Change a shortcut<a class="anchor" href="#change-a-shortcut" aria-label="Link to this section"></a></h2>
+<ol><li>Open <b>Settings</b>.</li><li>Click <b>Local</b> and then <b>Keybindings</b>.</li><li>Click the box <b>Keystroke</b>.</li><li>Press the new keys.</li><li>Select the action.</li><li>Select where the shortcut works: in all parts, in the editor or in the terminal.</li><li>Click <b>Add rule</b>.</li><li>Click <b>Save</b>.</li></ol>
+<figure><a href="images/keybindings.webp"><img src="images/keybindings.webp" width="829" height="660" loading="lazy" alt="A new shortcut in the settings"></a></figure>
+<p>To remove the function of a shortcut, record the keys and click <b>Unbind</b>.</p>
+<h2 id="change-the-theme">Change the theme<a class="anchor" href="#change-the-theme" aria-label="Link to this section"></a></h2>
+<ol><li>Open the command palette.</li><li>Select <b>Select Theme</b>.</li><li>Select a theme.</li><li>Close outpost and start it again.</li></ol>
+<figure><a href="images/dark.webp"><img src="images/dark.webp" width="1120" height="720" loading="lazy" alt="The outpost window with the dark theme"></a><figcaption>The dark theme.</figcaption></figure>
+<p>The package <b>Four themes</b> adds more themes. See <a href="packages.html#install-a-package">Install a package</a>.</p>
+<h3 id="make-your-own-theme">Make your own theme<a class="anchor" href="#make-your-own-theme" aria-label="Link to this section"></a></h3>
+<ol><li>Make the folder <code>themes</code> in your settings folder.</li><li>Make a file in it, such as <code>ocean.json</code>.</li><li>Write the colors that you want to change:</li></ol>
+<pre tabindex="0"><code>{
+  "outpost": 1,
+  "name": "Ocean",
+  "extends": "dark",
+  "colors": {
+    "background": "#102030",
+    "foreground": "#d6e8f5"
+  }
+}</code></pre>
+<p>The theme uses the colors of <code>dark</code> or <code>light</code> for all colors that you do not write.</p>
+<h2 id="change-the-language-of-the-window">Change the language of the window<a class="anchor" href="#change-the-language-of-the-window" aria-label="Link to this section"></a></h2>
+<ol><li>Open the command palette.</li><li>Select <b>Select Display Language</b>.</li><li>Select English, German, Persian, Simplified Chinese or Traditional Chinese.</li><li>Close outpost and start it again.</li></ol>
+<h2 id="change-the-look-of-the-window">Change the look of the window<a class="anchor" href="#change-the-look-of-the-window" aria-label="Link to this section"></a></h2>
+<p><b>Settings</b>, <b>Local</b>, <b>Interface</b> has these settings:</p>
+<ul><li><b>Animation</b> sets how menus and controls move. The values are <b>Snappy</b>, <b>Natural</b> and <b>Off</b>.</li><li><b>Panes</b> sets the space around the groups in the dock. <b>Comfortable</b> shows a gap. <b>Compact</b> shows no gap.</li><li><b>Look for updates</b> sets if outpost looks for a new version each day.</li></ul>
+<figure><a href="images/settings-interface.webp"><img src="images/settings-interface.webp" width="829" height="330" loading="lazy" alt="The settings for the look of the window"></a></figure>
+<h2 id="set-parts-to-off">Set parts to off<a class="anchor" href="#set-parts-to-off" aria-label="Link to this section"></a></h2>
+<p>If you do not use a part of outpost, set it to off. Its buttons, commands and shortcuts go away, and it does no work.</p>
+<ol><li>Open <b>Settings</b>.</li><li>Click <b>Local</b> and then <b>Parts</b>.</li><li>Set the switch of the part to off.</li></ol>
+<figure><a href="images/settings-parts.webp"><img src="images/settings-parts.webp" width="829" height="660" loading="lazy" alt="The switches for the parts of outpost"></a></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Part</th><th scope="col">What stops</th></tr></thead><tbody><tr><td><b>Git</b></td><td>Source control and the names of authors</td></tr><tr><td><b>Terminal</b></td><td>Terminals and saved commands</td></tr><tr><td><b>Agents</b></td><td>Agent sessions</td></tr><tr><td><b>SSH</b></td><td>Folders on other computers</td></tr><tr><td><b>Language servers</b></td><td>Errors, completions and definitions</td></tr><tr><td><b>Packages</b></td><td>All packages</td></tr></tbody></table></div>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="code.html"><span>Previous</span>Code help</a><a rel="next" href="packages.html"><span>Next</span>Packages</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/settings.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#know-the-three-groups">Know the three groups</a></li><li><a href="#change-a-setting">Change a setting</a></li><li><a href="#change-a-shortcut">Change a shortcut</a></li><li><a href="#change-the-theme">Change the theme</a></li><li><a href="#change-the-language-of-the-window">Change the language of the window</a></li><li><a href="#change-the-look-of-the-window">Change the look of the window</a></li><li><a href="#set-parts-to-off">Set parts to off</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

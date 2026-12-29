@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Remote hosts — outpost manual</title>
+  <meta name="description" content="Work on a different computer with SSH, in WSL or in a dev container.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Remote hosts — outpost manual">
+  <meta property="og:description" content="Work on a different computer with SSH, in WSL or in a dev container.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/remote.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/remote.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html" aria-current="page"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 12</p><h1>Remote hosts</h1>
+        <p class="summary">Work on a different computer with SSH, in WSL or in a dev container.</p>
+<p>outpost can work on a folder that is on a different computer. The files, the terminals and the language servers stay on that computer. The window is on your computer.</p>
+<p>If the network stops, your programs continue. outpost connects again automatically.</p>
+<h2 id="open-a-folder-on-a-remote-host">Open a folder on a remote host<a class="anchor" href="#open-a-folder-on-a-remote-host" aria-label="Link to this section"></a></h2>
+<p>You must be able to connect to the host with <code>ssh</code>. outpost uses your SSH keys and your SSH configuration.</p>
+<p>From a terminal:</p>
+<pre tabindex="0"><code>outpost ssh ada@pier:/home/ada/harbour</code></pre>
+<p>From the window:</p>
+<ol><li>Click the name of the folder at the top left of the window.</li><li>Click <b>Add workspace</b> (the plus symbol).</li><li>Type a name.</li><li>Type the target, such as <code>ada@pier:/home/ada/harbour</code>.</li><li>Click <b>Save</b>.</li><li>Click the new workspace.</li></ol>
+<figure><a href="images/workspace-form.webp"><img src="images/workspace-form.webp" width="460" height="330" loading="lazy" alt="The form for a new workspace"></a></figure>
+<figure><a href="images/remote.webp"><img src="images/remote.webp" width="1120" height="720" loading="lazy" alt="The window with a workspace on a remote host"></a><figcaption>The status bar shows the name of the host.</figcaption></figure>
+<p>The first time, outpost installs its daemon on the host. No other steps are necessary.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Host</th><th scope="col">What is necessary</th></tr></thead><tbody><tr><td>Linux</td><td>x86-64 or ARM64</td></tr><tr><td>macOS</td><td><b>Remote Login</b> must be on in the system settings</td></tr><tr><td>Windows</td><td>The OpenSSH server must be on in the system settings</td></tr></tbody></table></div>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p>The daemon on the host must have the same version as the window. If an old daemon runs, outpost asks before it replaces it. The replacement stops all programs in the terminals of that host.</p></div>
+<h2 id="give-a-short-name-to-a-host">Give a short name to a host<a class="anchor" href="#give-a-short-name-to-a-host" aria-label="Link to this section"></a></h2>
+<p>Write the names in the file <code>remotes.json</code> in your settings folder:</p>
+<pre tabindex="0"><code>{
+  "pier": "ada@pier:/home/ada/harbour"
+}</code></pre>
+<p>Then open the folder with <code>outpost ssh pier</code>. The command <code>outpost remotes</code> shows all names.</p>
+<h2 id="open-a-folder-in-wsl">Open a folder in WSL<a class="anchor" href="#open-a-folder-in-wsl" aria-label="Link to this section"></a></h2>
+<p>You can open a folder of a Linux distribution on Windows. An SSH server is not necessary.</p>
+<ol><li>Click the name of the folder at the top left of the window.</li><li>Click <b>Add workspace</b>.</li><li>Click the name of the distribution.</li><li>Click <b>Save</b>.</li></ol>
+<p>From PowerShell, use <code>outpost.exe wsl:Ubuntu:/home/ada/harbour</code>.</p>
+<h2 id="use-a-dev-container">Use a dev container<a class="anchor" href="#use-a-dev-container" aria-label="Link to this section"></a></h2>
+<p>If the project has a file <code>.devcontainer/devcontainer.json</code>, outpost can open it in its container. Docker must be on your computer.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command in the palette</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Dev Container: Reopen in Container</b></td><td>Builds the container and opens the project in it</td></tr><tr><td><b>Dev Container: Rebuild</b></td><td>Builds the container again</td></tr><tr><td><b>Dev Container: Reopen Locally</b></td><td>Goes back to the folder on your computer</td></tr><tr><td><b>Dev Container: Stop</b></td><td>Stops the container</td></tr><tr><td><b>Dev Container: Show Log</b></td><td>Shows the steps of the build</td></tr></tbody></table></div>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>This function works only for a workspace on your computer. It does not use Docker Compose.</p></div>
+<h2 id="copy-files-between-hosts">Copy files between hosts<a class="anchor" href="#copy-files-between-hosts" aria-label="Link to this section"></a></h2>
+<ol><li>Add the two workspaces to the workspace menu.</li><li>Select <b>Open another workspace beside this one</b> in the command palette.</li><li>Select the workspace. Its explorer opens in the dock.</li><li>Right-click a file and select <b>Copy to</b>.</li></ol>
+<figure><a href="images/two-hosts.webp"><img src="images/two-hosts.webp" width="1120" height="720" loading="lazy" alt="The explorers of two hosts"></a></figure>
+<p>You can also drag a file from one explorer to the other. outpost does not replace a file that is already there. The maximum for one copy is 2000 files or 1 GiB.</p>
+<h2 id="open-a-link-from-a-remote-program">Open a link from a remote program<a class="anchor" href="#open-a-link-from-a-remote-program" aria-label="Link to this section"></a></h2>
+<p>A program on the host cannot open a browser on your computer. When it tries, outpost shows the link in a bar.</p>
+<figure><a href="images/link.webp"><img src="images/link.webp" width="1120" height="72" loading="lazy" alt="The bar with a link from a terminal"></a></figure>
+<p>Click <b>Open in browser</b> or <b>Copy link</b>.</p>
+<h2 id="when-the-connection-stops">When the connection stops<a class="anchor" href="#when-the-connection-stops" aria-label="Link to this section"></a></h2>
+<p>The host in the status bar shows <b>Reconnecting</b>. outpost tries again automatically. To try immediately, click <b>Reconnect now</b>.</p>
+<p>You can continue to edit the open files. outpost sends your changes when the connection is back.</p>
+<p>See also <a href="terminal.html#open-a-port">Open a port</a>.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="agents.html"><span>Previous</span>Agents</a><a rel="next" href="workspaces.html"><span>Next</span>Workspaces and trust</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/remote.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#open-a-folder-on-a-remote-host">Open a folder on a remote host</a></li><li><a href="#give-a-short-name-to-a-host">Give a short name to a host</a></li><li><a href="#open-a-folder-in-wsl">Open a folder in WSL</a></li><li><a href="#use-a-dev-container">Use a dev container</a></li><li><a href="#copy-files-between-hosts">Copy files between hosts</a></li><li><a href="#open-a-link-from-a-remote-program">Open a link from a remote program</a></li><li><a href="#when-the-connection-stops">When the connection stops</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

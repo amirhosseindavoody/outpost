@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Terminals — outpost manual</title>
+  <meta name="description" content="Use terminals, save commands, run a file, and open the ports of your programs.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Terminals — outpost manual">
+  <meta property="og:description" content="Use terminals, save commands, run a file, and open the ports of your programs.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/terminal.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/terminal.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html" aria-current="page"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 10</p><h1>Terminals</h1>
+        <p class="summary">Use terminals, save commands, run a file, and open the ports of your programs.</p>
+<p>A terminal runs on the host. It does not stop when you close the window or when the network stops. When you open the workspace again, you see the same terminal.</p>
+<h2 id="open-a-terminal">Open a terminal<a class="anchor" href="#open-a-terminal" aria-label="Link to this section"></a></h2>
+<ol><li>Open the command palette.</li><li>Select <b>New terminal</b>.</li></ol>
+<p>If a terminal is open, click <b>New terminal</b> (the plus symbol) at the right end of its tabs. You can also press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></span> in the terminal.</p>
+<figure><a href="images/terminal.webp"><img src="images/terminal.webp" width="1120" height="720" loading="lazy" alt="The terminal panel with two terminals side by side"></a></figure>
+<p>To show or hide all terminals, click <b>Toggle terminal</b> at the top right of the window.</p>
+<h2 id="put-terminals-side-by-side">Put terminals side by side<a class="anchor" href="#put-terminals-side-by-side" aria-label="Link to this section"></a></h2>
+<ol><li>Click <b>More</b> (the three dots) at the right end of the tabs.</li><li>Select <b>Split right</b> or <b>Split down</b>.</li></ol>
+<p>The panel can show four terminals at the same time.</p>
+<p>To put a terminal in the dock beside your files, select <b>Move to Editor Area</b> in the same menu. <b>Move to Panel</b> moves it back.</p>
+<h2 id="copy-paste-and-find">Copy, paste and find<a class="anchor" href="#copy-paste-and-find" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>Copy text</td><td>Select it with the mouse. outpost copies it immediately.</td></tr><tr><td>Paste text</td><td>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd></span>.</td></tr><tr><td>Stop a program</td><td>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>C</kbd></span>.</td></tr><tr><td>Open a file that a program shows</td><td>Hold <span class="keys"><kbd>Ctrl</kbd></span> and click the path.</td></tr><tr><td>Find text in the output</td><td>Click <b>More</b> and select <b>Find in scrollback</b>.</td></tr><tr><td>Hold the text in its position</td><td>Click <b>More</b> and select <b>Hold output</b>.</td></tr></tbody></table></div>
+<h2 id="use-the-menu-of-the-terminal">Use the menu of the terminal<a class="anchor" href="#use-the-menu-of-the-terminal" aria-label="Link to this section"></a></h2>
+<figure><a href="images/terminal-menu.webp"><img src="images/terminal-menu.webp" width="510" height="600" loading="lazy" alt="The menu of the terminal panel"></a></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Item</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Colors</b></td><td>Sets light or dark colors for the terminals only</td></tr><tr><td><b>Send selected line</b></td><td>Sends the selected text to the terminal</td></tr><tr><td><b>Send every key to the shell</b></td><td>Sends the shortcuts of outpost to the program. Press <span class="keys"><kbd>Esc</kbd></span> to stop.</td></tr><tr><td><b>Select text in full-screen programs</b></td><td>Lets you select text in a program that uses the mouse</td></tr><tr><td><b>Restart shell</b></td><td>Starts a new shell in the same tab</td></tr></tbody></table></div>
+<h2 id="run-a-file">Run a file<a class="anchor" href="#run-a-file" aria-label="Link to this section"></a></h2>
+<p>An open Python or shell file has the button <b>Run this file in a terminal</b> (▷) above its text. Click it to save the file and run it.</p>
+<h2 id="save-a-command">Save a command<a class="anchor" href="#save-a-command" aria-label="Link to this section"></a></h2>
+<p>If you use a command frequently, save it as a run configuration.</p>
+<ol><li>Click <b>More</b> in the terminal panel.</li><li>Point at <b>Run</b> and select <b>New run configuration</b>.</li><li>Type a name and the command.</li><li>If it is necessary, type a folder and environment variables.</li><li>Click <b>Save</b>.</li></ol>
+<figure><a href="images/run-configuration.webp"><img src="images/run-configuration.webp" width="512" height="365" loading="lazy" alt="The form for a run configuration"></a></figure>
+<p>To run the command, point at <b>Run</b> in the same menu and select its name. The command palette and the dashboard also show it.</p>
+<p>outpost keeps these commands in the file <code>.outpost/commands.json</code>. Commit this file to give the commands to all persons on the project.</p>
+<div class="note note" role="note"><p class="note-kind">Note</p><p><b>Run</b> works only in a <a href="workspaces.html#trust-a-workspace">trusted</a> workspace.</p></div>
+<h2 id="see-which-programs-wait-for-you">See which programs wait for you<a class="anchor" href="#see-which-programs-wait-for-you" aria-label="Link to this section"></a></h2>
+<p>The bell at the right end of the status bar opens the <b>Activity</b> list. It shows your terminals and agent sessions in groups. The items that wait for you are at the top.</p>
+<figure><a href="images/activity.webp"><img src="images/activity.webp" width="829" height="200" loading="lazy" alt="The activity list with a program that waits"></a></figure>
+<p>A program can tell outpost its status. For example, this command shows a question in the list:</p>
+<pre tabindex="0"><code>printf '\033]7501;blocked;Approve the migration?\007'</code></pre>
+<p>The status can be <code>idle</code>, <code>working</code>, <code>blocked</code>, <code>error</code> or <code>done</code>.</p>
+<h2 id="open-a-port">Open a port<a class="anchor" href="#open-a-port" aria-label="Link to this section"></a></h2>
+<p>When a program in a terminal uses a port, the number of ports shows in the status bar.</p>
+<ol><li>Click the number.</li><li>Click <b>Open in browser</b> beside the port.</li></ol>
+<figure><a href="images/ports.webp"><img src="images/ports.webp" width="829" height="150" loading="lazy" alt="The list of ports"></a></figure>
+<p>If the workspace is on a remote host, the button is <b>Forward and open</b>. outpost makes an SSH tunnel to the port and then opens it on your computer.</p>
+<h2 id="start-a-program-again">Start a program again<a class="anchor" href="#start-a-program-again" aria-label="Link to this section"></a></h2>
+<p>When the daemon stops, all programs in the terminals stop. When you open the workspace again, each terminal shows its old text and starts a new shell.</p>
+<p>A program can tell outpost how to start it again. Then the terminal shows a bar with the command. Click <b>Resume</b> to run it.</p>
+<figure><a href="images/resume.webp"><img src="images/resume.webp" width="829" height="170" loading="lazy" alt="The bar that starts a program again"></a></figure>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="git.html"><span>Previous</span>Git</a><a rel="next" href="agents.html"><span>Next</span>Agents</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/terminal.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#open-a-terminal">Open a terminal</a></li><li><a href="#put-terminals-side-by-side">Put terminals side by side</a></li><li><a href="#copy-paste-and-find">Copy, paste and find</a></li><li><a href="#use-the-menu-of-the-terminal">Use the menu of the terminal</a></li><li><a href="#run-a-file">Run a file</a></li><li><a href="#save-a-command">Save a command</a></li><li><a href="#see-which-programs-wait-for-you">See which programs wait for you</a></li><li><a href="#open-a-port">Open a port</a></li><li><a href="#start-a-program-again">Start a program again</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

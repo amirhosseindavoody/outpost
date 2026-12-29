@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Code help — outpost manual</title>
+  <meta name="description" content="Errors, completions, definitions, new names and formatters, with the help of language servers.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Code help — outpost manual">
+  <meta property="og:description" content="Errors, completions, definitions, new names and formatters, with the help of language servers.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/code.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/code.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html" aria-current="page"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 14</p><h1>Code help</h1>
+        <p class="summary">Errors, completions, definitions, new names and formatters, with the help of language servers.</p>
+<p>A language server is a program that reads your code. It finds errors, completes names and finds definitions. outpost starts the servers on the host.</p>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>Language servers start only in a <a href="workspaces.html#trust-a-workspace">trusted</a> workspace.</p></div>
+<h2 id="which-languages-have-a-server">Which languages have a server<a class="anchor" href="#which-languages-have-a-server" aria-label="Link to this section"></a></h2>
+<p>outpost downloads and starts these servers automatically when you open a file:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Language</th><th scope="col">Server</th></tr></thead><tbody><tr><td>Python</td><td>Ruff and ty</td></tr><tr><td>Rust</td><td>rust-analyzer</td></tr><tr><td>C and C++</td><td>clangd</td></tr><tr><td>TOML</td><td>Tombi</td></tr><tr><td>JSON</td><td>light-json-lsp</td></tr></tbody></table></div>
+<p>For other languages, install a server on the host. Then select it in the <a href="settings-files.html#workspace-settings">settings of the workspace</a>. outpost knows 19 other servers by name, such as <code>gopls</code>, <code>pyright</code> and <code>typescript-language-server</code>.</p>
+<p>Without a server, outpost still shows colors. It also finds definitions and references by name.</p>
+<h2 id="see-errors">See errors<a class="anchor" href="#see-errors" aria-label="Link to this section"></a></h2>
+<p>An error has a line below the text. Point at the text to read the message.</p>
+<p>The status bar shows the number of errors and warnings. Click it to open the <b>Problems</b> list. Click an item to go to its line.</p>
+<figure><a href="images/problems.webp"><img src="images/problems.webp" width="829" height="439" loading="lazy" alt="A Python file with errors and the problems list"></a></figure>
+<h2 id="correct-an-error">Correct an error<a class="anchor" href="#correct-an-error" aria-label="Link to this section"></a></h2>
+<ol><li>Put the cursor on the error.</li><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>.</kbd></span>.</li><li>Select a correction.</li></ol>
+<h2 id="use-completions">Use completions<a class="anchor" href="#use-completions" aria-label="Link to this section"></a></h2>
+<p>outpost shows a list of names as you type.</p>
+<ul><li>Press <span class="keys"><kbd>↓</kbd></span> or <span class="keys"><kbd>↑</kbd></span> to select a name.</li><li>Press <span class="keys"><kbd>Enter</kbd></span> to use it.</li><li>Press <span class="keys"><kbd>Esc</kbd></span> to close the list.</li></ul>
+<figure><a href="images/completion.webp"><img src="images/completion.webp" width="829" height="420" loading="lazy" alt="The list of completions in a Python file"></a></figure>
+<p>To see the parameters of a function, press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd></span>.</p>
+<h2 id="learn-about-a-name">Learn about a name<a class="anchor" href="#learn-about-a-name" aria-label="Link to this section"></a></h2>
+<p>Point at a name to see its type and its description.</p>
+<figure><a href="images/hover.webp"><img src="images/hover.webp" width="829" height="360" loading="lazy" alt="The description of a Python function"></a></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">Shortcut</th></tr></thead><tbody><tr><td>Go to the definition</td><td><span class="keys"><kbd>F12</kbd></span>, or <span class="keys"><kbd>Ctrl</kbd></span> and click</td></tr><tr><td>Find all references</td><td><span class="keys"><kbd>Shift</kbd>+<kbd>F12</kbd></span></td></tr><tr><td>Go to the implementation</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>F12</kbd></span></td></tr></tbody></table></div>
+<figure><a href="images/references.webp"><img src="images/references.webp" width="829" height="439" loading="lazy" alt="The list of references to a function"></a></figure>
+<h2 id="rename-a-symbol">Rename a symbol<a class="anchor" href="#rename-a-symbol" aria-label="Link to this section"></a></h2>
+<ol><li>Put the cursor on the name.</li><li>Press <span class="keys"><kbd>F2</kbd></span>.</li><li>Type the new name and press <span class="keys"><kbd>Enter</kbd></span>.</li><li>If the name is in more than one file, read the preview.</li><li>Click <b>Apply</b>.</li></ol>
+<h2 id="format-a-file">Format a file<a class="anchor" href="#format-a-file" aria-label="Link to this section"></a></h2>
+<p>Press <span class="keys"><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></span> to format the file.</p>
+<p>outpost uses the formatter that the project has a configuration for, such as Prettier, Black or rustfmt. If there is none, it uses the language server.</p>
+<p>To format each time you save, set <b>Format on save</b> to on in the settings. To select a formatter for a type of file, see <a href="settings-files.html#formatters">Settings files</a>.</p>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>outpost does not install formatters. The program must be on the host.</p></div>
+<h2 id="show-or-hide-type-hints">Show or hide type hints<a class="anchor" href="#show-or-hide-type-hints" aria-label="Link to this section"></a></h2>
+<p>Some servers show types and parameter names beside the code. To show or hide them, select <b>LSP: Show or hide type and parameter hints</b> in the command palette.</p>
+<h2 id="control-a-language-server">Control a language server<a class="anchor" href="#control-a-language-server" aria-label="Link to this section"></a></h2>
+<ol><li>Click the braces symbol at the right end of the status bar.</li><li>Click a button to start, stop or restart a server, or to see its log.</li></ol>
+<figure><a href="images/language-servers.webp"><img src="images/language-servers.webp" width="837" height="241" loading="lazy" alt="The list of language servers"></a></figure>
+<p>If a server stops with an error, outpost starts it again automatically. It tries this three times in one minute.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="workspaces.html"><span>Previous</span>Workspaces and trust</a><a rel="next" href="settings.html"><span>Next</span>Settings</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/code.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#which-languages-have-a-server">Which languages have a server</a></li><li><a href="#see-errors">See errors</a></li><li><a href="#correct-an-error">Correct an error</a></li><li><a href="#use-completions">Use completions</a></li><li><a href="#learn-about-a-name">Learn about a name</a></li><li><a href="#rename-a-symbol">Rename a symbol</a></li><li><a href="#format-a-file">Format a file</a></li><li><a href="#show-or-hide-type-hints">Show or hide type hints</a></li><li><a href="#control-a-language-server">Control a language server</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

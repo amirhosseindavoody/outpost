@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Open files and move between them — outpost manual</title>
+  <meta name="description" content="Open files, keep them in tabs, put them side by side, and go back to the last position.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Open files and move between them — outpost manual">
+  <meta property="og:description" content="Open files, keep them in tabs, put them side by side, and go back to the last position.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/open.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/open.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html" aria-current="page"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 4</p><h1>Open files and move between them</h1>
+        <p class="summary">Open files, keep them in tabs, put them side by side, and go back to the last position.</p>
+<h2 id="open-a-file-from-the-explorer">Open a file from the explorer<a class="anchor" href="#open-a-file-from-the-explorer" aria-label="Link to this section"></a></h2>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>B</kbd></span> to show the explorer.</li><li>Click a folder to open it.</li><li>Click a file.</li></ol>
+<p>One click opens a temporary tab. Its name is in italic type. The next file that you click replaces this tab.</p>
+<p>To keep the tab, click the file two times, press <span class="keys"><kbd>Enter</kbd></span>, or edit the file.</p>
+<h2 id="open-a-file-by-name">Open a file by name<a class="anchor" href="#open-a-file-by-name" aria-label="Link to this section"></a></h2>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>P</kbd></span>.</li><li>Type a part of the name or of the path.</li><li>Press <span class="keys"><kbd>Enter</kbd></span> to open the first file in the list.</li></ol>
+<figure><a href="images/quick-open.webp"><img src="images/quick-open.webp" width="632" height="211" loading="lazy" alt="Quick open with the word &quot;tide&quot;"></a><figcaption>Type a part of the name. The best result is at the top.</figcaption></figure>
+<p>The list does not show files that <code>.gitignore</code> excludes. It can hold 1,000,000 files.</p>
+<p>To open a file by its full path, click <b>More</b> (the three dots) at the right end of the tabs. Then select <b>Open file by path…</b>.</p>
+<h2 id="go-to-a-line-or-a-symbol">Go to a line or a symbol<a class="anchor" href="#go-to-a-line-or-a-symbol" aria-label="Link to this section"></a></h2>
+<p>A symbol is a name in your code, such as a function or a class.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>Go to a line</td><td>Click the line and column in the status bar. Type a number, such as <code>40</code> or <code>40:12</code>.</td></tr><tr><td>Go to a symbol in this file</td><td>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></span>.</td></tr><tr><td>Go to a symbol in the workspace</td><td>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>T</kbd></span>.</td></tr><tr><td>Go to the definition of a name</td><td>Hold <span class="keys"><kbd>Ctrl</kbd></span> and click the name, or press <span class="keys"><kbd>F12</kbd></span>.</td></tr><tr><td>Go back</td><td>Press <span class="keys"><kbd>Alt</kbd>+<kbd>[</kbd></span>.</td></tr><tr><td>Go forward</td><td>Press <span class="keys"><kbd>Alt</kbd>+<kbd>]</kbd></span>.</td></tr></tbody></table></div>
+<figure><a href="images/symbols.webp"><img src="images/symbols.webp" width="632" height="401" loading="lazy" alt="The list of the symbols in a Python file"></a></figure>
+<h2 id="work-with-tabs">Work with tabs<a class="anchor" href="#work-with-tabs" aria-label="Link to this section"></a></h2>
+<ul><li>To close a tab, click the <b>×</b> on the tab.</li><li>To move a tab, drag it along the row of tabs.</li><li>To see all functions of a tab, right-click it.</li></ul>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Tab menu</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Pin tab</b></td><td>Keeps the tab at the start of the row</td></tr><tr><td><b>Split right</b>, <b>Split down</b></td><td>Shows the tab in a new group</td></tr><tr><td><b>Close Others</b></td><td>Closes all other tabs</td></tr><tr><td><b>Close to the Right</b></td><td>Closes the tabs on the right side</td></tr><tr><td><b>Close Saved</b></td><td>Closes the tabs that have no changes</td></tr><tr><td><b>Close All</b></td><td>Closes all tabs</td></tr></tbody></table></div>
+<p>A dot on a tab tells you that the file has changes that you did not save.</p>
+<p>If you close such a tab, outpost asks what to do:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Button</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Save</b></td><td>Saves the file and closes the tab</td></tr><tr><td><b>Keep draft</b></td><td>Closes the tab and keeps your changes. They show again when you open the file.</td></tr><tr><td><b>Discard draft</b></td><td>Closes the tab and removes your changes</td></tr><tr><td><b>Cancel</b></td><td>Does not close the tab</td></tr></tbody></table></div>
+<h2 id="put-tabs-side-by-side">Put tabs side by side<a class="anchor" href="#put-tabs-side-by-side" aria-label="Link to this section"></a></h2>
+<p>The dock can show many groups of tabs at the same time.</p>
+<ol><li>Drag a tab to an edge of the dock.</li><li>When the colored area shows the correct position, release the mouse button.</li></ol>
+<figure><a href="images/drop-target.webp"><img src="images/drop-target.webp" width="1120" height="720" loading="lazy" alt="A tab above the right half of the dock"></a><figcaption>The colored area shows where the tab will go.</figcaption></figure>
+<p>Files, terminals, settings, agent sessions and all other blocks can go side by side.</p>
+<figure><a href="images/split.webp"><img src="images/split.webp" width="1120" height="720" loading="lazy" alt="A file and the settings side by side"></a></figure>
+<p>Drag the line between two groups to change their size. To close a group, close or move its last tab.</p>
+<p>outpost keeps the layout of each workspace. You see the same tabs when you open the workspace again.</p>
+<h2 id="open-a-file-with-a-different-view">Open a file with a different view<a class="anchor" href="#open-a-file-with-a-different-view" aria-label="Link to this section"></a></h2>
+<p>outpost selects a view for each file. For example, a <code>.csv</code> file opens as a table. To use a different view:</p>
+<ol><li>Right-click the file in the explorer.</li><li>Point at <b>Open With</b>.</li><li>Select a view.</li></ol>
+<p>To always use a view for a type of file, use the <code>openers</code> setting. See <a href="settings-files.html#openers">Settings files</a>.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="window.html"><span>Previous</span>The window</a><a rel="next" href="find.html"><span>Next</span>Find and replace</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/open.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#open-a-file-from-the-explorer">Open a file from the explorer</a></li><li><a href="#open-a-file-by-name">Open a file by name</a></li><li><a href="#go-to-a-line-or-a-symbol">Go to a line or a symbol</a></li><li><a href="#work-with-tabs">Work with tabs</a></li><li><a href="#put-tabs-side-by-side">Put tabs side by side</a></li><li><a href="#open-a-file-with-a-different-view">Open a file with a different view</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

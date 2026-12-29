@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Packages — outpost manual</title>
+  <meta name="description" content="Add themes, languages, views and tools to outpost.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Packages — outpost manual">
+  <meta property="og:description" content="Add themes, languages, views and tools to outpost.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/packages.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/packages.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html" aria-current="page"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 16</p><h1>Packages</h1>
+        <p class="summary">Add themes, languages, views and tools to outpost.</p>
+<p>A package adds functions to outpost. For example, a package can add a theme, colors for a language, a view for a type of file, or a command.</p>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p>A package can run programs on the host. Install only packages that you trust.</p></div>
+<h2 id="install-a-package">Install a package<a class="anchor" href="#install-a-package" aria-label="Link to this section"></a></h2>
+<ol><li>Open <b>Settings</b>.</li><li>Click <b>Local</b> and then <b>Packages</b>.</li><li>Click <b>Browse</b>.</li><li>Click <b>Install</b> beside a package.</li><li>Read the question and click <b>Install</b>.</li></ol>
+<figure><a href="images/packages-browse.webp"><img src="images/packages-browse.webp" width="829" height="470" loading="lazy" alt="The list of official packages"></a></figure>
+<p>The list has these official packages:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Package</th><th scope="col">What it adds</th></tr></thead><tbody><tr><td><b>More languages</b></td><td>Colors for Verilog-A, Verilog, VHDL, SPICE, Lua, R, Julia, MATLAB, Nix, Dockerfiles and Makefiles</td></tr><tr><td><b>Marks for notes to self</b></td><td>Colors for <code>TODO</code>, <code>FIXME</code>, <code>HACK</code> and <code>XXX</code></td></tr><tr><td><b>Four themes</b></td><td>Harbor, Ember, Linen and High contrast</td></tr></tbody></table></div>
+<h2 id="install-a-package-from-a-different-source">Install a package from a different source<a class="anchor" href="#install-a-package-from-a-different-source" aria-label="Link to this section"></a></h2>
+<ol><li>Click <b>Add from a Git URL, a folder or a ZIP</b> (the plus symbol).</li><li>Type the address of a Git repository, or the path of a folder or a ZIP file on the host.</li><li>If it is necessary, type a branch or a tag.</li><li>Click <b>Install</b>.</li><li>Read the question and click <b>Install</b> again.</li></ol>
+<h2 id="set-a-package-to-on-or-off">Set a package to on or off<a class="anchor" href="#set-a-package-to-on-or-off" aria-label="Link to this section"></a></h2>
+<figure><a href="images/packages.webp"><img src="images/packages.webp" width="829" height="660" loading="lazy" alt="The packages of a workspace, each with a switch"></a></figure>
+<p>Use the switch beside a package to set it to on or off for this workspace.</p>
+<p>A package runs only in a <a href="workspaces.html#trust-a-workspace">trusted</a> workspace. If a package cannot run on the host, the list tells you what is missing.</p>
+<h2 id="update-or-remove-a-package">Update or remove a package<a class="anchor" href="#update-or-remove-a-package" aria-label="Link to this section"></a></h2>
+<ul><li>When there is a new version, an arrow shows beside the package. Click it to update the package.</li><li>To remove a package, click <b>Remove</b>. This also removes its settings.</li></ul>
+<h2 id="use-a-package">Use a package<a class="anchor" href="#use-a-package" aria-label="Link to this section"></a></h2>
+<p>A package can show in these places:</p>
+<ul><li>As a tab in the dock. Use the command <b>Open</b> and the name in the palette.</li><li>As a section below the explorer.</li><li>As the view for a type of file.</li><li>As a command in the palette, with or without a shortcut.</li></ul>
+<figure><a href="images/package-view.webp"><img src="images/package-view.webp" width="1120" height="720" loading="lazy" alt="A notes board from a package, in the dock and in the sidebar"></a><figcaption>The example package Demo Notes shows .note files as a board.</figcaption></figure>
+<h2 id="make-a-package">Make a package<a class="anchor" href="#make-a-package" aria-label="Link to this section"></a></h2>
+<p>A package is a folder with a file <code>outpost.json</code>. The page <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/concepts/packages.md">Packages</a> tells you how to write one. The folder <a href="https://github.com/amirhosseindavoody/outpost/tree/main/docs/examples/packages">docs/examples/packages</a> has examples that you can copy.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="settings.html"><span>Previous</span>Settings</a><a rel="next" href="command-line.html"><span>Next</span>Command line</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/packages.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#install-a-package">Install a package</a></li><li><a href="#install-a-package-from-a-different-source">Install a package from a different source</a></li><li><a href="#set-a-package-to-on-or-off">Set a package to on or off</a></li><li><a href="#update-or-remove-a-package">Update or remove a package</a></li><li><a href="#use-a-package">Use a package</a></li><li><a href="#make-a-package">Make a package</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

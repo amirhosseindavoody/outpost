@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Find and replace — outpost manual</title>
+  <meta name="description" content="Find text in one file or in all files, and replace it safely.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Find and replace — outpost manual">
+  <meta property="og:description" content="Find text in one file or in all files, and replace it safely.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/find.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/find.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html" aria-current="page"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 5</p><h1>Find and replace</h1>
+        <p class="summary">Find text in one file or in all files, and replace it safely.</p>
+<h2 id="find-text-in-a-file">Find text in a file<a class="anchor" href="#find-text-in-a-file" aria-label="Link to this section"></a></h2>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>F</kbd></span>.</li><li>Type the text.</li><li>Press <span class="keys"><kbd>F3</kbd></span> to go to the next match.</li><li>Press <span class="keys"><kbd>Shift</kbd>+<kbd>F3</kbd></span> to go to the previous match.</li></ol>
+<figure><a href="images/find.webp"><img src="images/find.webp" width="829" height="420" loading="lazy" alt="The find bar above a Python file"></a><figcaption>The bar shows the number of matches.</figcaption></figure>
+<p>The buttons in the bar change the search:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Button</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>Aa</code></td><td>Makes a difference between large and small letters</td></tr><tr><td><code>ab</code></td><td>Finds full words only</td></tr><tr><td><code>.*</code></td><td>Uses a regular expression</td></tr><tr><td><b>Find in selection</b></td><td>Finds text only in the selected lines</td></tr></tbody></table></div>
+<p>Press <span class="keys"><kbd>Esc</kbd></span> to close the bar.</p>
+<h2 id="replace-text-in-a-file">Replace text in a file<a class="anchor" href="#replace-text-in-a-file" aria-label="Link to this section"></a></h2>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd></span>.</li><li>Type the text to find.</li><li>Type the new text in the second box.</li><li>Click <b>Replace</b> to change one match, or click <b>Replace all</b>.</li></ol>
+<p>To examine each match before you change it, click <b>Review each match</b>, or press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd></span>. Then accept or skip each match.</p>
+<figure><a href="images/replace-review.webp"><img src="images/replace-review.webp" width="829" height="420" loading="lazy" alt="The bar that asks about each match"></a></figure>
+<p>With a regular expression, you can use groups. For example, find <code>(\w+)_m</code> and replace it with <code>$1_metres</code>.</p>
+<h2 id="find-text-in-all-files">Find text in all files<a class="anchor" href="#find-text-in-all-files" aria-label="Link to this section"></a></h2>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></span>.</li><li>Type the text.</li><li>Press <span class="keys"><kbd>Enter</kbd></span>.</li><li>Click a result to open the file at that line.</li></ol>
+<figure><a href="images/search.webp"><img src="images/search.webp" width="720" height="520" loading="lazy" alt="The search view with results in five files"></a></figure>
+<p>To search only some files, click <b>Choose which files to search</b> (the three dots). Then type a pattern:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Box</th><th scope="col">Example</th><th scope="col">What it does</th></tr></thead><tbody><tr><td>Files to include</td><td><code>*.py, docs/**</code></td><td>Searches only these files</td></tr><tr><td>Files to exclude</td><td><code>*.test.py</code></td><td>Does not search these files</td></tr></tbody></table></div>
+<p>outpost does not search files that <code>.gitignore</code> excludes. To search them also, set <b>Skip ignored files</b> to off.</p>
+<p>You can show the results in two ways. Click <b>Show the results as a tree</b> to put them below their folders.</p>
+<p>You can also move the search to the center of the window. Click <b>Move the search to a dialog</b>.</p>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>One search shows 500 results as a maximum. It does not look in files that are larger than 16 MiB. The results tell you when this occurs.</p></div>
+<h2 id="replace-text-in-all-files">Replace text in all files<a class="anchor" href="#replace-text-in-all-files" aria-label="Link to this section"></a></h2>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></span>.</li><li>Type the text to find and press <span class="keys"><kbd>Enter</kbd></span>.</li><li>Type the new text in the second box.</li><li>Click <b>Preview</b>.</li><li>Read the changes in the new tab.</li><li>Click <b>Apply</b>.</li></ol>
+<figure><a href="images/replace-preview.webp"><img src="images/replace-preview.webp" width="1120" height="720" loading="lazy" alt="A preview of the changes in five files"></a><figcaption>The preview shows each change before outpost writes it.</figcaption></figure>
+<p>If one file cannot change, outpost changes no files. Thus the workspace does not stay in a half-changed condition.</p>
+<h2 id="keep-files-out-of-the-search">Keep files out of the search<a class="anchor" href="#keep-files-out-of-the-search" aria-label="Link to this section"></a></h2>
+<p>To keep files out of the search, the palette and the explorer, add this to <code>.outpost/settings.json</code> in the workspace:</p>
+<pre tabindex="0"><code>{
+  "files": { "exclude": ["*.snap", "fixtures/large"] }
+}</code></pre>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="open.html"><span>Previous</span>Open files and move between them</a><a rel="next" href="edit.html"><span>Next</span>Edit and save files</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/find.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#find-text-in-a-file">Find text in a file</a></li><li><a href="#replace-text-in-a-file">Replace text in a file</a></li><li><a href="#find-text-in-all-files">Find text in all files</a></li><li><a href="#replace-text-in-all-files">Replace text in all files</a></li><li><a href="#keep-files-out-of-the-search">Keep files out of the search</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

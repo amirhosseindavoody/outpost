@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>View other types of files — outpost manual</title>
+  <meta name="description" content="Markdown, tables, pictures, PDF, Word, spreadsheets, LaTeX, archives, logs and binary files.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="View other types of files — outpost manual">
+  <meta property="og:description" content="Markdown, tables, pictures, PDF, Word, spreadsheets, LaTeX, archives, logs and binary files.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/preview.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/preview.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html" aria-current="page"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 7</p><h1>View other types of files</h1>
+        <p class="summary">Markdown, tables, pictures, PDF, Word, spreadsheets, LaTeX, archives, logs and binary files.</p>
+<p>outpost selects a view for each type of file. To use a different view, see <a href="open.html#open-a-file-with-a-different-view">Open a file with a different view</a>.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Type of file</th><th scope="col">View</th></tr></thead><tbody><tr><td><code>.md</code>, <code>.markdown</code>, <code>.mdx</code></td><td>Text, with a <a href="#read-markdown-as-a-page">Markdown page</a></td></tr><tr><td><code>.csv</code>, <code>.tsv</code>, <code>.psv</code></td><td><a href="#read-a-table">Table</a></td></tr><tr><td><code>.xlsx</code>, <code>.xls</code>, <code>.ods</code></td><td><a href="#read-a-table">Spreadsheet</a></td></tr><tr><td>PNG, JPEG, GIF, WebP, SVG</td><td><a href="#look-at-a-picture">Picture</a></td></tr><tr><td><code>.pdf</code></td><td><a href="#read-a-pdf">Pages</a></td></tr><tr><td><code>.docx</code></td><td><a href="#read-a-word-document">Text of the document</a></td></tr><tr><td><code>.tex</code></td><td>Text, with <a href="#read-latex-as-pages">LaTeX pages</a></td></tr><tr><td><code>.zip</code>, <code>.jar</code>, <code>.tar</code>, <code>.tar.gz</code></td><td><a href="#look-in-an-archive">List of the files</a></td></tr><tr><td>Logs with terminal colors</td><td><a href="#read-a-log-with-colors">Colored text</a></td></tr><tr><td>Binary files</td><td><a href="#look-at-the-bytes-of-a-file">Bytes</a></td></tr></tbody></table></div>
+<h2 id="read-markdown-as-a-page">Read Markdown as a page<a class="anchor" href="#read-markdown-as-a-page" aria-label="Link to this section"></a></h2>
+<ol><li>Open a Markdown file.</li><li>Click <b>Open Markdown preview to the side</b> (the two columns) at the right end of the tabs.</li></ol>
+<figure><a href="images/markdown.webp"><img src="images/markdown.webp" width="1120" height="720" loading="lazy" alt="A Markdown file and its page side by side"></a><figcaption>The page changes as you type.</figcaption></figure>
+<p>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></span> to go from the text to the page and back.</p>
+<p>The page shows tables, lists with boxes, pictures, code with colors, math and Mermaid diagrams. Click a box in a list to set it. Click a link to open the file.</p>
+<p><b>Contents</b> in the explorer shows the headings of the file. Click a heading to go there.</p>
+<h3 id="write-in-the-page">Write in the page<a class="anchor" href="#write-in-the-page" aria-label="Link to this section"></a></h3>
+<ol><li>Click <b>Edit here</b> (the pencil) at the top right of the page.</li><li>Type in the page.</li><li>Click <b>Back to reading</b> (the eye) when you complete your work.</li></ol>
+<p>Each change goes to the file. The marks of a word, such as <code>**</code>, show when the cursor is on the word.</p>
+<h3 id="paste-a-picture">Paste a picture<a class="anchor" href="#paste-a-picture" aria-label="Link to this section"></a></h3>
+<p>Copy a picture or a screenshot. Then press <span class="keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></span> in a Markdown file. outpost saves the picture in the same folder and adds a link to it.</p>
+<h2 id="read-a-table">Read a table<a class="anchor" href="#read-a-table" aria-label="Link to this section"></a></h2>
+<p>A <code>.csv</code> file opens as a table with 200 rows on each page. Use the arrows in the bar to go to the next page. A table can have millions of rows.</p>
+<figure><a href="images/table.webp"><img src="images/table.webp" width="829" height="440" loading="lazy" alt="A table with the data of a tide gauge"></a></figure>
+<p>A spreadsheet looks almost the same. The tabs at the bottom show the sheets.</p>
+<figure><a href="images/spreadsheet.webp"><img src="images/spreadsheet.webp" width="829" height="660" loading="lazy" alt="A spreadsheet with two sheets"></a></figure>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>A spreadsheet shows the last values that were calculated. You cannot edit it here.</p></div>
+<h2 id="look-at-a-picture">Look at a picture<a class="anchor" href="#look-at-a-picture" aria-label="Link to this section"></a></h2>
+<figure><a href="images/picture.webp"><img src="images/picture.webp" width="829" height="660" loading="lazy" alt="A picture in the picture view"></a></figure>
+<ul><li>To zoom, hold <span class="keys"><kbd>Ctrl</kbd></span> and turn the mouse wheel. You can also use <b>−</b> and <b>+</b> in the bar.</li><li>To move the picture, drag it.</li><li>To change between the full size and a size that fits, click the percentage in the bar.</li></ul>
+<h2 id="read-a-pdf">Read a PDF<a class="anchor" href="#read-a-pdf" aria-label="Link to this section"></a></h2>
+<p>The pages show one below the other. The bar shows the page number. You can zoom in the same way as in a picture.</p>
+<figure><a href="images/pdf.webp"><img src="images/pdf.webp" width="829" height="660" loading="lazy" alt="A PDF with the rules of the harbour"></a></figure>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>The host must have the program <code>poppler</code>. On Debian and Ubuntu, install it with <code>sudo apt install poppler-utils</code>.</p></div>
+<h2 id="read-a-word-document">Read a Word document<a class="anchor" href="#read-a-word-document" aria-label="Link to this section"></a></h2>
+<p>outpost shows the text of a <code>.docx</code> file with its headings, lists, tables and pictures. It does not show the layout of the pages.</p>
+<figure><a href="images/word.webp"><img src="images/word.webp" width="829" height="660" loading="lazy" alt="The text of a Word document"></a></figure>
+<h2 id="read-latex-as-pages">Read LaTeX as pages<a class="anchor" href="#read-latex-as-pages" aria-label="Link to this section"></a></h2>
+<ol><li>Open a <code>.tex</code> file.</li><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></span>.</li></ol>
+<p>outpost makes the pages again each time you save. If there is an error, it shows below the pages. Click the error to go to its line.</p>
+<p>The host must have <code>tectonic</code>, <code>latexmk</code> or <code>pdflatex</code>. The workspace must be <a href="workspaces.html#trust-a-workspace">trusted</a>.</p>
+<h2 id="look-in-an-archive">Look in an archive<a class="anchor" href="#look-in-an-archive" aria-label="Link to this section"></a></h2>
+<p>An archive shows its files as folders. outpost does not unpack it.</p>
+<figure><a href="images/archive.webp"><img src="images/archive.webp" width="829" height="290" loading="lazy" alt="The files in a zip archive"></a></figure>
+<ul><li>Click a text file to read it.</li><li>To copy a file to the folder of the archive, right-click it and select <b>Extract next to the archive</b>.</li></ul>
+<h2 id="read-a-log-with-colors">Read a log with colors<a class="anchor" href="#read-a-log-with-colors" aria-label="Link to this section"></a></h2>
+<p>A log file can have the color codes of a terminal. outpost shows the colors and removes the codes.</p>
+<figure><a href="images/log.webp"><img src="images/log.webp" width="829" height="230" loading="lazy" alt="A log file with colors"></a></figure>
+<h2 id="look-at-the-bytes-of-a-file">Look at the bytes of a file<a class="anchor" href="#look-at-the-bytes-of-a-file" aria-label="Link to this section"></a></h2>
+<p>A file with unknown data opens as bytes. The left column shows the position. The right column shows the bytes that are text. To go to a position, type it in <b>Go to offset</b>.</p>
+<figure><a href="images/hex.webp"><img src="images/hex.webp" width="829" height="420" loading="lazy" alt="The bytes of a binary file"></a></figure>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="edit.html"><span>Previous</span>Edit and save files</a><a rel="next" href="folders.html"><span>Next</span>Work with files and folders</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/preview.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#read-markdown-as-a-page">Read Markdown as a page</a></li><li><a href="#read-a-table">Read a table</a></li><li><a href="#look-at-a-picture">Look at a picture</a></li><li><a href="#read-a-pdf">Read a PDF</a></li><li><a href="#read-a-word-document">Read a Word document</a></li><li><a href="#read-latex-as-pages">Read LaTeX as pages</a></li><li><a href="#look-in-an-archive">Look in an archive</a></li><li><a href="#read-a-log-with-colors">Read a log with colors</a></li><li><a href="#look-at-the-bytes-of-a-file">Look at the bytes of a file</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

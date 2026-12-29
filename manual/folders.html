@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Work with files and folders — outpost manual</title>
+  <meta name="description" content="Make, rename, move and delete files in the explorer, and see what agents changed.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Work with files and folders — outpost manual">
+  <meta property="og:description" content="Make, rename, move and delete files in the explorer, and see what agents changed.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/folders.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/folders.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html" aria-current="page"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 8</p><h1>Work with files and folders</h1>
+        <p class="summary">Make, rename, move and delete files in the explorer, and see what agents changed.</p>
+<p>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>B</kbd></span> to show the explorer. It shows changes automatically. For example, a file that a program makes in a terminal shows immediately.</p>
+<figure><a href="images/explorer-menu.webp"><img src="images/explorer-menu.webp" width="560" height="720" loading="lazy" alt="The explorer with a menu for a file"></a></figure>
+<h2 id="make-a-file-or-a-folder">Make a file or a folder<a class="anchor" href="#make-a-file-or-a-folder" aria-label="Link to this section"></a></h2>
+<ol><li>Click <b>New file</b> or <b>New folder</b> at the top of the explorer.</li><li>Type a name.</li><li>Press <span class="keys"><kbd>Enter</kbd></span>.</li></ol>
+<p>You can type a path, such as <code>docs/images/map.png</code>. outpost makes the folders that are missing.</p>
+<p>To make a file in a specified folder, right-click the folder and select <b>New file</b>.</p>
+<h2 id="rename-move-and-delete">Rename, move and delete<a class="anchor" href="#rename-move-and-delete" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>Rename an item</td><td>Right-click it and select <b>Rename</b>.</td></tr><tr><td>Move an item</td><td>Drag it to a folder.</td></tr><tr><td>Move an item with the menu</td><td>Right-click it and select <b>Cut</b>. Then right-click the folder and select <b>Paste</b>.</td></tr><tr><td>Copy the path</td><td>Right-click the item and select <b>Copy path</b> or <b>Copy relative path</b>.</td></tr><tr><td>Copy files from your computer</td><td>Drag them from your file manager to the explorer.</td></tr><tr><td>Delete an item</td><td>Right-click it and select <b>Delete</b>.</td></tr></tbody></table></div>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p><b>Delete</b> removes the item from the disk. It does not go to a trash folder.</p></div>
+<p>If a file with the same name is in the folder, outpost asks you to select <b>Overwrite</b> or <b>Skip</b>.</p>
+<p>You cannot rename, move or delete a file that has changes that you did not save. Save the file first.</p>
+<h2 id="work-with-more-than-one-item">Work with more than one item<a class="anchor" href="#work-with-more-than-one-item" aria-label="Link to this section"></a></h2>
+<ol><li>Click <b>More</b> (the three dots) at the top of the explorer.</li><li>Select <b>Select files</b>.</li><li>Click each file.</li><li>Use the buttons above the list to cut the files, copy their paths or delete them.</li></ol>
+<p>To stop, select <b>Select files</b> again.</p>
+<h2 id="change-what-the-explorer-shows">Change what the explorer shows<a class="anchor" href="#change-what-the-explorer-shows" aria-label="Link to this section"></a></h2>
+<p>Click <b>More</b> (the three dots) at the top of the explorer:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Item</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Filter files</b></td><td>Shows only the names that contain your text</td></tr><tr><td><b>Refresh</b></td><td>Reads the folders again</td></tr><tr><td><b>Collapse folders</b></td><td>Closes all folders</td></tr><tr><td><b>Show hidden files</b></td><td>Shows names that start with a dot</td></tr><tr><td><b>Show ignored files</b></td><td>Shows files that <code>.gitignore</code> excludes</td></tr><tr><td><b>Sort folders first</b></td><td>Puts the folders before the files</td></tr></tbody></table></div>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>Use <b>Refresh</b> on a network disk, such as NFS. Such a disk does not tell outpost about changes.</p></div>
+<h2 id="read-the-colors-and-marks">Read the colors and marks<a class="anchor" href="#read-the-colors-and-marks" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Mark</th><th scope="col">What it means</th></tr></thead><tbody><tr><td><code>U</code> and a blue name</td><td>The file is new and not in Git</td></tr><tr><td><code>M</code> and an orange name</td><td>The file has changes</td></tr><tr><td>Dot on a folder</td><td>A file in the folder has changes</td></tr><tr><td>Eye</td><td>An agent read the file</td></tr><tr><td>Pen</td><td>An agent changed the file</td></tr></tbody></table></div>
+<p>The marks of agents go away after 15 minutes.</p>
+<figure><a href="images/agent-marks.webp"><img src="images/agent-marks.webp" width="420" height="560" loading="lazy" alt="The explorer with marks from an agent"></a></figure>
+<h2 id="open-a-second-explorer">Open a second explorer<a class="anchor" href="#open-a-second-explorer" aria-label="Link to this section"></a></h2>
+<p>To see two folders at the same time, right-click a folder and select <b>Open in New Explorer</b>. The new explorer opens as a tab in the dock.</p>
+<p>To see the files of a different workspace, see <a href="remote.html#copy-files-between-hosts">Copy files between hosts</a>.</p>
+<h2 id="follow-a-code-tour">Follow a code tour<a class="anchor" href="#follow-a-code-tour" aria-label="Link to this section"></a></h2>
+<p>A tour shows you the code one step at a time. The tours are <code>.json</code> files in the folder <code>.tours</code>. outpost reads the format of CodeTour.</p>
+<ol><li>Click <b>Tours</b> in the activity bar.</li><li>Click a tour.</li><li>Click <b>Next</b> to go to the next step.</li></ol>
+<figure><a href="images/tour.webp"><img src="images/tour.webp" width="1120" height="720" loading="lazy" alt="A step of a tour and the line that it tells you about"></a></figure>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="preview.html"><span>Previous</span>View other types of files</a><a rel="next" href="git.html"><span>Next</span>Git</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/folders.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#make-a-file-or-a-folder">Make a file or a folder</a></li><li><a href="#rename-move-and-delete">Rename, move and delete</a></li><li><a href="#work-with-more-than-one-item">Work with more than one item</a></li><li><a href="#change-what-the-explorer-shows">Change what the explorer shows</a></li><li><a href="#read-the-colors-and-marks">Read the colors and marks</a></li><li><a href="#open-a-second-explorer">Open a second explorer</a></li><li><a href="#follow-a-code-tour">Follow a code tour</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

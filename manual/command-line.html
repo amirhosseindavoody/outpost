@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Command line — outpost manual</title>
+  <meta name="description" content="Open files and folders, control the window from a script, and control the daemon.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Command line — outpost manual">
+  <meta property="og:description" content="Open files and folders, control the window from a script, and control the daemon.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/command-line.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/command-line.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html" aria-current="page"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 17</p><h1>Command line</h1>
+        <p class="summary">Open files and folders, control the window from a script, and control the daemon.</p>
+<p>Each terminal in outpost has the command <code>outpost</code>. To use it in other terminals, see <a href="install.html#install-the-terminal-command">Install the terminal command</a>.</p>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>On Windows, <code>outpost.exe</code> only opens a folder. The other commands work in the terminals of a Linux or macOS host.</p></div>
+<h2 id="open-a-folder">Open a folder<a class="anchor" href="#open-a-folder" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>outpost</code></td><td>Opens the folder of the terminal</td></tr><tr><td><code>outpost ~/projects/harbour</code></td><td>Opens a folder</td></tr><tr><td><code>outpost ssh ada@pier:/home/ada/harbour</code></td><td>Opens a folder on a remote host</td></tr><tr><td><code>outpost ssh pier</code></td><td>Opens a host with a <a href="remote.html#give-a-short-name-to-a-host">short name</a></td></tr><tr><td><code>outpost --restore</code></td><td>Opens the last folder again</td></tr><tr><td><code>outpost open &lt;folder&gt;</code></td><td>Adds a folder to the open window and shows it</td></tr></tbody></table></div>
+<h2 id="open-a-file-in-the-window">Open a file in the window<a class="anchor" href="#open-a-file-in-the-window" aria-label="Link to this section"></a></h2>
+<pre tabindex="0"><code>outpost open report.py
+outpost open report.py:12
+outpost open report.py:12:5</code></pre>
+<p>The numbers are the line and the column. You can also write them as separate words: <code>outpost open report.py 12 5</code>.</p>
+<p>With <code>--wait</code>, the command stops until you close the tab. Thus you can use outpost as the editor of Git:</p>
+<pre tabindex="0"><code>git config --global core.editor "outpost open --wait"</code></pre>
+<h2 id="show-text-in-the-window">Show text in the window<a class="anchor" href="#show-text-in-the-window" aria-label="Link to this section"></a></h2>
+<p><code>outpost show</code> reads text from a pipe and shows it in a tab:</p>
+<pre tabindex="0"><code>git log --oneline | outpost show --title "Last commits"</code></pre>
+<h2 id="run-a-command-of-the-palette">Run a command of the palette<a class="anchor" href="#run-a-command-of-the-palette" aria-label="Link to this section"></a></h2>
+<p><code>outpost run</code> runs a command in the window. Use the ID from the list of <a href="commands.html">commands</a>:</p>
+<pre tabindex="0"><code>outpost run git-changes</code></pre>
+<p>To run a saved command, write <code>run:</code> and its ID:</p>
+<pre tabindex="0"><code>outpost run run:report</code></pre>
+<h2 id="control-the-daemon">Control the daemon<a class="anchor" href="#control-the-daemon" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>outpost status</code></td><td>Shows the version, the time and the sessions of the daemon</td></tr><tr><td><code>outpost reload</code></td><td>Reads the daemon settings again</td></tr><tr><td><code>outpost restart</code></td><td>Stops the daemon and starts it again</td></tr><tr><td><code>outpost stop</code></td><td>Stops the daemon</td></tr><tr><td><code>outpost update</code></td><td>Downloads the latest version</td></tr><tr><td><code>outpost remotes</code></td><td>Shows the short names of your hosts</td></tr></tbody></table></div>
+<p>For a remote host, add <code>ssh</code> and the name of the host: <code>outpost status ssh pier</code>.</p>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p><code>outpost restart</code> and <code>outpost stop</code> stop all programs in your terminals.</p></div>
+<h2 id="control-a-dev-container">Control a dev container<a class="anchor" href="#control-a-dev-container" aria-label="Link to this section"></a></h2>
+<pre tabindex="0"><code>outpost devcontainer up
+outpost devcontainer open
+outpost devcontainer rebuild
+outpost devcontainer status
+outpost devcontainer down</code></pre>
+<p>Each command uses the folder of the terminal. You can also write a path at the end.</p>
+<h2 id="control-blocks-from-a-script">Control blocks from a script<a class="anchor" href="#control-blocks-from-a-script" aria-label="Link to this section"></a></h2>
+<p>Each view in outpost is a block with a name, such as <code>terminal:3</code> or <code>editor:report.py</code>. A script or an agent can control it.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>outpost block list</code></td><td>Shows the open blocks</td></tr><tr><td><code>outpost api list</code></td><td>Shows all types of blocks and their methods</td></tr><tr><td><code>outpost block new terminal --beside</code></td><td>Opens a new terminal beside this one</td></tr><tr><td><code>outpost block send &lt;id&gt; 'make' --submit</code></td><td>Types text in a terminal and presses Enter</td></tr><tr><td><code>outpost block wait &lt;id&gt;</code></td><td>Waits until the block completes its work</td></tr><tr><td><code>outpost block call &lt;id&gt; snapshot --raw</code></td><td>Prints the text that a terminal shows</td></tr><tr><td><code>outpost events</code></td><td>Prints each event of the workspace as JSON</td></tr></tbody></table></div>
+<p>This script runs the tests in a new terminal and prints the result:</p>
+<pre tabindex="0"><code>id=$(outpost block new terminal --beside)
+outpost block send "$id" 'python3 -m unittest' --submit
+outpost block wait "$id"
+outpost block call "$id" snapshot '{"lines":40}' --raw</code></pre>
+<p>The <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/agents/SKILL.md">guide for agents</a> has more examples.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="packages.html"><span>Previous</span>Packages</a><a rel="next" href="problems.html"><span>Next</span>Problems and answers</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/command-line.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#open-a-folder">Open a folder</a></li><li><a href="#open-a-file-in-the-window">Open a file in the window</a></li><li><a href="#show-text-in-the-window">Show text in the window</a></li><li><a href="#run-a-command-of-the-palette">Run a command of the palette</a></li><li><a href="#control-the-daemon">Control the daemon</a></li><li><a href="#control-a-dev-container">Control a dev container</a></li><li><a href="#control-blocks-from-a-script">Control blocks from a script</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

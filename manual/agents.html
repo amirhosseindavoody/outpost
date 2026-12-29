@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Agents — outpost manual</title>
+  <meta name="description" content="Give work to a coding agent, give it permission, examine its changes, and copy a session.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Agents — outpost manual">
+  <meta property="og:description" content="Give work to a coding agent, give it permission, examine its changes, and copy a session.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/agents.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/agents.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html" aria-current="page"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">Chapter 11</p><h1>Agents</h1>
+        <p class="summary">Give work to a coding agent, give it permission, examine its changes, and copy a session.</p>
+<p>An agent is a program that writes code for you. outpost shows the work of the agent in a tab. It does not include an agent. You install the agent and sign in to it.</p>
+<p>outpost can use these agents:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Agent</th><th scope="col">Command that must be on the host</th></tr></thead><tbody><tr><td>Claude Code</td><td><code>claude</code></td></tr><tr><td>Codex</td><td><code>codex</code></td></tr><tr><td>Cursor</td><td><code>agent</code> or <code>cursor-agent</code></td></tr><tr><td>Gemini</td><td><code>gemini</code></td></tr><tr><td>GitHub Copilot</td><td><code>copilot</code></td></tr></tbody></table></div>
+<h2 id="prepare-an-agent">Prepare an agent<a class="anchor" href="#prepare-an-agent" aria-label="Link to this section"></a></h2>
+<ol><li>Install the program of the agent on the host.</li><li>Sign in to the agent in a terminal.</li><li>Trust the workspace. Some agents, such as GitHub Copilot, start only in a trusted workspace.</li></ol>
+<h2 id="start-a-session">Start a session<a class="anchor" href="#start-a-session" aria-label="Link to this section"></a></h2>
+<ol><li>Click <b>Agents</b> in the activity bar.</li><li>Click <b>New session</b> (the plus symbol).</li><li>Type the task for the agent.</li><li>Select the agent and the model below the box.</li><li>Click the arrow.</li></ol>
+<figure><a href="images/agent-new.webp"><img src="images/agent-new.webp" width="1120" height="720" loading="lazy" alt="The form for a new session"></a></figure>
+<p>The session opens as a tab. A workspace can have 8 sessions at the same time.</p>
+<h2 id="read-a-session">Read a session<a class="anchor" href="#read-a-session" aria-label="Link to this section"></a></h2>
+<figure><a href="images/agent-session.webp"><img src="images/agent-session.webp" width="1120" height="720" loading="lazy" alt="A session with the steps and the answer of the agent"></a></figure>
+<p>The session shows your messages, the steps of the agent and its answers. Click a step to see its data.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Tab</th><th scope="col">What it shows</th></tr></thead><tbody><tr><td><b>Conversation</b></td><td>All messages and steps</td></tr><tr><td><b>Changes</b></td><td>Each file that the agent changed</td></tr><tr><td><b>Artifacts</b></td><td>New files, code, links, side questions and forks</td></tr></tbody></table></div>
+<p>To send a new message, type it in the box and click the arrow. To stop the agent, click the square.</p>
+<h2 id="give-permission-to-an-agent">Give permission to an agent<a class="anchor" href="#give-permission-to-an-agent" aria-label="Link to this section"></a></h2>
+<p>For some steps, the agent must have your permission. Then the session stops and asks you.</p>
+<ol><li>Read the step.</li><li>Click <b>Allow once</b> to permit it, or click <b>Reject</b>.</li></ol>
+<figure><a href="images/agent-permission.webp"><img src="images/agent-permission.webp" width="1120" height="720" loading="lazy" alt="An agent asks for permission to run a command"></a></figure>
+<p>If the session is not open, the question shows in a bar at the top of the window. You can answer it there.</p>
+<figure><a href="images/agent-permission-bar.webp"><img src="images/agent-permission-bar.webp" width="1120" height="180" loading="lazy" alt="The question in a bar at the top of the window"></a></figure>
+<div class="note caution" role="note"><p class="note-kind">Caution</p><p>Read each step before you permit it. An agent can change files and run commands on the host.</p></div>
+<h2 id="examine-the-changes">Examine the changes<a class="anchor" href="#examine-the-changes" aria-label="Link to this section"></a></h2>
+<ol><li>Click <b>Changes</b> in the session.</li><li>Click the arrow beside a file to see its changes.</li><li>Click <b>Open file</b> to open the file in the editor.</li></ol>
+<figure><a href="images/agent-changes.webp"><img src="images/agent-changes.webp" width="1120" height="720" loading="lazy" alt="The files that the agent changed"></a></figure>
+<p>The explorer also shows a mark on each file that an agent read or changed. See <a href="folders.html#read-the-colors-and-marks">Read the colors and marks</a>.</p>
+<h2 id="ask-a-side-question">Ask a side question<a class="anchor" href="#ask-a-side-question" aria-label="Link to this section"></a></h2>
+<p>A side question does not go into the conversation. The agent answers and continues its work at the same time.</p>
+<ol><li>Click <b>Side question</b> (the question mark) beside the message box.</li><li>Type the question.</li><li>Click the arrow.</li></ol>
+<figure><a href="images/agent-side-question.webp"><img src="images/agent-side-question.webp" width="1120" height="720" loading="lazy" alt="The answer to a side question in a panel"></a></figure>
+<h2 id="copy-a-session">Copy a session<a class="anchor" href="#copy-a-session" aria-label="Link to this section"></a></h2>
+<p>A fork is a copy of a session. Use it to try a different solution and keep the first one.</p>
+<ul><li>To copy all of the conversation, click <b>More</b> and select <b>Fork conversation</b>.</li><li>To copy a part, point at one of your messages and click <b>Fork from here</b>.</li></ul>
+<p>The list shows the forks below their session.</p>
+<figure><a href="images/agent-forks.webp"><img src="images/agent-forks.webp" width="420" height="260" loading="lazy" alt="A session and its fork in the list"></a></figure>
+<h2 id="ask-about-the-open-file">Ask about the open file<a class="anchor" href="#ask-about-the-open-file" aria-label="Link to this section"></a></h2>
+<ol><li>Select some code.</li><li>Select <b>Ask agent</b> in the command palette.</li><li>Type your question.</li><li>Click the name of an agent.</li><li>Click <b>Insert answer</b> to put the answer in the file.</li></ol>
+<h2 id="see-the-sessions-of-all-workspaces">See the sessions of all workspaces<a class="anchor" href="#see-the-sessions-of-all-workspaces" aria-label="Link to this section"></a></h2>
+<ol><li>Click <b>More</b> (the three dots) at the top of <b>Agents</b>.</li><li>Select <b>All workspaces</b>.</li></ol>
+<p>If you open a session of a different workspace, the window goes to that workspace.</p>
+<h2 id="end-a-session">End a session<a class="anchor" href="#end-a-session" aria-label="Link to this section"></a></h2>
+<p>Point at the session in the list and click <b>End agent session</b>.</p>
+<p>If you close only the tab, the session continues.</p>
+<h2 id="let-an-agent-control-outpost">Let an agent control outpost<a class="anchor" href="#let-an-agent-control-outpost" aria-label="Link to this section"></a></h2>
+<p>An agent can open terminals and files in outpost and read their text. To teach it how to do this:</p>
+<ol><li>Open <b>Settings</b>.</li><li>Click <b>Daemon</b> and then <b>Coding Agents</b>.</li><li>Set <b>Teach agents to use outpost</b> to on.</li></ol>
+<p>The <a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/agents/SKILL.md">guide for agents</a> shows the commands.</p>
+<h2 id="add-an-agent">Add an agent<a class="anchor" href="#add-an-agent" aria-label="Link to this section"></a></h2>
+<p>You can add other agents that use the Agent Client Protocol (ACP). See <a href="settings-files.html#daemon-settings">Daemon settings</a>.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="terminal.html"><span>Previous</span>Terminals</a><a rel="next" href="remote.html"><span>Next</span>Remote hosts</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/agents.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#prepare-an-agent">Prepare an agent</a></li><li><a href="#start-a-session">Start a session</a></li><li><a href="#read-a-session">Read a session</a></li><li><a href="#give-permission-to-an-agent">Give permission to an agent</a></li><li><a href="#examine-the-changes">Examine the changes</a></li><li><a href="#ask-a-side-question">Ask a side question</a></li><li><a href="#copy-a-session">Copy a session</a></li><li><a href="#ask-about-the-open-file">Ask about the open file</a></li><li><a href="#see-the-sessions-of-all-workspaces">See the sessions of all workspaces</a></li><li><a href="#end-a-session">End a session</a></li><li><a href="#let-an-agent-control-outpost">Let an agent control outpost</a></li><li><a href="#add-an-agent">Add an agent</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

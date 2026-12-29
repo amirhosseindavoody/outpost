@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Files and folders — outpost manual</title>
+  <meta name="description" content="Where outpost keeps its settings and its data.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Files and folders — outpost manual">
+  <meta property="og:description" content="Where outpost keeps its settings and its data.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/files.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/files.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html"><span>C</span>Settings files</a></li><li><a href="files.html" aria-current="page"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">List D</p><h1>Files and folders</h1>
+        <p class="summary">Where outpost keeps its settings and its data.</p>
+<h2 id="files-on-your-computer">Files on your computer<a class="anchor" href="#files-on-your-computer" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Data</th><th scope="col">Linux and macOS</th><th scope="col">Windows</th></tr></thead><tbody><tr><td>Local settings</td><td><code>~/.config/outpost/client.json</code></td><td><code>%APPDATA%\outpost\client.json</code></td></tr><tr><td>Your themes</td><td><code>~/.config/outpost/themes</code></td><td><code>%APPDATA%\outpost\themes</code></td></tr><tr><td>Short names of hosts</td><td><code>~/.config/outpost/remotes.json</code></td><td><code>%APPDATA%\outpost\remotes.json</code></td></tr><tr><td>Tabs and layout of each workspace</td><td><code>~/.local/state/outpost/state.json</code></td><td><code>%LOCALAPPDATA%\outpost\state.json</code></td></tr></tbody></table></div>
+<h2 id="files-on-the-host">Files on the host<a class="anchor" href="#files-on-the-host" aria-label="Link to this section"></a></h2>
+<p>If the workspace is on your computer, your computer is the host.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Data</th><th scope="col">Linux and macOS</th></tr></thead><tbody><tr><td>Daemon settings</td><td><code>~/.config/outpost/config.json</code></td></tr><tr><td>Trust of each workspace</td><td><code>~/.config/outpost/workspace-trust.json</code></td></tr><tr><td>Packages</td><td><code>~/.config/outpost/packages</code></td></tr><tr><td>Settings of the packages</td><td><code>~/.config/outpost/package-settings</code></td></tr><tr><td>Changes that you did not save</td><td><code>~/.local/state/outpost</code></td></tr><tr><td>Agent sessions</td><td><code>~/.local/state/outpost/agents</code></td></tr><tr><td>Language servers</td><td><code>~/.cache/outpost/lsp</code></td></tr><tr><td>The daemon on a remote host</td><td><code>~/.local/share/outpost/bin/outpostd</code></td></tr></tbody></table></div>
+<h2 id="files-in-the-workspace">Files in the workspace<a class="anchor" href="#files-in-the-workspace" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">File</th><th scope="col">What it holds</th></tr></thead><tbody><tr><td><code>.outpost/settings.json</code></td><td>Settings for this workspace</td></tr><tr><td><code>.outpost/commands.json</code></td><td>Saved commands</td></tr><tr><td><code>.outpost/packages</code></td><td>Packages for this workspace</td></tr><tr><td><code>.tours</code> or <code>.outpost/tours</code></td><td>Code tours</td></tr></tbody></table></div>
+<p>You can commit these files. Then all persons on the project have the same settings.</p>
+<h2 id="use-different-folders">Use different folders<a class="anchor" href="#use-different-folders" aria-label="Link to this section"></a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Variable</th><th scope="col">What it changes</th></tr></thead><tbody><tr><td><code>XDG_CONFIG_HOME</code></td><td>The folder for settings, <code>~/.config</code> at the start</td></tr><tr><td><code>XDG_STATE_HOME</code></td><td>The folder for data, <code>~/.local/state</code> at the start</td></tr><tr><td><code>XDG_CACHE_HOME</code></td><td>The folder for downloads, <code>~/.cache</code> at the start</td></tr><tr><td><code>OUTPOST_CLIENT_CONFIG</code></td><td>The file for local settings</td></tr><tr><td><code>OUTPOST_CONFIG</code></td><td>The file for daemon settings</td></tr></tbody></table></div>
+<h3 id="a-portable-copy-on-windows">A portable copy on Windows<a class="anchor" href="#a-portable-copy-on-windows" aria-label="Link to this section"></a></h3>
+<p>Make a folder with the name <code>data</code> beside <code>outpost.exe</code>. Then this copy keeps its settings and its data in that folder. You can move the two together, for example on a USB drive.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="settings-files.html"><span>Previous</span>Settings files</a><a rel="next" href="limits.html"><span>Next</span>Limits</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/files.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#files-on-your-computer">Files on your computer</a></li><li><a href="#files-on-the-host">Files on the host</a></li><li><a href="#files-in-the-workspace">Files in the workspace</a></li><li><a href="#use-different-folders">Use different folders</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>

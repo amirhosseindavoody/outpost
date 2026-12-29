@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Settings files — outpost manual</title>
+  <meta name="description" content="All settings that you can write in the three settings files.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Settings files — outpost manual">
+  <meta property="og:description" content="All settings that you can write in the three settings files.">
+  <meta property="og:image" content="https://amirhosseindavoody.github.io/outpost/manual/images/window.webp">
+  <meta property="og:url" content="https://amirhosseindavoody.github.io/outpost/manual/settings-files.html">
+  <link rel="canonical" href="https://amirhosseindavoody.github.io/outpost/manual/settings-files.html">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to the text</a>
+  <header class="site-header">
+    <a class="brand" href="../"><img src="../favicon.svg" width="26" height="26" alt="">outpost</a>
+    <nav aria-label="Website"><ul>
+      <li><a href="../#features">Features</a></li>
+      <li><a href="../#install">Install</a></li>
+      <li><a href="./" aria-current="true">Manual</a></li>
+      <li><a href="https://github.com/amirhosseindavoody/outpost">GitHub</a></li>
+    </ul></nav>
+  </header>
+  <div class="layout">
+    <aside class="chapters">
+      <div class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+        <kbd aria-hidden="true">/</kbd>
+        <div id="results" role="listbox" aria-label="Results" hidden></div>
+        <p class="hidden" id="search-status" role="status"></p>
+      </div>
+      <details class="menu" open>
+        <summary>Chapters</summary>
+        <nav aria-label="Chapters"><ul><li><a href="./"><span></span>Where to start</a></li><li><a href="about.html"><span>1</span>About outpost</a></li><li><a href="install.html"><span>2</span>Install and start</a></li><li><a href="window.html"><span>3</span>The window</a></li><li><a href="open.html"><span>4</span>Open files and move between them</a></li><li><a href="find.html"><span>5</span>Find and replace</a></li><li><a href="edit.html"><span>6</span>Edit and save files</a></li><li><a href="preview.html"><span>7</span>View other types of files</a></li><li><a href="folders.html"><span>8</span>Work with files and folders</a></li><li><a href="git.html"><span>9</span>Git</a></li><li><a href="terminal.html"><span>10</span>Terminals</a></li><li><a href="agents.html"><span>11</span>Agents</a></li><li><a href="remote.html"><span>12</span>Remote hosts</a></li><li><a href="workspaces.html"><span>13</span>Workspaces and trust</a></li><li><a href="code.html"><span>14</span>Code help</a></li><li><a href="settings.html"><span>15</span>Settings</a></li><li><a href="packages.html"><span>16</span>Packages</a></li><li><a href="command-line.html"><span>17</span>Command line</a></li><li><a href="problems.html"><span>18</span>Problems and answers</a></li></ul><p class="group">Lists</p><ul><li><a href="shortcuts.html"><span>A</span>Shortcuts</a></li><li><a href="commands.html"><span>B</span>Commands</a></li><li><a href="settings-files.html" aria-current="page"><span>C</span>Settings files</a></li><li><a href="files.html"><span>D</span>Files and folders</a></li><li><a href="limits.html"><span>E</span>Limits</a></li></ul></nav>
+      </details>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <p class="mark">List C</p><h1>Settings files</h1>
+        <p class="summary">All settings that you can write in the three settings files.</p>
+<p>The <a href="settings.html">settings</a> write to three files. You can also edit the files. They use the JSON format.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Group</th><th scope="col">File</th></tr></thead><tbody><tr><td>Local</td><td><code>client.json</code> in your <a href="files.html#files-on-your-computer">settings folder</a></td></tr><tr><td>Daemon</td><td><code>config.json</code> in the <a href="files.html#files-on-the-host">settings folder of the host</a></td></tr><tr><td>Workspace</td><td><code>.outpost/settings.json</code> in the workspace</td></tr></tbody></table></div>
+<p>This is an example of <code>client.json</code>:</p>
+<pre tabindex="0"><code>{
+  "editor": { "fontSize": 14, "formatOnSave": true, "rulers": [80, 100] },
+  "explorer": { "hiddenPatterns": [".git", "*.pyc"] },
+  "keybindings": [
+    { "key": "mod+k", "action": "commands", "context": "global" }
+  ]
+}</code></pre>
+<h2 id="local-settings">Local settings<a class="anchor" href="#local-settings" aria-label="Link to this section"></a></h2>
+<p>The column <b>Workspace</b> tells you if you can also use the setting in <code>.outpost/settings.json</code>.</p>
+<h3 id="editor">Editor<a class="anchor" href="#editor" aria-label="Link to this section"></a></h3>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">Value at the start</th><th scope="col">What it does</th><th scope="col">Workspace</th></tr></thead><tbody><tr><td><code>editor.fontSize</code></td><td><code>13</code></td><td>Size of the text, from 8 to 72</td><td>Yes</td></tr><tr><td><code>editor.wordWrap</code></td><td><code>false</code></td><td>Puts long lines on more than one row</td><td>Yes</td></tr><tr><td><code>editor.formatOnSave</code></td><td><code>false</code></td><td>Formats the file when you save it</td><td>Yes</td></tr><tr><td><code>editor.autoSave</code></td><td><code>false</code></td><td>Saves the file automatically</td><td>Yes</td></tr><tr><td><code>editor.trimTrailingWhitespace</code></td><td><code>false</code></td><td>Removes spaces at the end of lines</td><td>Yes</td></tr><tr><td><code>editor.insertFinalNewline</code></td><td><code>false</code></td><td>Adds an empty line at the end of the file</td><td>Yes</td></tr><tr><td><code>editor.showWhitespaces</code></td><td><code>false</code></td><td>Shows spaces and tabs</td><td>Yes</td></tr><tr><td><code>editor.indentGuides</code></td><td><code>true</code></td><td>Shows vertical lines for the indentation</td><td>Yes</td></tr><tr><td><code>editor.rulers</code></td><td><code>[]</code></td><td>Shows vertical lines at these columns</td><td>Yes</td></tr><tr><td><code>editor.inlayHints</code></td><td><code>true</code></td><td>Shows types and parameter names beside the code</td><td>Yes</td></tr><tr><td><code>editor.codeActionsOnSave</code></td><td><code>[]</code></td><td>Runs these actions when you save, such as <code>source.organizeImports</code></td><td>Yes</td></tr><tr><td><code>editor.formatters</code></td><td><code>{}</code></td><td>Selects a <a href="#formatters">formatter</a> for a type of file</td><td>Yes</td></tr><tr><td><code>editor.colorSwatches</code></td><td><code>true</code></td><td>Shows a square before each color</td><td>No</td></tr><tr><td><code>editor.vim</code></td><td><code>false</code></td><td>Sets the Vim keys to on</td><td>No</td></tr></tbody></table></div>
+<h3 id="terminal-explorer-and-git">Terminal, explorer and Git<a class="anchor" href="#terminal-explorer-and-git" aria-label="Link to this section"></a></h3>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">Value at the start</th><th scope="col">What it does</th><th scope="col">Workspace</th></tr></thead><tbody><tr><td><code>terminal.fontSize</code></td><td>Same as the editor</td><td>Size of the text, from 8 to 72</td><td>Yes</td></tr><tr><td><code>terminal.theme</code></td><td>Same as the window</td><td><code>light</code> or <code>dark</code> colors for terminals only</td><td>No</td></tr><tr><td><code>explorer.hiddenPatterns</code></td><td><code>[".git"]</code></td><td>Names that the explorer does not show</td><td>Yes</td></tr><tr><td><code>git.commitWith</code></td><td><code>staged</code></td><td><code>ticked</code> shows a check box beside each file</td><td>No</td></tr><tr><td><code>search.view</code></td><td><code>sidebar</code></td><td><code>dialog</code> shows the search in the center of the window</td><td>No</td></tr><tr><td><code>search.results</code></td><td><code>list</code></td><td><code>tree</code> shows the results below their folders</td><td>No</td></tr></tbody></table></div>
+<h3 id="window">Window<a class="anchor" href="#window" aria-label="Link to this section"></a></h3>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">Value at the start</th><th scope="col">What it does</th><th scope="col">Workspace</th></tr></thead><tbody><tr><td><code>appearance.animation</code></td><td><code>snappy</code></td><td><code>natural</code> or <code>off</code></td><td>No</td></tr><tr><td><code>appearance.panes</code></td><td><code>comfortable</code></td><td><code>compact</code> removes the space around the groups</td><td>No</td></tr><tr><td><code>appearance.uiZoom</code></td><td><code>100</code></td><td>Size of the text in the status bar, from 80 to 200</td><td>No</td></tr><tr><td><code>appearance.contentZoom</code></td><td><code>100</code></td><td>Size of the text in the editor and the terminals, from 80 to 200</td><td>No</td></tr><tr><td><code>theme</code></td><td><code>light</code></td><td>Name of the theme</td><td>No</td></tr><tr><td><code>locale</code></td><td><code>auto</code></td><td>Language of the window: <code>en</code>, <code>de</code>, <code>fa</code>, <code>zh-Hans</code> or <code>zh-Hant</code></td><td>No</td></tr><tr><td><code>updates.check</code></td><td><code>true</code></td><td>Looks for a new version each day</td><td>No</td></tr><tr><td><code>modules</code></td><td><code>{}</code></td><td>Sets <a href="#parts">parts</a> to off</td><td>No</td></tr><tr><td><code>keybindings</code></td><td><code>[]</code></td><td>Your <a href="#shortcuts">shortcuts</a></td><td>No</td></tr></tbody></table></div>
+<h3 id="files">Files<a class="anchor" href="#files" aria-label="Link to this section"></a></h3>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">What it does</th><th scope="col">Workspace</th></tr></thead><tbody><tr><td><code>openers</code></td><td>Selects a <a href="#openers">view</a> for a type of file</td><td>Yes</td></tr><tr><td><code>roles</code></td><td>Selects the package that does a job of outpost, such as the explorer</td><td>Yes</td></tr><tr><td><code>files.associations</code></td><td>Selects a language for a type of file, such as <code>{"*.inc": "php"}</code></td><td>Yes</td></tr></tbody></table></div>
+<h2 id="formatters">Formatters<a class="anchor" href="#formatters" aria-label="Link to this section"></a></h2>
+<p>The name of the setting is the end of the file name. The value is a formatter, <code>server</code> for the language server, or <code>off</code>.</p>
+<pre tabindex="0"><code>{
+  "editor": { "formatters": { "py": "black", "md": "off" } }
+}</code></pre>
+<p>The formatters are <code>prettier</code>, <code>black</code>, <code>ruff</code>, <code>gofmt</code>, <code>rustfmt</code>, <code>clang-format</code>, <code>shfmt</code>, <code>stylua</code>, <code>taplo</code>, <code>zig</code> and <code>terraform</code>.</p>
+<h2 id="openers">Openers<a class="anchor" href="#openers" aria-label="Link to this section"></a></h2>
+<pre tabindex="0"><code>{
+  "openers": { "*.csv": "dev.outpost.editor" }
+}</code></pre>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">View</th><th scope="col">Name for <code>openers</code></th></tr></thead><tbody><tr><td>Text editor</td><td><code>dev.outpost.editor</code></td></tr><tr><td>Table</td><td><code>dev.outpost.table</code></td></tr><tr><td>Spreadsheet</td><td><code>dev.outpost.sheet</code></td></tr><tr><td>Picture</td><td><code>dev.outpost.image</code></td></tr><tr><td>PDF</td><td><code>dev.outpost.pdf</code></td></tr><tr><td>Word document</td><td><code>dev.outpost.word</code></td></tr><tr><td>Markdown page</td><td><code>dev.outpost.markdown</code></td></tr><tr><td>LaTeX pages</td><td><code>dev.outpost.latex</code></td></tr><tr><td>Archive</td><td><code>dev.outpost.archive</code></td></tr><tr><td>Log with colors</td><td><code>dev.outpost.ansi</code></td></tr><tr><td>Large file</td><td><code>dev.outpost.large</code></td></tr><tr><td>Bytes</td><td><code>dev.outpost.hex</code></td></tr></tbody></table></div>
+<h2 id="shortcuts">Shortcuts<a class="anchor" href="#shortcuts" aria-label="Link to this section"></a></h2>
+<p>Each item in <code>keybindings</code> has three values:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Value</th><th scope="col">What it is</th></tr></thead><tbody><tr><td><code>key</code></td><td>The keys, such as <code>mod+shift+k</code>. <code>mod</code> is Ctrl on Linux and Windows, and Cmd on macOS.</td></tr><tr><td><code>action</code></td><td>The name of the action. See <a href="shortcuts.html">Shortcuts</a>. <code>null</code> removes the function of the keys.</td></tr><tr><td><code>context</code></td><td><code>global</code>, <code>editor</code> or <code>terminal</code></td></tr></tbody></table></div>
+<h2 id="parts">Parts<a class="anchor" href="#parts" aria-label="Link to this section"></a></h2>
+<pre tabindex="0"><code>{
+  "modules": { "agents": false }
+}</code></pre>
+<p>The parts are <code>git</code>, <code>terminal</code>, <code>agents</code>, <code>ssh</code>, <code>lsp</code> and <code>packages</code>.</p>
+<h2 id="daemon-settings">Daemon settings<a class="anchor" href="#daemon-settings" aria-label="Link to this section"></a></h2>
+<p>These settings are in <code>config.json</code> on the host. A workspace cannot change them, because they start programs.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>terminal.shell</code></td><td>The program for new terminals</td></tr><tr><td><code>terminal.args</code></td><td>The arguments for this program</td></tr><tr><td><code>agents</code></td><td>The list of <a href="#agents">agents</a></td></tr><tr><td><code>lsp.servers</code></td><td>The list of <a href="#language-servers">language servers</a></td></tr><tr><td><code>modules</code></td><td>Sets <code>lsp</code> or <code>packages</code> to off for all windows</td></tr></tbody></table></div>
+<p>After you edit the file, run <code>outpost reload</code>.</p>
+<h3 id="agents">Agents<a class="anchor" href="#agents" aria-label="Link to this section"></a></h3>
+<pre tabindex="0"><code>{
+  "agents": [
+    { "name": "Claude Code", "command": "claude", "backend": "claude" },
+    { "name": "My agent", "command": "my-agent", "args": ["--acp"], "backend": "acp" }
+  ]
+}</code></pre>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Value</th><th scope="col">What it is</th></tr></thead><tbody><tr><td><code>name</code></td><td>The name in the list</td></tr><tr><td><code>command</code></td><td>The program of the agent</td></tr><tr><td><code>args</code></td><td>The arguments of the program</td></tr><tr><td><code>backend</code></td><td><code>acp</code>, <code>claude</code>, <code>codex</code> or <code>cursor</code></td></tr><tr><td><code>models</code></td><td>The names of the models that you can select</td></tr></tbody></table></div>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>If you write this list, it replaces the list of outpost. Add each agent that you use.</p></div>
+<h3 id="language-servers">Language servers<a class="anchor" href="#language-servers" aria-label="Link to this section"></a></h3>
+<pre tabindex="0"><code>{
+  "lsp": {
+    "servers": [
+      { "name": "ruff", "preferPath": true },
+      { "name": "ty", "enabled": false },
+      { "name": "clangd", "path": "/opt/llvm/bin/clangd" },
+      { "name": "rust-analyzer" },
+      { "name": "tombi" },
+      { "name": "json" }
+    ]
+  }
+}</code></pre>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Value</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>enabled</code></td><td><code>false</code> does not start the server</td></tr><tr><td><code>path</code></td><td>Uses your copy of the server</td></tr><tr><td><code>preferPath</code></td><td><code>true</code> uses the copy that the host finds first</td></tr><tr><td><code>timeout_ms</code></td><td>The maximum time for an answer, from 100 to 120000 milliseconds</td></tr><tr><td><code>commandsOnSave</code></td><td>The commands of the server that can run when you save</td></tr></tbody></table></div>
+<div class="note note" role="note"><p class="note-kind">Note</p><p>If you write this list, it replaces the list of outpost. Write the name of each server that you use.</p></div>
+<h2 id="workspace-settings">Workspace settings<a class="anchor" href="#workspace-settings" aria-label="Link to this section"></a></h2>
+<p>These settings are only for <code>.outpost/settings.json</code>:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>files.exclude</code></td><td>Keeps files out of the search, the palette and the explorer</td></tr><tr><td><code>lsp.select</code></td><td>Selects the language servers for this project</td></tr></tbody></table></div>
+<pre tabindex="0"><code>{
+  "files": { "exclude": ["*.snap", "fixtures/large"] },
+  "lsp": {
+    "select": {
+      "python": ["ruff", "pyright"],
+      "typescript": "environment"
+    }
+  }
+}</code></pre>
+<p>The value <code>environment</code> uses the server that the project has in <code>node_modules</code> or in its Python environment. outpost asks you before it starts a server that a project selects.</p>
+<h2 id="saved-commands">Saved commands<a class="anchor" href="#saved-commands" aria-label="Link to this section"></a></h2>
+<p>The file <code>.outpost/commands.json</code> holds the <a href="terminal.html#save-a-command">saved commands</a>:</p>
+<pre tabindex="0"><code>[
+  {
+    "id": "serve",
+    "title": "Serve",
+    "command": "npm run dev",
+    "cwd": "web",
+    "env": { "PORT": "8080" }
+  }
+]</code></pre>
+<p><code>cwd</code> and <code>env</code> are optional.</p>
+      </article>
+      <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="commands.html"><span>Previous</span>Commands</a><a rel="next" href="files.html"><span>Next</span>Files and folders</a></nav>
+      <footer>
+        <p>This manual is for outpost 0.12.0.</p>
+        <ul>
+          <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/settings-files.md">Source of this page</a></li>
+          <li><a href="https://github.com/amirhosseindavoody/outpost/issues">Report an error</a></li>
+        </ul>
+      </footer>
+    </main>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#local-settings">Local settings</a></li><li><a href="#formatters">Formatters</a></li><li><a href="#openers">Openers</a></li><li><a href="#shortcuts">Shortcuts</a></li><li><a href="#parts">Parts</a></li><li><a href="#daemon-settings">Daemon settings</a></li><li><a href="#workspace-settings">Workspace settings</a></li><li><a href="#saved-commands">Saved commands</a></li></ul></nav></aside>
+  </div>
+</body>
+</html>
