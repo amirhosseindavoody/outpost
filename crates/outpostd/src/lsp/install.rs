@@ -1,14 +1,13 @@
 use super::manifest::{self, Archive, Asset, Release, Target};
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{LspInstallStage as Stage, LspInstallStatus};
-use rustix::fs::{FlockOperation, OFlags};
+use crate::host::{Careful, Private};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -290,7 +289,7 @@ fn install_dir(root: &Path, name: &str, version: &str) -> PathBuf {
 }
 
 pub(super) fn is_executable(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    crate::host::is_program(path)
 }
 
 pub(super) fn cached(name: &str) -> bool {
@@ -330,11 +329,11 @@ fn install(
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o600)
-        .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+        .private()
+        .no_follow()
         .open(parent.join(".install.lock"))
         .context("open installation lock")?;
-    rustix::fs::flock(&lock, FlockOperation::LockExclusive).context("lock installation")?;
+    lock.lock().context("lock installation")?;
     if installed(dir, release).is_some() {
         return Ok(());
     }
@@ -372,7 +371,7 @@ fn install(
         metadata.is_file() && metadata.len() > 0,
         "release executable is not a regular nonempty file"
     );
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+    crate::host::make_program(&executable)?;
     ensure!(
         installed(&payload, release).is_some(),
         "release is missing required files"

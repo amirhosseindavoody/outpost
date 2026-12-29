@@ -5,9 +5,7 @@
 
 use anyhow::{Context, Result, bail};
 use outpost_protocol::{Response, format::FormatChoice};
-use rustix::process::{Pid, Signal, kill_process_group};
 use std::io::{Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -168,36 +166,26 @@ fn program(
     formatter: &Formatter,
     environment: &[(String, String)],
 ) -> Option<PathBuf> {
-    let runs = |file: &PathBuf| {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(file)
-            .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
-    };
     folders(root, path)
         .into_iter()
-        .map(|folder| folder.join("node_modules/.bin").join(formatter.program))
-        .find(runs)
+        .find_map(|folder| crate::host::program(&folder.join("node_modules/.bin").join(formatter.program)))
         .or_else(|| {
             let search = environment
                 .iter()
                 .find(|(name, _)| name == "PATH")
                 .map(|(_, value)| value.into())
                 .or_else(|| std::env::var_os("PATH"))?;
-            std::env::split_paths(&search)
-                .filter(|folder| folder.is_absolute())
-                .map(|folder| folder.join(formatter.program))
-                .find(runs)
+            crate::host::find_in(&search, formatter.program)
         })
 }
 
 /// Runs a filter over `text`. The program is stopped, with what it started,
 /// when it takes too long.
 fn run(mut command: Command, text: &str) -> Result<String> {
-    let mut child = command
+    let mut child = crate::host::own_group(&mut command)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
         .spawn()?;
     let mut stdin = child.stdin.take().context("no input")?;
     let mut stdout = child.stdout.take().context("no output")?;
@@ -226,7 +214,7 @@ fn run(mut command: Command, text: &str) -> Result<String> {
                 break Some(status);
             }
             if started.elapsed() > TIMEOUT {
-                let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+                crate::host::kill_group(&child);
                 child.wait()?;
                 break None;
             }

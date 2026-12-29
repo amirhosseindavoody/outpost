@@ -4,16 +4,15 @@
 //! lost connection or daemon loses nothing. Counting lines and searching go a bounded
 //! stretch per request, so one request never holds the connection for long.
 
+use crate::host::{Private, read_exact_at};
 use crate::workspace::{PageStamp, Workspace};
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::{LargeInfo, LargeOp, LargeText};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// The most one read returns.
@@ -31,41 +30,8 @@ const BINARY_PROBE: u64 = 64 * 1024;
 
 /// The directory large-file journals go in: `large` in the daemon's private state directory.
 pub fn journal_dir() -> Result<PathBuf> {
-    let dir = state_dir()?.join("large");
-    match DirBuilder::new().mode(0o700).create(&dir) {
-        Ok(()) => Ok(dir),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(dir),
-        Err(error) => Err(error).context("create large-file journal directory"),
-    }
-}
-
-/// The daemon's private state directory: `outpost` in `$XDG_STATE_HOME` or `~/.local/state`.
-pub(crate) fn state_dir() -> Result<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .map(|path| path.join(".local/state"))
-        })
-        .context("XDG_STATE_HOME or HOME is required for large-file journals")?;
-    fs::create_dir_all(&state).context("create state directory")?;
-    let dir = state.join("outpost");
-    match DirBuilder::new().mode(0o700).create(&dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error).context("create private state directory"),
-    }
-    let metadata = fs::symlink_metadata(&dir)?;
-    ensure!(
-        metadata.is_dir()
-            && metadata.uid() == rustix::process::geteuid().as_raw()
-            && metadata.mode() & 0o077 == 0,
-        "{} must be a private directory owned by the daemon user",
-        dir.display()
-    );
+    let dir = crate::host::state_dir()?.join("large");
+    crate::host::private_dir(&dir)?;
     Ok(dir)
 }
 
@@ -159,7 +125,7 @@ impl LargeDoc {
         let path = workspace.buffer_path(path)?;
         let (file, stamp, read_only) = workspace.open_large(&path)?;
         let mut head = vec![0; stamp.size.min(BINARY_PROBE) as usize];
-        file.read_exact_at(&mut head, 0)
+        read_exact_at(&file, &mut head, 0)
             .with_context(|| format!("read {path}"))?;
         ensure!(!head.contains(&0), "binary files cannot be opened as text");
         let journal = Journal::new(journals, workspace.path(), &path);
@@ -264,8 +230,7 @@ impl LargeDoc {
                 match piece.source {
                     Source::Disk => {
                         let mut bytes = vec![0; (to - from) as usize];
-                        self.file
-                            .read_exact_at(&mut bytes, from)
+                        read_exact_at(&self.file, &mut bytes, from)
                             .context("file changed on disk")?;
                         out.extend_from_slice(&bytes);
                     }
@@ -658,7 +623,7 @@ struct Journal {
 impl Journal {
     fn new(dir: &Path, root: &Path, path: &str) -> Self {
         let mut hash = Sha256::new();
-        hash.update(root.as_os_str().as_bytes());
+        hash.update(root.as_os_str().as_encoded_bytes());
         hash.update([0]);
         hash.update(path.as_bytes());
         let name: String = hash.finalize()[..16]
@@ -713,7 +678,7 @@ impl Journal {
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
-            .mode(0o600)
+            .private()
             .open(&self.path)
             .context("append large-file journal")?;
         file.write_all(&bytes)?;

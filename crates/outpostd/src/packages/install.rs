@@ -544,7 +544,10 @@ fn copy_folder(from: &Path, to: &Path, left: &mut Budget) -> Result<()> {
             copy_folder(&entry.path(), &target, left)?;
         } else if kind.is_symlink() {
             left.take(0)?;
+            #[cfg(unix)]
             std::os::unix::fs::symlink(fs::read_link(entry.path())?, &target)?;
+            #[cfg(windows)]
+            anyhow::bail!("{} is a link", entry.path().display());
         } else if kind.is_file() {
             left.take(entry.metadata()?.len())?;
             fs::copy(entry.path(), &target)?;
@@ -554,7 +557,6 @@ fn copy_folder(from: &Path, to: &Path, left: &mut Budget) -> Result<()> {
 }
 
 fn unzip(path: &Path, to: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let mut archive = zip::ZipArchive::new(io::BufReader::new(fs::File::open(path)?))?;
     let mut left = Budget::default();
     for index in 0..archive.len() {
@@ -579,7 +581,7 @@ fn unzip(path: &Path, to: &Path) -> Result<()> {
         let copied = io::copy(&mut io::Read::take(&mut entry, size + 1), &mut file)?;
         ensure!(copied == size, "{} is not the size the archive says", entry.name());
         if entry.unix_mode().is_some_and(|mode| mode & 0o111 != 0) {
-            file.set_permissions(fs::Permissions::from_mode(0o755))?;
+            crate::host::make_program(&target)?;
         }
     }
     Ok(())

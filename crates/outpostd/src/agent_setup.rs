@@ -115,11 +115,11 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
         .unwrap_or_default();
     let temp = dir.join(format!(".{name}.outpost-{}", std::process::id()));
     let result = (|| -> io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
+        use crate::host::Private;
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .private()
             .open(&temp)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;

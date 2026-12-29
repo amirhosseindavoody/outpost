@@ -1,13 +1,11 @@
-//! A piped agent process in its own session, so cancel can signal the whole group.
+//! A piped agent process in its own group, so cancel can end the whole group.
 
 use anyhow::{Context, Result};
-use rustix::process::{Pid, Signal, kill_process_group, setsid};
 use serde_json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -28,7 +26,7 @@ impl Process {
         cwd: &Path,
         env: &[(String, String)],
     ) -> Result<(Arc<Self>, ChildStdout)> {
-        let mut command = Command::new(program);
+        let mut command = crate::host::command(program);
         command
             .args(args)
             .current_dir(cwd)
@@ -49,15 +47,8 @@ impl Process {
         if let Some(path) = crate::cli::terminal_path(base) {
             command.env("PATH", path);
         }
-        // SAFETY: runs in the forked child before exec. `setsid` is async-signal-safe
-        // and makes this process a group leader so cancel can signal descendants.
-        unsafe {
-            command.pre_exec(|| {
-                setsid().map(|_| ())?;
-                Ok(())
-            });
-        }
-        let mut child = command
+        // Cancel then ends what the agent started too.
+        let mut child = crate::host::own_group(&mut command)
             .spawn()
             .with_context(|| format!("start {program}"))?;
         let stdin = child.stdin.take().context("agent stdin")?;
@@ -117,11 +108,7 @@ impl Process {
         let Some(mut child) = lock(&self.child).take() else {
             return;
         };
-        if let Ok(raw) = i32::try_from(child.id())
-            && let Some(pid) = Pid::from_raw(raw)
-        {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
+        crate::host::kill_group(&child);
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -206,11 +193,11 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Opens an append-only event log private to the daemon user.
 pub(crate) fn create_private_file(path: &std::path::Path) -> Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use crate::host::Private;
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .mode(0o600)
+        .private()
         .open(path)
         .with_context(|| format!("open {}", path.display()))
 }

@@ -9,8 +9,6 @@ use outpost_protocol::{
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::thread;
@@ -42,7 +40,7 @@ fn open(args: &[String]) -> Result<()> {
     }
     let request = window::parse_open(args).map_err(|usage| anyhow!(usage))?;
     let path = absolute_path(Path::new(&request.path))?;
-    let path = path.to_str().context("path must be UTF-8")?.to_owned();
+    let path = crate::host::text(&path)?;
     let mut daemon = Daemon::connect()?;
     let id = daemon.post(request.command(path))?;
     if request.wait {
@@ -77,10 +75,7 @@ fn blocks(command: &str, args: &[String]) -> Result<()> {
         _ => std::env::current_dir()?,
     };
     let mut daemon = Daemon::connect()?;
-    let path = absolute_path(&root)?
-        .to_str()
-        .context("path must be UTF-8")?
-        .to_owned();
+    let path = crate::host::text(&absolute_path(&root)?)?;
     daemon.request(Request::Open { path })?;
     let output = outpost_protocol::blockcli::run(command, args, &mut |request| {
         daemon
@@ -108,10 +103,7 @@ fn events(args: &[String]) -> Result<()> {
         _ => std::env::current_dir()?,
     };
     let mut daemon = Daemon::connect()?;
-    let path = absolute_path(&root)?
-        .to_str()
-        .context("path must be UTF-8")?
-        .to_owned();
+    let path = crate::host::text(&absolute_path(&root)?)?;
     daemon.request(Request::Open { path })?;
     let stdout = io::stdout();
     if !parsed.topics.is_empty() {
@@ -151,13 +143,13 @@ fn events(args: &[String]) -> Result<()> {
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf> {
-    if let Ok(canonical) = fs::canonicalize(path) {
+    if let Ok(canonical) = crate::host::canonicalize(path) {
         return Ok(canonical);
     }
     std::path::absolute(path).with_context(|| format!("resolve {}", path.display()))
 }
 
-pub(crate) struct Daemon(UnixStream);
+pub(crate) struct Daemon(local::Stream);
 
 impl Daemon {
     /// The running daemon of this user. It does not start one: a window needs one already.
@@ -165,7 +157,7 @@ impl Daemon {
         let socket = local::runtime_dir()
             .context("resolve outpostd runtime directory")?
             .join("outpostd.sock");
-        let stream = UnixStream::connect(&socket)
+        let stream = local::Stream::connect(&socket)
             .context("outpostd is not running: open this host in outpost first")?;
         let mut daemon = Self(stream);
         let Response::Hello { version } = daemon.request(Request::Hello { version: VERSION })?
@@ -217,6 +209,7 @@ impl Daemon {
     }
 }
 
+const BROWSER: &str = if cfg!(windows) { "outpost-browser.cmd" } else { "outpost-browser" };
 static SHIM_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Writes `<runtime>/cli/outpost`, a script that runs this daemon's window commands, and
@@ -224,23 +217,22 @@ static SHIM_DIR: OnceLock<PathBuf> = OnceLock::new();
 pub fn install_shim(runtime: &Path) -> Result<()> {
     let exe = std::env::current_exe().context("locate outpostd")?;
     let dir = runtime.join("cli");
-    match fs::create_dir(&dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error).with_context(|| format!("create {}", dir.display())),
+    crate::host::private_dir(&dir)?;
+    ensure!(crate::host::is_private(&dir)?, "{} must be a private directory", dir.display());
+    // `outpost-browser` is `$BROWSER` for terminals: a program that opens a web link (an
+    // OAuth sign-in, docs) asks the window to open it in the computer's browser.
+    #[cfg(unix)]
+    {
+        let exe = shell_quote(&exe.to_string_lossy());
+        write_script(&dir, "outpost", &format!("#!/bin/sh\nexec {exe} \"$@\"\n"))?;
+        write_script(&dir, BROWSER, &format!("#!/bin/sh\nexec {exe} open \"$1\"\n"))?;
     }
-    let meta = fs::symlink_metadata(&dir)?;
-    ensure!(meta.is_dir(), "{} must be a directory", dir.display());
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-    let exe = shell_quote(&exe.to_string_lossy());
-    write_script(&dir, "outpost", &format!("#!/bin/sh\nexec {exe} \"$@\"\n"))?;
-    // `$BROWSER` for terminals: a program that opens a web link (an OAuth
-    // sign-in, docs) asks the window to open it in the computer's browser.
-    write_script(
-        &dir,
-        "outpost-browser",
-        &format!("#!/bin/sh\nexec {exe} open \"$1\"\n"),
-    )?;
+    #[cfg(windows)]
+    {
+        let exe = exe.display();
+        write_script(&dir, "outpost.cmd", &format!("@\"{exe}\" %*\r\n"))?;
+        write_script(&dir, BROWSER, &format!("@\"{exe}\" open \"%~1\"\r\n"))?;
+    }
     let _ = SHIM_DIR.set(dir);
     Ok(())
 }
@@ -251,18 +243,18 @@ fn write_script(dir: &Path, name: &str, script: &str) -> Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o700)
         .open(&temp)
         .with_context(|| format!("create {}", temp.display()))?;
     file.write_all(script.as_bytes())?;
     drop(file);
+    crate::host::make_program(&temp)?;
     fs::rename(&temp, dir.join(name))?;
     Ok(())
 }
 
 /// `$BROWSER` for a terminal that has none: the script that hands a link to the window.
 pub fn terminal_browser() -> Option<PathBuf> {
-    SHIM_DIR.get().map(|dir| dir.join("outpost-browser"))
+    SHIM_DIR.get().map(|dir| dir.join(BROWSER))
 }
 
 /// PATH for a terminal: `base` with the `outpost` script's folder last, so an installed
@@ -271,17 +263,18 @@ pub fn terminal_path(base: Option<OsString>) -> Option<OsString> {
     let dir = SHIM_DIR.get()?;
     let mut path = base.unwrap_or_default();
     if !path.is_empty() {
-        path.push(":");
+        path.push(if cfg!(windows) { ";" } else { ":" });
     }
     path.push(dir.as_os_str());
     Some(path)
 }
 
+#[cfg(unix)]
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

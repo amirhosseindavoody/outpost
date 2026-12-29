@@ -2,9 +2,8 @@
 //! so the host needs no extra tools (it used to need Perl).
 
 use anyhow::{Context, Result, bail, ensure};
-use rustix::fs::{FlockOperation, OFlags};
+use crate::host::{Careful, Private};
 use std::fs;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 /// Takes the daemon lock without blocking, then moves `source` over
@@ -14,21 +13,21 @@ pub fn install(lock: &Path, source: &Path, destination: &Path) -> Result<()> {
     let file = fs::OpenOptions::new()
         .append(true)
         .create(true)
-        .mode(0o600)
-        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+        .private()
+        .no_follow()
         .open(lock)
         .context("Cannot open daemon lock")?;
     let metadata = file.metadata().context("Cannot open daemon lock")?;
     ensure!(
-        metadata.is_file() && metadata.uid() == rustix::process::geteuid().as_raw(),
+        metadata.is_file() && crate::host::is_own(&metadata),
         "Daemon lock must be a regular file owned by the daemon user"
     );
-    match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+    match file.try_lock() {
         Ok(()) => {}
-        Err(rustix::io::Errno::WOULDBLOCK) => {
+        Err(fs::TryLockError::WouldBlock) => {
             bail!("Daemon started during installation; confirmation required")
         }
-        Err(error) => return Err(error).context("Cannot lock daemon lock"),
+        Err(fs::TryLockError::Error(error)) => return Err(error).context("Cannot lock daemon lock"),
     }
     fs::rename(source, destination).context("Cannot install daemon")?;
     Ok(())
@@ -72,7 +71,7 @@ mod tests {
         fs::write(dir.join("new"), "new").unwrap();
         fs::write(dir.join("outpostd"), "old").unwrap();
         let held = fs::File::create(dir.join("lock")).unwrap();
-        rustix::fs::flock(&held, FlockOperation::NonBlockingLockExclusive).unwrap();
+        held.try_lock().unwrap();
         let error =
             install(&dir.join("lock"), &dir.join("new"), &dir.join("outpostd")).unwrap_err();
         assert!(

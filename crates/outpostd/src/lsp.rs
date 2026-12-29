@@ -1744,7 +1744,6 @@ impl Server {
 }
 
 pub(crate) fn decode_file_uri(uri: &str) -> Result<PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
     let rest = uri
         .strip_prefix("file://")
         .context("only local file URIs can be opened")?;
@@ -1783,7 +1782,25 @@ pub(crate) fn decode_file_uri(uri: &str) -> Result<PathBuf> {
         }
     }
     ensure!(!bytes.contains(&0), "file URI contains a NUL byte");
-    Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+    from_uri_path(bytes)
+}
+
+/// `/home/me`, or `C:/Users/me` from `/c:/Users/me`.
+fn from_uri_path(bytes: Vec<u8>) -> Result<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+    }
+    #[cfg(windows)]
+    {
+        let text = String::from_utf8(bytes).context("file URI path must be UTF-8")?;
+        let mut path = text.trim_start_matches('/').to_owned();
+        if let Some(drive) = path.get_mut(..1) {
+            drive.make_ascii_uppercase();
+        }
+        Ok(PathBuf::from(path))
+    }
 }
 
 pub fn resolve_uri(workspace: &Workspace, uri: &str) -> Result<String> {
@@ -1817,11 +1834,15 @@ fn command_exists(path: &Path) -> bool {
 }
 
 pub fn file_uri(path: &Path) -> Result<String> {
-    use std::os::unix::ffi::OsStrExt;
     ensure!(path.is_absolute(), "language server path must be absolute");
-    let mut uri = String::from("file://");
-    for &byte in path.as_os_str().as_bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+    let mut uri = String::from(if cfg!(windows) { "file:///" } else { "file://" });
+    for (at, &byte) in path.as_os_str().as_encoded_bytes().iter().enumerate() {
+        if cfg!(windows) && byte == b'\\' {
+            uri.push('/');
+        } else if byte.is_ascii_alphanumeric()
+            || b"/-._~".contains(&byte)
+            || (cfg!(windows) && at == 1 && byte == b':')
+        {
             uri.push(char::from(byte));
         } else {
             use std::fmt::Write;

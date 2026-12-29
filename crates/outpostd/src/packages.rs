@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -606,18 +606,18 @@ pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<()> {
 /// Writes a file that only the daemon's user can read, through a temporary file.
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use crate::host::Private;
     let dir = path.parent().context("settings file has no folder")?;
     fs::DirBuilder::new()
         .recursive(true)
-        .mode(0o700)
+        .private()
         .create(dir)?;
     let temporary = path.with_extension(format!("tmp{}", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(0o600)
+        .private()
         .open(&temporary)?;
     file.write_all(bytes)?;
     file.sync_all()?;
@@ -667,14 +667,7 @@ pub(crate) fn daemon_meets(requirement: &str) -> bool {
 }
 
 fn program_on_path(name: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| {
-        fs::metadata(dir.join(name))
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-    })
+    std::env::var_os("PATH").is_some_and(|path| crate::host::find_in(&path, name).is_some())
 }
 
 fn run_argv_with_input(
@@ -687,7 +680,7 @@ fn run_argv_with_input(
 ) -> Result<RunOutput> {
     ensure!(!argv.is_empty(), "command argv must not be empty");
     let program = command_program(root, &argv[0])?;
-    let mut child = Command::new(&program)
+    let mut child = crate::host::command(&program)
         .args(&argv[1..])
         .envs(env.iter().map(|(key, value)| (key, value)))
         .current_dir(root)
