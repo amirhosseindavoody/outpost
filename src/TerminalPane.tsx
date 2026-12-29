@@ -20,7 +20,7 @@ import {
 } from "./terminalScroll";
 import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
-import { MAX_GROUPS, inNewGroup, moveTab, withoutTab, type TerminalGroup } from "./terminal/groups";
+import { MAX_GROUPS, groupOf, inNewGroup, moveTab, withoutTab, type TerminalGroup } from "./terminal/groups";
 import { colors, font as themeFont, fontSize, layout, radius, space, styles, terminalColorsFor, type TerminalTheme } from "./theme";
 import { parseTerminalLocation, terminalLocationAt, type FileLocation } from "./terminal/locations";
 import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, mouseModifierBits, terminalMouseReports, type TerminalMouseStep } from "./terminal/mouse";
@@ -607,7 +607,7 @@ export function TerminalPane(props: {
       { label: t("terminal.splitRight"), onSelect: () => { void split("row"); } },
       { label: t("terminal.splitDown"), onSelect: () => { void split("column"); } },
       { label: t("terminal.moveSplit"), disabled: !canMove(), onSelect: () => moveToSplit() },
-      { label: t("terminal.newSplit"), disabled: !canMove() || panes().length >= MAX_GROUPS, onSelect: () => moveToSplit(true) },
+      { label: t("terminal.newSplit"), disabled: Boolean(props.agent) || panes().length >= MAX_GROUPS || (panes()[groupOf(panes(), focused())]?.tabs.length ?? 0) < 2, onSelect: () => moveToSplit(true) },
       { label: t("terminal.moveToEditor"), disabled: none, onSelect: () => { const id = focused(); if (id) moveToDock(id); } },
       ...(props.runMenu ? [{ type: "separator" as const }, props.runMenu()] : []),
       ...(props.onTheme ? [{ type: "separator" as const }, {
