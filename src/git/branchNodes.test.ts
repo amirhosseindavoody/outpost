@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { branchRows } from "./branchTree";
+import { branchRows } from "./branchNodes";
 import type { Branch } from "./client";
 
 const branch = (name: string, kind: Branch["kind"], is_current = false): Branch => ({
