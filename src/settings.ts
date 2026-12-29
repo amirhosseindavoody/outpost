@@ -56,6 +56,8 @@ export type LspUiEntry = {
 export type EffectiveSettings = {
   editorFontSize: number;
   terminalFontSize: number;
+  /** `terminal.theme`: light or dark colors of the terminal's own, the window's unless set. */
+  terminalTheme: "light" | "dark" | undefined;
   wordWrap: boolean;
   formatOnSave: boolean;
   autoSave: boolean;
@@ -64,6 +66,8 @@ export type EffectiveSettings = {
   showWhitespaces: boolean;
   /** `editor.inlayHints`: types and parameter names from the language server, on unless turned off. */
   inlayHints: boolean;
+  /** `editor.colorSwatches`: a square before each color in the text, on unless turned off. */
+  colorSwatches: boolean;
   indentGuides: boolean;
   rulers: number[];
   hiddenPatterns: string[];
@@ -293,6 +297,7 @@ export function resolveEffectiveSettings(
 
   return {
     editorFontSize: zoomedFontSize(editorFontSize, contentZoom),
+    terminalTheme: clientTerminal.theme === "light" || clientTerminal.theme === "dark" ? clientTerminal.theme : undefined,
     terminalFontSize: zoomedFontSize(terminalFontSize, contentZoom),
     wordWrap,
     formatOnSave,
@@ -302,6 +307,7 @@ export function resolveEffectiveSettings(
     showWhitespaces,
     inlayHints,
     indentGuides,
+    colorSwatches: clientEditor.colorSwatches !== false,
     rulers,
     hiddenPatterns,
     keybindings: parseKeybindings(client.keybindings),

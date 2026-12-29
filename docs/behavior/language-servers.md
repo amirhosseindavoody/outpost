@@ -16,6 +16,10 @@ A server starts when a matching file opens in a **trusted** workspace. Restricte
 
 `lsp.servers` in the daemon config can turn a server off (`"enabled": false`), point at your own copy (`"path"`), try the daemon's `PATH` first (`"preferPath": true`), or define a server with its own command, languages, features and timeout. An empty list turns language servers off. Saving in Settings or `outpost reload` applies a change without restarting the daemon. See [building](../building.md#language-servers) for examples.
 
+### Without a server
+
+**Go to definition** and **Find references** also work where no language server answers: in a language that has none here, in a folder you don't trust, or with language servers turned off. The daemon then looks for the word itself in the files of the same language, and for a definition for the lines that declare it (`fn name`, `class Name`, `name = …`). It can't tell two things of the same name apart, so the list of references says it was found by name.
+
 ### A project's own choice
 
 A project can pick the server for a language in its workspace settings, `.outpost/settings.json`:

@@ -561,21 +561,24 @@ export function createLanguageTools(
     return options?.trusted ? options.trusted() : true;
   }
 
-  function isCurrent(path: string, revision: number) {
+  /** The daemon looks these up by name where no language server may run or has an answer. */
+  const byName = (feature: Feature) => feature === "definition" || feature === "references";
+
+  function isCurrent(path: string, revision: number, feature?: Feature) {
     const file = editor.active();
-    return !disposed && editor.connected() && toolsAllowed() && file?.path === path && file.revision === revision
+    return !disposed && editor.connected() && (toolsAllowed() || Boolean(feature && byName(feature))) && file?.path === path && file.revision === revision
       && !file.stale && file.value === file.text;
   }
 
   async function call(path: string, feature: Feature, position?: EditorPosition) {
-    if (!toolsAllowed()) return;
+    if (!toolsAllowed() && !byName(feature)) return;
     if (isVirtualBufferPath(path)) return;
-    const id = fileLanguage(path);
+    const id = fileLanguage(path) ?? (byName(feature) ? "plaintext" : null);
     if (!id || editor.selected() !== path) return;
     const file = await editor.synchronize(path);
     if (!file || disposed || editor.selected() !== path) return;
     const response: Reply = JSON.parse(await WorkspaceHost.lspRequest(path, id, file.revision, feature, position?.line ?? null, position?.column ?? null));
-    if (response.revision === file.revision && isCurrent(path, file.revision)) return response;
+    if (response.revision === file.revision && isCurrent(path, file.revision, feature)) return response;
   }
 
   function items(path: string): EditorDiagnostic[] {
@@ -1064,7 +1067,7 @@ export function createLanguageTools(
       const reply = await call(path, "definition", event.position);
       if (!reply) return;
       const items = await collectLocations(reply.servers);
-      if (!isCurrent(path, reply.revision)) return;
+      if (!isCurrent(path, reply.revision, "definition")) return;
       const workspaceItems = items.filter((item) => item.path !== null);
       if (event.trigger === "hover") {
         if (workspaceItems.length) editor.refs.get(path)?.presentDefinitionLink(event.id, event.range);
@@ -1126,7 +1129,7 @@ export function createLanguageTools(
       }
       locationsFilter.set("");
       locationsPanel.set({
-        title: mode === "references" ? "References" : "Implementations",
+        title: mode === "implementation" ? "Implementations" : reply.servers[0]?.name === "search by name" ? t("lsp.referencesByName") : "References",
         items,
         emptyText: mode === "references" ? "No references found" : "No implementations found",
       });

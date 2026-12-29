@@ -119,7 +119,7 @@ import {
   visibleExplorerEntries,
   type ExplorerEntry,
 } from "./src/explorerOps";
-import { rtlLabel, t } from "./src/i18n";
+import { DISPLAY_LANGUAGES, rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, lightColors, radius, space, styles } from "./src/theme";
 import { listThemes, readThemeSources } from "./src/themes";
 import { Appear, Button as UiButton, PanelHeader, popoverStyle, setAnimationStyle, StatusDot, StatusItem } from "./src/ui";
@@ -142,6 +142,7 @@ import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
 import { ActivityList } from "./src/workspace/ActivityList";
 import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
 import { createFileTree, type FileTree } from "./src/state/fileTree";
+import { ColorPanel, createColorTools } from "./src/editor/ColorPanel";
 import { createInlayHints } from "./src/editor/inlayHints";
 import { createProjectServers, ProjectServersBar } from "./src/lsp/projectServers";
 import { DAEMON_MODULES, groupOn, type ModuleName } from "./src/modules";
@@ -464,6 +465,7 @@ function App() {
     notify: (message) => serverNotice.set(message),
     onError: reportError,
   });
+  const colorTools = createColorTools({ editor, enabled: () => effective().colorSwatches });
   const inlayHints = createInlayHints({ editor, enabled: () => effective().inlayHints && modules().lsp && workspaceTrust()?.choice === "trusted" });
 
   const effective = () => resolveEffectiveSettings(clientConfig().json, workspaceConfig().json, editor.storageWrap());
@@ -2607,15 +2609,8 @@ function App() {
 
   const themeChoice = () => String(tryParseJsonObject(clientConfig().json).theme ?? "");
   const localeChoice = () => String(tryParseJsonObject(clientConfig().json).locale ?? "auto");
-  const displayLanguageChoices = [
-    ["auto", "language.auto"],
-    ["en", "language.en"],
-    ["de", "language.de"],
-    ["fa", "language.fa"],
-  ] as const;
-
   function displayLanguageCommands(): Command[] {
-    return displayLanguageChoices.map(([id, key]) => ({
+    return DISPLAY_LANGUAGES.map(([id, key]) => ({
       id: `display-language-${id}`,
       label: t(key),
       icon: "map" as const,
@@ -2770,6 +2765,7 @@ function App() {
     "git-switch": openBranches,
     "git-blame": blame.toggle,
     "toggle-inlay-hints": inlayHints.toggle,
+    "pick-color": () => colorTools.pick(),
     "git-changes": () => changes.show("all"),
     "git-pull": gitActions.pull,
     "git-push": gitActions.push,
@@ -3759,7 +3755,7 @@ function App() {
               startupLine={terminalBlocks()[key]?.startupLine}
               visible
               focused={editor.selected() === id}
-              fontSize={() => effective().terminalFontSize}
+              fontSize={() => effective().terminalFontSize} theme={() => effective().terminalTheme}
               connected={() => connectionState() === "connected"}
               onTitle={(title) => {
                 const entry = terminalBlocks()[key];
@@ -4301,13 +4297,14 @@ function App() {
       <If when={welcome()}>
         <Welcome
           themes={themeCommands().filter((item) => !item.disabled).map((item) => ({ id: item.id.replace(/^theme-/, ""), label: item.label, chosen: (themeChoice() || "Light") === item.label, choose: () => { void item.run(); } }))}
-          languages={displayLanguageChoices.map(([id, key]) => ({ id, label: t(key), chosen: localeChoice() === id, choose: () => { void selectDisplayLanguage(id).catch(reportError); } }))}
+          languages={DISPLAY_LANGUAGES.map(([id, key]) => ({ id, label: t(key), chosen: localeChoice() === id, choose: () => { void selectDisplayLanguage(id).catch(reportError); } }))}
           modules={modules()}
           onModule={(name, on) => { void setModule(name, on).catch(reportError); }}
           onClose={() => welcome.set(false)}
         />
       </If>
       {search.overlay()}
+      <If when={colorTools.open()}><ColorPanel tools={colorTools} /></If>
       <Each of={runs.form() ? [runs.form()!] : []} key={(draft) => draft.id ?? ""}>
         {(draft) => <RunForm draft={draft()} onSave={runs.save} onClose={() => runs.form.set(null)} />}
       </Each>
@@ -4886,7 +4883,8 @@ function App() {
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
                     clientWaitPaths={clientCommands.waitPaths}
-                    packageDecorations={(path, value) => [...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
+                    colorTools={colorTools}
+                    packageDecorations={(path, value) => [...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
                     dashboardOpen={() => dashboardPinned() && editor.files().length > 0 && !editor.large()}
                     renderBlock={renderCenterBlock}
                     canRun={(path) => modules().terminal && runs.canRun(path)}
@@ -4928,7 +4926,8 @@ function App() {
                 >
             <Each of={[workspaceGeneration()]} key={(generation) => generation}>
               {() => (
-                <TerminalPane fontSize={() => effective().terminalFontSize}
+                <TerminalPane fontSize={() => effective().terminalFontSize} theme={() => effective().terminalTheme}
+                  onTheme={(theme) => { void saveSetting("terminal", "theme", theme).catch(reportError); }}
                   connected={() => connectionState() === "connected"}
                   restored={restored} savedTerminals={savedTerminals} onLayout={terminalLayout.set}
                   savedScrollback={() => initialTerminalScrollback}

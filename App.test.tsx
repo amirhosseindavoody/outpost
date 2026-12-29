@@ -567,11 +567,13 @@ test("supports terminal splits, placement, MRU tab selection, and scrollback res
   // Switch to split-right (side by side) and move the active tab across splits.
   await chooseIn(app, "id:terminal-more", "Split right");
   await app.waitFor("id:terminal-surface-5");
+  await app.waitFor("id:terminal-pane-2");
   const left = app.layout("id:terminal-pane-0")!;
   const right = app.layout("id:terminal-pane-1")!;
   expect(right.x).toBeGreaterThan(left.x);
   await chooseIn(app, "id:terminal-more", "Move to the other split");
 
+  // The third group's only tab went to the first group, so two are left.
   await app.waitUntil(() => {
     const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"]?.terminals;
     return saved?.panes?.length === 2 && saved?.axis === "row";
@@ -580,6 +582,7 @@ test("supports terminal splits, placement, MRU tab selection, and scrollback res
   // Restart the app and confirm splits + PTY scrollback restore cleanly.
   const reopened = await open("./App.tsx", { platform: "linux", width: 1050, height: 700, modules: makeModules() });
   await reopened.waitFor("id:terminal-pane-1");
+  await reopened.press("id:terminal-tab-1");
   await reopened.waitFor("id:terminal-surface-1");
   await reopened.waitFor("text:shell-1-line-2");
 });
