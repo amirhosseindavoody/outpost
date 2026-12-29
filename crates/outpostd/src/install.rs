@@ -82,6 +82,7 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_a_symlinked_lock() {
         let dir = dir("symlink");

@@ -64,10 +64,7 @@ pub fn add(
     }
     let destination = absolute_worktree_path(&repo, path)?;
     ensure_destination_available(&destination)?;
-    let dest = destination
-        .to_str()
-        .context("worktree path is not UTF-8")?
-        .to_owned();
+    let dest = crate::host::text(&destination)?;
     let mut args = vec!["worktree".to_owned(), "add".to_owned()];
     if create_branch {
         args.push("-b".to_owned());
@@ -241,7 +238,7 @@ fn paths_equal(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
     }
-    match (fs::canonicalize(left), fs::canonicalize(right)) {
+    match (crate::host::canonicalize(left), crate::host::canonicalize(right)) {
         (Ok(left), Ok(right)) => left == right,
         _ => normalize_lexical(left) == normalize_lexical(right),
     }
@@ -460,8 +457,8 @@ prunable gitdir file points to non-existent location
         assert_eq!(linked.ahead, 0);
         assert_eq!(linked.behind, 0);
         assert_eq!(
-            fs::canonicalize(&linked.path).unwrap(),
-            fs::canonicalize(dir.path().join("feature-wt")).unwrap()
+            crate::host::canonicalize(&linked.path).unwrap(),
+            crate::host::canonicalize(dir.path().join("feature-wt")).unwrap()
         );
 
         let listed = list(&workspace).unwrap();

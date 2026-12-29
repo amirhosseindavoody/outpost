@@ -24,7 +24,7 @@ pub(crate) fn set_selection(root: &str, paths: Vec<String>, at_ms: u64) -> Resul
     );
     ensure!(
         paths.iter().all(|path| path.len() <= 4096
-            && !path.starts_with('/')
+            && !std::path::Path::new(path).has_root()
             && !path.split('/').any(|part| part == "..")),
         "selection paths are workspace-relative"
     );

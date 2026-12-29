@@ -1189,6 +1189,7 @@ fn validate_workspace_config(json: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn edge_case_fixtures_are_sniffed_as_documented() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/fixtures/edge-cases");
@@ -1237,6 +1238,7 @@ mod tests {
         assert_eq!(dangling.symlink_target.as_deref(), Some("missing.txt"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn stat_sniffs_content_over_the_file_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -1284,6 +1286,7 @@ mod tests {
         assert!(workspace.stat("../etc/passwd").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn write_range_creates_then_appends_and_stays_in_the_workspace() {
         let dir = tempfile::tempdir().unwrap();

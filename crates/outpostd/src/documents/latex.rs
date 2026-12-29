@@ -26,7 +26,7 @@ fn main_file(root: &Path, file: &Path) -> PathBuf {
     let text = fs::read_to_string(file).unwrap_or_default();
     let head: String = text.lines().take(20).collect::<Vec<_>>().join("\n");
     ROOT.captures(&head)
-        .and_then(|found| file.parent()?.join(&found[1]).canonicalize().ok())
+        .and_then(|found| crate::host::canonicalize(file.parent()?.join(&found[1])).ok())
         .filter(|main| main.starts_with(root) && main.is_file())
         .unwrap_or_else(|| file.to_owned())
 }
@@ -44,7 +44,7 @@ fn folder(main: &Path) -> Result<PathBuf> {
 
 /// The PDF of `file`'s last run.
 pub(super) fn output(root: &Path, file: &Path) -> Result<PathBuf> {
-    let main = main_file(&root.canonicalize()?, file);
+    let main = main_file(&crate::host::canonicalize(root)?, file);
     let pdf = folder(&main)?.join("out.pdf");
     if !pdf.is_file() {
         bail!("this file has not been typeset yet");
@@ -92,7 +92,7 @@ fn commands(main: &Path, out: &Path) -> Vec<(&'static str, Vec<String>, usize)> 
 
 pub(super) fn typeset(root: &Path, file: &Path) -> Result<DocumentReply> {
     let _one = RUN.lock().unwrap_or_else(|error| error.into_inner());
-    let root = root.canonicalize()?;
+    let root = crate::host::canonicalize(root)?;
     let main = main_file(&root, file);
     let out = folder(&main)?;
     fs::create_dir_all(&out)?;

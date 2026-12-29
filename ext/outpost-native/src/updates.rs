@@ -95,6 +95,7 @@ fn just_updated() -> bool {
     if let Some(program) = program() {
         update::clear_replaced(&program);
         update::clear_replaced(&program.with_file_name("outpostd"));
+        update::clear_replaced(&program.with_file_name("outpostd.exe"));
     }
     client_state_path().is_some_and(|state| updated_since(&state.with_file_name("version.json"), RELEASE))
 }

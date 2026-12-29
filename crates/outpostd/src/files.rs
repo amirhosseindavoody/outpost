@@ -59,8 +59,8 @@ fn excluding(
             let excluded = || {
                 exclude.as_ref().is_some_and(|(root, exclude)| {
                     let path = entry.path().strip_prefix(root).ok();
-                    path.and_then(Path::to_str)
-                        .is_some_and(|path| exclude.leaves_out(path))
+                    path.and_then(|path| crate::host::text(path).ok())
+                        .is_some_and(|path| exclude.leaves_out(&path))
                 })
             };
             !skipped && !excluded()
@@ -168,12 +168,13 @@ fn walk(root: &Path, respect_ignore: bool, exclude: Option<Arc<Exclude>>) -> Fil
             if !entry.file_type().is_some_and(|kind| kind.is_file()) {
                 return WalkState::Continue;
             }
-            let relative = entry.path().strip_prefix(root).ok().and_then(Path::to_str);
+            let relative = entry.path().strip_prefix(root).ok();
+            let relative = relative.and_then(|path| crate::host::text(path).ok());
             if let Some(path) = relative.filter(|path| path.len() <= PATH_LIMIT) {
                 if found.fetch_add(1, Ordering::Relaxed) >= FILES {
                     return WalkState::Quit;
                 }
-                batch.paths.push(path.to_owned());
+                batch.paths.push(path);
             }
             WalkState::Continue
         })
@@ -276,7 +277,7 @@ mod tests {
     #[test]
     fn a_watched_list_is_kept_until_an_entry_appears_or_goes() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::host::canonicalize(temp.path()).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("target")).unwrap();
         fs::write(root.join("target/out"), "").unwrap();

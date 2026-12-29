@@ -289,7 +289,7 @@ fn relative_to_root(path: &str, cwd: &Path, root: &Path) -> Option<String> {
         }
     }
     let relative = clean.strip_prefix(root).ok()?;
-    let text = relative.to_str()?.to_owned();
+    let text = crate::host::text(relative).ok()?;
     (!text.is_empty()).then_some(text)
 }
 
@@ -929,11 +929,7 @@ impl Session {
             .with_context(|| format!("create {}", dir.display()))?;
         let events_file = process::create_private_file(&dir.join("events.jsonl"))?;
         let now = now_ms();
-        let cwd = launch
-            .cwd
-            .to_str()
-            .context("working folder must be UTF-8")?
-            .to_owned();
+        let cwd = crate::host::text(&launch.cwd)?;
         let info = AgentSessionInfo {
             id: id.clone(),
             agent: name.to_owned(),
@@ -1742,7 +1738,7 @@ pub(crate) fn resolve_cwd(workspace: &Workspace, cwd: Option<&str>) -> Result<Pa
             }
         }
     };
-    let resolved = fs::canonicalize(&candidate)
+    let resolved = crate::host::canonicalize(&candidate)
         .with_context(|| format!("open working folder {}", candidate.display()))?;
     ensure!(
         resolved == root || resolved.starts_with(root),

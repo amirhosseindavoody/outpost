@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Command, Stdio};
+use std::process::{Child, ChildStderr, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -174,7 +174,7 @@ impl std::error::Error for TransportError {}
 impl Drop for Server {
     fn drop(&mut self) {
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
+            let _ = crate::host::stop(&mut self.child);
         }
         let _ = self.child.wait();
     }
@@ -1128,7 +1128,7 @@ impl Server {
             !config.name.is_empty() && !config.command.is_empty(),
             "server name and command are required"
         );
-        let mut child = Command::new(&launch.program)
+        let mut child = crate::host::command(&launch.program)
             .args(&launch.args)
             .args(&config.args)
             .current_dir(root)

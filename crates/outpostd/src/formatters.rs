@@ -244,7 +244,7 @@ fn run(mut command: Command, text: &str) -> Result<String> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

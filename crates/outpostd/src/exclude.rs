@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn the_file_list_and_the_explorer_leave_them_out() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::host::canonicalize(temp.path()).unwrap();
         for folder in ["src", "fixtures/deep", ".outpost"] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }

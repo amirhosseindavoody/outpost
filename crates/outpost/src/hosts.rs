@@ -2,8 +2,10 @@
 //! `wsl.exe` in a WSL distribution of this computer (`wsl:<distribution>`).
 
 use outpost_protocol::base64;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::process::Command;
+use std::sync::Mutex;
 
 const WSL: &str = "wsl:";
 
@@ -42,16 +44,42 @@ pub(crate) fn shell(host: &str, script: &str) -> Command {
         command.args(["--distribution", name, "--exec", "sh", "-c"]);
         command.arg(format!("eval \"$(echo {script} | base64 -d)\""));
     } else {
-        command = Command::new("ssh");
-        command.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"]);
-        command.arg(crate::ssh_destination(host));
-        command.arg(format!(
+        return remote(host, &format!(
             "sh -c \"{}\"",
             script.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`")
         ));
     }
     quiet(&mut command);
     command
+}
+
+/// `line` for the shell of `host`'s SSH server.
+pub(crate) fn remote(host: &str, line: &str) -> Command {
+    let mut command = Command::new("ssh");
+    command.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"]);
+    command.arg(crate::ssh_destination(host)).arg(line);
+    quiet(&mut command);
+    command
+}
+
+/// The hosts that said they run Windows.
+static WINDOWS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+pub(crate) fn known_windows(host: &str) -> bool {
+    WINDOWS.lock().unwrap_or_else(|error| error.into_inner()).contains(host)
+}
+
+/// Asks `host` whether it runs Windows, once something for Linux failed there.
+pub(crate) fn is_windows(host: &str) -> bool {
+    if known_windows(host) || distribution(host).is_some() {
+        return known_windows(host);
+    }
+    let told = remote(host, crate::windows_host::NAME).output();
+    let windows = told.is_ok_and(|told| String::from_utf8_lossy(&told.stdout).contains("Windows_NT"));
+    if windows {
+        WINDOWS.lock().unwrap_or_else(|error| error.into_inner()).insert(host.to_owned());
+    }
+    windows
 }
 
 /// The WSL distributions of this computer, the default one first.

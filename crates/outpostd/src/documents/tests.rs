@@ -105,6 +105,7 @@ fn a_spreadsheet_gives_its_sheets_and_rows_from_a1() {
     assert!(rows_of(2, 0, 10).is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn files_outside_the_workspace_are_refused() {
     let folder = folder("outside");

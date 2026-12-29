@@ -253,7 +253,7 @@ fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<R
     Ok(Response::WorkspaceTrust {
         choice,
         environment: report.kind.to_owned(),
-        environment_path: report.path.as_ref().map(|path| path.display().to_string()),
+        environment_path: report.path.as_deref().map(crate::host::lossy),
         applied: choice == outpost_protocol::TrustChoice::Trusted && report.applicable,
     })
 }
@@ -770,7 +770,7 @@ impl Session {
                 let command = match method {
                     "open" => {
                         let path = text("path");
-                        let absolute = if path.starts_with('/') {
+                        let absolute = if std::path::Path::new(&path).is_absolute() {
                             path
                         } else {
                             format!("{}/{}", root.trim_end_matches('/'), path)
@@ -1739,20 +1739,11 @@ impl Session {
                     data,
                     dropped,
                     eof,
-                    cwd: shell
-                        .cwd()?
-                        .to_str()
-                        .context("terminal cwd must be UTF-8")?
-                        .to_owned(),
+                    cwd: crate::host::text(shell.cwd()?)?,
                 }
             }
             Request::TerminalCwd { id } => Response::TerminalCwd {
-                path: self
-                    .shell(id)?
-                    .cwd()?
-                    .to_str()
-                    .context("terminal cwd must be UTF-8")?
-                    .to_owned(),
+                path: crate::host::text(self.shell(id)?.cwd()?)?,
             },
             Request::TerminalResolve { id, path } => {
                 let cwd = self.shell(id)?.cwd()?.to_owned();

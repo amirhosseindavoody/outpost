@@ -37,8 +37,9 @@ pub(crate) fn find(root: &Path) -> Vec<String> {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             if name == ".git" && depth > 0 {
-                if let Some(path) = folder.strip_prefix(root).ok().and_then(Path::to_str) {
-                    found.push(path.to_owned());
+                let path = folder.strip_prefix(root).ok();
+                if let Some(path) = path.and_then(|path| crate::host::text(path).ok()) {
+                    found.push(path);
                 }
             } else if depth < DEPTH
                 && !name.starts_with('.')
@@ -99,7 +100,7 @@ pub fn respond_at(workspace: &Workspace, folder: &str, request: Request) -> Resu
         return super::respond(workspace, request);
     }
     validate(folder)?;
-    let path = std::fs::canonicalize(workspace.path().join(folder))
+    let path = crate::host::canonicalize(workspace.path().join(folder))
         .with_context(|| format!("open the repository in {folder}"))?;
     ensure!(
         path.starts_with(workspace.path()),
@@ -117,9 +118,8 @@ fn inward(mut request: Request, folder: &str) -> Result<Request> {
         *path = Path::new(path.as_str())
             .strip_prefix(folder)
             .ok()
-            .and_then(Path::to_str)
-            .with_context(|| format!("{path} is not in {folder}"))?
-            .to_owned();
+            .and_then(|path| crate::host::text(path).ok())
+            .with_context(|| format!("{path} is not in {folder}"))?;
         Ok(())
     };
     match &mut request {
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn answers_for_a_repository_in_a_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::host::canonicalize(dir.path()).unwrap();
         for name in ["api", "libs/ui", "node_modules/x", ".cache/y"] {
             write(&root, &format!("{name}/src/a.rs"), "one\ntwo\n");
             let at = root.join(name);

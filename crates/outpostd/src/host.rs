@@ -187,6 +187,11 @@ mod system {
         let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
     }
 
+    /// Ends a program.
+    pub fn stop(child: &mut Child) -> io::Result<()> {
+        child.kill()
+    }
+
     /// Linux and macOS tell who holds the daemon's lock.
     pub fn note_holder(_: &Path) -> Result<()> {
         Ok(())
@@ -320,6 +325,12 @@ mod system {
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
+    }
+
+    /// Ends a program, and the one behind it where it is a `.cmd` file.
+    pub fn stop(child: &mut Child) -> io::Result<()> {
+        kill_group(child);
+        child.kill()
     }
 
     /// Writes down who holds the daemon's lock, for an installer that asks before it stops it.

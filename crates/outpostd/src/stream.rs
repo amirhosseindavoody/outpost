@@ -377,11 +377,7 @@ fn pty_updates(
             let Some(chunk) = shell.output_since(offset, eof_sent) else {
                 return Ok(None);
             };
-            let cwd = shell
-                .cwd()?
-                .to_str()
-                .context("terminal cwd must be UTF-8")?
-                .to_owned();
+            let cwd = crate::host::text(shell.cwd()?)?;
             Ok(Some((chunk, cwd)))
         })();
         let mut state = subscriptions(state)?;

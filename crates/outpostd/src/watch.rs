@@ -365,11 +365,10 @@ impl Folders {
                 .path()
                 .strip_prefix(&self.root)
                 .ok()
-                .and_then(Path::to_str)
+                .and_then(|path| crate::host::text(path).ok())
             else {
                 continue;
             };
-            let relative = relative.to_owned();
             if entry.file_type().is_some_and(|kind| kind.is_dir()) {
                 if !self.watches.contains_key(&relative)
                     && let Some(watch) = self.add(entry.path())
@@ -580,7 +579,7 @@ mod tests {
     #[test]
     fn reports_files_folders_and_git_and_skips_ignored_folders() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::host::canonicalize(temp.path()).unwrap();
         fs::create_dir_all(root.join("src/deep")).unwrap();
         fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
         fs::create_dir_all(root.join("logs")).unwrap();
@@ -677,11 +676,11 @@ mod tests {
         fs::write(side.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
         let folders: Vec<PathBuf> = git_folders(&side.join("sub"))
             .iter()
-            .map(|path| path.canonicalize().unwrap())
+            .map(|path| crate::host::canonicalize(path).unwrap())
             .collect();
         assert_eq!(
             folders,
-            [own.canonicalize().unwrap(), main.canonicalize().unwrap()]
+            [crate::host::canonicalize(own).unwrap(), crate::host::canonicalize(main).unwrap()]
         );
         assert!(git_folders(Path::new("/")).is_empty());
     }

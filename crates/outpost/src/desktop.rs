@@ -19,6 +19,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+const DAEMON: &str = if cfg!(windows) { "outpostd.exe" } else { "outpostd" };
 const WINDOW: &str = "lib/outpost/window";
 /// The folders of a copy that belong to outpost alone, and the programs.
 const PARTS: [&str; 3] = ["bin/outpostd", "lib/outpost", "bin/outpost"];
@@ -41,6 +42,18 @@ pub fn companion(name: &str) -> Option<PathBuf> {
     [program.with_file_name(name), program.with_file_name("../Resources/bin").join(name)]
         .into_iter()
         .find(|path| path.is_file())
+}
+
+/// The daemon for this computer that came with the running program. Windows
+/// can't replace a program that runs, so there an update must not meet it: it
+/// gets a copy.
+pub fn own_daemon() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return companion("outpostd");
+    }
+    let daemon = companion(DAEMON)?;
+    let data = env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    keep_daemon(&daemon, &data.join("outpost").join("daemon").join(crate::RELEASE)).ok()
 }
 
 fn folder_of(program: &Path) -> Option<&Path> {
@@ -74,11 +87,11 @@ pub fn daemon_of(program: &Path) -> Result<Option<PathBuf>> {
 }
 
 fn keep_daemon(daemon: &Path, folder: &Path) -> Result<PathBuf> {
-    let copy = folder.join("outpostd");
+    let copy = folder.join(DAEMON);
     let size = |path: &Path| fs::metadata(path).map(|file| file.len()).ok();
     if size(&copy) != size(daemon) {
         fs::create_dir_all(folder).with_context(|| format!("create {}", folder.display()))?;
-        let part = folder.join(format!("outpostd.{}", std::process::id()));
+        let part = folder.join(format!("{}.{DAEMON}", std::process::id()));
         fs::copy(daemon, &part).with_context(|| format!("copy outpostd to {}", folder.display()))?;
         set_executable(&part)?;
         fs::rename(&part, &copy)?;

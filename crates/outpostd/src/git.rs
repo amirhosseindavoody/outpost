@@ -103,7 +103,7 @@ pub(crate) fn git_toplevel(workspace: &Workspace) -> Result<Option<PathBuf>> {
         .strip_suffix('\n')
         .or_else(|| root.strip_suffix("\r\n"))
         .context("invalid Git repository root")?;
-    let root = std::fs::canonicalize(root).context("resolve Git repository root")?;
+    let root = crate::host::canonicalize(root).context("resolve Git repository root")?;
     Ok(Some(root))
 }
 

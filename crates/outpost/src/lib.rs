@@ -8,6 +8,7 @@ pub mod release;
 pub mod remote;
 pub mod remotes;
 pub mod update;
+mod windows_host;
 
 /// The release version shared by the client, the daemon and the Windows app.
 pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -256,8 +257,8 @@ impl Target {
             Self::Local(path) => path,
         };
         let path = if let Ok(suffix) = path.strip_prefix("~") {
-            let home = env::var_os("HOME").context("HOME is required to expand ~")?;
-            PathBuf::from(home).join(suffix)
+            let home = env::home_dir().context("the home folder is needed to expand ~")?;
+            home.join(suffix)
         } else if path.is_absolute() {
             path
         } else {
@@ -324,13 +325,15 @@ impl Client {
                 Self::local()?,
                 path.to_str().context("workspace path must be UTF-8")?,
             ),
-            Target::Ssh { host, path } => (Self::ssh(host)?, path.as_str()),
+            Target::Ssh { host, path } => (Self::connect_daemon_ssh(host)?, path.as_str()),
             Target::Container { container, path } => {
                 let user = container_remote_user();
                 (Self::container(container, user.as_deref())?, path.as_str())
             }
         };
-        client.handshake(&target)?;
+        if target.ssh_host().is_none() {
+            client.handshake(&target)?;
+        }
         let Response::Opened { root } = client.request(Request::Open { path: path.into() })? else {
             bail!("unexpected workspace response")
         };
@@ -338,7 +341,6 @@ impl Client {
         Ok(client)
     }
 
-    #[cfg(unix)]
     pub fn try_connect_existing_local() -> Result<Option<Self>> {
         let socket = outpost_protocol::local::runtime_dir()
             .context("resolve outpostd runtime directory")?
@@ -346,23 +348,14 @@ impl Client {
         Self::try_connect_existing_socket(&socket)
     }
 
-    #[cfg(unix)]
     pub fn connect_existing_local() -> Result<Self> {
         Self::try_connect_existing_local()?.context("outpostd is not running")
     }
 
-    #[cfg(unix)]
     fn try_connect_existing_socket(socket: &std::path::Path) -> Result<Option<Self>> {
-        let stream = match std::os::unix::net::UnixStream::connect(socket) {
+        let stream = match outpost_protocol::local::Stream::connect(socket) {
             Ok(stream) => stream,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-                ) =>
-            {
-                return Ok(None);
-            }
+            Err(error) if outpost_protocol::local::nobody(&error) => return Ok(None),
             Err(error) => return Err(error).context("connect to running outpostd"),
         };
         let mut client = Self::socket(stream)?;
@@ -370,19 +363,9 @@ impl Client {
         Ok(Some(client))
     }
 
-    #[cfg(all(unix, test))]
+    #[cfg(all(test, unix))]
     fn connect_existing_socket(socket: &std::path::Path) -> Result<Self> {
         Self::try_connect_existing_socket(socket)?.context("outpostd is not running")
-    }
-
-    #[cfg(not(unix))]
-    pub fn try_connect_existing_local() -> Result<Option<Self>> {
-        bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
-    }
-
-    #[cfg(not(unix))]
-    pub fn connect_existing_local() -> Result<Self> {
-        bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
     }
 
     pub fn connect_daemon_local() -> Result<Self> {
@@ -392,11 +375,19 @@ impl Client {
     }
 
     pub fn connect_daemon_ssh(host: &str) -> Result<Self> {
-        let mut client = Self::ssh(host)?;
-        client.handshake(&Target::Ssh {
+        let target = Target::Ssh {
             host: host.into(),
             path: ".".into(),
-        })?;
+        };
+        let mut client = Self::ssh(host)?;
+        match client.handshake(&target) {
+            // The host may run Windows, which nothing asked it about yet.
+            Err(_) if !hosts::known_windows(host) && hosts::is_windows(host) => {
+                client = Self::ssh(host)?;
+                client.handshake(&target)?;
+            }
+            told => told?,
+        }
         Ok(client)
     }
 
@@ -445,8 +436,7 @@ impl Client {
         }
     }
 
-    #[cfg(unix)]
-    fn socket(stream: std::os::unix::net::UnixStream) -> Result<Self> {
+    fn socket(stream: outpost_protocol::local::Stream) -> Result<Self> {
         let closer = stream.try_clone()?;
         let mut client = Self::new(stream.try_clone()?, stream, None);
         client.shutdown = Some(Box::new(move || {
@@ -455,10 +445,9 @@ impl Client {
         Ok(client)
     }
 
-    #[cfg(unix)]
     fn local() -> Result<Self> {
         let daemon = env::var_os("OUTPOST_DAEMON")
-            .or_else(|| desktop::companion("outpostd").map(PathBuf::into_os_string))
+            .or_else(|| desktop::own_daemon().map(PathBuf::into_os_string))
             .unwrap_or_else(|| "outpostd".into());
         let stream = outpost_protocol::local::connect_or_start(&daemon).context(
             "connect to or start outpostd (build it alongside outpost or set OUTPOST_DAEMON)",
@@ -466,18 +455,16 @@ impl Client {
         Self::socket(stream)
     }
 
-    #[cfg(not(unix))]
-    fn local() -> Result<Self> {
-        bail!(
-            "local workspaces require a Unix daemon; use outpost ssh [user@]host:path from Windows"
-        )
-    }
-
     fn ssh(host: &str) -> Result<Self> {
-        let mut child = hosts::shell(
-            host,
-            r#"if [ -x "$HOME/.local/share/outpost/bin/outpostd" ]; then exec "$HOME/.local/share/outpost/bin/outpostd" --stdio; else exec outpostd --stdio; fi"#,
-        )
+        let mut command = if hosts::known_windows(host) {
+            hosts::remote(host, windows_host::STDIO)
+        } else {
+            hosts::shell(
+                host,
+                r#"if [ -x "$HOME/.local/share/outpost/bin/outpostd" ]; then exec "$HOME/.local/share/outpost/bin/outpostd" --stdio; else exec outpostd --stdio; fi"#,
+            )
+        };
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -660,7 +647,6 @@ impl Client {
     }
 }
 
-#[cfg(unix)]
 pub fn stop_local_daemon() -> Result<bool> {
     let Some(mut client) = Client::try_connect_existing_local()? else {
         return Ok(false);
@@ -671,21 +657,10 @@ pub fn stop_local_daemon() -> Result<bool> {
     Ok(true)
 }
 
-#[cfg(not(unix))]
-pub fn stop_local_daemon() -> Result<bool> {
-    bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
-}
-
-#[cfg(unix)]
 pub fn restart_local_daemon() -> Result<DaemonStatusInfo> {
     let _ = stop_local_daemon()?;
     let mut client = Client::connect_daemon_local()?;
     client.daemon_status()
-}
-
-#[cfg(not(unix))]
-pub fn restart_local_daemon() -> Result<DaemonStatusInfo> {
-    bail!("local daemons require a Unix host; pass ssh <[user@]host | name>")
 }
 
 pub fn stop_ssh_daemon(host: &str) -> Result<bool> {

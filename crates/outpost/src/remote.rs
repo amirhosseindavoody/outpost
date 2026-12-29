@@ -1,11 +1,12 @@
-//! Automatic installation of the daemon on a Linux or macOS computer.
+//! Automatic installation of the daemon on a Linux, macOS or Windows computer.
 
+use crate::windows_host;
 use anyhow::{Context, Result, bail, ensure};
 use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 fn expected_version() -> String {
     format!(
@@ -146,21 +147,29 @@ struct Probe {
 /// What a daemon has to be built for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Platform {
-    mac: bool,
+    system: System,
     arm: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum System {
+    Linux,
+    Mac,
+    Windows,
 }
 
 impl Platform {
     fn from_uname(system: &str, machine: &str) -> Result<Self> {
         Ok(Self {
-            mac: match system {
-                "Linux" => false,
-                "Darwin" => true,
+            system: match system {
+                "Linux" => System::Linux,
+                "Darwin" => System::Mac,
+                "Windows" => System::Windows,
                 _ => bail!("unsupported remote operating system {system}"),
             },
             arm: match machine {
-                "x86_64" | "amd64" => false,
-                "aarch64" | "arm64" => true,
+                "x86_64" | "amd64" | "AMD64" => false,
+                "aarch64" | "arm64" | "ARM64" => true,
                 _ => bail!("unsupported processor {machine}"),
             },
         })
@@ -172,27 +181,48 @@ impl Platform {
 
     /// Its part of a file's name.
     fn name(self) -> String {
-        format!("{}-{}", if self.mac { "macos" } else { "linux" }, self.arch())
+        format!("{}-{}", match self.system {
+            System::Linux => "linux",
+            System::Mac => "macos",
+            System::Windows => "windows",
+        }, self.arch())
     }
 
     /// The Rust target of its daemon in a release.
     fn triple(self) -> String {
-        format!("{}-{}", self.arch(), if self.mac { "apple-darwin" } else { "unknown-linux-musl" })
+        format!("{}-{}", self.arch(), match self.system {
+            System::Linux => "unknown-linux-musl",
+            System::Mac => "apple-darwin",
+            System::Windows => "pc-windows-msvc",
+        })
     }
 
     /// Whether `path` is a 64-bit program for it, by the start of the file.
     fn runs(self, path: &Path) -> bool {
+        if self.system == System::Windows {
+            return windows_program(path).is_some_and(|machine| machine == if self.arm { 0xaa64 } else { 0x8664 });
+        }
         let mut header = [0; 20];
         if File::open(path).and_then(|mut file| file.read_exact(&mut header)).is_err() {
             return false;
         }
         let word = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
-        if self.mac {
+        if self.system == System::Mac {
             header[..4] == [0xcf, 0xfa, 0xed, 0xfe] && (word(4), word(6)) == (if self.arm { 12 } else { 7 }, 0x100)
         } else {
             header[..6] == [0x7f, b'E', b'L', b'F', 2, 1] && word(18) == if self.arm { 183 } else { 62 }
         }
     }
+}
+
+/// The processor a Windows program is for, by its header.
+fn windows_program(path: &Path) -> Option<u16> {
+    let mut start = [0; 4096];
+    let size = File::open(path).and_then(|mut file| file.read(&mut start)).ok()?;
+    let start = &start[..size];
+    let at = u32::from_le_bytes(start.get(0x3c..0x40)?.try_into().ok()?) as usize;
+    let machine = start.starts_with(b"MZ").then(|| start.get(at..at + 6))??;
+    machine.starts_with(b"PE\0\0").then(|| u16::from_le_bytes([machine[4], machine[5]]))
 }
 
 fn parse_probe(output: &str) -> Result<Probe> {
@@ -218,7 +248,27 @@ fn parse_probe(output: &str) -> Result<Probe> {
 }
 
 fn run(host: &str, script: &str) -> Result<String> {
-    let output = crate::hosts::shell(host, script)
+    finish(host, crate::hosts::shell(host, script))
+}
+
+fn run_on_windows(host: &str, command: &str) -> Result<String> {
+    finish(host, crate::hosts::remote(host, command))
+}
+
+/// Asks the computer about itself and its daemon.
+fn look(host: &str) -> Result<Probe> {
+    if crate::hosts::known_windows(host) {
+        return parse_probe(&run_on_windows(host, &windows_host::probe())?);
+    }
+    match run(host, PROBE) {
+        // A Windows computer has no `sh`, or one that isn't of a system we know.
+        Err(_) if crate::hosts::is_windows(host) => look(host),
+        told => parse_probe(&told?),
+    }
+}
+
+fn finish(host: &str, mut command: Command) -> Result<String> {
+    let output = command
         .output()
         .context("launch OpenSSH client")?;
     ensure!(
@@ -249,7 +299,7 @@ fn artifact(platform: Platform) -> Result<PathBuf> {
         candidates.push(path);
     }
     if let Ok(exe) = env::current_exe() {
-        candidates.push(exe.with_file_name("outpostd"));
+        candidates.extend([exe.with_file_name("outpostd"), exe.with_file_name("outpostd.exe")]);
     }
     candidates.extend(crate::desktop::companion(&format!("outpostd-{}", platform.name())));
     for path in candidates {
@@ -280,7 +330,7 @@ fn download(platform: Platform, path: PathBuf) -> Result<PathBuf> {
 
 /// The Linux daemon for containers on this computer.
 pub(crate) fn container_artifact() -> Result<PathBuf> {
-    artifact(Platform { mac: false, arm: cfg!(target_arch = "aarch64") })
+    artifact(Platform { system: System::Linux, arm: cfg!(target_arch = "aarch64") })
 }
 
 fn daemon_cache_name(platform: Platform) -> String {
@@ -298,7 +348,7 @@ fn quote(value: &str) -> String {
 /// Return the currently running remote daemon if any.
 pub fn running(host: &str) -> Result<Option<RunningDaemon>> {
     super::Target::ssh(host, ".".into())?;
-    let probe = parse_probe(&run(host, PROBE)?)?;
+    let probe = look(host)?;
     Ok(probe.running)
 }
 
@@ -308,7 +358,7 @@ pub fn running(host: &str) -> Result<Option<RunningDaemon>> {
 pub fn prepare(host: &str, approved: Option<&RunningDaemon>) -> Result<Preparation> {
     // Use the same validation as user-provided SSH targets.
     super::Target::ssh(host, ".".into())?;
-    let probe = parse_probe(&run(host, PROBE)?)?;
+    let probe = look(host)?;
     if probe.installed_version == expected_version()
         && probe
             .running
@@ -341,7 +391,7 @@ pub fn install_daemon(
         valid_remote_version(expected_version),
         "invalid daemon version"
     );
-    let probe = parse_probe(&run(host, PROBE)?)?;
+    let probe = look(host)?;
     if probe.installed_version == expected_version
         && probe
             .running
@@ -362,7 +412,7 @@ pub fn install_daemon(
 /// The Rust target of `host`'s daemon.
 pub fn remote_triple(host: &str) -> Result<String> {
     super::Target::ssh(host, ".".into())?;
-    Ok(parse_probe(&run(host, PROBE)?)?.platform.triple())
+    Ok(look(host)?.platform.triple())
 }
 
 fn valid_remote_version(value: &str) -> bool {
@@ -371,31 +421,44 @@ fn valid_remote_version(value: &str) -> bool {
         && value.chars().all(|c| c.is_ascii() && !c.is_control())
 }
 
+/// Sends `binary` to `command`, and returns what that prints.
+fn upload(mut command: Command, binary: &Path) -> Result<String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("start daemon upload")?;
+    let result = (|| -> Result<String> {
+        let mut input = child.stdin.take().context("open SSH upload input")?;
+        std::io::copy(&mut File::open(binary)?, &mut input)?;
+        input.flush()?;
+        drop(input);
+        let mut told = String::new();
+        child.stdout.take().context("open SSH upload output")?.read_to_string(&mut told)?;
+        ensure!(child.wait()?.success(), "daemon upload failed");
+        Ok(told)
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
 fn upload_and_install(
     host: &str,
     binary: &Path,
     expected_version: &str,
     approved: Option<&RunningDaemon>,
 ) -> Result<()> {
+    if crate::hosts::known_windows(host) {
+        let temp = upload(crate::hosts::remote(host, &windows_host::upload()), binary)?;
+        return run_on_windows(host, &windows_host::install(temp.trim(), expected_version, approved)?).map(drop);
+    }
     let temp = run(host, CREATE_TEMP)?.trim().to_owned();
     ensure!(temp.starts_with('/'), "invalid remote temporary file path");
-    let upload = format!("umask 077; cat > {}", quote(&temp));
-    let mut child = crate::hosts::shell(host, &upload)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .context("start daemon upload")?;
-    let result = (|| -> Result<()> {
-        let mut input = child.stdin.take().context("open SSH upload input")?;
-        std::io::copy(&mut File::open(binary)?, &mut input)?;
-        input.flush()?;
-        drop(input);
-        ensure!(child.wait()?.success(), "daemon upload failed");
-        Ok(())
-    })();
-    if let Err(error) = result {
-        let _ = child.kill();
-        let _ = child.wait();
+    let write = format!("umask 077; cat > {}", quote(&temp));
+    if let Err(error) = upload(crate::hosts::shell(host, &write), binary) {
         let _ = run(host, &format!("rm -f -- {}", quote(&temp)));
         return Err(error);
     }
@@ -425,10 +488,7 @@ fn upload_and_install(
 mod tests {
     use super::*;
 
-    const LINUX: Platform = Platform { mac: false, arm: false };
-    #[cfg(target_os = "linux")]
-    use std::process::Command;
-
+    const LINUX: Platform = Platform { system: System::Linux, arm: false };
     /// Stands in for the uploaded daemon. Its `--install-into` step uses
     /// flock(1) in place of the real binary's own lock-then-rename, which
     /// outpostd's `install` tests cover.
@@ -450,6 +510,9 @@ mod tests {
         );
         let mac = parse_probe("Darwin\narm64\n\nmissing\n\nmissing\n\n").unwrap().platform;
         assert_eq!((mac.name().as_str(), mac.triple().as_str()), ("macos-aarch64", "aarch64-apple-darwin"));
+        let windows = parse_probe("Windows\r\nAMD64\r\nC:\\outpostd.exe\r\nmissing\r\n\r\nmissing\r\n\r\n").unwrap();
+        assert_eq!(windows.platform.triple(), "x86_64-pc-windows-msvc");
+        assert!(windows.running.is_none());
         assert!(parse_probe("FreeBSD\namd64\n\nmissing\n\nmissing\n\n").is_err());
         assert!(parse_probe("Linux\nriscv64\n\nmissing\n\nmissing\n\n").is_err());
     }
@@ -465,18 +528,26 @@ mod tests {
         header[18..20].copy_from_slice(&62u16.to_le_bytes());
         std::fs::write(&path, header).unwrap();
         assert!(LINUX.runs(&path));
-        assert!(!Platform { mac: false, arm: true }.runs(&path));
+        assert!(!Platform { system: System::Linux, arm: true }.runs(&path));
         header[..8].copy_from_slice(&[0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1]);
         std::fs::write(&path, header).unwrap();
-        assert!(Platform { mac: true, arm: true }.runs(&path));
-        assert!(!Platform { mac: true, arm: false }.runs(&path));
+        assert!(Platform { system: System::Mac, arm: true }.runs(&path));
+        assert!(!Platform { system: System::Mac, arm: false }.runs(&path));
+        assert!(!LINUX.runs(&path));
+        let mut program = vec![0; 256];
+        program[..2].copy_from_slice(b"MZ");
+        program[0x3c] = 128;
+        program[128..134].copy_from_slice(&[b'P', b'E', 0, 0, 0x64, 0x86]);
+        std::fs::write(&path, program).unwrap();
+        assert!(Platform { system: System::Windows, arm: false }.runs(&path));
+        assert!(!Platform { system: System::Windows, arm: true }.runs(&path));
         assert!(!LINUX.runs(&path));
         std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn daemon_cache_name_matches_linux_arch() {
         assert_eq!(
-            daemon_cache_name(Platform { mac: false, arm: true }),
+            daemon_cache_name(Platform { system: System::Linux, arm: true }),
             format!("outpostd-{}-linux-aarch64", env!("CARGO_PKG_VERSION"))
         );
         assert_eq!(

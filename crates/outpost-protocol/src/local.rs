@@ -71,7 +71,7 @@ fn make_private(path: &std::path::Path) -> io::Result<()> {
 }
 
 /// Whether an error from connecting means that no daemon listens there.
-fn nobody(error: &io::Error) -> bool {
+pub fn nobody(error: &io::Error) -> bool {
     use io::ErrorKind::{ConnectionRefused, InvalidInput, NotFound};
     matches!(error.kind(), NotFound | ConnectionRefused)
         || (cfg!(windows) && error.kind() == InvalidInput)
@@ -90,6 +90,10 @@ fn detached(program: &OsStr) -> Command {
             &mut command,
             CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
         );
+        // The folder it starts in can't be removed while it runs.
+        if let Some(home) = env::home_dir() {
+            command.current_dir(home);
+        }
     }
     command
 }

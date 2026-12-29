@@ -147,14 +147,18 @@ pub(crate) fn download_named(manifest_url: &str, prefix: &str, suffix: &str, fol
 /// Downloads this version's daemon for `triple` into `folder`.
 pub(crate) fn download_daemon(triple: &str, folder: &Path) -> Result<PathBuf> {
     let repository = github_latest_page(RELEASE_MANIFEST).context("no release page")?;
-    let suffix = format!("-{triple}.tar.gz");
+    let (suffix, name) = if triple.ends_with("windows-msvc") {
+        (format!("-{triple}.zip"), "outpostd.exe")
+    } else {
+        (format!("-{triple}.tar.gz"), "outpostd")
+    };
     let assets = github_release_assets(repository, &format!("v{}", crate::RELEASE), "outpost-", &suffix);
     let selected = select_release(&assets, "outpost-", &suffix)?;
     let archive = folder.join(&selected.archive_name);
     fetch(&selected, &archive)?;
     let files = unpack(&archive, &selected.archive_name, triple, &selected.version)?;
-    let daemon = folder.join("outpostd");
-    fs::write(&daemon, bytes_named(&files, "outpostd")?)?;
+    let daemon = folder.join(name);
+    fs::write(&daemon, bytes_named(&files, name)?)?;
     set_executable(&daemon)?;
     Ok(daemon)
 }
@@ -429,8 +433,8 @@ fn unpack(
 
 fn payload_names(triple: &str) -> Result<&'static [&'static str]> {
     if triple.ends_with("-pc-windows-msvc") {
-        // The daemon beside it goes to the SSH hosts, and has to match.
-        Ok(&["outpost.exe", "outpostd"])
+        // The daemons beside it, for this computer and for SSH hosts, have to match.
+        Ok(&["outpost.exe", "outpostd.exe", "outpostd"])
     } else if triple.contains("linux") || triple.ends_with("-apple-darwin") {
         Ok(&["outpost", "outpostd"])
     } else {

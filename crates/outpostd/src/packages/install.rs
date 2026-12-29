@@ -147,7 +147,7 @@ fn inside(path: &str) -> bool {
 
 fn official() -> Result<Vec<Listed>> {
     let place = std::env::var("OUTPOST_PACKAGE_LIST").unwrap_or_else(|_| OFFICIAL_LIST.to_owned());
-    if place.starts_with('/') {
+    if Path::new(&place).is_absolute() {
         let text = fs::read_to_string(&place).with_context(|| format!("read {place}"))?;
         return parse_list(&text);
     }
@@ -368,7 +368,7 @@ fn local_path(source: &str) -> Option<PathBuf> {
     if let Some(rest) = source.strip_prefix("~/") {
         return Some(PathBuf::from(std::env::var_os("HOME")?).join(rest));
     }
-    source.starts_with('/').then(|| PathBuf::from(source))
+    Path::new(source).is_absolute().then(|| PathBuf::from(source))
 }
 
 fn clone(staging: &Path, url: &str, git_ref: Option<&str>, record: &mut InstallRecord) -> Result<()> {

@@ -247,7 +247,7 @@ mod tests {
     /// `file:line` of what `name` leads to from `path`.
     fn from(files: &[(&str, &str)], path: &str, name: &str, definition: bool) -> Vec<String> {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::host::canonicalize(temp.path()).unwrap();
         for (file, text) in files {
             fs::write(root.join(file), text).unwrap();
         }

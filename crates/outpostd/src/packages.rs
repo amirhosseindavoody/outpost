@@ -214,8 +214,8 @@ fn read_themes(dir: &Path, files: &[String]) -> Vec<outpost_protocol::PackageThe
     files
         .iter()
         .filter_map(|file| {
-            let path = dir.join(file).canonicalize().ok()?;
-            if !path.starts_with(dir.canonicalize().ok()?) || path.metadata().ok()?.len() > THEME_LIMIT {
+            let path = crate::host::canonicalize(dir.join(file)).ok()?;
+            if !path.starts_with(crate::host::canonicalize(dir).ok()?) || path.metadata().ok()?.len() > THEME_LIMIT {
                 return None;
             }
             Some(outpost_protocol::PackageTheme {
@@ -233,7 +233,7 @@ pub fn infos(root: &Path) -> Vec<outpost_protocol::PackageInfo> {
         .map(|package| {
             let id = package_id(&package);
             let source = if package.workspace { "workspace" } else { "user" };
-            let path = package.dir.to_string_lossy().into_owned();
+            let path = crate::host::lossy(&package.dir);
             match package.manifest {
                 Some(manifest) => outpost_protocol::PackageInfo {
                     id,
@@ -436,7 +436,7 @@ pub fn roles_of(kind: &PackageKind) -> Vec<String> {
 
 /// The program a kind runs, with `${package}` replaced by its folder.
 pub fn argv(kind: &Kind) -> Vec<String> {
-    let dir = kind.dir.to_string_lossy();
+    let dir = crate::host::lossy(&kind.dir);
     kind.manifest
         .run
         .iter()
@@ -463,7 +463,7 @@ pub fn language_servers(root: &Path) -> Vec<crate::lsp::PackageServer> {
 pub fn environment(kind: &Kind) -> Vec<(String, String)> {
     let mut env = vec![(
         "OUTPOST_PACKAGE_DIR".to_owned(),
-        kind.dir.to_string_lossy().into_owned(),
+        crate::host::lossy(&kind.dir),
     )];
     for (key, value) in setting_values(kind, true) {
         let text = match value {

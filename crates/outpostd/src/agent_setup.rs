@@ -94,7 +94,7 @@ fn read_json(path: &Path) -> Result<Option<Value>, String> {
 /// keeping its permissions; never readable by others on the way.
 fn write_json(path: &Path, value: &Value) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())? + "\n";
-    let target = match fs::canonicalize(path) {
+    let target = match crate::host::canonicalize(path) {
         Ok(real) => real,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             if fs::symlink_metadata(path).is_ok() {
@@ -289,6 +289,7 @@ pub fn remove(home: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     fn temp_home(name: &str) -> PathBuf {
@@ -369,6 +370,7 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_linked_private_settings_file_stays_linked_and_private() {
         let home = temp_home("link");
@@ -396,6 +398,7 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
     }
 
+    #[cfg(unix)]
     #[test]
     fn bad_json_and_dangling_links_are_left_alone() {
         let home = temp_home("bad");

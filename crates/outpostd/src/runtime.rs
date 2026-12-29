@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::thread;
@@ -190,7 +190,7 @@ fn spawn(root: &Path, kind: &crate::packages::Kind, params: Value) -> Result<Str
         kind.kind,
         RUNTIME.next.fetch_add(1, Ordering::SeqCst)
     );
-    let mut child = Command::new(&program)
+    let mut child = crate::host::command(&program)
         .args(&argv[1..])
         .current_dir(root)
         .env("OUTPOST_BLOCK", &id)
@@ -534,7 +534,7 @@ pub fn call(root: &Path, id: &str, method: &str, args: Value) -> Result<Value> {
 
 fn close(instance: &Instance) {
     *lock(&instance.stdin) = None;
-    let _ = lock(&instance.child).kill();
+    let _ = crate::host::stop(&mut lock(&instance.child));
     let removed = instances().remove(&instance.id).is_some();
     changed();
     if removed {
@@ -576,7 +576,7 @@ pub fn shutdown() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::Cursor;

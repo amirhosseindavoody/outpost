@@ -50,8 +50,7 @@ pub(super) fn find_on_path(command: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
     env::split_paths(&paths)
         .filter_map(|dir| std::path::absolute(dir).ok())
-        .map(|dir| dir.join(command))
-        .find(|path| is_executable(path))
+        .find_map(|dir| crate::host::program(&dir.join(command)))
 }
 
 #[derive(Debug)]
