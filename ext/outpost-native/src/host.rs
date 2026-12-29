@@ -1562,12 +1562,7 @@ impl WorkspaceHost {
     /// one holds nothing up: `src/daemon.ts` has the types.
     pub async fn ask(request: String) -> Result<String, String> {
         let request = serde_json::from_str(&request).map_err(|error| error.to_string())?;
-        match request {
-            Request::InstallPackage { .. } | Request::PackageCatalog | Request::PackageUpdates => {
-                lone_request(request).await
-            }
-            _ => background_request(&LANGUAGE_CLIENT, request).await,
-        }
+        ask(request).await
     }
 
     /// List Git worktrees for the open repository, including dirty and upstream counts.

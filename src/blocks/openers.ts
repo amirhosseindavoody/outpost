@@ -52,6 +52,12 @@ export type Opener = {
   match: OpenerMatch;
 };
 
+/** Openers that show a preview beside the text, which stays the file's own tab. */
+export const isPreviewOpener = (id: string | undefined) => id === MARKDOWN_OPENER || id === LATEX_OPENER;
+
+/** Whether the eye and Mod+Shift+M show a preview of this file. */
+export const isPreviewable = (path: string) => extensionsOf(path).some((ext) => [...MARKDOWN_EXTENSIONS, ...LATEX_EXTENSIONS].includes(ext));
+
 /** The size the daemon keeps a file in one buffer up to (1 MiB). */
 export const LARGE_FILE_BYTES = 1024 * 1024;
 
@@ -63,12 +69,16 @@ export const TABLE_OPENER = "dev.outpost.table";
 export const HEX_OPENER = "dev.outpost.hex";
 export const ANSI_OPENER = "dev.outpost.ansi";
 export const ARCHIVE_OPENER = "dev.outpost.archive";
+export const PDF_OPENER = "dev.outpost.pdf";
+export const WORD_OPENER = "dev.outpost.word";
+export const SHEET_OPENER = "dev.outpost.sheet";
+export const LATEX_OPENER = "dev.outpost.latex";
 
 /** Archives the daemon can list and read without extracting. */
 export const BROWSABLE_ARCHIVES = ["zip", "jar", "whl", "apk", "vsix", "nupkg", "epub", "tar", "tar.gz", "tgz"];
 
 /** Openers that show a file in a viewer tab instead of a text buffer. */
-export const VIEWER_OPENERS: readonly string[] = [IMAGE_OPENER, TABLE_OPENER, HEX_OPENER, ANSI_OPENER, ARCHIVE_OPENER];
+export const VIEWER_OPENERS: readonly string[] = [IMAGE_OPENER, TABLE_OPENER, HEX_OPENER, ANSI_OPENER, ARCHIVE_OPENER, PDF_OPENER, WORD_OPENER, SHEET_OPENER];
 
 /** A viewer tab's path: `view:` and the file's path. Viewer tabs hold no
  * daemon buffer, so the editor leaves them out of buffer sync. */
@@ -87,6 +97,7 @@ export function viewerTarget(path: string): string {
   return isViewerPath(path) ? path.slice(VIEWER_PREFIX.length) : path;
 }
 
+const LATEX_EXTENSIONS = ["tex", "ltx"];
 const MARKDOWN_EXTENSIONS = ["md", "markdown", "mdown", "mkd", "mdx"];
 
 export const BUILT_IN_OPENERS: readonly Opener[] = [
@@ -105,6 +116,38 @@ export const BUILT_IN_OPENERS: readonly Opener[] = [
     icon: "eye",
     priority: -10,
     match: { extensions: MARKDOWN_EXTENSIONS, kinds: ["text", "unknown"], maxSize: LARGE_FILE_BYTES },
+  },
+  {
+    id: LATEX_OPENER,
+    label: "LaTeX preview",
+    detail: "Typeset the document on the workspace's host",
+    icon: "eye",
+    priority: -10,
+    match: { extensions: LATEX_EXTENSIONS, kinds: ["text", "unknown"], maxSize: LARGE_FILE_BYTES },
+  },
+  {
+    id: PDF_OPENER,
+    label: "PDF",
+    detail: "Its pages, drawn on the workspace's host",
+    icon: "file-text",
+    priority: 70,
+    match: { extensions: ["pdf"], kinds: ["binary", "unknown"] },
+  },
+  {
+    id: WORD_OPENER,
+    label: "Word document",
+    detail: "Its text, tables and pictures",
+    icon: "file-text",
+    priority: 70,
+    match: { extensions: ["docx", "docm", "dotx"], kinds: ["archive", "binary", "unknown"] },
+  },
+  {
+    id: SHEET_OPENER,
+    label: "Spreadsheet",
+    detail: "Its sheets, a page of rows at a time",
+    icon: "rows-2",
+    priority: 70,
+    match: { extensions: ["xlsx", "xlsm", "xlsb", "xls", "ods"], kinds: ["archive", "binary", "unknown"] },
   },
   {
     id: LARGE_OPENER,
@@ -183,7 +226,7 @@ function schemeOf(path: string): string | null {
 
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
 const ARCHIVE_EXTENSIONS = ["zip", "tar", "tar.gz", "tgz", "tar.bz2", "tar.xz", "gz", "7z", "rar", "jar"];
-const BINARY_EXTENSIONS = ["bin", "exe", "dll", "so", "dylib", "o", "a", "class", "wasm", "pdf", "woff", "woff2", "ttf", "otf", "sqlite", "db", "pyc"];
+const BINARY_EXTENSIONS = ["bin", "exe", "dll", "so", "dylib", "o", "a", "class", "wasm", "pdf", "docx", "docm", "dotx", "xlsx", "xlsm", "xlsb", "xls", "ods", "woff", "woff2", "ttf", "otf", "sqlite", "db", "pyc"];
 
 /** A guess from the name alone, for when nothing has looked inside. */
 export function guessKind(path: string): ResourceKind {

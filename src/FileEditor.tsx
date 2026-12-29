@@ -35,7 +35,7 @@ import {
   HEX_OPENER,
   isViewerPath,
   LARGE_OPENER,
-  MARKDOWN_OPENER,
+  isPreviewable, isPreviewOpener,
   rankOpeners,
   isPackageOpener,
   resourceFromOpenError,
@@ -568,7 +568,7 @@ export function createFileEditor(
       return open(viewerTarget(path), location, recordHistory, preview, openerId ?? shown?.opener);
     }
     const origin = recordHistory ? await currentLocation() : null;
-    if (openerId === MARKDOWN_OPENER && markdownPreviewHandler) {
+    if (isPreviewOpener(openerId) && markdownPreviewHandler) {
       markdownPreviewHandler(path);
       return;
     }
@@ -593,7 +593,7 @@ export function createFileEditor(
       await openLarge(path);
       return;
     }
-    if (opener?.id === MARKDOWN_OPENER && markdownPreviewHandler) {
+    if (isPreviewOpener(opener?.id) && markdownPreviewHandler) {
       markdownPreviewHandler(path);
       return;
     }
@@ -2431,7 +2431,7 @@ export function FileEditor(props: {
                           props.onFileAdded?.(path);
                           perform(editor.open(path));
                         },
-                        onError: props.onError,
+                        onError: props.onError, openFile: (path) => editor.open(path),
                       }}
                     />
                   </View>
@@ -2488,7 +2488,7 @@ export function FileEditor(props: {
                       <IconButton testID={isSelected() ? "run-file" : "run-file-" + panel.id} icon="play" label={t("run.file")} tooltip={t("run.file")}
                         size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onRun?.(panel.id)} />
                     </If>
-                    <If when={isMarkdownFile(panel.id)}>
+                    <If when={isPreviewable(panel.id)}>
                       <IconButton testID={isSelected() ? "markdown-open-preview" : "markdown-open-preview-" + panel.id} icon="columns-2" label={t("command.toggleMarkdownSplit")} tooltip={t("command.toggleMarkdownSplit")}
                         size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenPreview?.(panel.id)} />
                     </If>

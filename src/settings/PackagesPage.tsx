@@ -42,9 +42,12 @@ export function PackagesPage(props: {
       updates.set({});
     }
   }
-  // Asks the sources once the page shows, and again when Reload is pressed.
+  // Once the page shows: packages may have been added from the command line
+  // since the workspace opened, and the sources may have newer versions.
   effect(() => {
-    if (props.hasWorkspace) void look();
+    if (!props.hasWorkspace) return;
+    queueMicrotask(props.onReload);
+    void look();
   });
 
   async function browse() {

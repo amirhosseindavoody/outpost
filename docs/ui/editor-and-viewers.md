@@ -31,6 +31,10 @@ Every viewer has a bar with what the file is (rows and columns, pixel size, byte
 | --- | --- |
 | ![Table viewer](../images/viewer-table.png) | **Table**: CSV, TSV and similar files, 200 rows a page, with a row number column. Pages through files of any size. |
 | ![Image viewer](../images/viewer-image.png) | **Image**: PNG, JPEG, GIF, WebP and SVG fitted to the pane. `Ctrl` with the wheel, or a pinch, zooms at the pointer; the wheel or a drag moves. The bar has **−**, the scale and **+**; click the scale to switch between fitted and actual size. |
+| | **PDF**: the pages under one another, with the page you are on, buttons to the one before and after, and the image viewer's zoom. |
+| | **LaTeX preview**: the pages of a `.tex` file beside its source. `Ctrl+Shift+M` or the columns button opens it, and saving typesets again. The first error shows below the pages; press it to go to its line. |
+| | **Word document**: the text of a `.docx` with headings, lists, tables, links and pictures. |
+| | **Spreadsheet**: Excel and OpenDocument files like the table viewer, with the file's sheets in the bar. |
 | ![Hex viewer](../images/viewer-hex.png) | **Hex**: offsets, bytes and printable text, a page at a time, with **Go to offset**. |
 | ![Archive viewer](../images/viewer-archive.png) | **Archive**: a zip or tar file as a folder tree. Click a text member to read it; **Extract** copies one next to the archive. |
 | ![Colored output viewer](../images/viewer-colored-output.png) | **Colored output**: a log with terminal colors, drawn in color with the other escape codes removed. |

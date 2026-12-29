@@ -7,6 +7,8 @@ pub mod agentguide;
 pub mod base64;
 pub mod blockcli;
 pub mod digest;
+mod documents;
+pub use documents::*;
 mod packages;
 pub use packages::*;
 pub mod format;
@@ -643,6 +645,12 @@ pub enum Request {
         update: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         only: Vec<String>,
+    },
+    /// Read a document that isn't text. Answers `document`.
+    Document {
+        path: String,
+        #[serde(flatten)]
+        op: DocumentOp,
     },
     /// The official packages. Answers `package_offers`.
     PackageCatalog,
@@ -1493,6 +1501,10 @@ pub enum Response {
     Packages {
         packages: Vec<PackageInfo>,
     },
+    Document {
+        #[serde(flatten)]
+        reply: DocumentReply,
+    },
     PackageOffers {
         offers: Vec<PackageOffer>,
     },
@@ -2202,6 +2214,7 @@ mod tests {
                 only: vec!["notes".into()],
             },
             Request::PackageCatalog,
+            Request::Document { path: "a.pdf".into(), op: DocumentOp::Page { page: 1, width: 800, typeset: false } },
             Request::PackageUpdates,
             Request::UninstallPackage { id: "notes".into() },
             Request::PackageSettings { id: "notes".into() },

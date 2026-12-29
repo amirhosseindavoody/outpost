@@ -52,6 +52,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `agent/` | Agent sessions: ACP, Codex and Claude JSON lines, processes, the mock agent. |
 | `agent_setup.rs` | Teach agents to use outpost: stub skills and session hooks. |
 | `blocks.rs` | The block registry: kinds, methods, schemas, `block_call`. |
+| `documents.rs` | PDF pages (`documents/pdf.rs`, with poppler), LaTeX (`latex.rs`), Word (`word.rs`) and spreadsheets (`sheet.rs`), sent as pictures, Markdown and rows. |
 | `packages.rs` | Packages: the switches per workspace, settings and requirements. `packages/check.rs` reads manifests, and `packages/install.rs` installs from the official list, Git, a folder or a ZIP. |
 | `runtime.rs` | Package blocks as long-lived programs: start, calls, views, services that start with the workspace. |
 | `watch.rs` | The folder watch: what changed on disk, in batches, for the event streams and the bus. |
