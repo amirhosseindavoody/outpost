@@ -2,6 +2,9 @@
 //! which Windows has too.
 
 mod detached;
+mod login;
+
+pub use login::{command, login_path};
 
 use std::env;
 use std::ffi::OsStr;

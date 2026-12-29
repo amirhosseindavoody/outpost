@@ -110,6 +110,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 82 | Command line | Add a folder to the current window | has | `outpost open <folder>`, or `outpost -a <folder>` |
 | 83 | Command line | `file line column` as separate words | has | |
 | 93 | Command line | Install the command from the app, on macOS and for the AppImage | has | "Terminal command: Install outpost" in the palette |
+| 94 | Command line | Keep the shell's environment on macOS (`--new-instance`) | has | `outpost` opens the window itself, so it always does. Opened from the Finder, the app takes `PATH` from your login shell |
 | 84 | Platforms | macOS app | has | From the next release on, for Apple silicon and Intel; built, tested and opened on GitHub's Macs. Unsigned, so macOS asks before the first start |
 | 85 | Platforms | Linux app packages (AppImage, deb, rpm, Arch) | has | From the next release on |
 | 86 | Platforms | Linux ARM64 | has | From the next release on; built, installed and opened on an ARM64 computer |
