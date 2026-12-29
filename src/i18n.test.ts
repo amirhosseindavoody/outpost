@@ -4,6 +4,8 @@ import { createI18n, englishText, interpolate, isRtl, localizeCommand, resolveDi
 import { de } from "./locales/de";
 import { en } from "./locales/en";
 import { fa } from "./locales/fa";
+import { zhHans } from "./locales/zhHans";
+import { zhHant } from "./locales/zhHant";
 
 const catalogs: Record<string, Catalog> = {
   "de-AT": { hello: "Servus {name}" },
@@ -74,14 +76,23 @@ function messageShape(message: Message): string {
   return typeof message === "string" ? "string" : "plural";
 }
 
-test("de and fa have exactly the keys in en, with the same message shape", () => {
+test("every catalog has exactly the keys in en, with the same message shape", () => {
   const english = Object.keys(en).sort();
-  expect(Object.keys(de).sort()).toEqual(english);
-  expect(Object.keys(fa).sort()).toEqual(english);
-  for (const key of english) {
-    expect(messageShape(de[key])).toBe(messageShape(en[key]));
-    expect(messageShape(fa[key])).toBe(messageShape(en[key]));
+  const params = (message: Message) => [...JSON.stringify(message).matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  for (const catalog of [de, fa, zhHans, zhHant]) {
+    expect(Object.keys(catalog).sort()).toEqual(english);
+    for (const key of english) {
+      expect(messageShape(catalog[key]!)).toBe(messageShape(en[key]!));
+      expect([key, new Set(params(catalog[key]!))]).toEqual([key, new Set(params(en[key]!))]);
+    }
   }
+});
+
+test("Chinese goes by script, whatever the region", () => {
+  const catalogs = { en, "zh-Hans": zhHans, "zh-Hant": zhHant };
+  const title = (locale: string) => createI18n(catalogs, resolveDisplayLocale("auto", locale)).t("settings.title");
+  for (const locale of ["zh", "zh_CN.UTF-8", "zh_SG", "zh-Hans-HK"]) expect(title(locale)).toBe("设置");
+  for (const locale of ["zh_TW.UTF-8", "zh_HK", "zh-Hant", "zh_MO"]) expect(title(locale)).toBe("設定");
 });
 
 test("palette search matches the English title and the translated title", () => {

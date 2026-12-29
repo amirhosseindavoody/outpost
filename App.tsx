@@ -2614,6 +2614,8 @@ function App() {
     ["en", "language.en"],
     ["de", "language.de"],
     ["fa", "language.fa"],
+    ["zh-Hans", "language.zhHans"],
+    ["zh-Hant", "language.zhHant"],
   ] as const;
 
   function displayLanguageCommands(): Command[] {

@@ -17,7 +17,7 @@
 │   ├── search/              the workspace search, its dialog and the replace preview
 │   ├── settings/            the package manager and the switches for whole parts
 │   ├── testing/             stand-ins for the native module, for tests that open the whole app
-│   └── locales/             English, German and Persian strings
+│   └── locales/             English, German, Persian and Chinese strings
 ├── crates/
 │   ├── outpost-protocol/    frames, requests, responses, events, block CLI
 │   ├── outpostd/            the daemon

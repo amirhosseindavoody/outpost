@@ -9,6 +9,8 @@ export const de: Catalog = {
   "language.en": "Englisch",
   "language.de": "Deutsch",
   "language.fa": "فارسی",
+  "language.zhHans": "简体中文",
+  "language.zhHant": "繁體中文",
   "command.quickOpen": "Schnell öffnen",
   "command.openActiveWith": "Aktive Datei öffnen mit…",
   "command.newExplorer": "Neuen Explorer öffnen",

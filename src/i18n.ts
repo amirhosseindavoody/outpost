@@ -2,6 +2,8 @@ import { WorkspaceHost } from "outpost-native";
 import { de } from "./locales/de";
 import { en } from "./locales/en";
 import { fa } from "./locales/fa";
+import { zhHans } from "./locales/zhHans";
+import { zhHant } from "./locales/zhHant";
 
 /** A catalog entry is a string, or `{ one, other }` chosen with `params.count`. */
 export type Message = string | { one: string; other: string };
@@ -9,7 +11,7 @@ export type Catalog = Record<string, Message>;
 export type MessageParams = Record<string, string | number>;
 export type PluralSelect = (locale: string, count: number) => string | null;
 
-const bundled = { en, de, fa } satisfies Record<string, Catalog>;
+const bundled = { en, de, fa, "zh-Hans": zhHans, "zh-Hant": zhHant } satisfies Record<string, Catalog>;
 const RTL = new Set(["fa", "ar", "he"]);
 
 /** `de_AT.UTF-8` becomes `de-AT`. `C` and `POSIX` become empty. */
@@ -48,6 +50,8 @@ function localeCandidates(locale: string): string[] {
     if (value && !candidates.includes(value)) candidates.push(value);
   };
   push(tag);
+  // Chinese goes by its script: `zh-TW` and `zh-Hant-HK` are Traditional, `zh` and `zh-CN` Simplified.
+  if (languageBase(tag) === "zh") push(/-(hant|tw|hk|mo)\b/i.test(tag) && !/-hans\b/i.test(tag) ? "zh-Hant" : "zh-Hans");
   if (tag) push(languageBase(tag));
   push("en");
   return candidates;

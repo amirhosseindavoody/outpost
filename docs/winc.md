@@ -99,7 +99,7 @@ Winc read at commit `aed4f07` (its README, 228 lines, and its source). Outpost w
 | 71 | Plugins | Update checks | lacks | Update by hand |
 | 72 | Interface | Light and dark themes | has | |
 | 73 | Interface | Themes from JSON | has | Needs a restart |
-| 74 | Interface | English, Simplified and Traditional Chinese | part | English, German, Persian |
+| 74 | Interface | English, Simplified and Traditional Chinese | has | And German and Persian |
 | 75 | Modules | Turn Git, terminal, SSH, LSP, plugins off | has | Settings, Parts; agents too |
 | 76 | Modules | First-launch setup page | has | Theme, language and parts |
 | 77 | Updates | Signed updates in the app | part | `outpost update` on Linux checks a SHA-256; nothing on Windows |
