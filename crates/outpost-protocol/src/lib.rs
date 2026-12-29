@@ -745,12 +745,8 @@ pub enum ClientCommand {
         wait: bool,
     },
     /// A folder for the window to add to its workspaces and show.
-    OpenFolder {
-        path: String,
-    },
-    RunAction {
-        action: String,
-    },
+    OpenFolder { path: String },
+    RunAction { action: String },
     ShowBuffer {
         title: String,
         text: String,
