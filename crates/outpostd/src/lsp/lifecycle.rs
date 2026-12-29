@@ -223,6 +223,7 @@ impl WorkspaceState {
                 if (!languages.is_empty() || servers.has_work())
                     && let Ok(config) = config.lock().map(|state| state.config().lsp.clone())
                 {
+                    let config = config.for_workspace_lately(&servers.root);
                     if !languages.is_empty() && crate::trust::is_trusted(&servers.root) {
                         servers.prefetch(&config, &languages);
                     }

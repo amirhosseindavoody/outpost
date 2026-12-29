@@ -1,13 +1,13 @@
 use anyhow::{Context, Result};
 use outpost_protocol::TrustChoice;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdout, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -99,9 +99,39 @@ pub fn detect(root: &Path) -> EnvironmentReport {
     }
 }
 
+/// What a program started for the workspace gets on top of the daemon's
+/// environment; an error when the workspace is blocked.
+pub fn workspace_env(workspace: &crate::workspace::Workspace) -> Result<Vec<(String, String)>> {
+    let choice = choice_for(workspace.path());
+    if choice == TrustChoice::Blocked {
+        anyhow::bail!("workspace is blocked");
+    }
+    Ok(terminal_env(workspace.path(), choice))
+}
+
 pub fn terminal_env(root: &Path, choice: TrustChoice) -> Vec<(String, String)> {
     let path = env::var_os("PATH");
     load_terminal_env(root, choice, path.as_deref(), ACTIVATION_TIMEOUT)
+}
+
+type Environment = Vec<(String, String)>;
+
+/// [`terminal_env`] of a workspace, kept for a minute since some tools take a
+/// while to say it.
+pub fn kept_env(root: &Path) -> Environment {
+    static KEPT: LazyLock<Mutex<HashMap<PathBuf, (Instant, Environment)>>> =
+        LazyLock::new(Mutex::default);
+    const AGE: Duration = Duration::from_secs(60);
+    if let Some((read, environment)) = KEPT.lock().unwrap().get(root)
+        && read.elapsed() < AGE
+    {
+        return environment.clone();
+    }
+    let environment = terminal_env(root, choice_for(root));
+    let mut kept = KEPT.lock().unwrap();
+    kept.retain(|_, (read, _)| read.elapsed() < AGE);
+    kept.insert(root.to_owned(), (Instant::now(), environment.clone()));
+    environment
 }
 
 fn load_terminal_env(

@@ -30,6 +30,8 @@ export type LspServerEntry = Pick<LspServerConfig, "name"> &
     enabled?: boolean;
     path?: string;
     preferPath?: boolean;
+    /** The server's commands that may run when a file is saved. */
+    commandsOnSave?: string[];
   };
 
 export type BuiltInLspName = "tombi" | "ruff" | "ty";
@@ -46,6 +48,7 @@ export type LspUiEntry = {
   timeoutMs?: number;
   path?: string;
   preferPath?: boolean;
+  commandsOnSave?: string[];
   hasEnabledSetting?: boolean;
 };
 
@@ -58,6 +61,8 @@ export type EffectiveSettings = {
   trimTrailingWhitespace: boolean;
   insertFinalNewline: boolean;
   showWhitespaces: boolean;
+  /** `editor.inlayHints`: types and parameter names from the language server, on unless turned off. */
+  inlayHints: boolean;
   indentGuides: boolean;
   rulers: number[];
   hiddenPatterns: string[];
@@ -73,9 +78,16 @@ export type EffectiveSettings = {
   /** `roles`: the block kind that fills a role (such as `explorer`), the client's over the workspace's. */
   roles: Record<string, string>;
   fileAssociations: Record<string, string>;
+  /** `editor.codeActionsOnSave`: kinds such as `source.organizeImports` to run on a save by hand. */
+  codeActionsOnSave: string[];
+  /** `editor.formatters`: a program, `server` or `off` by extension, the workspace's over the client's. */
+  formatters: Record<string, string>;
   /** `git.commitWith`: commits hold what is staged, or the files ticked in Source Control. */
   commitWith: "staged" | "ticked";
 };
+
+/** The workspace's own settings, in the workspace. */
+export const WORKSPACE_SETTINGS_FILE = ".outpost/settings.json";
 
 export const DEFAULT_FONT_SIZE = 13;
 export const DEFAULT_ZOOM = 100;
@@ -252,6 +264,7 @@ export function resolveEffectiveSettings(
     : typeof clientEditor.insertFinalNewline === "boolean"
       ? clientEditor.insertFinalNewline
       : false;
+  const inlayHints = (typeof workspaceEditor.inlayHints === "boolean" ? workspaceEditor.inlayHints : clientEditor.inlayHints) !== false;
   const showWhitespaces = typeof workspaceEditor.showWhitespaces === "boolean"
     ? workspaceEditor.showWhitespaces
     : typeof clientEditor.showWhitespaces === "boolean"
@@ -281,6 +294,7 @@ export function resolveEffectiveSettings(
     trimTrailingWhitespace,
     insertFinalNewline,
     showWhitespaces,
+    inlayHints,
     indentGuides,
     rulers,
     hiddenPatterns,
@@ -292,8 +306,19 @@ export function resolveEffectiveSettings(
     openers: parseOpenerOverrides(client, workspace),
     roles: { ...roleChoices(workspace), ...roleChoices(client) },
     fileAssociations: { ...associationsFrom(client), ...associationsFrom(workspace) },
+    codeActionsOnSave: (validStringList(workspaceEditor.codeActionsOnSave) ?? validStringList(clientEditor.codeActionsOnSave) ?? [])
+      .filter((kind) => /^source(\.\w+)+$/.test(kind)).slice(0, 8),
+    formatters: { ...formatterChoices(clientEditor.formatters), ...formatterChoices(workspaceEditor.formatters) },
     commitWith: isPlainObject(client.git) && client.git.commitWith === "ticked" ? "ticked" : "staged",
   };
+}
+
+/** `{"editor": {"formatters": {"py": "black", "md": "off"}}}`. */
+function formatterChoices(value: unknown): Record<string, string> {
+  if (!isPlainObject(value)) return {};
+  return Object.fromEntries(Object.entries(value)
+    .filter(([, name]) => typeof name === "string" && /^[a-z][a-z0-9-]*$/.test(name))
+    .map(([extension, name]) => [extension.replace(/^\./, "").toLowerCase(), name as string]));
 }
 
 /** `{"roles": {"explorer": "dev.example.tree/tree"}}`: which kind fills each role. */
@@ -510,6 +535,7 @@ export function parseLspUi(daemonObj: Record<string, unknown>): {
       ...(typeof match?.timeout_ms === "number" ? { timeoutMs: match.timeout_ms } : {}),
       ...(typeof match?.path === "string" ? { path: match.path } : {}),
       ...(typeof match?.preferPath === "boolean" ? { preferPath: match.preferPath } : {}),
+      ...(Array.isArray(match?.commandsOnSave) ? { commandsOnSave: match.commandsOnSave } : {}),
       ...(typeof match?.enabled === "boolean" ? { hasEnabledSetting: true } : {}),
     };
   });
@@ -541,6 +567,7 @@ export function applyLspUi(
       ...(entry.hasEnabledSetting || !entry.enabled ? { enabled: entry.enabled } : {}),
       ...(entry.path === undefined ? {} : { path: entry.path }),
       ...(entry.preferPath === undefined ? {} : { preferPath: entry.preferPath }),
+      ...(entry.commandsOnSave === undefined ? {} : { commandsOnSave: entry.commandsOnSave }),
     });
   }
   for (const extra of custom) {

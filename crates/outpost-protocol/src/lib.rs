@@ -6,13 +6,16 @@ use std::io::{self, Read, Write};
 pub mod agentguide;
 pub mod base64;
 pub mod blockcli;
+pub mod format;
 pub mod git;
+pub mod lsp;
 #[cfg(unix)]
 pub mod local;
 pub mod patch;
 pub mod window;
 
 pub use git::*;
+pub use lsp::*;
 
 pub const VERSION: u32 = 60;
 /// Maximum `show_buffer` text, in bytes.
@@ -202,6 +205,18 @@ pub enum Request {
     WorkspaceTrust,
     WorkspaceTrustSet {
         choice: TrustChoice,
+    },
+    /// Format a whole file's text with a program such as Prettier or Black.
+    /// Trusted workspaces only.
+    FormatText {
+        path: String,
+        text: String,
+        choice: format::FormatChoice,
+    },
+    /// The language servers the project picks. `answer` allows or refuses them.
+    LspSelect {
+        #[serde(default)]
+        answer: Option<bool>,
     },
     /// Git requests added since protocol 60; see [`git::GitRequest`].
     Git {
@@ -438,6 +453,13 @@ pub enum Request {
         arguments: Vec<serde_json::Value>,
         #[serde(default)]
         known_revisions: Vec<BufferRevision>,
+    },
+    /// Run the code actions of `kinds` over a file about to be saved; answers
+    /// as `LspExecuteCommand` does.
+    LspSaveActions {
+        path: String,
+        language: String,
+        kinds: Vec<String>,
     },
     LspWorkspaceEditPreview {
         #[serde(default)]
@@ -707,25 +729,6 @@ pub enum StreamEvent {
     ClientCommands { commands: Vec<QueuedClientCommand> },
     /// A stream frame the daemon could not use.
     Error { message: String },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LspInstallStage {
-    Downloading,
-    Verifying,
-    Extracting,
-    Ready,
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LspInstallStatus {
-    pub server: String,
-    pub version: String,
-    pub stage: LspInstallStage,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
 }
 
 /// A command from the CLI for an open outpost window.
@@ -1003,23 +1006,6 @@ pub struct TerminalSize {
     pub cols: u16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LspFeature {
-    Diagnostics,
-    Hover,
-    Completion,
-    SignatureHelp,
-    Definition,
-    References,
-    Implementation,
-    DocumentSymbols,
-    WorkspaceSymbols,
-    Rename,
-    CodeActions,
-    Formatting,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BufferRevision {
     pub path: String,
@@ -1079,70 +1065,6 @@ pub struct WorkspaceEditBufferUpdate {
     pub read_only: bool,
     #[serde(default)]
     pub lossy: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LspPosition {
-    pub line: u32,
-    pub character: u32,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LspDiagnosticReport {
-    pub path: String,
-    pub server: String,
-    pub revision: Option<u64>,
-    pub items: serde_json::Value,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LspServerResult {
-    pub name: String,
-    pub result: Option<serde_json::Value>,
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LspServerState {
-    Stopped,
-    Running,
-    Restarting,
-    Error,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LspServerAction {
-    Start,
-    Stop,
-    Restart,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LspServerInfo {
-    pub name: String,
-    pub command: String,
-    pub languages: Vec<String>,
-    pub features: Vec<LspFeature>,
-    pub state: LspServerState,
-    #[serde(default)]
-    pub pid: Option<u32>,
-    #[serde(default)]
-    pub last_error: Option<String>,
-    #[serde(default)]
-    pub progress: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub install: Option<LspInstallStatus>,
-    pub log_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LspLogEntry {
-    pub timestamp_secs: u64,
-    pub source: String,
-    pub level: String,
-    pub message: String,
 }
 
 /// The most `FsReadRange` returns in one reply.
@@ -1809,6 +1731,14 @@ pub enum Response {
     },
     Git {
         reply: GitReply,
+    },
+    LspSelection {
+        selection: LspSelection,
+    },
+    /// `formatter` is `None` when no formatter takes the file.
+    Formatted {
+        formatter: Option<String>,
+        text: String,
     },
     GitStatus {
         repo: bool,

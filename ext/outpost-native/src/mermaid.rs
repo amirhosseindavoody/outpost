@@ -64,6 +64,14 @@ pub(crate) fn fonts() -> Arc<usvg::fontdb::Database> {
         .clone()
 }
 
+/// The font for text that names none. usvg takes its default as a font's own
+/// name, so "sans-serif" there would find nothing and draw no text.
+pub(crate) fn default_family() -> String {
+    let fonts = fonts();
+    let family = usvg::fontdb::Family::SansSerif;
+    fonts.family_name(&family).to_owned()
+}
+
 fn theme(palette: &Palette) -> Theme {
     let mut theme = if palette.dark {
         Theme::dark()

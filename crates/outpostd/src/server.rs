@@ -258,45 +258,6 @@ struct Session {
     watched: Option<Arc<crate::watch::Watched>>,
 }
 
-fn read_lsp_config(config: &Mutex<ConfigState>) -> Result<crate::lsp::Config> {
-    Ok(config
-        .lock()
-        .map_err(|_| anyhow!("daemon configuration unavailable"))?
-        .config()
-        .lsp
-        .clone())
-}
-
-fn checked_lsp_document(
-    workspace: &Workspace,
-    buffers: &Mutex<Buffers>,
-    config: &Mutex<ConfigState>,
-    path: &str,
-    revision: u64,
-) -> Result<(String, String, crate::lsp::Config)> {
-    ensure!(
-        !crate::buffer::is_untitled(path),
-        "language features require a saved workspace path"
-    );
-    let snapshot = buffers
-        .lock()
-        .map_err(|_| anyhow!("buffer state unavailable"))?
-        .open(workspace, path)?;
-    let Response::Buffer {
-        path,
-        text,
-        revision: current,
-        ..
-    } = snapshot
-    else {
-        unreachable!("buffer open always returns a snapshot")
-    };
-    ensure!(current == revision, "stale language request revision");
-    let lsp_config = read_lsp_config(config)?
-        .with_package_servers(crate::packages::language_servers(workspace.path()));
-    Ok((path, text, lsp_config))
-}
-
 fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<Response> {
     let choice = crate::trust::choice_for(workspace.path());
     let report = crate::trust::detect(workspace.path());
@@ -306,14 +267,6 @@ fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<R
         environment_path: report.path.as_ref().map(|path| path.display().to_string()),
         applied: choice == outpost_protocol::TrustChoice::Trusted && report.applicable,
     })
-}
-
-fn terminal_environment(workspace: &crate::workspace::Workspace) -> Result<Vec<(String, String)>> {
-    let choice = crate::trust::choice_for(workspace.path());
-    if choice == outpost_protocol::TrustChoice::Blocked {
-        bail!("workspace is blocked");
-    }
-    Ok(crate::trust::terminal_env(workspace.path(), choice))
 }
 
 fn agent_command_visible(
@@ -580,7 +533,7 @@ impl Session {
                         .config()
                         .clone();
                     let workspace = self.workspace()?;
-                    let mut extra = terminal_environment(workspace)?;
+                    let mut extra = crate::trust::workspace_env(workspace)?;
                     extra.extend(crate::packages::environment(&found));
                     extra.push(("OUTPOST_BLOCK_KIND".into(), found.kind.clone()));
                     if let Some(path) = params.get("path").and_then(serde_json::Value::as_str) {
@@ -876,12 +829,10 @@ impl Session {
         self.lsp.as_ref().context("open a workspace first")
     }
 
-    /// The language servers to use: the configured ones, and those the
-    /// workspace's packages run.
     fn lsp_config(&self, config: &Mutex<ConfigState>) -> Result<crate::lsp::Config> {
-        let base = read_lsp_config(config)?;
+        let base = crate::lsp::read_config(config)?;
         Ok(match &self.workspace {
-            Some(workspace) => base.with_package_servers(crate::packages::language_servers(workspace.path())),
+            Some(workspace) => base.for_workspace(workspace.path()),
             None => base,
         })
     }
@@ -1462,6 +1413,15 @@ impl Session {
                 self.proposals.cancel(&proposal_id);
                 Response::Ok
             }
+            Request::LspSelect { answer } => {
+                let root = self.workspace()?.path().to_owned();
+                Response::LspSelection {
+                    selection: crate::lsp::selection(crate::lsp::read_config(config)?, &root, answer)?,
+                }
+            }
+            Request::FormatText { path, text, choice } => {
+                crate::formatters::respond(self.workspace()?, &path, &text, &choice)?
+            }
             Request::LspWorkspaceDiagnostics => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 if !crate::trust::is_trusted(workspace.path()) {
@@ -1493,7 +1453,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
-                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                    crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
                 self.lsp()?.request(
                     workspace,
                     &lsp_config,
@@ -1513,7 +1473,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
-                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                    crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
                 self.lsp()?.prepare_rename(
                     workspace,
                     &lsp_config,
@@ -1533,7 +1493,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
-                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                    crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
                 self.lsp()?.rename(
                     workspace,
                     &lsp_config,
@@ -1556,7 +1516,7 @@ impl Session {
             } => {
                 let workspace = self.workspace.as_ref().context("open a workspace first")?;
                 let (path, text, lsp_config) =
-                    checked_lsp_document(workspace, buffers, config, &path, revision)?;
+                    crate::lsp::checked_document(workspace, buffers, config, &path, revision)?;
                 self.lsp()?.code_actions(
                     workspace,
                     &lsp_config,
@@ -1591,7 +1551,18 @@ impl Session {
                     command,
                     arguments,
                     known_revisions,
+                    None,
                 )?
+            }
+            Request::LspSaveActions {
+                path,
+                language,
+                kinds,
+            } => {
+                let workspace = self.workspace.as_ref().context("open a workspace first")?;
+                let lsp_config = self.lsp_config(config)?;
+                self.lsp()?
+                    .save_actions(workspace, &lsp_config, buffers, &path, &language, &kinds)?
             }
             Request::LspWorkspaceEditPreview {
                 title,
@@ -1764,7 +1735,7 @@ impl Session {
                     .config()
                     .clone();
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let (shell, program) = Shell::spawn(workspace, &spawn_config, rows, cols, &extra)?;
                 self.shells.insert(id, shell);
                 self.next_id = next_id;
@@ -1833,7 +1804,7 @@ impl Session {
                     .config()
                     .clone();
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let session = state
                     .ptys()?
                     .spawn(workspace, &config, agent, size, &extra)?;
@@ -1889,7 +1860,7 @@ impl Session {
             Request::AgentCommands { commands } => {
                 let workspace = self.workspace()?;
                 ensure!(commands.len() <= 256, "too many agent commands");
-                let environment = terminal_environment(workspace)?;
+                let environment = crate::trust::workspace_env(workspace)?;
                 let path = environment
                     .iter()
                     .rev()
@@ -1919,7 +1890,7 @@ impl Session {
                     config.config().clone()
                 };
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let session = state.agents.start(
                     workspace,
                     &agents,
@@ -1940,7 +1911,7 @@ impl Session {
             }
             Request::AgentPrompt { id, text } => {
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let session = state.agents.prompt(workspace, &id, text, &extra)?;
                 Response::AgentUpdated { session }
             }
@@ -1969,7 +1940,7 @@ impl Session {
             }
             Request::AgentSideQuestion { id, text } => {
                 let workspace = self.workspace()?;
-                let extra = terminal_environment(workspace)?;
+                let extra = crate::trust::workspace_env(workspace)?;
                 let session = state.agents.side_question(workspace, &id, text, &extra)?;
                 Response::AgentStarted { session }
             }

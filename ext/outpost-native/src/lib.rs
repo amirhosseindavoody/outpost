@@ -10,6 +10,7 @@
 //! - `paste`: images pasted into a file, saved beside it,
 //! - `peers`: other hosts open in the same window, and copies between hosts.
 
+mod agents;
 mod config;
 mod connection;
 mod devcontainer;

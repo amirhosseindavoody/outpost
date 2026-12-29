@@ -4,6 +4,7 @@
 use crate::config::*;
 use crate::connection::*;
 use crate::devcontainer::*;
+use crate::agents::{agent_mock_enabled, command_visible};
 use crate::repositories::git_request;
 use crate::terminal::terminal_text;
 use nsh_core::prelude::*;
@@ -1114,18 +1115,8 @@ impl WorkspaceHost {
         line: Option<u32>,
         character: Option<u32>,
     ) -> Result<String, String> {
-        let feature = match feature.as_str() {
-            "diagnostics" => LspFeature::Diagnostics,
-            "hover" => LspFeature::Hover,
-            "completion" => LspFeature::Completion,
-            "signature_help" => LspFeature::SignatureHelp,
-            "definition" => LspFeature::Definition,
-            "references" => LspFeature::References,
-            "implementation" => LspFeature::Implementation,
-            "document_symbols" => LspFeature::DocumentSymbols,
-            "formatting" => LspFeature::Formatting,
-            _ => return Err("Unknown language server feature".into()),
-        };
+        let feature: LspFeature = serde_json::from_value(feature.into())
+            .map_err(|_| "Unknown language server feature")?;
         let position = line
             .zip(character)
             .map(|(line, character)| LspPosition { line, character });
@@ -1569,6 +1560,13 @@ impl WorkspaceHost {
     pub async fn git(request: String) -> Result<String, String> {
         let request = serde_json::from_str(&request).map_err(|error| error.to_string())?;
         git_request(Request::Git { request }).await
+    }
+
+    /// Send a request to the daemon beside the window's own, so that a slow
+    /// one holds nothing up: `src/daemon.ts` has the types.
+    pub async fn ask(request: String) -> Result<String, String> {
+        let request = serde_json::from_str(&request).map_err(|error| error.to_string())?;
+        background_request(&LANGUAGE_CLIENT, request).await
     }
 
     /// List Git worktrees for the open repository, including dirty and upstream counts.
@@ -2271,91 +2269,5 @@ fn parse_agent_backend(value: Option<String>) -> Result<Option<AgentBackend>, St
         "codex" => Ok(Some(AgentBackend::Codex)),
         "claude" => Ok(Some(AgentBackend::Claude)),
         other => Err(format!("Unsupported agent backend: {other}")),
-    }
-}
-
-fn agent_mock_enabled() -> bool {
-    mock_requested(std::env::var("OUTPOST_AGENT_MOCK").ok().as_deref()) || cfg!(debug_assertions)
-}
-
-fn mock_requested(value: Option<&str>) -> bool {
-    matches!(
-        value.map(str::trim),
-        Some("1") | Some("true") | Some("yes") | Some("on")
-    )
-}
-
-fn command_visible(command: &str, path_env: Option<&std::ffi::OsStr>) -> bool {
-    let trimmed = command.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let path = std::path::Path::new(trimmed);
-    if path.is_absolute() || trimmed.contains('/') || trimmed.contains('\\') {
-        return is_executable(path);
-    }
-    let Some(path_env) = path_env else {
-        return false;
-    };
-    std::env::split_paths(path_env).any(|dir| is_executable(&dir.join(trimmed)))
-}
-
-fn is_executable(path: &std::path::Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{command_visible, mock_requested};
-
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn mock_request_accepts_the_on_switches_only() {
-        assert!(mock_requested(Some("1")));
-        assert!(mock_requested(Some(" true ")));
-        assert!(mock_requested(Some("yes")));
-        assert!(mock_requested(Some("on")));
-        assert!(!mock_requested(Some("0")));
-        assert!(!mock_requested(Some("")));
-        assert!(!mock_requested(None));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn command_visible_finds_an_executable_on_path_and_absolute_files() {
-        use std::fs;
-        let temp = std::env::temp_dir().join(format!("outpost-agent-path-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp);
-        fs::create_dir_all(&temp).unwrap();
-        let bin = temp.join("mock-agent");
-        fs::write(&bin, b"#!/bin/sh\n").unwrap();
-        let mut permissions = fs::metadata(&bin).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&bin, permissions).unwrap();
-        let missed = temp.join("not-executable");
-        fs::write(&missed, b"nope").unwrap();
-
-        assert!(command_visible("mock-agent", Some(temp.as_os_str())));
-        assert!(!command_visible("missing", Some(temp.as_os_str())));
-        assert!(command_visible(bin.to_str().unwrap(), None));
-        assert!(!command_visible(missed.to_str().unwrap(), None));
-        assert!(!command_visible("  ", Some(temp.as_os_str())));
-        let _ = fs::remove_dir_all(&temp);
     }
 }

@@ -216,10 +216,12 @@ export function SettingsView(props: {
   const localTerminalFontSize = signal("");
   const localWordWrap = signal(false);
   const localFormatOnSave = signal(false);
+  const localSaveActions = signal<string[]>([]);
   const localAutoSave = signal(false);
   const localTrimTrailing = signal(false);
   const localFinalNewline = signal(false);
   const localShowWhitespaces = signal(false);
+  const localInlayHints = signal(true);
   const localIndentGuides = signal(true);
   const localRulers = signal("");
   const localHiddenPatterns = signal("");
@@ -262,10 +264,12 @@ export function SettingsView(props: {
     localTerminalFontSize.set(typeof term.fontSize === "number" ? String(term.fontSize) : "");
     localWordWrap.set(ed.wordWrap === true);
     localFormatOnSave.set(ed.formatOnSave === true);
+    localSaveActions.set(Array.isArray(ed.codeActionsOnSave) ? ed.codeActionsOnSave.filter((kind) => typeof kind === "string") : []);
     localAutoSave.set(ed.autoSave === true);
     localTrimTrailing.set(ed.trimTrailingWhitespace === true);
     localFinalNewline.set(ed.insertFinalNewline === true);
     localShowWhitespaces.set(ed.showWhitespaces === true);
+    localInlayHints.set(ed.inlayHints !== false);
     localIndentGuides.set(ed.indentGuides !== false);
     localRulers.set(Array.isArray(ed.rulers) ? formatRulerText(ed.rulers.filter((item): item is number => typeof item === "number")) : "");
     localHiddenPatterns.set(Array.isArray(exp.hiddenPatterns)
@@ -361,6 +365,7 @@ export function SettingsView(props: {
       setOrDelete(editor, "fontSize", parseOptionalFontSize(localEditorFontSize(), "Editor font size"));
       if (localWordWrap()) editor.wordWrap = true;
       else if ("wordWrap" in editor) editor.wordWrap = false;
+      setOrDelete(editor, "codeActionsOnSave", localSaveActions().length ? localSaveActions() : undefined);
       if (localFormatOnSave()) editor.formatOnSave = true;
       else if ("formatOnSave" in editor) editor.formatOnSave = false;
       if (localAutoSave()) editor.autoSave = true;
@@ -369,6 +374,7 @@ export function SettingsView(props: {
       else if ("trimTrailingWhitespace" in editor) editor.trimTrailingWhitespace = false;
       if (localFinalNewline()) editor.insertFinalNewline = true;
       else if ("insertFinalNewline" in editor) editor.insertFinalNewline = false;
+      setOrDelete(editor, "inlayHints", localInlayHints() ? undefined : false);
       if (localShowWhitespaces()) editor.showWhitespaces = true;
       else if ("showWhitespaces" in editor) editor.showWhitespaces = false;
       if (localIndentGuides()) delete editor.indentGuides;
@@ -692,6 +698,17 @@ export function SettingsView(props: {
                         onChange={(checked) => localFormatOnSave.set(checked)}
                       />
                     </SettingRow>
+                    <Each of={[["source.organizeImports", "organizeOnSave"], ["source.fixAll", "fixOnSave"]] as const} key={([kind]) => kind}>
+                      {(row) => {
+                        const [kind, name] = row();
+                        return (
+                          <SettingRow label={t(`settings.label.${name}`)} description={t(`settings.description.${name}`)}>
+                            <SettingSwitch testID={"settings-local-" + kind} label={t(`settings.label.${name}`)} checked={localSaveActions().includes(kind)}
+                              onChange={(checked) => localSaveActions.set([...localSaveActions().filter((item) => item !== kind), ...(checked ? [kind] : [])])} />
+                          </SettingRow>
+                        );
+                      }}
+                    </Each>
                     <SettingRow label={t("settings.label.autoSave")} description="Save a changed file one second after the last edit.">
                       <SettingSwitch
                         testID="settings-local-auto-save"
@@ -707,6 +724,9 @@ export function SettingsView(props: {
                         checked={localTrimTrailing()}
                         onChange={(checked) => localTrimTrailing.set(checked)}
                       />
+                    </SettingRow>
+                    <SettingRow label={t("settings.label.inlayHints")} description={t("settings.description.inlayHints")}>
+                      <SettingSwitch testID="settings-local-inlay-hints" label={t("settings.label.inlayHints")} checked={localInlayHints()} onChange={(checked) => localInlayHints.set(checked)} />
                     </SettingRow>
                     <SettingRow label={t("settings.label.showWhitespace")} description="Show spaces and tabs in the editor.">
                       <SettingSwitch

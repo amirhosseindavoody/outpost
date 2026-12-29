@@ -16,7 +16,7 @@ import {
 } from "./panelSize";
 import { sanitizeTerminalScrollback, type SavedTerminalScrollback } from "./terminalScroll";
 import { sanitizeEditorExtras, type PersistedEditorExtras } from "./editorExtras";
-import { sanitizeActiveTour, type ActiveTour } from "./tours";
+import { sanitizeActiveTour, type ActiveTour } from "./tours/files";
 
 export type Sidebar = "explorer" | "git" | "agents" | "search" | "tours";
 

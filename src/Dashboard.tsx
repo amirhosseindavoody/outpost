@@ -2,7 +2,7 @@ import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { IconButton } from "./Icon";
 import { t } from "./i18n";
-import type { CodeTour } from "./tours";
+import type { CodeTour } from "./tours/files";
 import { colors, fontSize, layout, radius, space } from "./theme";
 import type { WorkspaceCommand } from "./run/commands";
 

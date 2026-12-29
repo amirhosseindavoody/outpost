@@ -1032,7 +1032,7 @@ while True:
         assert td_caps['completion']['completionItem']['insertReplaceSupport'] is True
         assert 'signatureHelp' in td_caps
         assert td_caps['synchronization']['didSave'] is True
-        send({'jsonrpc':'2.0','id':msg['id'],'result':{'capabilities':{'positionEncoding':'utf-16','textDocumentSync':1}}})
+        send({'jsonrpc':'2.0','id':msg['id'],'result':{'capabilities':{'positionEncoding':'utf-16','textDocumentSync':1,'inlayHintProvider':True}}})
     elif method == 'textDocument/didOpen':
         doc = params['textDocument']
         version, uri, text = doc['version'], doc['uri'], doc['text']
@@ -1053,6 +1053,9 @@ while True:
         send({'jsonrpc':'2.0','id':msg['id'],'result':[{'uri':uri,'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':3}}},{'uri':'file:///etc/passwd','range':{'start':{'line':0,'character':0},'end':{'line':0,'character':1}}}]})
     elif method == 'textDocument/implementation':
         send({'jsonrpc':'2.0','id':msg['id'],'result':[{'targetUri':uri,'targetRange':{'start':{'line':1,'character':2},'end':{'line':1,'character':6}},'targetSelectionRange':{'start':{'line':1,'character':2},'end':{'line':1,'character':6}}}]})
+    elif method == 'textDocument/inlayHint':
+        assert params['range']['start'] == {'line':0,'character':0}
+        send({'jsonrpc':'2.0','id':msg['id'],'result':[{'position':params['range']['end'],'label':': int'}]})
     elif method == 'textDocument/documentSymbol':
         send({'jsonrpc':'2.0','id':msg['id'],'result':[{'name':'greet','kind':12,'range':{'start':{'line':0,'character':0},'end':{'line':1,'character':0}},'selectionRange':{'start':{'line':0,'character':4},'end':{'line':0,'character':9}},'children':[{'name':'inner','kind':13,'range':{'start':{'line':0,'character':10},'end':{'line':0,'character':15}},'selectionRange':{'start':{'line':0,'character':10},'end':{'line':0,'character':15}}}]}]})
     elif method == 'workspace/symbol':
@@ -1247,6 +1250,14 @@ while True:
         servers[0].result.as_ref().unwrap()[0]["children"][0]["name"],
         "inner"
     );
+    // The hints of the whole file, from a server whose config lists only hover.
+    let Response::LspResult { servers, .. } = client.request(request(2, LspFeature::InlayHints))
+    else {
+        panic!("inlay hints expected")
+    };
+    let hint = &servers[0].result.as_ref().unwrap()[0];
+    assert_eq!(hint["label"], ": int");
+    assert!(hint["position"]["character"].as_u64().unwrap() > 0);
     let Response::LspWorkspaceSymbolResults { servers } =
         client.request(Request::LspWorkspaceSymbols {
             query: "helper".into(),
