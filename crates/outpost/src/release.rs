@@ -20,9 +20,10 @@ pub struct Release {
     pub page: String,
 }
 
-/// The latest release that `manifest` (a `/releases/latest` page) leads to.
+/// The latest release that `manifest` leads to: a `/releases/latest` page, or
+/// what GitHub's API says of a release, kept somewhere else.
 pub fn latest(manifest: &str) -> Result<Release> {
-    let repository = update::github_latest_page(manifest).context("not a GitHub release page")?;
+    let Some(repository) = update::github_latest_page(manifest) else { return kept(manifest) };
     let landed = update::effective_url(manifest)?;
     let tag = update::tag_from_release_url(repository, &landed)?;
     describe(repository, &tag)
@@ -31,8 +32,21 @@ pub fn latest(manifest: &str) -> Result<Release> {
 /// The release of one version.
 pub fn of_version(manifest: &str, version: &str) -> Result<Release> {
     ensure!(update::safe_package_version(version), "not a version: {version}");
-    let repository = update::github_latest_page(manifest).context("not a GitHub release page")?;
+    let Some(repository) = update::github_latest_page(manifest) else {
+        return kept(manifest).and_then(|release| {
+            ensure!(release.version == version, "{manifest} tells of {} alone", release.version);
+            Ok(release)
+        });
+    };
     describe(repository, &format!("v{version}"))
+}
+
+fn kept(manifest: &str) -> Result<Release> {
+    let told: Value = serde_json::from_slice(&update::read_url(manifest)?).context("the release manifest is not JSON")?;
+    let text = |name: &str| told[name].as_str().unwrap_or_default().replace("\r\n", "\n");
+    let version = text("tag_name").trim_start_matches('v').to_owned();
+    ensure!(update::safe_package_version(&version), "the release manifest names no version");
+    Ok(Release { version, notes: text("body"), page: text("html_url") })
 }
 
 fn describe(repository: &str, tag: &str) -> Result<Release> {
@@ -90,6 +104,18 @@ fn verify(key: &str, archive: &str, digest: &str, signature: &str) -> Result<()>
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn a_release_kept_elsewhere_tells_of_itself() {
+        let file = std::env::temp_dir().join(format!("outpost-release-{}.json", std::process::id()));
+        std::fs::write(&file, r##"{"tag_name":"v2.0.0","body":"# Two\r\n","html_url":"https://example.com/2"}"##).unwrap();
+        let place = format!("file://{}", file.display().to_string().replace('\\', "/"));
+        let release = Release { version: "2.0.0".into(), notes: "# Two\n".into(), page: "https://example.com/2".into() };
+        assert_eq!(latest(&place).unwrap(), release);
+        assert_eq!(of_version(&place, "2.0.0").unwrap(), release);
+        assert!(of_version(&place, "1.0.0").is_err());
+        std::fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn versions_are_compared_by_number() {
