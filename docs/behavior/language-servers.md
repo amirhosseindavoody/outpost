@@ -31,7 +31,7 @@ A project can pick the server for a language in its workspace settings, `.outpos
 }
 ```
 
-The value is one name or a list. A name is one of your configured servers or one outpost knows how to start: `pyright-langserver`, `basedpyright-langserver`, `pylsp`, `jedi-language-server`, `typescript-language-server`, `vtsls`, `gopls`, `zls`, `taplo`, `bash-language-server`, `yaml-language-server`, `vscode-css-language-server`, `vscode-html-language-server`, `vscode-json-language-server`, `marksman`, `ruby-lsp`, `solargraph`, `sourcekit-lsp` or `csharp-ls`. outpost doesn't install these: they must be on the daemon's `PATH`. `environment` is the first of them found in the project's own `node_modules/.bin` or Python environment.
+The value is one name or a list. A name is one of your configured servers or one outpost knows how to start: `pyright-langserver`, `basedpyright-langserver`, `pylsp`, `jedi-language-server`, `typescript-language-server`, `vtsls`, `gopls`, `zls`, `taplo`, `bash-language-server`, `yaml-language-server`, `vscode-css-language-server`, `vscode-html-language-server`, `vscode-json-language-server`, `marksman`, `ruby-lsp`, `solargraph`, `sourcekit-lsp` or `csharp-ls`; `pyright` or `yaml` is enough for the ones that end in `-langserver` or `-language-server`. outpost doesn't install these: they must be on the daemon's `PATH`. `environment` is the first of them found in the project's own `node_modules/.bin` or Python environment.
 
 outpost asks before it starts a server that a project picks, in a bar under the title bar, and asks again when the choice changes. Until you answer, and for a name it doesn't know, your usual servers run. A project's settings can only pick: a server's command, arguments and path come from your daemon config alone.
 

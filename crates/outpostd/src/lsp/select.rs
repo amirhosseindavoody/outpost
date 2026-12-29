@@ -64,8 +64,12 @@ fn wanted(settings: &str) -> Wanted {
         .collect()
 }
 
-fn known(program: &str, language: &str) -> Option<ServerConfig> {
-    let (name, args, languages) = KNOWN.iter().find(|(name, ..)| *name == program)?;
+/// The known server of that name, with or without its `-langserver` or the like.
+fn known(wanted: &str, language: &str) -> Option<ServerConfig> {
+    let short = |name: &str| {
+        ["-langserver", "-language-server"].iter().any(|end| name.strip_suffix(end) == Some(wanted))
+    };
+    let (name, args, languages) = KNOWN.iter().find(|(name, ..)| *name == wanted || short(name))?;
     languages.contains(&language).then(|| {
         ServerConfig::new(
             name,
@@ -74,6 +78,19 @@ fn known(program: &str, language: &str) -> Option<ServerConfig> {
             vec![language.to_owned()],
         )
     })
+}
+
+/// The server `name` stands for: one of the configured ones, or one outpost knows.
+fn named(config: &Config, name: &str, language: &str) -> Option<ServerConfig> {
+    config
+        .servers
+        .iter()
+        .find(|server| {
+            server.languages.iter().any(|served| served == language)
+                && (server.name == name || server.command == name)
+        })
+        .cloned()
+        .or_else(|| known(name, language))
 }
 
 /// Where the project keeps its own programs: `node_modules/.bin` and the
@@ -128,12 +145,7 @@ fn apply(mut config: Config, wanted: &Wanted, folders: &[PathBuf]) -> (Config, V
                 }
                 continue;
             }
-            let found = usual
-                .iter()
-                .find(|server| &server.name == name || &server.command == name)
-                .cloned()
-                .or_else(|| known(name, language));
-            match found {
+            match named(&config, name, language) {
                 Some(server) => picked.push(server),
                 None => problems.push(format!(
                     "{name} is not a language server outpost knows for {language}"
@@ -242,6 +254,22 @@ pub(super) fn for_project(config: Config, root: &Path) -> Config {
     apply(config, &wanted, &project_folders(root)).0
 }
 
+/// What a yes would start: the picks without the names nothing is known by.
+fn choices(config: &Config, wanted: &Wanted) -> Vec<LspChoice> {
+    wanted
+        .iter()
+        .map(|(language, names)| LspChoice {
+            language: language.clone(),
+            servers: names
+                .iter()
+                .filter(|name| *name == ENVIRONMENT || named(config, name, language).is_some())
+                .cloned()
+                .collect(),
+        })
+        .filter(|choice| !choice.servers.is_empty())
+        .collect()
+}
+
 /// What the project picks and whether that was allowed; `answer` allows or
 /// refuses the present choice first.
 pub fn selection(config: Config, root: &Path, answer: Option<bool>) -> Result<LspSelection> {
@@ -258,20 +286,21 @@ pub fn selection(config: Config, root: &Path, answer: Option<bool>) -> Result<Ls
         std::fs::write(&temporary, serde_json::to_string(&map)?)?;
         std::fs::rename(temporary, path)?;
     }
-    let state = if crate::trust::is_trusted(root) {
+    let mut state = if crate::trust::is_trusted(root) {
         state(root, &wanted)
     } else {
         LspSelectionState::None
     };
+    let choices = choices(&config, &wanted);
     let problems = if state == LspSelectionState::None {
         Vec::new()
     } else {
         apply(config, &wanted, &project_folders(root)).1
     };
-    let choices = wanted
-        .into_iter()
-        .map(|(language, servers)| LspChoice { language, servers })
-        .collect();
+    // With no name outpost knows there is nothing to allow.
+    if choices.is_empty() {
+        state = LspSelectionState::None;
+    }
     Ok(LspSelection { state, choices, problems })
 }
 
@@ -318,6 +347,20 @@ mod tests {
         }
         assert!(wanted(r#"{"lsp":{"select":{"python":[],"go":3}}}"#).is_empty());
         assert!(wanted("not json").is_empty());
+    }
+
+    #[test]
+    fn a_short_name_is_enough_and_only_known_names_are_asked_about() {
+        let settings = r#"{"lsp":{"select":{"python":["basedpyright","nope"],"yaml":"yaml","go":"nope"}}}"#;
+        let (config, problems) = pick(settings, &[]);
+        assert_eq!(serving(&config, "python"), ["basedpyright-langserver"]);
+        assert_eq!(serving(&config, "yaml"), ["yaml-language-server"]);
+        assert_eq!(problems.len(), 2);
+        let asked: Vec<String> = choices(&Config::default(), &wanted(settings))
+            .into_iter()
+            .map(|choice| format!("{} {}", choice.language, choice.servers.join(" ")))
+            .collect();
+        assert_eq!(asked, ["python basedpyright", "yaml yaml"]);
     }
 
     #[test]
