@@ -690,6 +690,8 @@ export const fa: Catalog = {
   "updates.installing": "در حال به‌روزرسانی…",
   "settings.label.agentNotifications": "اعلان‌های عامل",
   "settings.description.agentNotifications": "وقتی در برنامهٔ دیگری هستید و عاملی اجازه می‌خواهد، روی دسکتاپ با دکمه‌های پاسخ می‌پرسد.",
+  "settings.label.smoothScrolling": "پیمایش نرم",
+  "settings.description.smoothScrolling": "چرخ ماوس همهٔ بخش‌ها را با یک حرکت نرم جابه‌جا می‌کند. در لینوکس همین حالا هم چنین است.",
   "settings.label.updates": "جست‌وجوی به‌روزرسانی",
   "settings.description.updates": "روزی یک بار از GitHub می‌پرسد که outpost تازه‌تری هست یا نه.",
   "command.checkUpdates": "به‌روزرسانی: جست‌وجوی نسخهٔ تازه",

@@ -87,6 +87,7 @@ The theme uses the colors of `dark` or `light` for all colors that you do not wr
 **Settings**, **Local**, **Interface** has these settings:
 
 - **Animation** sets how menus and controls move. The values are **Snappy**, **Natural** and **Off**.
+- **Smooth scrolling** sets how the content moves when you turn the mouse wheel. When it is on, the content moves smoothly and does not jump. On Linux, the content moves smoothly without it.
 - **Panes** sets the space around the groups in the dock. **Comfortable** shows a gap. **Compact** shows no gap.
 - **Agent notifications** sets if outpost asks on your desktop when an agent asks for permission.
 - **Look for updates** sets if outpost looks for a new version each day.

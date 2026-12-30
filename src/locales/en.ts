@@ -690,6 +690,8 @@ export const en: Catalog = {
   "updates.installing": "Updating…",
   "settings.label.agentNotifications": "Agent notifications",
   "settings.description.agentNotifications": "Asks on the desktop, with buttons to answer, when an agent needs permission while you're in another app.",
+  "settings.label.smoothScrolling": "Smooth scrolling",
+  "settings.description.smoothScrolling": "The mouse wheel moves every pane in one smooth glide. On Linux it already does.",
   "settings.label.updates": "Look for updates",
   "settings.description.updates": "Asks GitHub once a day whether there is a newer outpost.",
   "command.checkUpdates": "Updates: Look for a new version",

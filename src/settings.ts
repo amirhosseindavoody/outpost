@@ -82,6 +82,8 @@ export type EffectiveSettings = {
   contentZoom: number;
   /** Settings > Interface > Animation: `appearance.animation` in client.json. */
   animation: AnimationStyle;
+  /** `appearance.smoothScrolling`: the notches of the mouse wheel run together in one glide, off unless turned on. */
+  smoothScrolling: boolean;
   /** Settings > Interface > Panes: `appearance.panes` in client.json. */
   panes: PaneStyle;
   /** `openers`: the opener to use by file pattern, the client's over the workspace's. */
@@ -323,6 +325,7 @@ export function resolveEffectiveSettings(
     uiZoom,
     contentZoom,
     animation: parseAnimationStyle(appearance.animation),
+    smoothScrolling: appearance.smoothScrolling === true,
     panes: parsePaneStyle(appearance.panes),
     openers: parseOpenerOverrides(client, workspace),
     roles: { ...roleChoices(workspace), ...roleChoices(client) },

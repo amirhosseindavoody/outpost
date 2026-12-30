@@ -690,6 +690,8 @@ export const zhHans: Catalog = {
   "updates.installing": "正在更新…",
   "settings.label.agentNotifications": "智能体通知",
   "settings.description.agentNotifications": "当你在使用其他应用而智能体需要权限时，在桌面上询问，并提供回答按钮。",
+  "settings.label.smoothScrolling": "平滑滚动",
+  "settings.description.smoothScrolling": "鼠标滚轮让每个窗格连贯平滑地滚动。Linux 上本来就是这样。",
   "settings.label.updates": "检查更新",
   "settings.description.updates": "每天向 GitHub 查询一次是否有新版 outpost。",
   "command.checkUpdates": "更新：检查新版本",

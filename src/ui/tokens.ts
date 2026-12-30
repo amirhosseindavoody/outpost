@@ -42,6 +42,10 @@ export function setAnimationStyle(next: AnimationStyle) {
   style.set(next);
 }
 
+/** Whether the notches of a mouse wheel run together in one glide, in every pane:
+ * `appearance.smoothScrolling` in client.json. */
+export const smoothScrolling = signal(false);
+
 /** How panes sit in the dock: rounded cards with a gap between them
  * (Comfortable), or edge to edge with hairlines (Compact). */
 export type PaneStyle = "comfortable" | "compact";
