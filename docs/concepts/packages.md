@@ -164,7 +164,7 @@ From a terminal: `outpost api packages`, `outpost api offers` (the official list
 
 ### Changing an official package
 
-The official packages are folders in `packages/`. After a change, raise the package's `version` and commit, then run `cargo xtask packages --update`, which lists the new version at that commit, and commit the list. CI runs `cargo xtask packages`, which fails when a package changed and its version didn't. Merge such a change with a merge commit, so that the listed commit stays in the history.
+The official packages are folders in `packages/`. After a change, raise the package's `version` and commit, then run `pixi run xtask packages --update`, which lists the new version at that commit, and commit the list. CI runs `cargo xtask packages`, which fails when a package changed and its version didn't. Merge such a change with a merge commit, so that the listed commit stays in the history.
 
 ## Limits
 

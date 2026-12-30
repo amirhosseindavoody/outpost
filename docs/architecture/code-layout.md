@@ -22,6 +22,7 @@
 │   ├── outpost-protocol/    frames, requests, responses, events, block CLI
 │   ├── outpostd/            the daemon
 │   └── outpost/             the CLI and the client library
+├── pixi.toml                the tools and tasks for working on outpost; pixi.lock has the versions
 ├── xtask/                   `cargo xtask`: benchmarks against budgets, the limit on file length
 ├── ext/outpost-native/      the Rust module the TSX app calls
 ├── ci/live/                 live runs that drive the real app on a debug runner
@@ -76,6 +77,6 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 
 ## Tests
 
-- `cargo test --locked` covers the crates; `cargo test --manifest-path ext/outpost-native/Cargo.toml` covers the native module.
-- `nsh check` type-checks the TSX app, and `nsh test` runs the `*.test.tsx` and `*.test.ts` files headless. `python3 scripts/test-app.py` runs them all side by side, which takes a few minutes instead of a quarter of an hour.
+- `pixi run test` runs all of them. `pixi run test-crates` covers the crates, and `pixi run test-native` the native module.
+- `pixi run check-app` type-checks the TSX app, and `pixi run test-app` runs the `*.test.tsx` and `*.test.ts` files headless, side by side. In `pixi shell`, `nsh test <file>` runs one file.
 - `ci/live/*.live.tsx` drive the running app on a debug runner. `ci/live/docs-screenshots.live.tsx` takes the screenshots in `docs/images`.

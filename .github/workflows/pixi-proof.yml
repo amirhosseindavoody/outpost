@@ -8,6 +8,9 @@ permissions:
 env:
   PIXI_LOCKED: "true"
   CARGO_TERM_COLOR: always
+defaults:
+  run:
+    shell: bash
 jobs:
   bare:
     name: Bare Debian 12 with Git and pixi
