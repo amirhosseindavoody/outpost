@@ -42,3 +42,50 @@ jobs:
           environment: windows
       - run: pixi run build-windows
       - run: ls -l windows/target/x86_64-pc-windows-msvc/release/outpost.exe && file windows/target/x86_64-pc-windows-msvc/release/outpost.exe
+  installers:
+    name: Windows installers made in pixi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.87.0
+          run-install: false
+      - name: Put a stand-in for nsh there, which this doesn't use
+        run: |
+          mkdir -p .pixi/tools
+          echo '{"installs":{"nsh-cli 0.12.0 (x)":{}}}' > .pixi/tools/.crates2.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OUTPOST_ALL_FORMATS: "1"
+        run: |
+          gh release download v0.12.1 -p '*x86_64-pc-windows-msvc.zip' -D old
+          unzip -q old/*.zip -d exe
+          OUTPOST_WINDOWS_EXE=$PWD/exe/outpost.exe OUTPOST_WINDOWS_DAEMON=$PWD/exe/outpostd pixi run package-windows
+      - uses: actions/upload-artifact@v6
+        with:
+          name: proof-installers
+          path: dist
+  try-installers:
+    name: Windows installers tried on Windows
+    needs: installers
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: proof-installers
+      - run: |
+          $setup = (Get-ChildItem *-setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru; "setup exit $($p.ExitCode)"
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\outpost'
+          Get-ChildItem $dir | Format-Table Name, Length
+          $app = Start-Process "$dir\outpost.exe" -PassThru; Start-Sleep 20
+          if ($app.HasExited) { throw "outpost ended with $($app.ExitCode)" }
+          "The window is open: $((Get-Process -Id $app.Id).MainWindowTitle)"; Stop-Process -Id $app.Id
+          $msi = (Get-ChildItem *.msi).FullName
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'msi.log' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content msi.log -Tail 40; throw "msiexec $($p.ExitCode)" }
+          Get-ChildItem 'C:\Program Files\outpost*' -Recurse | Format-Table FullName, Length
