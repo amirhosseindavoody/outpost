@@ -1,12 +1,12 @@
 # Outpost user manual
 
-Version 0.12.0. https://amirhosseindavoody.github.io/outpost/manual/
+Version 0.12.1. https://amirhosseindavoody.github.io/outpost/manual/
 
 ## Where to start
 
 How to use outpost, from the first start to a full list of shortcuts, commands and settings.
 
-This manual tells you how to use outpost 0.12.0 on Linux, Windows and macOS. Each chapter is about one part of the work.
+This manual tells you how to use outpost 0.12.1 on Linux, Windows and macOS. Each chapter is about one part of the work.
 
 New to outpost? Do these four steps:
 
