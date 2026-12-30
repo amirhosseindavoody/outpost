@@ -185,9 +185,9 @@ class AppleTools:
 
 
 class ScreenTools:
-    """The window manager and X tools for filming the window. They come from the Linux distribution."""
+    """What films the window and moves it. It comes from the Linux distribution."""
 
-    commands = ("openbox", "wmctrl", "xdpyinfo", "xsetroot", "xwininfo")
+    commands = ("ffmpeg", "openbox", "wmctrl", "xdpyinfo", "xsetroot", "xwininfo")
 
     def present(self):
         return all(shutil.which(command) for command in self.commands)
@@ -195,7 +195,7 @@ class ScreenTools:
     def install(self):
         raise Missing(
             "Filming the window needs a few programs that pixi can't bring, and installing them needs your password:\n"
-            "  sudo apt-get install -y openbox wmctrl x11-utils x11-xserver-utils dmz-cursor-theme")
+            "  sudo apt-get install -y ffmpeg openbox wmctrl x11-utils x11-xserver-utils dmz-cursor-theme")
 
 
 def fetch(url):

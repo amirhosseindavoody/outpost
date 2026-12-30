@@ -153,8 +153,8 @@ build-windows = { cmd = "scripts/build-windows.sh", description = "Build outpost
 [feature.screen]
 platforms = ["linux-64", "linux-aarch64"]
 
+# conda-forge's ffmpeg can't film an X display, so that comes from the system.
 [feature.screen.dependencies]
-ffmpeg = "*"
 imagemagick = "*"
 libwebp = "*"
 openpyxl = "*"

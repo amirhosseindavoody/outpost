@@ -37,7 +37,7 @@ When pixi activates an environment it runs `scripts/pixi/activate.sh`, or `activ
 | cargo-xwin, and Microsoft's C runtime and Windows SDK | `windows` | `.pixi/tools`. The download accepts [Microsoft's license](https://go.microsoft.com/fwlink/?LinkId=2086102). |
 | Microsoft's Visual Studio Build Tools | Every build on Windows | The whole computer, with `winget`. Windows asks for your permission. Installing them accepts [Microsoft's license](https://visualstudio.microsoft.com/license-terms/). |
 | Apple's Command Line Tools | Every build on macOS | The whole computer. Apple's installer opens and shows its license. Run the command again when it is done. |
-| openbox, wmctrl, X tools and a pointer theme | `screen` | The whole computer. `setup.py` shows the `apt-get` command and stops, because it needs your password. |
+| ffmpeg, openbox, wmctrl, X tools and a pointer theme | `screen` | The whole computer. `setup.py` shows the `apt-get` command and stops, because it needs your password. |
 
 These aren't installed for you: `dpkg-deb`, which only Debian and its relatives have and without which the Linux scripts leave out the `.deb` files, and LibreOffice, which a few of the manual's pictures need.
 
