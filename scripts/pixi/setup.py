@@ -167,9 +167,14 @@ class VisualStudio:
         say("Installing Microsoft's Visual Studio Build Tools, for the whole computer. Windows asks for your permission. "
             "This accepts their license: https://visualstudio.microsoft.com/license-terms/")
         arch = " --add Microsoft.VisualStudio.Component.VC.Tools.ARM64" if platform.machine() == "ARM64" else ""
-        run("visual-studio", "winget", "install", "--exact", "--id", "Microsoft.VisualStudio.2022.BuildTools", "--source", "winget",
-            "--accept-package-agreements", "--accept-source-agreements", "--override",
-            f"--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools{arch} --includeRecommended")
+        try:
+            run("visual-studio", "winget", "install", "--exact", "--id", "Microsoft.VisualStudio.2022.BuildTools", "--source", "winget",
+                "--accept-package-agreements", "--accept-source-agreements", "--override",
+                f"--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools{arch} --includeRecommended")
+        except Missing:
+            # The installer also ends with an error when Windows wants to restart later.
+            if not self.present():
+                raise
 
 
 class AppleTools:
