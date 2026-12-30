@@ -2,7 +2,7 @@
 
 ## One buffer per file, shared
 
-When you open a text file, the daemon loads it into a **buffer** shared by every window on that workspace. Each buffer has a revision number. The editor applies your typing at once and sends the change (just the changed span, with a hash of the text it applies to) with the revision it was based on. If the hash doesn't match, the editor sends the whole text instead. Two windows editing the same file therefore stay in step, and neither can overwrite a revision it hasn't seen.
+When you open a text file, the daemon loads it into a **buffer** shared by every window on that workspace. Each buffer has a revision number. The editor applies your typing at once. When you pause, it sends the edits it made, one for each caret or replaced match, with the revision they were based on and a hash of the text they apply to. If the hash doesn't match, or something other than an edit changed the text, the whole text goes instead. Before a save, the window compares the text that the edits made with the text on screen, and sends the whole text if they ever differ, so what is on the disk is what you saw. Two windows editing the same file therefore stay in step, and neither can overwrite a revision it hasn't seen.
 
 ## Saving
 

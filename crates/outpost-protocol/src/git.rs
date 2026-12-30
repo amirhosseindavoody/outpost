@@ -16,6 +16,10 @@ pub enum GitRequest {
         /// The text to blame in place of the file's own, for unsaved edits.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        /// In place of `text`: the revision of the file's buffer to blame. The
+        /// daemon has its text, which needn't be sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u64>,
     },
     /// Local branches, remote branches and tags, the newest commit first.
     Branches,

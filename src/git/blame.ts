@@ -83,12 +83,14 @@ export function createBlame(host: { editor: FileEditorState; repo: () => boolean
       current.set(null);
       return;
     }
+    // Edits on their way to the daemon, which has the text to blame: this runs again when they are there.
+    if (file.value !== file.text) return;
     let cancelled = false;
     const text = file.value;
     // Untracked: the answer must not ask again.
     const known = untracked(current);
     const timer = setTimeout(() => {
-      void git("blame", file.dirty ? { path, text } : { path }).then((blame) => {
+      void git("blame", file.dirty ? { path, revision: file.revision } : { path }).then((blame) => {
         if (!cancelled) current.set({ path, lines: text.split("\n").length, blame });
       }).catch(() => {
         // An ignored file, or one too large: there is nothing to show.

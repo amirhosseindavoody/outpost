@@ -215,9 +215,7 @@ function displayUri(uri: string): string {
 
 function lineOffsets(text: string): number[] {
   const starts = [0];
-  for (let index = 0; index < text.length; index++) {
-    if (text.charCodeAt(index) === 10) starts.push(index + 1);
-  }
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1);
   return starts;
 }
 
@@ -887,39 +885,25 @@ export function createLanguageTools(
     editor.refs.get(current.path)?.focus();
   }
 
-  function onTextChange(path: string, previous: string, next: string) {
-    if (previous === next || editor.selected() !== path) return;
-    let prefix = 0;
-    const minLen = Math.min(previous.length, next.length);
-    while (prefix < minLen && previous[prefix] === next[prefix]) prefix++;
-    let suffix = 0;
-    while (
-      suffix < previous.length - prefix
-      && suffix < next.length - prefix
-      && previous[previous.length - 1 - suffix] === next[next.length - 1 - suffix]
-    ) {
-      suffix++;
-    }
-    const inserted = next.slice(prefix, next.length - suffix);
-    const approxOffset = prefix + inserted.length;
-    const triggerChar = inserted.includes("(") || inserted.includes(",");
-    if (triggerChar) {
+  /** The user's edits changed the text of `path`. They are known, so the whole text is not compared at each key. */
+  function onTextChange(path: string, edits: EditorEdit[]) {
+    if (!edits.length || editor.selected() !== path) return;
+    const head = async () => (await editor.refs.get(path)?.selections())?.slice(-1)[0]?.head;
+    if (edits.some((edit) => edit.text.includes("(") || edit.text.includes(","))) {
       clearTimeout(signatureTimer);
       signatureTimer = setTimeout(async () => {
-        const ref = editor.refs.get(path);
-        const caret = (await ref?.selections())?.slice(-1)[0]?.head ?? offsetToPos(next, approxOffset);
-        void requestSignatureHelp(path, caret);
+        const caret = await head();
+        if (caret) void requestSignatureHelp(path, caret);
       }, 0);
       return;
     }
     if (signatureHelp()?.path === path) {
       clearTimeout(signatureTimer);
       signatureTimer = setTimeout(async () => {
-        const currentText = editor.files().find((entry) => entry.path === path)?.value ?? next;
-        const ref = editor.refs.get(path);
-        const caret = (await ref?.selections())?.slice(-1)[0]?.head ?? offsetToPos(currentText, approxOffset);
-        const offset = posToOffset(currentText, { line: caret.line, character: caret.column });
-        if (offset === null || !hasEnclosingOpenParen(currentText, offset)) clearSignatureHelp();
+        const caret = await head();
+        const text = editor.files().find((entry) => entry.path === path)?.value ?? "";
+        const offset = caret ? posToOffset(text, { line: caret.line, character: caret.column }) : null;
+        if (!caret || offset === null || !hasEnclosingOpenParen(text, offset)) clearSignatureHelp();
         else void requestSignatureHelp(path, caret);
       }, 50);
     }

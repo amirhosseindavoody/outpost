@@ -243,6 +243,13 @@ impl Buffers {
         })
     }
 
+    /// The text of the buffer at `path`, when `revision` is its latest.
+    pub fn text_at(&self, workspace: &Workspace, path: &str, revision: u64) -> Result<String> {
+        let buffer = self.get(workspace, path)?;
+        ensure!(buffer.revision == revision, "buffer revision changed");
+        Ok(buffer.text)
+    }
+
     fn get(&self, workspace: &Workspace, path: &str) -> Result<Buffer> {
         let untitled = if path.starts_with("untitled:") {
             ensure!(is_untitled(path), "invalid untitled buffer identifier");
@@ -450,8 +457,7 @@ impl Buffers {
         workspace: &Workspace,
         path: &str,
         revision: u64,
-        span: (u64, u64),
-        text: &str,
+        patches: &[outpost_protocol::patch::TextPatch],
         digest: u64,
     ) -> Result<Response> {
         let buffer = self.get(workspace, path)?;
@@ -463,9 +469,7 @@ impl Buffers {
             outpost_protocol::patch::digest(&buffer.text) == digest,
             "buffer text differs from the patched text"
         );
-        let start = usize::try_from(span.0).context("patch start out of range")?;
-        let end = usize::try_from(span.1).context("patch end out of range")?;
-        let text = outpost_protocol::patch::apply(&buffer.text, start, end, text)
+        let text = outpost_protocol::patch::apply(&buffer.text, patches)
             .context("patch span is outside the buffer text")?;
         match self.edit(workspace, path, revision, text)? {
             Response::Buffer {

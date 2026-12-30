@@ -507,9 +507,7 @@ export function compileHighlighters(
 
 export function lineStarts(text: string): number[] {
   const starts = [0];
-  for (let index = 0; index < text.length; index += 1) {
-    if (text.charCodeAt(index) === 10) starts.push(index + 1);
-  }
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1);
   return starts;
 }
 
@@ -541,10 +539,12 @@ export function highlighterDecorations(
   compiled: readonly CompiledHighlighter[],
 ): EditorDecoration[] {
   const decorations: EditorDecoration[] = [];
-  const starts = lineStarts(text);
+  // Not before a rule needs them: this runs at each key.
+  let starts: number[] | null = null;
   for (const rule of compiled) {
     if (rule.error || !rule.regex || !rule.color) continue;
     if (!matchFileGlob(rule.scope, path)) continue;
+    starts ??= lineStarts(text);
     const regex = new RegExp(rule.regex.source, rule.regex.flags.includes("g") ? rule.regex.flags : `${rule.regex.flags}g`);
     for (const match of text.matchAll(regex)) {
       const value = match[0];

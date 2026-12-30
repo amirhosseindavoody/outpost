@@ -5,7 +5,7 @@ mod nested;
 mod requests;
 
 pub(crate) use nested::find as nested_repositories;
-pub use requests::respond;
+pub use requests::{blamed_buffer, respond};
 
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};

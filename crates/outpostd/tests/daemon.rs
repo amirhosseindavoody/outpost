@@ -5043,7 +5043,7 @@ while True:
 }
 
 #[test]
-fn buffer_patches_send_only_the_changed_span() {
+fn buffer_patches_send_only_the_changed_spans() {
     let daemon = Daemon::start(None);
     let root = daemon.workspace();
     fs::write(root.join("file.txt"), "hello world").unwrap();
@@ -5055,13 +5055,12 @@ fn buffer_patches_send_only_the_changed_span() {
     let Response::Buffer { text, revision, .. } = client.request(open()) else {
         panic!("expected a buffer");
     };
+    let at = |start, end, text: &str| outpost_protocol::patch::TextPatch { start, end, text: text.into() };
     let patch = outpost_protocol::patch::diff(&text, "hello brave world");
     let response = client.request(Request::BufferPatch {
         path: "file.txt".into(),
         revision,
-        start: patch.start as u64,
-        end: patch.end as u64,
-        text: patch.text,
+        patches: vec![patch],
         digest: outpost_protocol::patch::digest(&text),
     });
     assert!(
@@ -5084,13 +5083,51 @@ fn buffer_patches_send_only_the_changed_span() {
         client.request(Request::BufferPatch {
             path: "file.txt".into(),
             revision: 1,
-            start: 0,
-            end: 0,
-            text: "x".into(),
+            patches: vec![at(0, 0, "x")],
             digest: outpost_protocol::patch::digest("something else"),
         }),
         Response::Error { .. }
     ));
+    // Several carets, and spans that overlap.
+    let digest = outpost_protocol::patch::digest("hello brave world");
+    let mut send = |patches| {
+        client.request(Request::BufferPatch { path: "file.txt".into(), revision: 1, patches, digest })
+    };
+    assert!(matches!(send(vec![at(0, 5, "x"), at(3, 6, "y")]), Response::Error { .. }));
+    assert!(matches!(
+        send(vec![at(0, 1, "H"), at(6, 7, "B"), at(17, 17, "!")]),
+        Response::BufferPatched { revision: 2, .. }
+    ));
+    assert!(
+        matches!(client.request(open()), Response::Buffer { ref text, revision: 2, .. } if text == "Hello Brave world!")
+    );
+}
+
+#[test]
+fn blame_reads_the_text_of_the_open_buffer() {
+    use outpost_protocol::{GitReply, GitRequest};
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    fs::write(root.join("file.txt"), "one\ntwo\n").unwrap();
+    init_git_repo(&root);
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-m", "initial"]);
+    let mut client = daemon.stdio();
+    client.open(&root);
+    client.request(Request::BufferOpen { path: "file.txt".into() });
+    client.request(Request::BufferEdit { path: "file.txt".into(), revision: 0, text: "one\nnew\ntwo\n".into() });
+    let mut blame = |revision| {
+        let request = GitRequest::Blame { path: "file.txt".into(), text: None, revision };
+        client.request(Request::Git { request })
+    };
+    let runs = |response| match response {
+        Response::Git { reply: GitReply::Blame { lines, .. } } => lines.iter().map(|run| run.count).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(runs(blame(None)), [2]);
+    assert_eq!(runs(blame(Some(1))), [1, 1, 1]);
+    // The window asks again once it knows the newer text.
+    assert!(matches!(blame(Some(0)), Response::Error { .. }));
 }
 
 #[test]

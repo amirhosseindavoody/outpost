@@ -5,7 +5,7 @@ use crate::config::{client_state_path, read_last_target_at, save_last_target_at}
 use nsh_core::prelude::*;
 use outpost::remote::{self, Preparation, RunningDaemon};
 use outpost::{Client, OtherProtocol, Target, describe_request_error};
-use outpost_protocol::{Entry, Request, Response};
+use outpost_protocol::{Entry, Request, Response, patch};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -197,6 +197,17 @@ fn remember_buffer(response: &Response) {
     }
 }
 
+/// The daemon's text of `path` at `revision`, where this window knows it.
+pub(crate) fn known_text(path: &str, revision: u64) -> Result<Option<String>, String> {
+    with_session(|session| {
+        Ok(session
+            .buffer_texts
+            .get(path)
+            .filter(|(known, _)| *known == revision)
+            .map(|(_, text)| text.clone()))
+    })
+}
+
 /// Sends an edit as a delta when the daemon's text for this revision is
 /// known, and as the whole text otherwise or when the daemon refuses the
 /// delta.
@@ -206,26 +217,44 @@ pub(crate) async fn buffer_edit_request(
     text: String,
 ) -> Result<String, String> {
     blocking(move || {
-        let base = with_session(|session| {
-            Ok(session
-                .buffer_texts
-                .get(&path)
-                .filter(|(known, _)| *known == revision)
-                .map(|(_, base)| base.clone()))
-        })?;
-        if let Some(base) = base {
-            let patch = outpost_protocol::patch::diff(&base, &text);
-            let request = Request::BufferPatch {
-                path: path.clone(),
+        let known = known_text(&path, revision)?;
+        let patches = known.map(|base| {
+            let digest = patch::digest(&base);
+            (vec![patch::diff(&base, &text)], digest)
+        });
+        let response = send_edit(path, revision, text, patches)?;
+        serde_json::to_string(&response).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Sends an edit as `patches` of the text with that digest, or as the whole
+/// text.
+pub(crate) fn send_edit(
+    path: String,
+    revision: u64,
+    text: String,
+    patches: Option<(Vec<patch::TextPatch>, u64)>,
+) -> Result<Response, String> {
+    if let Some((patches, digest)) = patches {
+        let request = Request::BufferPatch { path: path.clone(), revision, patches, digest };
+        match with_client_request(request, Ok) {
+            Ok(Response::BufferPatched {
+                path,
                 revision,
-                start: patch.start as u64,
-                end: patch.end as u64,
-                text: patch.text,
-                digest: outpost_protocol::patch::digest(&base),
-            };
-            match with_client_request(request, Ok) {
-                Ok(Response::BufferPatched {
+                dirty,
+                conflict,
+                exists,
+                encoding,
+                bom,
+                eol,
+                read_only,
+                lossy,
+            }) => {
+                let response = Response::Buffer {
                     path,
+                    text,
                     revision,
                     dirty,
                     conflict,
@@ -235,35 +264,23 @@ pub(crate) async fn buffer_edit_request(
                     eol,
                     read_only,
                     lossy,
-                }) => {
-                    let response = Response::Buffer {
-                        path,
-                        text,
-                        revision,
-                        dirty,
-                        conflict,
-                        exists,
-                        encoding,
-                        bom,
-                        eol,
-                        read_only,
-                        lossy,
-                    };
-                    remember_buffer(&response);
-                    return serde_json::to_string(&response).map_err(|error| error.to_string());
-                }
-                Err(error) if error.starts_with(DISCONNECT_PREFIX) => return Err(error),
-                _ => {}
+                };
+                remember_buffer(&response);
+                return Ok(response);
             }
+            Err(error) if error.starts_with(DISCONNECT_PREFIX) => return Err(error),
+            _ => {}
         }
-        buffer_exchange(Request::BufferEdit {
-            path,
-            revision,
-            text,
-        })
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    }
+    let response = with_client_request(
+        Request::BufferEdit { path, revision, text },
+        |response| match response {
+            Response::Buffer { .. } => Ok(response),
+            _ => Err("Unexpected editor buffer response".into()),
+        },
+    )?;
+    remember_buffer(&response);
+    Ok(response)
 }
 
 pub(crate) async fn background_request(

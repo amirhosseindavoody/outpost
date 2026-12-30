@@ -4,6 +4,7 @@ import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { ask } from "./daemon";
+import { createBufferSender } from "./editor/editLog";
 import { changedLines, type FormatAnswer, type FormatPhase } from "./format";
 import { t } from "./i18n";
 import { isDisconnectError } from "./session";
@@ -261,6 +262,8 @@ export function createFileEditor(
   }
   const refs = new Map<string, EditorRef>();
   const timers = new Map<string, number>();
+  const sender = createBufferSender();
+  const stopTimer = (path: string, of = timers) => { clearTimeout(of.get(path)); of.delete(path); };
   const nav = createNavigationHistory();
   const cursors = signal<Record<string, { line: number; column: number }>>({});
   const selectionMap = signal<Record<string, EditorSelection[]>>({});
@@ -695,8 +698,7 @@ export function createFileEditor(
       if (file.stale) throw new Error("Resolve the newer daemon version before saving");
       const sent = file.value;
       try {
-        const snapshot = parseSnapshot(await WorkspaceHost.bufferEdit(path, file.revision, sent));
-        merge(snapshot, sent, true);
+        merge({ ...parseSnapshot(await sender.send(file, sent)), text: sent }, sent, true);
       } catch (failure) {
         if (String(failure).includes("buffer revision changed")) {
           const latest = await refresh(file, "check");
@@ -720,8 +722,7 @@ export function createFileEditor(
   }
 
   function scheduleAutoSave(path: string) {
-    clearTimeout(autoSaveTimers.get(path));
-    autoSaveTimers.delete(path);
+    stopTimer(path, autoSaveTimers);
     if (!autoSave || isUntitledPath(path)) return;
     autoSaveTimers.set(path, setTimeout(() => {
       autoSaveTimers.delete(path);
@@ -732,10 +733,11 @@ export function createFileEditor(
     }, 1000));
   }
 
-  function edit(path: string, value: string) {
+  function edit(path: string, value: string, edits?: EditorEdit[]) {
     const file = find(path);
     if (!file || file.readOnly || file.value === value) return;
     if (previewPath() === path) previewPath.set(null);
+    sender.record(path, file.value, value, edits);
     store({ ...file, value });
     clearTimeout(timers.get(path));
     if (!file.stale) timers.set(path, setTimeout(() => {
@@ -870,8 +872,7 @@ export function createFileEditor(
     if (value === find(path)?.value) return;
     refs.get(path)?.edit(editorEdits);
     edit(path, value);
-    clearTimeout(timers.get(path));
-    timers.delete(path);
+    stopTimer(path);
     await flush(path);
   }
 
@@ -973,10 +974,8 @@ export function createFileEditor(
 
   async function saveNow(path: string, byHand = true) {
     if (notBuffer(path)) return;
-    clearTimeout(timers.get(path));
-    timers.delete(path);
-    clearTimeout(autoSaveTimers.get(path));
-    autoSaveTimers.delete(path);
+    stopTimer(path);
+    stopTimer(path, autoSaveTimers);
     const currentValue = find(path);
     if (currentValue && !currentValue.readOnly) {
       const next = policyText(currentValue.value);
@@ -994,6 +993,9 @@ export function createFileEditor(
     if (!dirty(file)) return;
     if (byHand && codeActionsOnSave.length) await saveActions(path);
     if (formatOnSave) await formatNow(path, true);
+    const checked = find(path);
+    const resent = checked && !checked.stale ? await sender.verify(checked) : null;
+    if (resent) merge(parseSnapshot(resent), checked!.text, true);
     const current = find(path);
     if (!current || current.stale || !dirty(current)) return;
     try {
@@ -1030,8 +1032,7 @@ export function createFileEditor(
   }
 
   function replaceBufferPath(oldPath: string, nextFile: FileBuffer, selectReplaced = true) {
-    clearTimeout(timers.get(oldPath));
-    timers.delete(oldPath);
+    stopTimer(oldPath);
     refs.delete(oldPath);
     const current = files();
     const updated = current.map((entry) => (entry.path === oldPath ? nextFile : entry));
@@ -1190,8 +1191,8 @@ export function createFileEditor(
       viewers.set(next);
       large.close(path);
     }
-    clearTimeout(timers.get(path));
-    timers.delete(path);
+    stopTimer(path);
+    sender.drop(path);
     const current = files();
     const index = current.findIndex((file) => file.path === path);
     const remaining = current.filter((file) => file.path !== path);
@@ -1305,8 +1306,7 @@ export function createFileEditor(
   async function reconnectSync() {
     for (const file of [...files()]) {
       if (notBuffer(file.path)) continue;
-      clearTimeout(timers.get(file.path));
-      timers.delete(file.path);
+      stopTimer(file.path);
       await enqueue(file.path, async () => {
         const latest = find(file.path);
         if (!latest) return;
@@ -1595,8 +1595,7 @@ export function createFileEditor(
   function applyBufferUpdates(updates: WorkspaceEditBufferUpdate[]) {
     for (const update of updates) {
       const targetKey = update.old_path ?? update.path;
-      clearTimeout(timers.get(targetKey));
-      timers.delete(targetKey);
+      stopTimer(targetKey);
       if (update.deleted) {
         if (find(update.path)) remove(update.path);
         continue;
@@ -2483,10 +2482,9 @@ export function FileEditor(props: {
                           if (isSelected() && editor.findOpen()) void editor.refreshCurrentMatchText();
                         }}
                         onContextMenu={(event) => openEditorMenu({ editor, tools, colorTools: props.colorTools, perform, onOpenPalette: props.onOpenPalette, onError: props.onError }, panel.id, event.position, { x: event.x, y: event.y })}
-                        onChange={({ value }) => {
-                          const previous = editor.files().find((entry) => entry.path === panel.id)?.value ?? "";
-                          editor.edit(panel.id, value);
-                          tools.onTextChange(panel.id, previous, value);
+                        onChange={({ value, edits }) => {
+                          editor.edit(panel.id, value, edits);
+                          tools.onTextChange(panel.id, edits);
                         }}
                         style={{ flex: 1, minHeight: 0 }}
                       />

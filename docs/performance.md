@@ -14,6 +14,8 @@ Measured from outside, by what is on the screen, with the packaged Linux app on 
 
 Each time is the middle one of several tries: three starts, forty letters, forty turns of the wheel. The first start after the computer was switched on takes longer, since the program is read from the disk. Memory is the window's own share; the daemon that serves the folder has [budgets of its own](building.md#speed-and-size-checks), such as listing 50,000 files and searching them.
 
+A big file costs more per letter. In a text file of 1 MB and 15,000 lines, each key takes the window about 45 ms of processor time after the letter is on screen, measured on the same kind of computer on December 30, 2026. Until that day it took 490 ms. Two carets at both ends of that file send 0.2 KB to the daemon for each key, and until then sent 516 KB: the text between them.
+
 Measure it yourself with the tar.gz of the Linux app:
 
 ```sh
