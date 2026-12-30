@@ -1,12 +1,12 @@
 # Outpost user manual
 
-Version 0.12.1. https://amirhosseindavoody.github.io/outpost/manual/
+Version 0.13.0. https://amirhosseindavoody.github.io/outpost/manual/
 
 ## Where to start
 
 How to use outpost, from the first start to a full list of shortcuts, commands and settings.
 
-This manual tells you how to use outpost 0.12.1 on Linux, Windows and macOS. Each chapter is about one part of the work.
+This manual tells you how to use outpost 0.13.0 on Linux, Windows and macOS. Each chapter is about one part of the work.
 
 New to outpost? Do these four steps:
 
@@ -1177,6 +1177,16 @@ If the session is not open, the question shows in a bar at the top of the window
 
 ![The question in a bar at the top of the window](https://amirhosseindavoody.github.io/outpost/manual/images/agent-permission-bar.webp)
 
+If you work in a different application, the question shows as a notification on your desktop. The notification has the same buttons. When you click a button, outpost gives your answer to the agent and the window comes to the front.
+
+![The question as a notification on the desktop](https://amirhosseindavoody.github.io/outpost/manual/images/agent-notification.webp)
+
+On some Linux desktops, the notification has one more button with the symbol ✓. This button does not permit the step. It opens the session.
+
+If the question is long, the notification has no buttons. Click the notification to read the full question in the session.
+
+To stop these notifications, set **Agent notifications** to off. See [Settings](#change-the-look-of-the-window).
+
 > [!CAUTION]
 > Read each step before you permit it. An agent can change files and run commands on the host.
 
@@ -1610,7 +1620,9 @@ The theme uses the colors of `dark` or `light` for all colors that you do not wr
 **Settings**, **Local**, **Interface** has these settings:
 
 - **Animation** sets how menus and controls move. The values are **Snappy**, **Natural** and **Off**.
+- **Smooth scrolling** sets how the content moves when you turn the mouse wheel. When it is on, the content moves smoothly and does not jump. On Linux, the content moves smoothly without it.
 - **Panes** sets the space around the groups in the dock. **Comfortable** shows a gap. **Compact** shows no gap.
+- **Agent notifications** sets if outpost asks on your desktop when an agent asks for permission.
 - **Look for updates** sets if outpost looks for a new version each day.
 
 ![The settings for the look of the window](https://amirhosseindavoody.github.io/outpost/manual/images/settings-interface.webp)
@@ -2294,10 +2306,12 @@ The column **Workspace** tells you if you can also use the setting in `.outpost/
 | --- | --- | --- | --- |
 | `appearance.animation` | `snappy` | `natural` or `off` | No |
 | `appearance.panes` | `comfortable` | `compact` removes the space around the groups | No |
+| `appearance.smoothScrolling` | `false` | The content moves smoothly when you turn the mouse wheel. On Linux, it moves smoothly without this | No |
 | `appearance.uiZoom` | `100` | Size of the text in the status bar, from 80 to 200 | No |
 | `appearance.contentZoom` | `100` | Size of the text in the editor and the terminals, from 80 to 200 | No |
 | `theme` | `light` | Name of the theme | No |
 | `locale` | `auto` | Language of the window: `en`, `de`, `fa`, `zh-Hans` or `zh-Hant` | No |
+| `notifications.agents` | `true` | Shows a notification when an agent asks for permission | No |
 | `updates.check` | `true` | Looks for a new version each day | No |
 | `modules` | `{}` | Sets [parts](#parts) to off | No |
 | `keybindings` | `[]` | Your [shortcuts](#shortcuts) | No |
