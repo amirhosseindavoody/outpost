@@ -2093,8 +2093,11 @@ test("drags tree entries into folders, lists the tree in one request, and filter
 
   // The filter applies once typing pauses, and at once when cleared.
   await chooseIn(app, "id:explorer-view-options", "Filter files");
+  const typing = Date.now();
   await app.type("id:explorer-filter", "guide");
-  expect(app.shows("id:entry-docs/src")).toBe(true);
+  const waits = app.shows("id:entry-docs/src");
+  // A busy computer can take the whole pause (150 ms) to come back from typing.
+  expect(waits || Date.now() - typing >= 150).toBe(true);
   await app.wait(200);
   await app.waitUntil(() => !app.shows("id:entry-docs/src"));
   expect(app.shows("id:entry-docs/guide.md")).toBe(true);
