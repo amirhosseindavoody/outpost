@@ -28,6 +28,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # pixi.lock has to fit pixi.toml already.
+  PIXI_LOCKED: "true"
 
 jobs:
   check:
@@ -81,15 +83,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
         with:
-          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-      - name: Install the musl linkers
-        run: sudo apt-get update && sudo apt-get install -y musl-tools lld
+          environment: package
       - name: Build the tar.gz and .deb files
         env:
           OUTPOST_PACKAGE_DIST: ${{ github.workspace }}/dist
-        run: sh scripts/package.sh
+        run: pixi run package
       - uses: actions/upload-artifact@v6
         with:
           name: linux
@@ -122,6 +123,10 @@ jobs:
         with:
           pattern: windows-exe-*
           path: windows-exe
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
+        with:
+          environment: package
       # Signs the Windows files when the repository has an Artifact Signing account
       # set up (see docs/building.md); without it the release stays unsigned.
       - name: Get Jsign
@@ -143,11 +148,10 @@ jobs:
           OUTPOST_PACKAGE_DIST: ${{ github.workspace }}/dist
           OUTPOST_ALL_FORMATS: "1"
         run: |
-          sudo apt-get update && sudo apt-get install -y nsis wixl msitools
           for arch in x86_64 aarch64; do
             OUTPOST_WINDOWS_TARGET=$arch-pc-windows-msvc \
             OUTPOST_WINDOWS_EXE=$PWD/windows-exe/windows-exe-$arch/outpost.exe \
-              sh scripts/package-windows.sh
+              pixi run package-windows
           done
       - name: Check that every release file is there
         env:
@@ -204,7 +208,7 @@ jobs:
             echo "crates/outpost/update-key.pub has a key, but the secret OUTPOST_UPDATE_KEY is missing."
             exit 1
           fi
-          cargo run --locked --quiet -p xtask -- sign dist/*.tar.gz dist/*.zip dist/*.AppImage dist/*.dmg
+          pixi run -e package xtask sign dist/*.tar.gz dist/*.zip dist/*.AppImage dist/*.dmg
       - name: Create the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}

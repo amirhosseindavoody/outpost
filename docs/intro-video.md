@@ -33,22 +33,20 @@ The first start downloads the language servers and builds the desktop app. That 
 
 A pull request that touches the recorder, `site/`, the manual or the workflow records a video and puts the site together, and publishes nothing. Both are on the run's page, as `intro-video` and `website`. When a recording fails, `recording-failure` has the raw takes, a picture of the screen where each one stopped, and the logs.
 
-To try it on a Linux computer, install what the workflow's install step lists, then:
+To try it on a Linux computer:
 
 ```sh
-cargo build --locked
-Xvfb :99 -screen 0 1440x900x24 &
-DISPLAY=:99 scripts/intro-video/record.py /tmp/video
-DISPLAY=:99 scripts/intro-video/record.py /tmp/video --warm --until 5   # again, only the first five steps
+pixi run intro-video /tmp/video
+pixi run intro-video /tmp/video --warm --until 5   # again, only the first five steps
 ```
+
+The task builds outpost first and films it on a virtual display of its own. A few of its programs have to come from your Linux distribution, and pixi shows the command that installs them when they are missing (see [building](building.md#what-pixi-doesnt-bring)).
 
 It stops any outpost that is running on the computer, as `scripts/linux-debug/app.sh` does.
 
 ## The website's screenshots
 
-`scripts/site-screenshots/take.py` takes the pictures in `site/screenshots` from the same app, the same way, on the same project with some more files and history. Nothing runs it for you: run it after a change to how the window looks, look at every picture, and commit them. It needs a build and a display, as above:
-
-```sh
-DISPLAY=:99 scripts/site-screenshots/take.py site/screenshots
+`scripts/site-screenshots/take.py` takes the pictures in `site/screenshots` from the same app, the same way, on the same project with some more files and history. Nothing runs it for you: run it after a change to how the window looks, look at every picture, and commit them. ```sh
+pixi run site-pictures site/screenshots
 cp site/screenshots/lsp-lint.png docs/screenshots/   # the language servers' page shows it too
 ```

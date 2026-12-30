@@ -7,15 +7,15 @@ The [user manual](https://amirhosseindavoody.github.io/outpost/manual/) is for p
 `scripts/manual/build.py` turns the chapters into HTML with Python 3 alone. `scripts/publish-site.sh` calls it, so each release publishes the manual of its own version. The website gets a page for each chapter, a search, and the whole manual as one Markdown file.
 
 ```sh
-scripts/manual/build.py --check         # what CI runs
-scripts/manual/build.py --update        # writes the lists of shortcuts and commands again
-scripts/manual/build.py /tmp/manual     # makes the pages, to look at them
+pixi run check-manual       # what CI runs
+pixi run manual-lists       # writes the lists of shortcuts and commands again
+pixi run manual /tmp/manual # makes the pages, to look at them
 ```
 
 To look at the pages with the rest of the site, copy `site/` beside them and serve the folder:
 
 ```sh
-cp -r site /tmp/site && scripts/manual/build.py /tmp/site/manual
+cp -r site /tmp/site && pixi run manual /tmp/site/manual
 python3 -m http.server --directory /tmp/site
 ```
 
@@ -43,13 +43,19 @@ The script doesn't hold the dictionary of STE, so it can't find every word that 
 
 `scripts/manual/pictures.py` takes the pictures from the real desktop app, at twice their size so that they are sharp. The scenes are in `scripts/manual/scenes.py`, and `scripts/manual/quay.py` makes the project they show. Nothing runs it for you: run it after a change to how the window looks, look at every picture, and commit them.
 
-It needs a build of outpost and what the [intro video's recorder](intro-video.md) needs, and also `cwebp`, LibreOffice, poppler, python-docx and openpyxl:
+```sh
+pixi run manual-pictures docs/manual/images
+pixi run manual-pictures docs/manual/images start git   # some scenes
+```
+
+It needs what the [intro video's recorder](intro-video.md) needs, and LibreOffice.
+
+`--keep` leaves the app open for the next run, so the display has to stay too. Start one yourself for that:
 
 ```sh
-cargo build --locked
+pixi shell -e screen
 Xvfb :98 -screen 0 2600x1800x24 &
-DISPLAY=:98 scripts/manual/pictures.py docs/manual/images
-DISPLAY=:98 scripts/manual/pictures.py docs/manual/images --keep start git   # some scenes, and leaves the app open
+DISPLAY=:98 scripts/manual/pictures.py docs/manual/images --keep start git
 ```
 
 The scene `remote` also needs an SSH host with the name `pier` that `ssh pier` reaches with a key, such as a second user on the same computer. It must have a small Git project in `/srv/boats` with a file `fleet.py`.

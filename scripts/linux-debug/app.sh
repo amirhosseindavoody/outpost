@@ -24,7 +24,8 @@ home=$work/home
 mkdir -p "$home/config" "$home/state" "$home/cache" "$home/data"
 export XDG_CONFIG_HOME=$home/config XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache XDG_DATA_HOME=$home/data
 export DISPLAY=${DISPLAY:-:99}
-export PATH="$HOME/.cargo/bin:$HOME/.nsh/bin:$PATH"
+# In pixi's environment the tools are its own.
+[ -n "${PIXI_IN_SHELL:-}" ] || export PATH="$HOME/.cargo/bin:$HOME/.nsh/bin:$PATH"
 cd "$repo"
 
 demo() {

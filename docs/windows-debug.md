@@ -13,7 +13,7 @@ The repository is public, so the commands, their output, the screenshots and the
 
 ## Use it
 
-You need `git` with push access to the repository and `jq`. Run it from a checkout whose `HEAD` has `.github/workflows/windows-debug.yml`; the session branch starts from `HEAD`.
+You need `git` with push access to the repository, and `jq`, which `pixi shell -e lite` has. Run it from a checkout whose `HEAD` has `.github/workflows/windows-debug.yml`; the session branch starts from `HEAD`.
 
 ```sh
 scripts/windows-debug.sh start                  # 60 minutes, stops after 30 idle minutes

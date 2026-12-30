@@ -178,7 +178,7 @@ fn copilot_default_uses_recorded_acp_sessions() {
     )
     .unwrap();
     let program = bin.join("copilot");
-    support::write_program(&program, r#"#!/usr/bin/python3
+    support::write_program(&program, r#"#!/usr/bin/env python3
 import json, pathlib, sys
 
 root = pathlib.Path(__file__).parent
@@ -718,7 +718,7 @@ fn one_shot_agent_finishes_after_its_process_exits() {
 fn codex_replays_context_if_the_interrupted_process_holds_the_thread() {
     let temp = support::folder();
     let command = temp.path().join("mock-codex");
-    support::write_program(&command, r#"#!/usr/bin/python3
+    support::write_program(&command, r#"#!/usr/bin/env python3
 import json, sys
 if sys.argv[1:3] == ["exec", "resume"]:
     sys.exit("Error: thread/resume failed: thread already has an active writer")
@@ -858,7 +858,7 @@ fn write_cursor_trust_agent(dir: &Path) -> std::path::PathBuf {
     let program = dir.join("agent");
     let log = serde_json::to_string(dir.join("argv.txt").to_str().unwrap()).unwrap();
     let script = format!(
-        r#"#!/usr/bin/python3
+        r#"#!/usr/bin/env python3
 import json, sys
 with open({log}, "w", encoding="utf-8") as handle:
     handle.write("\n".join(sys.argv[1:]))

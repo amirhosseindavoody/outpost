@@ -2,25 +2,70 @@
 
 ## Prerequisites
 
-You need these tools to build outpost:
-
-- Rust (2024 edition)
-- [Native Shell 0.12.0](https://nsh.dev/docs/installation.md) with `nsh` on your `PATH`. `cargo install nsh-cli --version 0.12.0 --locked` also installs it.
-- Linux desktop build dependencies: GTK 4.14+ development headers, Clang, and `pkgconf` (`libgtk-4-dev clang pkgconf` on Debian/Ubuntu)
+You need Git and [pixi](https://pixi.sh). `pixi.toml` describes everything else: pixi gets the compilers, GTK and the other tools from [conda-forge](https://conda-forge.org), in the versions that `pixi.lock` holds, and keeps them in `.pixi/` in your checkout. Nothing is installed for the whole computer, with the exceptions [below](#what-pixi-doesnt-bring).
 
 ## Build and run
 
-1. Add `$HOME/.nsh/bin` to your `PATH`.
-2. Build `outpost` and `outpostd` in `target/debug/` with `cargo build --locked`.
-3. Run one of the `outpost` commands below to start a session.
+```sh
+git clone https://github.com/amirhosseindavoody/outpost
+cd outpost
+pixi run start /path/to/project
+```
+
+That gets the tools, builds `outpost` and `outpostd` in `target/debug/`, and opens the folder. The first time takes many minutes, because it also builds Native Shell and the window. After that only what you changed is built.
+
+| Command | What it does |
+| --- | --- |
+| `pixi run build` | Builds `outpost` and `outpostd` |
+| `pixi run test` | Runs every test. `test-crates`, `test-native` and `test-app` run a part. |
+| `pixi run lint` | Runs every check that isn't a test: Clippy, the app's types, the length of files, the manual |
+| `pixi task list` | Lists every task with a line about it |
+| `pixi shell` | Opens a shell with the tools on PATH, for a command that is no task, such as `cargo test one_test` |
+
+What you write after a task's name goes to its command, so `pixi run start --restore` works. A task runs in the root of the checkout, so give paths from there or whole ones.
+
+CI runs the same tasks, so a check that fails there fails on your computer in the same way.
+
+### What pixi doesn't bring
+
+When pixi activates an environment it runs `scripts/pixi/activate.sh`, or `activate.bat` on Windows. That calls `scripts/pixi/setup.py`, which looks for the things below and installs what is missing. With everything there this takes a tenth of a second. It also makes the two files that GTK's package leaves to a script of its own, so you can ignore pixi's warning about "post-link scripts". pixi shows only "activating environment" meanwhile, so `setup.py` writes a line of its own to the terminal before it installs something, and keeps the installer's output in `.pixi/tools/<name>.log`.
+
+| What | For | Where it goes |
+| --- | --- | --- |
+| [Native Shell](https://nsh.dev) (`nsh`), in the version that `ext/outpost-native/Cargo.toml` names | Every environment that builds | `.pixi/tools`, built with `cargo install`. That takes about 10 minutes on Linux and up to 40 on Windows. |
+| Rust's standard library for static Linux programs (musl) | `package` | The environment itself, from `static.rust-lang.org` |
+| cargo-xwin, and Microsoft's C runtime and Windows SDK | `windows` | `.pixi/tools`. The download accepts [Microsoft's license](https://go.microsoft.com/fwlink/?LinkId=2086102). |
+| Microsoft's Visual Studio Build Tools | Every build on Windows | The whole computer, with `winget`. Windows asks for your permission. Installing them accepts [Microsoft's license](https://visualstudio.microsoft.com/license-terms/). |
+| Apple's Command Line Tools | Every build on macOS | The whole computer. Apple's installer opens and shows its license. Run the command again when it is done. |
+| ffmpeg, openbox, wmctrl, X tools and a pointer theme | `screen` | The whole computer. `setup.py` shows the `apt-get` command and stops, because it needs your password. |
+
+These aren't installed for you: `dpkg-deb`, which only Debian and its relatives have and without which the Linux scripts leave out the `.deb` files, and LibreOffice, which a few of the manual's pictures need.
+
+### The environments
+
+A task runs in the environment it belongs to, which pixi makes the first time.
+
+| Environment | On | For |
+| --- | --- | --- |
+| `default` | Linux, macOS, Windows | Building and testing |
+| `package` | Linux | The [downloads](#desktop-app-downloads) |
+| `windows` | Linux on x86_64 | [`outpost.exe`, built on Linux](#build-the-windows-client-on-linux) |
+| `screen` | Linux | The [intro video](intro-video.md), the website's pictures and the [manual's](user-manual.md#the-pictures) |
+| `lite` | Linux, macOS, Windows | Tasks that build nothing, such as checking the manual |
+
+On x86_64 the app is built with GTK 4.14, the oldest version it runs on, so a call that is too new fails to build. conda-forge has only newer ones for ARM64.
+
+To add a tool, put it in `pixi.toml` and run `pixi lock`. To take newer versions of everything, run `pixi update`. Commit `pixi.lock` with either.
+
+## The `outpost` command
 
 ```sh
-export PATH="$HOME/.nsh/bin:$PATH"
-cargo build --locked
 ./target/debug/outpost /path/to/project
 ./target/debug/outpost ssh user@host:/path/to/project
 ./target/debug/outpost --restore
 ```
+
+Run these in `pixi shell`, or as `pixi run start …`, which builds first: the window of a development build is built and started with `nsh`.
 
 - **Local:** Pass a workspace path, or omit the path to open the current directory. `outpost` starts the desktop application with `nsh run` from the repository checkout (`OUTPOST_APP_DIR`). It uses the sibling `outpostd` binary (`OUTPOST_DAEMON`).
 - **SSH:** The client uses your OpenSSH keys and host keys. On Linux x86-64 or ARM64, it installs a matching `outpostd` to `~/.local/share/outpost/bin/outpostd`. The server needs a readable `/proc/locks` but no Perl. It asks before it replaces an active daemon. When you cross-build, set `OUTPOST_DAEMON_ARTIFACT` to the Linux `outpostd` binary, or put the binary at `~/.cache/outpost/outpostd-<version>-linux-<x86_64|aarch64>`.
@@ -54,11 +99,11 @@ Save named SSH targets in `remotes.json`, such as `{"lab": "dev@host:~/project"}
 ## Speed and size checks
 
 ```sh
-cargo xtask bench            # builds the daemon with optimizations and measures it against budgets
-cargo xtask bench --files N  # the same with another number of source files (default 50,000)
-scripts/measure-window.py <outpost>  # measures the packaged Linux window; see performance.md
-cargo xtask lines            # checks that no source file is longer than its limit
-cargo xtask lines --update   # lowers the limits of files that got shorter
+pixi run bench                    # builds the daemon with optimizations and measures it against budgets
+pixi run bench --files N          # the same with another number of source files (default 50,000)
+pixi run measure-window <outpost> # measures the packaged Linux window; see performance.md
+pixi run check-lines              # checks that no source file is longer than its limit
+pixi run check-lines --update     # lowers the limits of files that got shorter
 ```
 
 `bench` makes a workspace of its own under `target/`, starts a daemon with folders of its own, and prints each number beside its budget: starting, Quick Open, search, how fast a window hears of a changed file, a terminal's echo, a 256 MB file, and memory. CI runs it on every pull request and fails when a number is over. The budgets, in `xtask/src/bench.rs`, are about three times what a four-core GitHub runner measured, so they catch something that became several times slower. If a change can affect speed, put the numbers from before and after in its pull request.
@@ -106,34 +151,21 @@ JSON and JSONC use standalone [light-json-lsp](https://github.com/libkakashi/lig
 
 ## Portable Windows client
 
-On Windows, use Native Shell 0.12.0 and the MSVC Rust toolchain. Build the embedded client, and the daemon for folders of the computer itself.
-
-1. Run these commands from your Windows checkout:
+On Windows the window and its client are one program, `outpost.exe`, with the daemon for folders of the computer itself beside it.
 
 ```powershell
-nsh build --release -o .nsh/out/windows-portable-bundle
-cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path windows/Cargo.toml
-cargo build --locked --release -p outpostd
-Copy-Item target\release\outpostd.exe windows\target\x86_64-pc-windows-msvc\release\
-.\windows\target\x86_64-pc-windows-msvc\release\outpost.exe C:\path\to\project
+pixi run start C:/path/to/project
 ```
+
+`pixi run build` builds `windows\target\<target>\release\outpost.exe`, and `pixi run build-daemon` builds `outpostd.exe` and puts it beside that. `pixi run start` does both and opens the folder. `<target>` is `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc` on an ARM64 computer.
 
 ### Build the Windows client on Linux
 
-`scripts/build-windows.sh` builds the same `outpost.exe` on Linux. It runs `nsh build`, then cross-compiles `windows/` with [cargo-xwin](https://github.com/rust-cross/cargo-xwin). On first use cargo-xwin downloads the MSVC CRT and the Windows SDK into `~/.cache/cargo-xwin`, and you accept Microsoft's license for them.
-
-You need:
-
-- Native Shell 0.12.0 (`cargo install nsh-cli --version 0.12.0 --locked`, which needs Rust 1.97 or newer)
-- `cargo install cargo-xwin --locked`
-- `rustup target add x86_64-pc-windows-msvc`
-- `clang-cl`, `lld-link` and `llvm-lib` on PATH, and libclang for bindgen. Set `LIBCLANG_PATH` to its folder if it is not in a standard place.
-
-Without root, pixi can provide the LLVM tools: `pixi add clang lld llvm-tools libclang` in a folder of its own, then put that environment's `bin` on PATH and set `LIBCLANG_PATH` to its `lib`.
-
 ```sh
-./scripts/build-windows.sh
+pixi run build-windows
 ```
+
+`scripts/build-windows.sh` builds the same `outpost.exe` on Linux. It runs `nsh build`, then cross-compiles `windows/` with [cargo-xwin](https://github.com/rust-cross/cargo-xwin). The first time, pixi's environment gets Microsoft's C runtime and Windows SDK, which accepts [Microsoft's license](https://go.microsoft.com/fwlink/?LinkId=2086102) for them.
 
 The script prints the path of `windows/target/x86_64-pc-windows-msvc/release/outpost.exe`. Copy it to Windows and run it there.
 
@@ -141,11 +173,11 @@ The client embeds the app bundle's assets (icons and fonts). `windows/build.rs` 
 
 ## Release archive
 
-`scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When the Rust target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` is installed, the script also builds static musl binaries for that target. It does not need `musl-gcc` for that build. The aarch64 build links with `ld.lld` and the musl C library shipped with Rust. It does not build the desktop app. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.
+`scripts/package.sh` builds `outpost` and `outpostd` for this computer. It writes a tar.gz archive and a SHA256 file. The archive contains `install.sh` and `uninstall.sh`. When `dpkg-deb` is on PATH, the script also writes a `.deb` package. When Rust's standard library for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` is there, as in pixi's `package` environment, the script also builds static musl binaries for that target. It does not need `musl-gcc` for that build. The aarch64 build links with `ld.lld` and the musl C library shipped with Rust. It does not build the desktop app. `scripts/package-windows.sh` writes a zip of `outpost.exe` when that file already exists.
 
 The archive does not contain the desktop app; the scripts in the next section package that.
 
-1. Run `scripts/package.sh`.
+1. Run `pixi run package`.
 2. Read each archive path that the script prints.
 3. Check the `.sha256` file next to the archive.
 4. Extract the archive.
@@ -156,15 +188,15 @@ The install script checks `SHA256SUMS` before it copies files. The uninstall scr
 
 ## Desktop app downloads
 
-| Script | Runs on | Makes |
+| Task | Runs on | Makes |
 | --- | --- | --- |
-| `scripts/package-linux-app.sh` | Linux, for its own processor | tar.gz, .deb, .rpm, Arch package, AppImage |
-| `scripts/package-mac-app.sh` | macOS, for its own processor | a disk image with `outpost.app` |
-| `scripts/package-windows.sh` | Linux, from an `outpost.exe` that Windows built | zip, setup program (NSIS), MSI (x86_64) |
+| `pixi run package-linux-app` | Linux, for its own processor | tar.gz, .deb, .rpm, Arch package, AppImage |
+| `pixi run package-mac-app` | macOS, for its own processor | a disk image with `outpost.app` |
+| `pixi run package-windows` | Linux on x86_64, from an `outpost.exe` that Windows built | zip, setup program (NSIS), MSI (x86_64) |
 
 The first two run `nsh package` for the window and add the command line and the daemon. In every Linux format the files have one shape: `bin/outpost`, `bin/outpostd` and `lib/outpost/window/`, under `/usr` in a package. `outpost` looks for the window beside itself, so the same program opens it from all of them; see `crates/outpost/src/desktop.rs`. An AppImage is gone from the disk once it closes, while the daemon goes on, so the daemon is copied to `~/.local/share/outpost/<version>` first.
 
-`OUTPOST_ALL_FORMATS=1` makes a missing tool an error instead of a format left out. The tools are `dpkg-deb`, `rpmbuild` (package `rpm`), `zstd`, `mksquashfs` (`squashfs-tools`), and for Windows `makensis` (`nsis`), `wixl` and `msitools`.
+`OUTPOST_ALL_FORMATS=1` makes a missing tool an error instead of a format left out. pixi's `package` environment has all of them but `dpkg-deb`.
 
 `.github/workflows/app-packages.yml` builds all of them on x86_64 and ARM64, installs the .deb, opens the window from it, from the AppImage and from the Mac disk image, runs the daemon's tests on macOS, and measures the Linux window (see [how fast outpost is](performance.md)). It runs for a pull request that touches the packaging, and the release workflow calls it.
 
@@ -215,7 +247,7 @@ After the release is out, the same run records the intro video of the new versio
 
 A SHA256 file proves that a download is complete, not who built it: anyone who can replace the archive can replace its `.sha256` file too. A signature closes that gap. The code for it is in place and waits for a key, which is the maintainer's to create and keep:
 
-1. Run `cargo xtask update-key ~/outpost-update-key` on your own computer. It writes the private key to that file, outside the repository, and the public key to `crates/outpost/update-key.pub`.
+1. Run `pixi run xtask update-key ~/outpost-update-key` on your own computer. It writes the private key to that file, outside the repository, and the public key to `crates/outpost/update-key.pub`.
 2. Add the text of the private key file as the repository secret `OUTPOST_UPDATE_KEY`, and keep a copy somewhere safe.
 3. Commit `crates/outpost/update-key.pub`.
 
@@ -235,7 +267,7 @@ This says nothing to Windows itself: SmartScreen and Smart App Control look for 
 export OUTPOST_SIGN_ENDPOINT=weu.codesigning.azure.net  # your account's region
 export OUTPOST_SIGN_ACCOUNT=<account> OUTPOST_SIGN_PROFILE=<profile>
 az login
-./scripts/build-windows.sh && ./scripts/sign-windows.sh
+pixi run build-windows && ./scripts/sign-windows.sh
 ```
 
 For releases, set the repository variables `OUTPOST_SIGN_ENDPOINT`, `OUTPOST_SIGN_ACCOUNT` and `OUTPOST_SIGN_PROFILE`, and the secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` for a service principal with that role. The `publish` job then signs `outpost.exe` before it zips it. Without `OUTPOST_SIGN_ACCOUNT` the step is skipped.
@@ -244,11 +276,9 @@ GitHub's artifact attestations (`actions/attest-build-provenance`) are a lighter
 
 ## Verify
 
-Run these commands to check and test the workspace:
+Run these before you open a pull request. CI runs the same tasks:
 
 ```sh
-nsh check
-python3 scripts/test-app.py
-cargo build --locked
-cargo test --locked
+pixi run lint
+pixi run test
 ```

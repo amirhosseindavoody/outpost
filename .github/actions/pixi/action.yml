@@ -1,0 +1,40 @@
+name: pixi
+description: >
+  Gets pixi and an environment of pixi.toml, with what scripts/pixi/setup.py
+  adds to it. That comes from the cache where there is one, since building
+  Native Shell takes from 10 minutes on Linux to 40 on Windows.
+
+inputs:
+  environment:
+    description: The environment of pixi.toml that the job runs its tasks in
+    default: default
+
+runs:
+  using: composite
+  steps:
+    # The packages aren't cached: getting them again takes as long as the cache.
+    - uses: prefix-dev/setup-pixi@v0.11.3
+      with:
+        pixi-version: v0.87.0
+        environments: ${{ inputs.environment }}
+        locked: true
+        cache: false
+    - id: wanted
+      shell: bash
+      run: echo "nsh=$(sed -n 's/^nsh-core = "=\(.*\)"$/\1/p' ext/outpost-native/Cargo.toml)" >> "$GITHUB_OUTPUT"
+    - name: Restore what pixi doesn't bring
+      id: tools
+      uses: actions/cache/restore@v4
+      with:
+        path: .pixi/tools
+        key: pixi-tools-nsh-${{ steps.wanted.outputs.nsh }}-${{ runner.os }}-${{ runner.arch }}
+    # Activating the environment installs what is missing.
+    - name: Install what pixi doesn't bring, if the cache had none
+      shell: bash
+      run: pixi run --locked -e ${{ inputs.environment }} nsh --version
+    - name: Keep it for the next run, also if this one fails
+      if: steps.tools.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .pixi/tools
+        key: pixi-tools-nsh-${{ steps.wanted.outputs.nsh }}-${{ runner.os }}-${{ runner.arch }}

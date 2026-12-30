@@ -17,6 +17,7 @@ on:
       - .github/workflows/intro-video.yml
       - docs/manual/**
       - scripts/intro-video/**
+      - scripts/on-display.sh
       - scripts/linux-debug/app.sh
       - scripts/manual/**
       - scripts/publish-site.sh
@@ -33,6 +34,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # pixi.lock has to fit pixi.toml already.
+  PIXI_LOCKED: "true"
 
 jobs:
   record:
@@ -42,34 +45,28 @@ jobs:
     # Without a new video the site keeps its last one, so a failure here
     # doesn't stop the site and doesn't turn a release red.
     continue-on-error: ${{ github.event_name != 'pull_request' }}
-    env:
-      DISPLAY: ":99"
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      # What pixi can't bring; scripts/pixi/setup.py has the same list.
+      - name: Install ffmpeg, the window manager and the X tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg openbox wmctrl x11-utils x11-xserver-utils dmz-cursor-theme
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
+        with:
+          environment: screen
       - uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: v0-pixi
+          cmd-format: pixi run -e screen {0}
           workspaces: |
             .
             ext/outpost-native
-      - name: Install the desktop build dependencies and the recording tools
-        run: >
-          sudo apt-get update && sudo apt-get install -y
-          libgtk-4-dev clang pkgconf dbus-x11
-          xvfb x11-utils x11-xserver-utils xdotool wmctrl openbox dmz-cursor-theme imagemagick ffmpeg
-      - name: Get Native Shell
-        uses: ./.github/actions/native-shell
       - name: Build outpost
-        run: cargo build --locked
-      - name: Start the virtual display
-        run: |
-          nohup Xvfb "$DISPLAY" -screen 0 1440x900x24 -nolisten tcp >"$RUNNER_TEMP/xvfb.log" 2>&1 &
-          for i in $(seq 1 20); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.5; done
-          xdpyinfo | grep dimensions
+        run: pixi run -e screen build
       - name: Record
         run: |
           export DBG_WORK="$RUNNER_TEMP/intro-video"
-          scripts/intro-video/record.py "$RUNNER_TEMP/video"
+          pixi run intro-video "$RUNNER_TEMP/video"
       - uses: actions/upload-artifact@v6
         with:
           name: intro-video

@@ -10,6 +10,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # pixi.lock has to fit pixi.toml already.
+  PIXI_LOCKED: "true"
 
 jobs:
   linux:
@@ -17,57 +19,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Check that no two TypeScript modules differ only by case
-        # Windows and macOS resolve imports without regard to case, so
-        # ./src/foo would find Foo.tsx there.
-        run: |
-          clashes=$(git ls-files '*.ts' '*.tsx' | sed -E 's/\.tsx?$//' | tr 'A-Z' 'a-z' | sort | uniq -d)
-          if [ -n "$clashes" ]; then echo "Module names that differ only by case: $clashes"; exit 1; fi
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
+      - name: Check the names of the TypeScript modules
+        run: pixi run check-modules
       - name: Check the user manual
-        run: python3 scripts/manual/build.py --check
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+        run: pixi run check-manual
       - uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: v0-pixi
+          cmd-format: pixi run {0}
           workspaces: |
             .
             ext/outpost-native
-      - name: Install desktop build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang pkgconf
-      - name: Get Native Shell
-        uses: ./.github/actions/native-shell
       - name: Build
-        run: cargo build --locked
+        run: pixi run build
       - name: Clippy
-        run: |
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo clippy --locked --manifest-path ext/outpost-native/Cargo.toml --all-targets -- -D warnings
+        run: pixi run clippy && pixi run clippy-native
       - name: Check the length of source files
-        run: cargo xtask lines
+        run: pixi run check-lines
       - name: Check the list of official packages
-        run: cargo xtask packages
+        run: pixi run check-packages
       - name: Test the workspace
-        run: cargo test --locked --workspace
+        run: pixi run test-crates
       - name: Measure the daemon against its budgets
-        run: cargo xtask bench
+        run: pixi run bench
       - name: Test the native bridge
-        run: cargo test --locked --manifest-path ext/outpost-native/Cargo.toml
+        run: pixi run test-native
       # Native Shell builds a program that runs the app's tests, which takes
       # minutes. rust-cache throws it away, since no crate of ours needs it.
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/nsh-tests
-          key: nsh-tests-0.12.0-${{ hashFiles('ext/outpost-native/Cargo.lock') }}
-          restore-keys: nsh-tests-0.12.0-
+          key: nsh-tests-pixi-${{ hashFiles('ext/outpost-native/Cargo.lock', 'pixi.lock') }}
+          restore-keys: nsh-tests-pixi-
       - name: Check and test the app
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/nsh-tests
           CARGO_INCREMENTAL: 0
           CARGO_PROFILE_DEV_DEBUG: 0
         run: |
-          nsh check
-          python3 scripts/test-app.py
+          pixi run check-app
+          pixi run test-app
       - name: Install the latest release with install.sh
         run: |
           curl -fsSL file://$PWD/install.sh | PREFIX="$RUNNER_TEMP/outpost" sh
@@ -79,25 +72,22 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
       - uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: v0-pixi
+          cmd-format: pixi run {0}
           workspaces: |
             .
             windows
             ext/outpost-native
-      - name: Get Native Shell
-        uses: ./.github/actions/native-shell
-      - name: Build the app bundle
-        run: nsh build --release -o .nsh/out/windows-portable-bundle
       - name: Build the Windows client
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path windows/Cargo.toml
+        run: pixi run build
       - name: Test the native bridge
-        run: cargo test --locked --manifest-path ext/outpost-native/Cargo.toml
+        run: pixi run test-native
       - name: Test the client library and the daemon
-        run: cargo test --locked -p outpostd -p outpost-protocol && cargo test --locked -p outpost --lib
+        run: pixi run test-crates
       - name: Install the latest release with install.ps1 in PowerShell 7
         shell: pwsh
         run: |
