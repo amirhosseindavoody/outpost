@@ -79,7 +79,7 @@ On Linux, `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` override `~/.config` and `~/.
 
 ## Language servers
 
-The daemon installs pinned language servers when a matching file opens in a trusted workspace. Its cache is `$XDG_CACHE_HOME/outpost/lsp/<name>/<version>/` or `~/.cache/outpost/lsp/<name>/<version>/`. The Windows manifest uses `%LOCALAPPDATA%` as the cache root. The Windows desktop client connects to a Unix daemon. The daemon host needs `curl`, `tar`, `gzip`, and `unzip` for managed installs. Managed clangd on Linux ARM64 also needs xz support in `tar` and downloads the upstream LLVM toolchain archive to extract clangd and its headers.
+The daemon installs pinned language servers when a matching file opens in a trusted workspace. Its cache is `$XDG_CACHE_HOME/outpost/lsp/<name>/<version>/` or `~/.cache/outpost/lsp/<name>/<version>/`. The Windows manifest uses `%LOCALAPPDATA%` as the cache root. The Windows desktop client connects to a Unix daemon. The daemon host needs `curl`, `tar` and `gzip` for managed installs. The daemon unpacks ZIP releases itself. Managed clangd on Linux ARM64 also needs xz support in `tar` and downloads the upstream LLVM toolchain archive to extract clangd and its headers.
 
 On Linux x86-64, rust-analyzer uses its musl build if the host has `/lib/ld-musl-x86_64.so.1`. Otherwise, it uses the GNU build, which needs glibc 2.28 or later. Rust formatting also needs `rustfmt` on the daemon host.
 
