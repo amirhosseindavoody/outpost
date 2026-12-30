@@ -76,6 +76,24 @@ export function applyTerminalModeSequence(state: TerminalModeState, sequence: st
   }
 }
 
+/** DEC private modes that ask for the mouse: tracking (1000, 1002, 1003) and its encodings (1005, 1006, 1015, 1016). */
+const MOUSE_MODES = new Set([1000, 1002, 1003, 1005, 1006, 1015, 1016]);
+
+/**
+ * A mode sequence as nsh's Terminal gets it: without the mouse modes, which
+ * the pane keeps for itself. Since 0.12 the Terminal reports the mouse too, for
+ * SGR only and with no way to turn it off, so it would take the clicks that
+ * **Select text in full-screen programs** wants.
+ */
+export function withoutMouseModes(sequence: string): string {
+  const match = /^\x1b\[\?([\d;]+)([hl])$/.exec(sequence);
+  if (!match) return sequence;
+  const codes = match[1].split(";");
+  const kept = codes.filter((code) => !MOUSE_MODES.has(Number(code)));
+  if (kept.length === codes.length) return sequence;
+  return kept.length ? `\x1b[?${kept.join(";")}${match[2]}` : "";
+}
+
 export function mouseModifierBits(modifiers: Pick<Modifiers, "shift" | "alt" | "control">): number {
   return (modifiers.shift ? 4 : 0) | (modifiers.alt ? 8 : 0) | (modifiers.control ? 16 : 0);
 }

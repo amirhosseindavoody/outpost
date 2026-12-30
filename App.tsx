@@ -4801,7 +4801,7 @@ function App() {
                 align="end"
                 offset={4}
                 popupStyle={popoverStyle({ width: 180 })}
-                trigger={<StatusItem testID="status-cursor" label={t("status.goToLine")} text={cursorLabel()} onPress={() => goToLineOpen.set(true)} />}
+                trigger={<StatusItem testID="status-cursor" label={t("status.goToLine")} text={cursorLabel()} onPress={() => { /* keeps it enabled: the popover hears the press itself */ }} />}
               >
                 <Input testID="go-to-line" autoFocus value={goToLineText()} placeholder={t("status.goToLineHint")}
                   autoCorrect={false} autoCapitalize="none"

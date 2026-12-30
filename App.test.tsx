@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { logDecorations } from "./src/logHighlight";
-import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, terminalMouseReports } from "./src/terminal/mouse";
+import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, terminalMouseReports, withoutMouseModes } from "./src/terminal/mouse";
 import { parseTerminalLocation, terminalLocationAt } from "./src/terminal/locations";
 import { isMarkdownFile, markdownImageSize, resolveMarkdownTarget, toggleMarkdownTask } from "./src/MarkdownPreview";
 import { pathBreadcrumbSegments } from "./src/editor/labels";
@@ -647,6 +647,11 @@ test("tracks TUI alternate screen, synchronized updates, and mouse reporting", a
   const reportsBefore = sentInputs.length;
   await app.drag("id:terminal-scrollbar-guard-1", { y: -60 });
   expect(sentInputs.length).toBe(reportsBefore);
+  // Nor does nsh's Terminal, which reports the mouse itself since 0.12, take the drag from the selection.
+  await app.press("id:terminal-surface-1", { position: { x: 24, y: 24 } });
+  await app.drag("id:terminal-surface-1", { x: 60 });
+  await app.wait(200);
+  expect(sentInputs.slice(reportsBefore).join("")).not.toContain("\x1b[<");
   await chooseIn(app, "id:terminal-more", "Select text in full-screen programs");
   await app.waitFor("id:terminal-mouse-overlay-1");
   expect(app.shows("id:terminal-scrollbar-guard-1")).toBe(false);
@@ -664,6 +669,14 @@ test("tracks TUI alternate screen, synchronized updates, and mouse reporting", a
   );
   applyTerminalModeSequence(modeState, "\x1bc");
   expect(modeState).toEqual(createTerminalModeState());
+});
+
+test("keeps the mouse modes from the terminal view, and every other mode", () => {
+  expect(withoutMouseModes("\x1b[?1002h")).toBe("");
+  expect(withoutMouseModes("\x1b[?1006;1000l")).toBe("");
+  expect(withoutMouseModes("\x1b[?1049;1003;1006h")).toBe("\x1b[?1049h");
+  expect(withoutMouseModes("\x1b[?25l")).toBe("\x1b[?25l");
+  expect(withoutMouseModes("\x1bc")).toBe("\x1bc");
 });
 
 test("reports held middle and right buttons to a TUI", () => {
@@ -2921,6 +2934,13 @@ test("shows Athas status bar metrics, toggles sidebar, and colors git-changed ex
   await app.waitFor("id:status-language");
   expect(app.texts()).toContain("Ln 1, Col 1");
   expect(app.texts()).toContain("Rust");
+  // The caret's place opens Go to line, and closes it again.
+  await app.press("id:status-cursor");
+  await app.waitFor("id:go-to-line");
+  await app.wait(300);
+  expect(app.shows("id:go-to-line")).toBe(true);
+  await app.press("id:status-cursor");
+  await app.waitUntil(() => !app.shows("id:go-to-line"));
   await app.waitUntil(() => app.accessibility("id:status-problems")?.label?.includes("Errors 0 · Warnings 1") === true);
 
   await app.press("id:status-problems");

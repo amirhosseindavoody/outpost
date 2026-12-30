@@ -5,7 +5,7 @@
 # x86_64-pc-windows-msvc with cargo-xwin, which downloads the MSVC CRT and the
 # Windows SDK on first use (you accept Microsoft's license for them).
 #
-# Needs: nsh 0.11.1, cargo-xwin, the x86_64-pc-windows-msvc Rust target, and
+# Needs: nsh 0.12.0, cargo-xwin, the x86_64-pc-windows-msvc Rust target, and
 # clang-cl, lld-link, llvm-lib and libclang on PATH (set LIBCLANG_PATH if
 # libclang is not in a standard place). See docs/building.md.
 #
@@ -24,8 +24,8 @@ for tool in nsh cargo cargo-xwin clang-cl lld-link llvm-lib; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is not on PATH. See docs/building.md."
 done
 case $(nsh --version) in
-  "nsh 0.11."*) ;;
-  *) fail "nsh 0.11 is needed (found: $(nsh --version))." ;;
+  "nsh 0.12."*) ;;
+  *) fail "nsh 0.12 is needed (found: $(nsh --version))." ;;
 esac
 rustup target list --installed 2>/dev/null | grep -qx "$target" \
   || fail "the Rust target $target is missing. Run: rustup target add $target"

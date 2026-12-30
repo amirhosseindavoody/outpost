@@ -15,11 +15,11 @@ runs:
         path: |
           ~/.cargo/bin/nsh
           ~/.cargo/bin/nsh.exe
-        key: nsh-cli-0.11.1-${{ steps.image.outputs.name }}-${{ runner.arch }}
+        key: nsh-cli-0.12.0-${{ steps.image.outputs.name }}-${{ runner.arch }}
     - name: Install Native Shell
       if: steps.nsh.outputs.cache-hit != 'true'
       shell: bash
-      run: nsh --version 2>/dev/null | grep -F 0.11.1 || cargo install nsh-cli --version 0.11.1 --locked
+      run: nsh --version 2>/dev/null | grep -F 0.12.0 || cargo install nsh-cli --version 0.12.0 --locked --force
     - name: Keep Native Shell for the next run, also if this one fails
       if: steps.nsh.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
@@ -27,4 +27,4 @@ runs:
         path: |
           ~/.cargo/bin/nsh
           ~/.cargo/bin/nsh.exe
-        key: nsh-cli-0.11.1-${{ steps.image.outputs.name }}-${{ runner.arch }}
+        key: nsh-cli-0.12.0-${{ steps.image.outputs.name }}-${{ runner.arch }}

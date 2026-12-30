@@ -1,9 +1,9 @@
 {
   "name": "outpost",
   "id": "com.amirhosseindavoody.outpost",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "build": 1,
-  "nsh": "0.11",
+  "nsh": "0.12",
   "appearance": "light",
   "theme": {
     "cssVars": {

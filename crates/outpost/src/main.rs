@@ -495,7 +495,7 @@ fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<
     }
     let status = command
         .status()
-        .context(if window.is_some() { "open outpost's window" } else { "run Native Shell (add nsh 0.11 to PATH)" })?;
+        .context(if window.is_some() { "open outpost's window" } else { "run Native Shell (add nsh 0.12 to PATH)" })?;
     ensure!(status.success(), "outpost's window exited with {status}");
     Ok(())
 }

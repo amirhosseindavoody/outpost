@@ -58,8 +58,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/nsh-tests
-          key: nsh-tests-0.11.1-${{ hashFiles('ext/outpost-native/Cargo.lock') }}
-          restore-keys: nsh-tests-0.11.1-
+          key: nsh-tests-0.12.0-${{ hashFiles('ext/outpost-native/Cargo.lock') }}
+          restore-keys: nsh-tests-0.12.0-
       - name: Check and test the app
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/nsh-tests
