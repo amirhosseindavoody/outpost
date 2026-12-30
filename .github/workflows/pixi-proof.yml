@@ -32,18 +32,3 @@ jobs:
       - run: pixi run test
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
-  visual-studio:
-    name: Visual Studio Build Tools through setup.py
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v6
-      - run: |
-          mkdir .pixi/tools | Out-Null
-          $env:PYTHONPATH = 'scripts/pixi'
-          winget --version
-          python -c "import setup; vs = setup.VisualStudio(); print('there before:', vs.present()); vs.install(); print('there after:', vs.present())"
-          & 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe' -products * -property installationPath
-          Get-Content .pixi/tools/visual-studio.log -Tail 15
