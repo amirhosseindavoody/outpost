@@ -1,0 +1,184 @@
+# outpost's development environments. Install pixi (https://pixi.sh), then:
+#
+#     pixi run start /path/to/project      # builds outpost and opens a folder
+#     pixi run test                        # every test
+#     pixi task list                       # everything else
+#
+# pixi gets the tools from conda-forge in the versions that pixi.lock holds, and
+# keeps them in .pixi/ in the checkout. What conda-forge doesn't have is
+# installed by scripts/pixi/setup.py when an environment is activated and it is
+# missing. docs/building.md says more.
+
+[workspace]
+name = "outpost"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64", "win-64", "win-arm64"]
+requires-pixi = ">=0.70"
+
+[environments]
+# Everything to build outpost for this computer and to test it.
+default = { solve-group = "all" }
+# The Linux downloads, and the Windows ones around an outpost.exe.
+package = { features = ["display", "package"], solve-group = "all" }
+# outpost.exe, built on Linux.
+windows = { features = ["windows"], solve-group = "all" }
+# The video and the pictures of the real window.
+screen = { features = ["display", "screen"], solve-group = "all" }
+# Tasks that build nothing.
+lite = { features = ["lite"], no-default-feature = true, solve-group = "all" }
+
+[target.unix.activation]
+scripts = ["scripts/pixi/activate.sh"]
+
+[target.win.activation]
+scripts = ["scripts/pixi/activate.bat"]
+
+# --- Building and testing ----------------------------------------------------
+
+[dependencies]
+rust = ">=1.97"
+python = "3.14.*"
+
+[target.linux.dependencies]
+clang = "*"
+libclang = "*"
+pkgconf = "*"
+# GTK's .pc files ask for theirs.
+expat = "*"
+zlib = "*"
+
+# GTK 4.14 is the oldest that the app runs on, so that is what it is built with.
+# conda-forge has it for x86_64 only.
+[target.linux-64.dependencies]
+gtk4 = "4.14.*"
+
+[target.linux-aarch64.dependencies]
+gtk4 = ">=4.14"
+
+[target.win.dependencies]
+clang = "*"
+libclang = "*"
+
+[tasks]
+build = { cmd = "cargo build --locked", description = "Build outpost and outpostd in target/debug" }
+start = { cmd = "./target/debug/outpost", depends-on = ["build"], description = "Build outpost and open a folder: pixi run start /path" }
+xtask = { cmd = "cargo xtask", description = "The repository's own checks: pixi run xtask lines --update" }
+bench = { cmd = "cargo xtask bench", description = "Measure the daemon against its budgets" }
+
+test = { depends-on = ["test-crates", "test-native", "test-app"], description = "Run every test" }
+test-crates = { cmd = "cargo test --locked --workspace", description = "Test the daemon, the command line and the protocol" }
+test-native = { cmd = "cargo test --locked --manifest-path ext/outpost-native/Cargo.toml", description = "Test the app's native module" }
+test-app = { cmd = "python scripts/test-app.py", description = "Test the TSX app, its files side by side" }
+
+lint = { depends-on = [
+  "clippy",
+  "clippy-native",
+  "check-app",
+  "check-lines",
+  "check-packages",
+  { task = "check-modules", environment = "lite" },
+  { task = "check-manual", environment = "lite" },
+], description = "Run every check that is not a test" }
+clippy = { cmd = "cargo clippy --locked --workspace --all-targets -- -D warnings", description = "Lint the crates" }
+clippy-native = { cmd = "cargo clippy --locked --manifest-path ext/outpost-native/Cargo.toml --all-targets -- -D warnings", description = "Lint the app's native module" }
+check-app = { cmd = "nsh check", description = "Check the TSX app's types" }
+check-lines = { cmd = "cargo xtask lines", description = "Check the length of source files" }
+check-packages = { cmd = "cargo xtask packages", description = "Check the list of official packages" }
+
+[target.osx.tasks]
+test-crates = { cmd = "cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol", description = "Test the daemon, the command line and the protocol" }
+package-mac-app = { cmd = "scripts/package-mac-app.sh", description = "Build outpost.app and its disk image in dist/" }
+
+# On Windows the window is one program, outpost.exe, with the daemon beside it.
+[target.win.tasks]
+test-crates = { cmd = "cargo test --locked -p outpostd -p outpost-protocol && cargo test --locked -p outpost --lib", description = "Test the daemon and the client library" }
+build-bundle = { cmd = "nsh build --release -o .nsh/out/windows-portable-bundle", description = "Compile the TSX app for outpost.exe" }
+
+[target.win-64.tasks]
+build = { cmd = "cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path windows/Cargo.toml", depends-on = ["build-bundle"], description = "Build outpost.exe in windows/target" }
+build-daemon = { cmd = "cargo build --locked --release --target x86_64-pc-windows-msvc -p outpostd && cp target/x86_64-pc-windows-msvc/release/outpostd.exe windows/target/x86_64-pc-windows-msvc/release/", description = "Build outpostd.exe and put it beside outpost.exe" }
+start = { cmd = "windows/target/x86_64-pc-windows-msvc/release/outpost.exe", depends-on = ["build", "build-daemon"], description = "Build outpost and open a folder: pixi run start C:/path" }
+
+[target.win-arm64.tasks]
+build = { cmd = "cargo build --locked --release --target aarch64-pc-windows-msvc --manifest-path windows/Cargo.toml", depends-on = ["build-bundle"], description = "Build outpost.exe in windows/target" }
+build-daemon = { cmd = "cargo build --locked --release --target aarch64-pc-windows-msvc -p outpostd && cp target/aarch64-pc-windows-msvc/release/outpostd.exe windows/target/aarch64-pc-windows-msvc/release/", description = "Build outpostd.exe and put it beside outpost.exe" }
+start = { cmd = "windows/target/aarch64-pc-windows-msvc/release/outpost.exe", depends-on = ["build", "build-daemon"], description = "Build outpost and open a folder: pixi run start C:/path" }
+
+
+# --- Downloads ---------------------------------------------------------------
+
+[feature.display.target.linux.dependencies]
+dbus = "*"
+xorg-libxtst = "*"
+xorg-xauth = "*"
+xorg-xvfb-server = "*"
+
+[feature.package]
+platforms = ["linux-64", "linux-aarch64"]
+
+[feature.package.dependencies]
+lld = "*"
+msitools = "*"
+rpm-tools = "*"
+squashfs-tools = "*"
+zstd = "*"
+
+# conda-forge has NSIS for x86_64 only.
+[feature.package.target.linux-64.dependencies]
+nsis = "*"
+
+[feature.package.tasks]
+package = { cmd = "sh scripts/package.sh", description = "Build the command line and the daemon as tar.gz and .deb in dist/" }
+package-linux-app = { cmd = "scripts/package-linux-app.sh", description = "Build the desktop app's Linux downloads in dist/" }
+package-windows = { cmd = "sh scripts/package-windows.sh", description = "Make the Windows zip and installers around an outpost.exe" }
+try-app = { cmd = "sh scripts/try-app.sh", description = "Open a packaged app and check that it stays open: pixi run try-app <outpost> <folder>" }
+measure-window = { cmd = "python scripts/measure-window.py", description = "Measure a packaged window against its budgets: pixi run measure-window <outpost> --check" }
+
+# --- The Windows client, built on Linux --------------------------------------
+
+[feature.windows]
+platforms = ["linux-64"]
+
+[feature.windows.dependencies]
+lld = "*"
+llvm-tools = "*"
+rust-std-x86_64-pc-windows-msvc = "*"
+
+[feature.windows.tasks]
+build-windows = { cmd = "scripts/build-windows.sh", description = "Build outpost.exe on Linux" }
+
+# --- The video and the pictures ----------------------------------------------
+
+[feature.screen]
+platforms = ["linux-64", "linux-aarch64"]
+
+[feature.screen.dependencies]
+ffmpeg = "*"
+imagemagick = "*"
+libwebp = "*"
+openpyxl = "*"
+poppler = "*"
+python-docx = "*"
+xdotool = "*"
+
+[feature.screen.tasks]
+intro-video = { cmd = "scripts/on-display.sh 1440x900 scripts/intro-video/record.py", depends-on = ["build"], description = "Film the website's intro video: pixi run intro-video <folder>" }
+site-pictures = { cmd = "scripts/on-display.sh 1440x900 scripts/site-screenshots/take.py", depends-on = ["build"], description = "Take the website's pictures: pixi run site-pictures site/screenshots" }
+manual-pictures = { cmd = "scripts/on-display.sh 2600x1800 scripts/manual/pictures.py", depends-on = ["build"], description = "Take the manual's pictures: pixi run manual-pictures docs/manual/images" }
+
+# --- Tasks that build nothing ------------------------------------------------
+
+[feature.lite.dependencies]
+python = "3.14.*"
+
+[feature.lite.target.unix.dependencies]
+jq = "*"
+
+[feature.lite.tasks]
+manual = { cmd = "python scripts/manual/build.py", description = "Make the manual's pages: pixi run manual <folder>" }
+manual-lists = { cmd = "python scripts/manual/build.py --update", description = "Write the manual's lists of shortcuts and commands again" }
+check-manual = { cmd = "python scripts/manual/build.py --check", description = "Check the manual" }
+check-modules = { cmd = "sh scripts/check-modules.sh", description = "Check that no two TypeScript modules differ only by case" }
+site = { cmd = "scripts/publish-site.sh", description = "Put the website together in a checkout of gh-pages: pixi run site <pages> [video]" }
+windows-debug = { cmd = "scripts/windows-debug.sh", description = "Drive a live Windows runner; see docs/windows-debug.md" }
+linux-debug = { cmd = "scripts/linux-debug.sh", description = "Drive a live Linux runner; see docs/windows-debug.md" }

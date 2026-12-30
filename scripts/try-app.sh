@@ -3,6 +3,7 @@
 # that the daemon serves the folder: scripts/try-app.sh <outpost> <folder>
 set -eu
 
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 outpost=$1
 folder=$2
 home=$(mktemp -d)
@@ -14,7 +15,7 @@ unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME XDG_CACHE_HOME
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 
 if [ "$(uname)" = Linux ]; then
-  GTK_A11Y=none GSK_RENDERER=cairo dbus-run-session -- xvfb-run -a "$outpost" "$folder" > "$log" 2>&1 &
+  GTK_A11Y=none GSK_RENDERER=cairo dbus-run-session -- "$here/on-display.sh" 1280x1024 "$outpost" "$folder" > "$log" 2>&1 &
 else
   "$outpost" "$folder" > "$log" 2>&1 &
 fi
