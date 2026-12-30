@@ -4,8 +4,7 @@
 #
 #   scripts/package-linux-app.sh [out folder]      default: dist
 #
-# Needs `nsh`, the GTK 4 development files and the Rust musl target of this
-# processor. A format whose tool is missing (dpkg-deb, rpmbuild, zstd,
+# `pixi run package-linux-app` has all it needs but dpkg-deb. A format whose tool is missing (dpkg-deb, rpmbuild, zstd,
 # mksquashfs) is left out with a word about it; with OUTPOST_ALL_FORMATS=1 that
 # is an error. OUTPOST_APP_WINDOW names a window that `nsh package --target
 # linux` made already.
@@ -47,6 +46,8 @@ mkdir -p "$tree/bin" "$tree/lib/outpost/window" "$tree/share/applications" "$tre
 install -m 755 "$bins/outpost" "$bins/outpostd" "$tree/bin/"
 install -m 755 "$window/outpost" "$tree/lib/outpost/window/outpost"
 cp -R "$window/nsh" "$tree/lib/outpost/window/nsh"
+# pixi's compiler writes the folder of its own libraries into what it links.
+if command -v patchelf >/dev/null; then patchelf --remove-rpath "$tree/lib/outpost/window/outpost"; fi
 cp "$root/assets/app/outpost.svg" "$tree/share/icons/hicolor/scalable/apps/$id.svg"
 cat > "$tree/share/applications/$id.desktop" <<EOF
 [Desktop Entry]

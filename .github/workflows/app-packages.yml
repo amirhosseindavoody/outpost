@@ -14,6 +14,8 @@ on:
       - crates/outpost/src/desktop.rs
       - crates/outpostd/src/watch/**
       - packaging/**
+      - pixi.lock
+      - scripts/pixi/**
       - scripts/package*.sh
       - windows/**
 
@@ -22,6 +24,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # pixi.lock has to fit pixi.toml already.
+  PIXI_LOCKED: "true"
   OUTPOST_ALL_FORMATS: "1"
 
 jobs:
@@ -36,19 +40,22 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
         with:
-          targets: ${{ matrix.arch }}-unknown-linux-musl
+          environment: package
       - uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: v0-pixi
+          cmd-format: pixi run -e package {0}
           key: app-packages
           cache-on-failure: true
-      - name: Install what the build needs
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang lld pkgconf musl-tools rpm zstd squashfs-tools xvfb xauth dbus libxtst6 desktop-file-utils
-      - name: Get Native Shell
-        uses: ./.github/actions/native-shell
       - name: Build the downloads
-        run: scripts/package-linux-app.sh dist
+        run: pixi run package-linux-app dist
+      # The rest is what someone who installs outpost has: Ubuntu 24.04, the
+      # oldest system that the window runs on, with its own GTK.
+      - name: Install a display to try them on
+        run: sudo apt-get update && sudo apt-get install -y xvfb dbus libxtst6 desktop-file-utils
       - name: Install the Debian package and open the window
         run: |
           desktop-file-validate --no-hints "$(dpkg-deb --fsys-tarfile dist/*.deb | tar -xO ./usr/share/applications/com.amirhosseindavoody.outpost.desktop > /tmp/outpost.desktop; echo /tmp/outpost.desktop)"
@@ -91,9 +98,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
       - uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: v0-pixi
+          cmd-format: pixi run {0}
           key: app-packages
           cache-on-failure: true
       - uses: actions/download-artifact@v7
@@ -102,20 +112,18 @@ jobs:
           merge-multiple: true
           path: daemons
       - name: Test the daemon and the client on macOS
-        run: cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol
-      - name: Get Native Shell
-        uses: ./.github/actions/native-shell
+        run: pixi run test-crates
       # The program around the app, which takes 15 to 35 minutes on these
       # computers. rust-cache throws it away, since no crate of ours needs it.
       - uses: actions/cache@v4
         with:
           path: target/runner
-          key: nsh-runner-0.12.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ext/outpost-native/Cargo.lock') }}
-          restore-keys: nsh-runner-0.12.0-${{ runner.os }}-${{ runner.arch }}-
+          key: nsh-runner-pixi-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ext/outpost-native/Cargo.lock', 'pixi.lock') }}
+          restore-keys: nsh-runner-pixi-${{ runner.os }}-${{ runner.arch }}-
       - name: Build the app and its disk image
         env:
           OUTPOST_LINUX_DAEMONS: ${{ github.workspace }}/daemons
-        run: scripts/package-mac-app.sh dist
+        run: pixi run package-mac-app dist
       - name: Open the app from the disk image
         run: |
           hdiutil attach -quiet -mountpoint /tmp/outpost-image dist/*.dmg
@@ -140,27 +148,23 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.arch }}-pc-windows-msvc
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
       - uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: v0-pixi
+          cmd-format: pixi run {0}
           workspaces: |
             .
             windows
           key: app-packages
           cache-on-failure: true
-      - name: Get Native Shell
-        uses: ./.github/actions/native-shell
-      - name: Build the app bundle
-        run: nsh build --release -o .nsh/out/windows-portable-bundle
       - name: Build the Windows client
-        run: cargo build --locked --release --target ${{ matrix.arch }}-pc-windows-msvc --manifest-path windows/Cargo.toml
-      - name: Build and test the daemon
-        run: |
-          cargo build --locked --release --target ${{ matrix.arch }}-pc-windows-msvc -p outpostd
-          Copy-Item target/${{ matrix.arch }}-pc-windows-msvc/release/outpostd.exe windows/target/${{ matrix.arch }}-pc-windows-msvc/release/
-          cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol
+        run: pixi run build
+      - name: Build the daemon
+        run: pixi run build-daemon
+      - name: Test the daemon and the client library
+        run: pixi run test-crates
       - uses: actions/upload-artifact@v6
         with:
           name: windows-exe-${{ matrix.arch }}

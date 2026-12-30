@@ -84,6 +84,10 @@ package_bindir() (
   mkdir -p "$stage/$name"
   cp "$bindir/outpost" "$bindir/outpostd" "$stage/$name/"
   chmod 755 "$stage/$name/outpost" "$stage/$name/outpostd"
+  # pixi's compiler writes the folder of its own libraries into what it links.
+  if command -v patchelf >/dev/null; then
+    case $triple in *-linux-gnu) patchelf --remove-rpath "$stage/$name/outpost" "$stage/$name/outpostd" ;; esac
+  fi
   cp "$root/scripts/install.sh" "$root/scripts/uninstall.sh" "$stage/$name/"
   chmod 755 "$stage/$name/install.sh" "$stage/$name/uninstall.sh"
   printf '%s\n' "$version" > "$stage/$name/VERSION"
@@ -118,7 +122,7 @@ else
   package_bindir "$triple" "$target_root/release"
   if [ -z "${OUTPOST_PACKAGE_TARGET:-}" ]; then
     for musl in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-      if rustup target list --installed 2>/dev/null | grep -qx "$musl"; then
+      if [ -d "$(rustc --print sysroot)/lib/rustlib/$musl/lib" ]; then
         echo "Building static musl binaries for $musl." >&2
         cargo build --locked --release --target "$musl" --bin outpost --bin outpostd --manifest-path "$root/Cargo.toml"
         package_bindir "$musl" "$target_root/$musl/release"
