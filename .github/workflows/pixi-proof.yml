@@ -1,0 +1,41 @@
+# Only while pull request 97 is open: proves the pixi set-up where nothing else is installed.
+name: pixi proof
+on:
+  pull_request:
+    paths: [pixi.toml, pixi.lock, scripts/pixi/**, .github/workflows/pixi-proof.yml]
+permissions:
+  contents: read
+env:
+  PIXI_LOCKED: "true"
+  CARGO_TERM_COLOR: always
+jobs:
+  bare:
+    name: Bare Debian 12 with Git and pixi
+    runs-on: ubuntu-latest
+    container: debian:12-slim
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v6
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.87.0
+          run-install: false
+      - run: for tool in cc gcc clang cargo rustc python3 pkg-config make node; do command -v $tool || echo "no $tool"; done
+      - run: time pixi run true
+      - run: time pixi run build
+      - run: ./target/debug/outpost --version
+      - run: pixi run lint
+      - run: pixi run test
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+  windows-on-linux:
+    name: outpost.exe built on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/pixi
+        with:
+          environment: windows
+      - run: pixi run build-windows
+      - run: ls -l windows/target/x86_64-pc-windows-msvc/release/outpost.exe && file windows/target/x86_64-pc-windows-msvc/release/outpost.exe
