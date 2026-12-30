@@ -94,7 +94,7 @@ class NativeShell:
         return installed_by_cargo("nsh-cli", self.version)
 
     def install(self):
-        say(f"Building Native Shell {self.version}, once for this checkout. It takes 7 minutes on Linux, up to 40 on Windows.")
+        say(f"Building Native Shell {self.version}, once for this checkout. It takes about 10 minutes on Linux, up to 40 on Windows.")
         run("nsh-cli", "cargo", "install", f"nsh-cli@={self.version}", "--locked", "--root", TOOLS)
 
 
@@ -216,7 +216,8 @@ def needed(environment):
     if sys.platform == "linux":
         yield GtkFiles()
     if environment == "package" and sys.platform == "linux":
-        yield MuslTarget("x86_64-unknown-linux-musl")
+        if platform.machine() == "x86_64":
+            yield MuslTarget("x86_64-unknown-linux-musl")
         yield MuslTarget("aarch64-unknown-linux-musl")
     if environment == "windows":
         yield CargoXwin()

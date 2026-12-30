@@ -40,6 +40,8 @@ rust = ">=1.97"
 python = "3.14.*"
 
 [target.linux.dependencies]
+# outpost downloads its updates with it.
+curl = "*"
 clang = "23.*"
 libclang = "23.*"
 pkgconf = "*"
@@ -66,7 +68,7 @@ xtask = { cmd = "cargo xtask", description = "The repository's own checks: pixi 
 bench = { cmd = "cargo xtask bench", description = "Measure the daemon against its budgets" }
 
 test = { depends-on = ["test-crates", "test-native", "test-app"], description = "Run every test" }
-test-crates = { cmd = "cargo test --locked --workspace", description = "Test the daemon, the command line and the protocol" }
+test-crates = { cmd = "cargo test --locked --no-fail-fast --workspace", description = "Test the daemon, the command line and the protocol" }
 test-native = { cmd = "cargo test --locked --manifest-path ext/outpost-native/Cargo.toml", description = "Test the app's native module" }
 test-app = { cmd = "python scripts/test-app.py", description = "Test the TSX app, its files side by side" }
 
@@ -86,12 +88,10 @@ check-lines = { cmd = "cargo xtask lines", description = "Check the length of so
 check-packages = { cmd = "cargo xtask packages", description = "Check the list of official packages" }
 
 [target.osx.tasks]
-test-crates = { cmd = "cargo test --locked --no-fail-fast -p outpostd -p outpost -p outpost-protocol", description = "Test the daemon, the command line and the protocol" }
 package-mac-app = { cmd = "scripts/package-mac-app.sh", description = "Build outpost.app and its disk image in dist/" }
 
 # On Windows the window is one program, outpost.exe, with the daemon beside it.
 [target.win.tasks]
-test-crates = { cmd = "cargo test --locked -p outpostd -p outpost-protocol && cargo test --locked -p outpost --lib", description = "Test the daemon and the client library" }
 build-bundle = { cmd = "nsh build --release -o .nsh/out/windows-portable-bundle", description = "Compile the TSX app for outpost.exe" }
 
 [target.win-64.tasks]
@@ -119,6 +119,7 @@ platforms = ["linux-64", "linux-aarch64"]
 [feature.package.dependencies]
 lld = "*"
 msitools = "*"
+patchelf = "*"
 rpm-tools = "*"
 squashfs-tools = "*"
 zstd = "*"
