@@ -22,20 +22,21 @@ fn main() {
         collect(&root, &root, &mut files);
     }
     files.sort();
+    let mut files = files.into_iter().map(|file| (root.join(&file), file)).collect::<Vec<_>>();
+    files.push((notification_icon(), "outpost.png".into()));
 
     // FNV-1a over every path and byte: the folder the files unpack into is
     // named after it, so a new build never reuses an old build's files.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut table = String::from("pub const ASSETS: &[(&str, &[u8])] = &[\n");
-    for relative in &files {
-        let path = root.join(relative);
+    for (path, relative) in &files {
         println!("cargo:rerun-if-changed={}", path.display());
-        let bytes = fs::read(&path).expect("read asset");
+        let bytes = fs::read(path).expect("read asset");
         for byte in relative.as_bytes().iter().chain([0u8].iter()).chain(bytes.iter()) {
             hash ^= u64::from(*byte);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
-        let absolute = fs::canonicalize(&path).expect("asset path");
+        let absolute = fs::canonicalize(path).expect("asset path");
         writeln!(
             table,
             "    ({relative:?}, include_bytes!({:?})),",
@@ -64,6 +65,18 @@ fn main() {
             .compile()
             .expect("compile the program's resources");
     }
+}
+
+/// The picture that the app's notifications show: the largest one of
+/// outpost.ico, a PNG. Notifications swap the colors of an .ico file.
+fn notification_icon() -> PathBuf {
+    let ico = fs::read("../assets/app/outpost.ico").expect("read outpost.ico");
+    let number = |at: usize| u32::from_le_bytes(ico[at..at + 4].try_into().unwrap()) as usize;
+    let png = &ico[number(18)..][..number(14)];
+    assert!(png.starts_with(b"\x89PNG"), "the first picture of outpost.ico is no PNG");
+    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("outpost.png");
+    fs::write(&path, png).expect("write outpost.png");
+    path
 }
 
 /// Every file under `dir`, as a `/`-separated path relative to `root`.

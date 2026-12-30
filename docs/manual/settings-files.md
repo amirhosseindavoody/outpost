@@ -67,6 +67,7 @@ The column **Workspace** tells you if you can also use the setting in `.outpost/
 | `appearance.contentZoom` | `100` | Size of the text in the editor and the terminals, from 80 to 200 | No |
 | `theme` | `light` | Name of the theme | No |
 | `locale` | `auto` | Language of the window: `en`, `de`, `fa`, `zh-Hans` or `zh-Hant` | No |
+| `notifications.agents` | `true` | Shows a notification when an agent asks for permission | No |
 | `updates.check` | `true` | Looks for a new version each day | No |
 | `modules` | `{}` | Sets [parts](#parts) to off | No |
 | `keybindings` | `[]` | Your [shortcuts](#shortcuts) | No |

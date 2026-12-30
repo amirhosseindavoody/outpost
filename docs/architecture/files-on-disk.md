@@ -12,6 +12,7 @@ outpost keeps your settings and its state in a handful of files. Files on **your
 | Themes | `themes/` next to `client.json` | same | Theme files. |
 | Saved SSH names | `remotes.json` next to `client.json` | same | Names for `outpost ssh <name>`. |
 | Window state | `$OUTPOST_STATE_FILE`, else `$XDG_STATE_HOME/outpost/state.json` | `%LOCALAPPDATA%\outpost\state.json` | The last target (for `outpost --restore`) and, per workspace: open and pinned tabs, the dock layout, the sidebar tab and width, terminal splits and their scrollback (at most 64 KiB and 4000 lines each), diff tabs, and resume commands registered with OSC 7577. |
+| Notifications | `notifications/` next to `state.json` | same | Which permission requests were shown on the desktop, so that several windows show one once. Files older than a day are removed. |
 
 ## On the workspace host (daemon)
 

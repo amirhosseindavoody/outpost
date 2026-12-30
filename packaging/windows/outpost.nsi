@@ -69,6 +69,8 @@ SectionEnd
 
 ; Settings in your profile stay: they are yours, and a later install finds them.
 Section "Uninstall"
+  ; Windows keeps a list of apps that show notifications.
+  ExecWait '"$INSTDIR\outpost.exe" --nsh-unregister'
   ; The daemon of folders on this computer runs from a copy, which goes with it.
   nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process outpostd -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$LOCALAPPDATA\outpost\daemon\*' } | Stop-Process -Force"`
   Pop $0

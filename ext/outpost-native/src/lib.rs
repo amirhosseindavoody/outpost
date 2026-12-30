@@ -8,6 +8,7 @@
 //! - `terminal`: terminal output decoding,
 //! - `updates`: new releases of outpost itself,
 //! - `devcontainer`: background dev container jobs,
+//! - `notices`: desktop notifications shared by this computer's windows,
 //! - `paste`: images pasted into a file, saved beside it,
 //! - `peers`: other hosts open in the same window, and copies between hosts.
 
@@ -19,6 +20,7 @@ mod devcontainer;
 mod forward;
 mod host;
 mod mermaid;
+mod notices;
 mod paste;
 mod peers;
 mod repositories;
@@ -36,4 +38,5 @@ pub use host::WorkspaceHost;
 fn native(registry: &mut Registry) {
     registry.module::<WorkspaceHost>();
     registry.module::<updates::Releases>();
+    registry.module::<notices::Notices>();
 }

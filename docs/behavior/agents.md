@@ -26,6 +26,20 @@ The first answer wins; the daemon refuses later answers to the same request.
 
 ![A permission request in the prompt bar and in the session](../images/agent-permission.png)
 
+### Desktop notifications
+
+When a request still waits about two seconds after it came and no outpost window has the focus, the desktop shows it as a notification.
+
+- It has up to three of the agent's options as buttons, those for this one time first (**Allow once**, **Reject**, then **Always allow**). A press answers the request.
+- A press on the notification itself opens the session.
+- Either press brings the window to the front: Native Shell does that for every notification.
+- A request of more than 160 characters, or of several lines, has no buttons, since desktops cut a long text. Press the notification to read all of it.
+- Before it answers, the window asks the daemon for the request again. If another window, the CLI or a restart of the agent ended it, nothing is answered and the window says so, also when the agent has since asked something else under the same number.
+- The notification goes away when the request is answered anywhere, or when you come back to the window.
+- Several windows on one computer show a request once. Windows may hand a press to another outpost window; that one passes it on.
+
+**Settings ▸ Local ▸ Interface ▸ Agent notifications** (`notifications.agents` in `client.json`) turns them off. On Linux they need a notification service with buttons, which GNOME, KDE and most others have; without buttons the notification shows alone, and without a service there is none. On macOS the system asks once whether outpost may show notifications.
+
 ## The window closes, or the daemon restarts
 
 Closing the view or the window doesn't stop the session; reopening it shows the transcript, including what happened meanwhile.
