@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
-nsh-core = "=0.11.1"
+nsh-core = "=0.12.0"
 outpost = { path = "../../crates/outpost" }
 outpost-protocol = { path = "../../crates/outpost-protocol" }
 serde = { version = "1", features = ["derive"] }

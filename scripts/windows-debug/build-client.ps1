@@ -10,7 +10,7 @@ $repo = $env:GITHUB_WORKSPACE
 Set-Location $repo
 
 if (-not (Get-Command nsh -ErrorAction SilentlyContinue)) {
-    cargo install nsh-cli --version 0.11.1 --locked
+    cargo install nsh-cli --version 0.12.0 --locked
     if ($LASTEXITCODE -ne 0) { throw "cargo install nsh-cli failed ($LASTEXITCODE)" }
 }
 nsh build --release -o .nsh/out/windows-portable-bundle

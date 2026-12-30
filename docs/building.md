@@ -5,7 +5,7 @@
 You need these tools to build outpost:
 
 - Rust (2024 edition)
-- [Native Shell 0.11.1](https://nsh.dev/docs/installation.md) with `nsh` on your `PATH`. `cargo install nsh-cli --version 0.11.1 --locked` also installs it.
+- [Native Shell 0.12.0](https://nsh.dev/docs/installation.md) with `nsh` on your `PATH`. `cargo install nsh-cli --version 0.12.0 --locked` also installs it.
 - Linux desktop build dependencies: GTK 4.14+ development headers, Clang, and `pkgconf` (`libgtk-4-dev clang pkgconf` on Debian/Ubuntu)
 
 ## Build and run
@@ -106,7 +106,7 @@ JSON and JSONC use standalone [light-json-lsp](https://github.com/libkakashi/lig
 
 ## Portable Windows client
 
-On Windows, use Native Shell 0.11.1 and the MSVC Rust toolchain. Build the embedded client, and the daemon for folders of the computer itself.
+On Windows, use Native Shell 0.12.0 and the MSVC Rust toolchain. Build the embedded client, and the daemon for folders of the computer itself.
 
 1. Run these commands from your Windows checkout:
 
@@ -124,7 +124,7 @@ Copy-Item target\release\outpostd.exe windows\target\x86_64-pc-windows-msvc\rele
 
 You need:
 
-- Native Shell 0.11.1 (`cargo install nsh-cli --version 0.11.1 --locked`, which needs Rust 1.97 or newer)
+- Native Shell 0.12.0 (`cargo install nsh-cli --version 0.12.0 --locked`, which needs Rust 1.97 or newer)
 - `cargo install cargo-xwin --locked`
 - `rustup target add x86_64-pc-windows-msvc`
 - `clang-cl`, `lld-link` and `llvm-lib` on PATH, and libclang for bindgen. Set `LIBCLANG_PATH` to its folder if it is not in a standard place.
