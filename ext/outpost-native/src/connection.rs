@@ -4,7 +4,7 @@
 use crate::config::{client_state_path, read_last_target_at, save_last_target_at};
 use nsh_core::prelude::*;
 use outpost::remote::{self, Preparation, RunningDaemon};
-use outpost::{Client, Target, describe_request_error};
+use outpost::{Client, OtherProtocol, Target, describe_request_error};
 use outpost_protocol::{Entry, Request, Response};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -22,6 +22,8 @@ pub(crate) static SEARCH_CANCEL_CLIENT: Mutex<Option<Client>> = Mutex::new(None)
 pub(crate) static GIT_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 pub(crate) static DOCUMENT_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 pub(crate) static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
+/// Stands where the prompt to replace a daemon names the host. No host has a space in its name.
+const THIS_COMPUTER: &str = "this computer";
 
 pub(crate) struct Session {
     pub(crate) client: Client,
@@ -400,7 +402,27 @@ pub(crate) fn open_workspace_target(
         }
     }
     let mut connection = connection()?;
-    let mut client = Client::connect(target.clone()).map_err(|error| format!("{error:#}"))?;
+    let mut client = match Client::connect(target.clone()) {
+        // An update leaves the old daemon running, since its terminals end with it.
+        Err(error) if matches!(target, Target::Local(_)) && error.is::<OtherProtocol>() => {
+            let running = remote::running_here()
+                .map_err(|error| format!("{error:#}"))?
+                .ok_or_else(|| format!("{error:#}"))?;
+            let mut pending = REMOTE_UPGRADE.lock().map_err(|_| "Remote upgrade lock failed")?;
+            let here = (THIS_COMPUTER.to_owned(), running);
+            if !approve_upgrade || pending.take().as_ref() != Some(&here) {
+                let prompt = serde_json::json!({"upgrade": {
+                    "host": here.0, "pid": here.1.pid, "version": here.1.version,
+                }});
+                *pending = Some(here);
+                return Ok(prompt.to_string());
+            }
+            remote::stop_here(&here.1).map_err(|error| format!("{error:#}"))?;
+            Client::connect(target.clone())
+        }
+        connected => connected,
+    }
+    .map_err(|error| format!("{error:#}"))?;
     let root = client.root().to_owned();
     let entries = client.list(".").map_err(|error| format!("{error:#}"))?;
     let workspace = Workspace {

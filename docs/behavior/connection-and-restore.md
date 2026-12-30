@@ -39,6 +39,8 @@ A daemon restart (a crash, `outpost restart`, a reboot of the host) ends every P
 
 The protocol handshake is strict, so the window installs a matching daemon first. If an older daemon is running with clients attached, the window asks **Replace the running daemon on …?** before it replaces it, because replacing it disconnects those clients and closes their terminals. **Cancel** leaves the host alone.
 
+The same goes for this computer. An update leaves the old daemon running with its terminals. If it speaks another protocol, the window asks to replace the daemon on this computer when it opens a local folder, and `outpost stop` and `outpost restart` end it by its process, since it takes no request from the new version.
+
 ## Stop, restart, reload
 
 | Action | Effect |

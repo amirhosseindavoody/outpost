@@ -64,6 +64,37 @@ check_runtime() {
     };
 }
 
+// Stops the daemon that `approved_…` describes, and no other.
+macro_rules! stop_approved {
+    () => {
+        r#"
+if [ -f "$lock" ]; then
+  running=$(holder_of "$lock")
+  if [ -n "$running" ]; then
+    [ "$running" = "$approved_pid" ] && [ "$(version_of "$running")" = "$approved_version" ] && [ "$(start_of "$running")" = "$approved_start" ] || { echo "Running daemon changed; confirmation required" >&2; exit 1; }
+    kill "$running"
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      [ "$(holder_of "$lock")" = "$running" ] || break
+      sleep 0.1
+    done
+  fi
+fi
+"#
+    };
+}
+
+/// Stops the daemon of this computer.
+const STOP: &str = concat!(
+    host_words!(),
+    r#"
+approved_pid=$1
+approved_version=$2
+approved_start=$3
+check_runtime
+"#,
+    stop_approved!()
+);
+
 const PROBE: &str = concat!(
     host_words!(),
     r#"
@@ -110,17 +141,9 @@ actual=$("$tmp" --version)
 umask 077
 if [ ! -e "$runtime" ] && [ ! -L "$runtime" ]; then mkdir -m 700 -- "$runtime" || [ -d "$runtime" ]; fi
 check_runtime
-if [ -f "$lock" ]; then
-  running=$(holder_of "$lock")
-  if [ -n "$running" ]; then
-    [ "$running" = "$approved_pid" ] && [ "$(version_of "$running")" = "$approved_version" ] && [ "$(start_of "$running")" = "$approved_start" ] || { echo "Running daemon changed; confirmation required" >&2; exit 1; }
-    kill "$running"
-    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-      [ "$(holder_of "$lock")" = "$running" ] || break
-      sleep 0.1
-    done
-  fi
-fi
+"#,
+    stop_approved!(),
+    r#"
 "$tmp" --install-into "$lock" "$tmp" "$HOME/.local/share/outpost/bin/outpostd"
 "#
 );
@@ -350,6 +373,41 @@ pub fn running(host: &str) -> Result<Option<RunningDaemon>> {
     super::Target::ssh(host, ".".into())?;
     let probe = look(host)?;
     Ok(probe.running)
+}
+
+/// `script` for the shell of this computer, with what it takes.
+fn here(script: &str, args: &[&str]) -> Result<String> {
+    let mut command = if cfg!(windows) {
+        let mut words = script.split(' ');
+        let mut command = Command::new(words.next().unwrap_or_default());
+        command.args(words);
+        command
+    } else {
+        let mut command = Command::new("sh");
+        command.args(["-c", script, "sh"]).args(args);
+        command
+    };
+    crate::hosts::quiet(&mut command);
+    let output = command.output().context("ask this computer about its outpostd")?;
+    ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
+    String::from_utf8(output.stdout).context("the answer is not UTF-8")
+}
+
+/// The daemon that runs on this computer, whatever its version is.
+pub fn running_here() -> Result<Option<RunningDaemon>> {
+    let probe = if cfg!(windows) { windows_host::probe() } else { PROBE.to_owned() };
+    Ok(parse_probe(&here(&probe, &[])?)?.running)
+}
+
+/// Stops the daemon that `running_here` found, by its process: one of another
+/// version takes no request. Its terminals end.
+pub fn stop_here(daemon: &RunningDaemon) -> Result<()> {
+    if cfg!(windows) {
+        here(&windows_host::stop(daemon), &[])?;
+    } else {
+        here(STOP, &[&daemon.pid.to_string(), &daemon.version, &daemon.start_time.to_string()])?;
+    }
+    outpost_protocol::local::wait_until_stopped().context("wait for outpostd to stop")
 }
 
 /// Check, install and upgrade a remote daemon. Call again with the exact

@@ -54,6 +54,19 @@ impl std::error::Error for RequestError {
     }
 }
 
+/// A daemon of another version, whose protocol is not this program's. It tells
+/// its protocol and answers nothing else, so it can't be asked to stop either.
+#[derive(Debug)]
+pub struct OtherProtocol(u32);
+
+impl fmt::Display for OtherProtocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "outpostd protocol version {} does not match client version {VERSION}", self.0)
+    }
+}
+
+impl std::error::Error for OtherProtocol {}
+
 pub fn is_transport_error(error: &anyhow::Error) -> bool {
     matches!(
         error.downcast_ref::<RequestError>(),
@@ -418,10 +431,9 @@ impl Client {
         let Response::Hello { version } = hello else {
             bail!("unexpected handshake response")
         };
-        ensure!(
-            version == VERSION,
-            "outpostd protocol version {version} does not match client version {VERSION}"
-        );
+        if version != VERSION {
+            return Err(OtherProtocol(version).into());
+        }
         Ok(())
     }
 
@@ -651,8 +663,15 @@ impl Client {
 }
 
 pub fn stop_local_daemon() -> Result<bool> {
-    let Some(mut client) = Client::try_connect_existing_local()? else {
-        return Ok(false);
+    let mut client = match Client::try_connect_existing_local() {
+        Ok(Some(client)) => client,
+        Ok(None) => return Ok(false),
+        // Left running by an update.
+        Err(error) if error.is::<OtherProtocol>() => {
+            let running = remote::running_here()?.ok_or(error)?;
+            return remote::stop_here(&running).map(|()| true);
+        }
+        Err(error) => return Err(error),
     };
     client.stop_daemon()?;
     drop(client);

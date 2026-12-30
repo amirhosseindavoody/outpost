@@ -30,6 +30,14 @@ function Holder {
   Get-Process -Id $id -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'outpostd*' }
 }
 function VersionOf($path) { ((& $path --version) | Out-String).Trim() }
+function StopApproved {
+  $holder = Holder
+  if ($holder) {
+    if ("$($holder.Id)" -ne $approvedId -or "$($holder.StartTime.ToFileTimeUtc())" -ne $approvedStart) { throw 'Running daemon changed; confirmation required' }
+    & taskkill /T /F /PID $holder.Id | Out-Null
+    [void]$holder.WaitForExit(5000)
+  }
+}
 "#;
 
 const PROBE: &str = r#"
@@ -55,12 +63,7 @@ try {
   $actual = VersionOf $temp
   if ($actual -ne $expected) { throw "Uploaded daemon version is $actual, expected $expected" }
   [void](New-Item -ItemType Directory -Force -Path $runtime)
-  $holder = Holder
-  if ($holder) {
-    if ("$($holder.Id)" -ne $approvedId -or "$($holder.StartTime.ToFileTimeUtc())" -ne $approvedStart) { throw 'Running daemon changed; confirmation required' }
-    & taskkill /T /F /PID $holder.Id | Out-Null
-    [void]$holder.WaitForExit(5000)
-  }
+  StopApproved
   & $temp --install-into (Join-Path $runtime 'outpostd.lock') $temp $bin
   if ($LASTEXITCODE -ne 0) { throw 'Cannot install the daemon' }
 } catch {
@@ -103,6 +106,11 @@ pub(crate) fn install(temp: &str, expected: &str, approved: Option<&RunningDaemo
         quote(&id),
         quote(&start)
     )))
+}
+
+/// Stops `daemon`, and no other.
+pub(crate) fn stop(daemon: &RunningDaemon) -> String {
+    encoded(&format!("$approvedId = '{}'\n$approvedStart = '{}'\nStopApproved", daemon.pid, daemon.start_time))
 }
 
 #[cfg(test)]

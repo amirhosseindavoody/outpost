@@ -26,7 +26,7 @@ fn wsl() -> OsString {
 }
 
 /// No console window for a program that a window starts.
-fn quiet(command: &mut Command) {
+pub(crate) fn quiet(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
