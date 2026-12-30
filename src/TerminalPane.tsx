@@ -24,7 +24,7 @@ import { t } from "./i18n";
 import { MAX_GROUPS, groupOf, inNewGroup, moveTab, withoutTab, type TerminalGroup } from "./terminal/groups";
 import { colors, font as themeFont, fontSize, layout, radius, space, styles, terminalColorsFor, type TerminalTheme } from "./theme";
 import { parseTerminalLocation, terminalLocationAt, type FileLocation } from "./terminal/locations";
-import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, mouseModifierBits, terminalMouseReports, type TerminalMouseStep } from "./terminal/mouse";
+import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, mouseModifierBits, terminalMouseReports, withoutMouseModes, type TerminalMouseStep } from "./terminal/mouse";
 
 
 export type PtySession = {
@@ -1077,24 +1077,23 @@ export function TerminalSession(props: {
     const scanned = scanTerminalOsc(oscPending, text);
     oscPending = scanned.pending;
     for (const action of scanned.actions) applyOsc(action);
+    // A sequence cut off at the end of this output waits for its rest, so that
+    // the mouse modes can be taken out of it whole.
     const combined = partialEscape + scanned.visible;
-    let cursor = partialEscape.length;
-    for (const match of combined.matchAll(/\x1bc|\x1b\[\?([\d;]+)([hl])/g)) {
-      const end = (match.index ?? 0) + match[0].length;
-      if (end > cursor) {
-        appendWrite(combined.slice(cursor, end));
-        cursor = end;
-      }
+    partialEscape = /\x1b(?:\[\??[\d;]*)?$/.exec(combined.slice(-64))?.[0] ?? "";
+    const whole = combined.slice(0, combined.length - partialEscape.length);
+    let cursor = 0;
+    for (const match of whole.matchAll(/\x1bc|\x1b\[\?([\d;]+)([hl])/g)) {
+      const start = match.index ?? 0;
+      appendWrite(whole.slice(cursor, start) + withoutMouseModes(match[0]));
+      cursor = start + match[0].length;
       const wasSync = modes.inSyncUpdate;
       applyTerminalModeSequence(modes, match[0]);
       if (wasSync && !modes.inSyncUpdate) {
         flushSyncBuffer();
       }
     }
-    if (cursor < combined.length) {
-      appendWrite(combined.slice(cursor));
-    }
-    partialEscape = /\x1b(?:\[\??[\d;]*)?$/.exec(combined.slice(-64))?.[0] ?? "";
+    appendWrite(whole.slice(cursor));
     syncModeSignals();
   }
 
