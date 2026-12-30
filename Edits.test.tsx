@@ -79,7 +79,9 @@ test("typing, pasting, undo and several carets go as edits, and the saved text i
   const { app, state, save, type } = await start("alpha\nbeta 😀 é\nalpha\n\tend\n");
   await type("one ");
   await app.waitUntil(() => state.text.startsWith("one alpha"));
-  expect(state.sent.length).toBe(1);
+  // Only what was typed, in one message or, when the keys come slowly, in a few.
+  const typed = state.sent.flatMap((changes) => JSON.parse(changes) as Edit[][]).flat().map((change) => change.text);
+  expect(typed.join("")).toBe("one ");
   await app.keyboard.press("down");
   await app.keyboard.press("end");
   await type("日本 👩‍💻!");
