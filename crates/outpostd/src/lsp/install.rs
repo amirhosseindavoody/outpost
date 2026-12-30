@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -442,13 +442,10 @@ fn extract(archive: Archive, file: &Path, dest: &Path, executable: &str) -> Resu
             .arg(dest)
             .arg("--")
             .args(members)),
-        Archive::Zip => run(Command::new("unzip")
-            .env_remove("UNZIP")
-            .env_remove("UNZIPOPT")
-            .arg("-q")
-            .arg(file)
-            .arg("-d")
-            .arg(dest)),
+        // Not with a program: Windows has no `unzip`, and neither do many Linux hosts.
+        Archive::Zip => File::open(file)
+            .map_err(anyhow::Error::from)
+            .and_then(|file| Ok(zip::ZipArchive::new(BufReader::new(file))?.extract(dest)?)),
         Archive::Gzip => {
             let output = File::create(dest.join(executable))?;
             run(Command::new("gzip")
@@ -484,6 +481,7 @@ fn run(command: &mut Command) -> Result<()> {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+    use std::io::Write as _;
 
     #[cfg(unix)]
     #[test]
@@ -709,5 +707,83 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".install-")
         }));
+    }
+
+    /// Runs one of these tests again in a process that finds no program on PATH,
+    /// as on a plain Windows computer. True in that process.
+    fn without_programs(test: &str) -> bool {
+        const INNER: &str = "OUTPOST_TEST_WITHOUT_PROGRAMS";
+        if env::var_os(INNER).is_some() {
+            return true;
+        }
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", &format!("lsp::install::tests::{test}")])
+            .args(["--include-ignored", "--nocapture"])
+            .env(INNER, "1")
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        println!("{text}");
+        assert!(output.status.success());
+        assert!(text.contains("1 passed"), "{test} did not run");
+        false
+    }
+
+    #[test]
+    fn a_zip_release_installs_without_an_unzip_program() {
+        if !without_programs("a_zip_release_installs_without_an_unzip_program") {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("server.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        let server = if cfg!(windows) { "fake_1/bin/server.exe" } else { "fake_1/bin/server" };
+        zip.add_directory("fake_1/lib/", options).unwrap();
+        for (name, text) in [(server, "program"), ("fake_1/lib/stddef.h", "header")] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let digest = Sha256::digest(fs::read(&archive).unwrap());
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let release = Release {
+            version: "test",
+            asset: Asset {
+                url: "fake://fixture",
+                archive: Archive::Zip,
+                sha256: Box::leak(digest.into_boxed_str()),
+            },
+            executable: server,
+            script: None,
+        };
+        let dir = install_dir(temp.path(), "fake", release.version);
+        let fetch = |_: &str, to: &Path| Ok(fs::copy(&archive, to).map(drop)?);
+        install(&dir, release, fetch, |_| {}).unwrap();
+        let program = installed(&dir, release).unwrap().program;
+        assert_eq!(fs::read(program).unwrap(), b"program");
+        assert_eq!(fs::read(dir.join("fake_1/lib/stddef.h")).unwrap(), b"header");
+    }
+
+    /// Downloads the ZIP releases for this platform and starts each server:
+    /// cargo test --locked -p outpostd every_zip_release -- --ignored --nocapture
+    #[test]
+    #[ignore = "downloads the upstream releases"]
+    fn every_zip_release_for_this_platform_installs_and_starts() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = Target::current().unwrap();
+        for name in ["ty", "ruff", "tombi", "clangd", "rust-analyzer", "json"] {
+            let release = manifest::lookup(name, target).unwrap();
+            if !matches!(release.asset.archive, Archive::Zip) {
+                continue;
+            }
+            let dir = install_dir(temp.path(), name, release.version);
+            install(&dir, release, download, |_| {}).unwrap();
+            let program = installed(&dir, release).unwrap().program;
+            let output = Command::new(program).arg("--version").output().unwrap();
+            assert!(output.status.success(), "{name}: {output:?}");
+            println!("{name}: {}", String::from_utf8_lossy(&output.stdout).trim());
+        }
     }
 }
