@@ -3,6 +3,7 @@
 //! The bridge is split by concern:
 //! - `host`: the `WorkspaceHost` methods the UI calls,
 //! - `connection`: the request connections to outpostd and opening a workspace,
+//! - `edits`: the changes an editor reports, sent as they are,
 //! - `stream`: the pushed event stream for terminals and workspace events,
 //! - `config`: client-side state, configuration, theme and locale files,
 //! - `terminal`: terminal output decoding,
@@ -17,6 +18,7 @@ mod arguments;
 mod config;
 mod connection;
 mod devcontainer;
+mod edits;
 mod forward;
 mod host;
 mod mermaid;
@@ -39,4 +41,5 @@ fn native(registry: &mut Registry) {
     registry.module::<WorkspaceHost>();
     registry.module::<updates::Releases>();
     registry.module::<notices::Notices>();
+    registry.module::<edits::BufferEdits>();
 }

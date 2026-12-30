@@ -23,7 +23,7 @@ pub mod window;
 pub use git::*;
 pub use lsp::*;
 
-pub const VERSION: u32 = 60;
+pub const VERSION: u32 = 61;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -369,16 +369,14 @@ pub enum Request {
         revision: u64,
         text: String,
     },
-    /// Replaces bytes `start..end` of the buffer's text at `revision` with
-    /// `text`. `digest` is `patch::digest` of the text the client edited; the
+    /// Replaces spans of the buffer's text at `revision`, which are in order
+    /// and apart. `digest` is `patch::digest` of the text the client edited; the
     /// daemon refuses the patch when its text differs, and the client sends
     /// the whole text with `buffer_edit` instead.
     BufferPatch {
         path: String,
         revision: u64,
-        start: u64,
-        end: u64,
-        text: String,
+        patches: Vec<patch::TextPatch>,
         digest: u64,
     },
     BufferSave {

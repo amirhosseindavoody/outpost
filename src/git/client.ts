@@ -39,7 +39,7 @@ export type Branches = { current: string | null; branches: Branch[]; truncated: 
 export type Repository = { folder: string; branch: string; changed: number };
 
 type Requests = {
-  blame: [{ path: string; text?: string }, Blame];
+  blame: [{ path: string; revision?: number }, Blame];
   branches: [{}, Branches];
   repositories: [{}, { repositories: Repository[] }];
   switch: [{ name: string; create?: boolean; from?: string }, { branch: string }];

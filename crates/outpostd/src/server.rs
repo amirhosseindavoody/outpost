@@ -1281,7 +1281,15 @@ impl Session {
             | Request::GitDiffBetween { .. }
             | Request::GitApplyHunk { .. }
             | Request::GitConflictStages { .. }) => {
-                crate::git::respond(self.workspace()?, request)?
+                let workspace = self.workspace()?;
+                let mut request = request;
+                if let Some((path, text, revision)) = crate::git::blamed_buffer(&mut request) {
+                    let buffers = buffers
+                        .lock()
+                        .map_err(|_| anyhow!("buffer state unavailable"))?;
+                    *text = Some(buffers.text_at(workspace, path, revision)?);
+                }
+                crate::git::respond(workspace, request)?
             }
             Request::QuickOpen { query, limit } => {
                 crate::search::quick_open(self.workspace()?, &query, limit)?
@@ -1638,21 +1646,12 @@ impl Session {
             Request::BufferPatch {
                 path,
                 revision,
-                start,
-                end,
-                text,
+                patches,
                 digest,
             } => buffers
                 .lock()
                 .map_err(|_| anyhow!("buffer state unavailable"))?
-                .patch(
-                    self.workspace()?,
-                    &path,
-                    revision,
-                    (start, end),
-                    &text,
-                    digest,
-                )?,
+                .patch(self.workspace()?, &path, revision, &patches, digest)?,
             Request::BufferSave { path, revision } => {
                 let saved = buffers
                     .lock()

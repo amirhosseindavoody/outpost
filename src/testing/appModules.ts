@@ -13,6 +13,9 @@ export function modules() {
   };
   return {
     "outpost-native": {
+      // As a workspace that wants the whole text, so that a test needs only bufferEdit. Edits.test.tsx tests the edits.
+      "BufferEdits.send": () => "",
+      "BufferEdits.matches": () => true,
       "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root }),
       "WorkspaceHost.openTarget": () => JSON.stringify({ root: "/home/dev/project", host: "dev@lab", entries: root }),
       "WorkspaceHost.list": (path: string) => JSON.stringify(path === "src" ? [

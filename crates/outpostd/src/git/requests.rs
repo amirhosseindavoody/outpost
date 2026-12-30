@@ -153,10 +153,27 @@ pub(super) fn respond_in(
     })
 }
 
+/// The path and the revision of the buffer whose text `request` wants blamed,
+/// and where that text goes.
+pub fn blamed_buffer(request: &mut Request) -> Option<(&str, &mut Option<String>, u64)> {
+    match request {
+        Request::GitIn { request, .. } => blamed_buffer(request),
+        Request::Git {
+            request:
+                GitRequest::Blame {
+                    path,
+                    text,
+                    revision: Some(revision),
+                },
+        } => Some((path, text, *revision)),
+        _ => None,
+    }
+}
+
 /// Answers the requests that came with protocol 60.
 fn serve(workspace: &Workspace, request: GitRequest, folder: &str) -> Result<GitReply> {
     match request {
-        GitRequest::Blame { path, text } => blame::blame(workspace, &path, text.as_deref()),
+        GitRequest::Blame { path, text, .. } => blame::blame(workspace, &path, text.as_deref()),
         GitRequest::Branches => branches::branches(workspace),
         GitRequest::Repositories => nested::repositories(workspace),
         GitRequest::Switch { name, create, from } => {
