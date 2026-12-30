@@ -38,20 +38,24 @@ runs = [("the other files", ["nsh", "test", *others])]
 for part in range(parts):
     chosen = [word for name in names[part::parts] for word in ("--filter", name)]
     runs.append((f"{big}, part {part + 1}", ["nsh", "test", big, *chosen]))
+outputs = tempfile.TemporaryDirectory()
 started = []
 for title, command in runs:
-    said_to = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
-    process = subprocess.Popen(command, cwd=root, stdout=said_to, stderr=subprocess.STDOUT)
-    started.append((title, process, said_to))
-    # The first one builds what they all use.
+    output = Path(outputs.name) / f"{len(started)}.txt"
+    with output.open("wb") as said_to:
+        process = subprocess.Popen(command, cwd=root, stdout=said_to, stderr=subprocess.STDOUT)
+    started.append((title, process, output))
+    # The first one builds what they all use. Once that is there the others
+    # follow one by one: all at once, they slow each other's tests down.
+    while len(started) == 1 and process.poll() is None and b"Bundled" not in output.read_bytes():
+        time.sleep(0.2)
     time.sleep(2)
 
 failed = False
 said = ""
-for title, process, said_to in started:
+for title, process, output in started:
     process.wait()
-    said_to.seek(0)
-    text = said_to.read()
+    text = output.read_text(encoding="utf-8", errors="replace")
     said += text
     last = next((line for line in reversed(text.splitlines()) if " tests:" in line or " test:" in line), "")
     print(f"{title}: {last.strip() or 'ended early'}", flush=True)

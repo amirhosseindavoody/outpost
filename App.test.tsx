@@ -1,4 +1,4 @@
-import { expect, open, test } from "nsh/test";
+import { expect, open as openApp, test } from "nsh/test";
 import { logDecorations } from "./src/logHighlight";
 import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, terminalMouseReports, withoutMouseModes } from "./src/terminal/mouse";
 import { parseTerminalLocation, terminalLocationAt } from "./src/terminal/locations";
@@ -15,6 +15,27 @@ import { resolveEffectiveSettings } from "./src/settings";
 import type { AgentEvent } from "./src/agentTranscript";
 import type { LspInstallStatus } from "./src/workspaceEvents";
 import { modules, root } from "./src/testing/appModules";
+
+/**
+ * Opens the app. Its presses wait for what they press to take them, as a user
+ * does: the explorer's rows show a moment before the window has opened the
+ * workspace, and on a busy computer a test gets there first.
+ */
+const open: typeof openApp = async (...options) => {
+  const app = await openApp(...options);
+  const press = app.press.bind(app);
+  app.press = async (...target) => {
+    for (const until = Date.now() + 5000; ;) {
+      try {
+        return await press(...target);
+      } catch (failure) {
+        if ((failure as { code?: string }).code !== "ERR_NSH_TEST_DISABLED" || Date.now() > until) throw failure;
+        await app.wait(20);
+      }
+    }
+  };
+  return app;
+};
 
 /** Opens the menu `opener` shows, reads whether `label` is checked, and closes it. */
 async function menuChecked(app: Awaited<ReturnType<typeof open>>, opener: string, label: string): Promise<boolean> {
