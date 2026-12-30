@@ -40,8 +40,8 @@ rust = ">=1.97"
 python = "3.14.*"
 
 [target.linux.dependencies]
-clang = "*"
-libclang = "*"
+clang = "23.*"
+libclang = "23.*"
 pkgconf = "*"
 # GTK's .pc files ask for theirs.
 expat = "*"
@@ -56,8 +56,8 @@ gtk4 = "4.14.*"
 gtk4 = ">=4.14"
 
 [target.win.dependencies]
-clang = "*"
-libclang = "*"
+clang = "23.*"
+libclang = "23.*"
 
 [tasks]
 build = { cmd = "cargo build --locked", description = "Build outpost and outpostd in target/debug" }

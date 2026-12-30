@@ -327,14 +327,14 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
       win-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-h4c7d964_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/compiler-rt21_win-64-21.1.8-h49e36cd_2.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/compiler-rt23_win-64-23.1.7-ha52be66_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/python_abi-3.14-9_cp314.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/rust-std-x86_64-pc-windows-msvc-1.101.0-h5a2a77e_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/bzip2-1.0.8-h0ad9c76_10.conda
-      - conda: https://conda.anaconda.org/conda-forge/win-64/clang-21-21.1.8-default_hc42216f_8.conda
-      - conda: https://conda.anaconda.org/conda-forge/win-64/clang-21.1.8-default_nocfg_h5df8cfa_8.conda
-      - conda: https://conda.anaconda.org/conda-forge/win-64/compiler-rt21-21.1.8-h49e36cd_2.conda
+      - conda: https://conda.anaconda.org/conda-forge/win-64/clang-23-23.1.7-default_h552c0b6_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/win-64/clang-23.1.7-default_nocfg_h9154880_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/win-64/compiler-rt23-23.1.7-ha52be66_1.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/icu-79.1-h5112557_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/libclang-23.1.7-default_h696d64b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/libclang13-23.1.7-default_h552c0b6_0.conda
@@ -9178,16 +9178,6 @@ packages:
   run_exports: {}
   size: 123617
   timestamp: 1795239311426
-- conda: https://conda.anaconda.org/conda-forge/noarch/compiler-rt21_win-64-21.1.8-h49e36cd_2.conda
-  sha256: 1d4928e72004b0a3c2d6c718917ca501e5221c4921da67c80a6ab8f19a29a1dd
-  md5: 979d216318a101685c698774a661c8db
-  constrains:
-  - compiler-rt >=9.0.1
-  license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
-  run_exports: {}
-  size: 3974975
-  timestamp: 1787375223129
 - conda: https://conda.anaconda.org/conda-forge/noarch/compiler-rt23_linux-64-23.1.7-h0e38de2_1.conda
   sha256: 2bf144ee2a957b04bd48de42fd56b6731e4f04f96f758b459a4dcf2203eab520
   md5: 254c983c3d5345e9ffcec05b732cf1d1
@@ -9208,6 +9198,16 @@ packages:
   run_exports: {}
   size: 36553314
   timestamp: 1796421679871
+- conda: https://conda.anaconda.org/conda-forge/noarch/compiler-rt23_win-64-23.1.7-ha52be66_1.conda
+  sha256: ce88cff5abd822fc7a23c0c50f255886d7d81678bad4693fc90f1b54d14560ad
+  md5: 8f782479738e0aaacbb558fec2748de3
+  constrains:
+  - compiler-rt >=9.0.1
+  license: Apache-2.0 WITH LLVM-exception
+  license_family: APACHE
+  run_exports: {}
+  size: 3575441
+  timestamp: 1796422048282
 - conda: https://conda.anaconda.org/conda-forge/noarch/compiler-rt23_win-arm64-23.1.7-h4eb1551_1.conda
   sha256: 45f40d39946b7713a9f1e6cd613c0a7cb47f58f6cc737fd0d92e7eea0122e44b
   md5: f44d292181d8700dd9f32a3c7b215443
@@ -10032,50 +10032,55 @@ packages:
     - bzip2 >=1.0.8,<2.0a0
   size: 55919
   timestamp: 1785906343696
-- conda: https://conda.anaconda.org/conda-forge/win-64/clang-21-21.1.8-default_hc42216f_8.conda
-  sha256: c2491a4451713b3b4ba36cc5275be9b7fe9a0c0e6152e03728a00b71e93c3915
-  md5: e3768ee295551c580eb0686c65030e2b
+- conda: https://conda.anaconda.org/conda-forge/win-64/clang-23-23.1.7-default_h552c0b6_0.conda
+  sha256: 45859a537f5c1679c7f06c2f745469706253adcbd34e10149a084f7e937cff59
+  md5: 01b73e42fd5b4bd37a5d004bf11f3c7e
   depends:
-  - compiler-rt21 21.1.8.*
-  - libzlib >=1.3.2,<2.0a0
-  - ucrt >=10.0.20348.0
+  - compiler-rt23 ==23.1.7
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35211
-  - zstd >=1.6.0,<1.7.0a0
-  license: Apache-2.0 WITH LLVM-exception
-  license_family: Apache
-  run_exports: {}
-  size: 73396528
-  timestamp: 1795703535751
-- conda: https://conda.anaconda.org/conda-forge/win-64/clang-21.1.8-default_nocfg_h5df8cfa_8.conda
-  sha256: 1e1c304ad1e0fc4a0322a29970d32447200ef328f929f692dab93ec3dd439212
-  md5: c3a21c5e3cf2021e1ffde4213651bf90
-  depends:
-  - clang-21 21.1.8 default_hc42216f_8
+  - ucrt >=10.0.20348.0
+  - llvm-openmp >=23.1.7
+  - libxml2
+  - libxml2-16 >=2.15.4
   - libzlib >=1.3.2,<2.0a0
-  - llvm-openmp >=21.1.8
-  - ucrt >=10.0.20348.0
-  - vc >=14.3,<15
-  - vc14_runtime >=14.44.35211
   - zstd >=1.6.0,<1.7.0a0
-  license: Apache-2.0 WITH LLVM-exception
-  license_family: Apache
-  run_exports: {}
-  size: 108907969
-  timestamp: 1795703671867
-- conda: https://conda.anaconda.org/conda-forge/win-64/compiler-rt21-21.1.8-h49e36cd_2.conda
-  sha256: 1c87c2be3c3a770647d405513fd8fe393f45d39844f078ad290964c54471e19c
-  md5: 5a3f948b4e935389eb2f84fb28cbfd92
-  depends:
-  - compiler-rt21_win-64 21.1.8.*
-  - ucrt >=10.0.20348.0
-  - vc >=14.3,<15
-  - vc14_runtime >=14.44.35208
   license: Apache-2.0 WITH LLVM-exception
   license_family: APACHE
   run_exports: {}
-  size: 3587983
-  timestamp: 1787375247939
+  size: 93531578
+  timestamp: 1796259906448
+- conda: https://conda.anaconda.org/conda-forge/win-64/clang-23.1.7-default_nocfg_h9154880_0.conda
+  sha256: 772f6d5b61fb5da431df17a73195f7440e83b6ba5793685995fae5f93dbb8d39
+  md5: c8aaa02b3ceffd444ed83e187ae6e1de
+  depends:
+  - clang-23 ==23.1.7 default_h552c0b6_0
+  - llvm-openmp >=23.1.7
+  - vc >=14.3,<15
+  - vc14_runtime >=14.44.35211
+  - ucrt >=10.0.20348.0
+  - libzlib >=1.3.2,<2.0a0
+  - zstd >=1.6.0,<1.7.0a0
+  track_features:
+  - clang-p-0
+  license: Apache-2.0 WITH LLVM-exception
+  license_family: APACHE
+  run_exports: {}
+  size: 138939034
+  timestamp: 1796259906448
+- conda: https://conda.anaconda.org/conda-forge/win-64/compiler-rt23-23.1.7-ha52be66_1.conda
+  sha256: 24a19ace8b98f46c5513a4a86977f6dc418725f5a54089c556b3e64196b6fbc2
+  md5: e7edc7204495e70fe0feb6603d72ab81
+  depends:
+  - compiler-rt23_win-64 23.1.7.*
+  - ucrt >=10.0.20348.0
+  - vc >=14.3,<15
+  - vc14_runtime >=14.44.35211
+  license: Apache-2.0 WITH LLVM-exception
+  license_family: APACHE
+  run_exports: {}
+  size: 3762079
+  timestamp: 1796422065379
 - conda: https://conda.anaconda.org/conda-forge/win-64/icu-79.1-h5112557_0.conda
   sha256: f5ffc5548ff51e7fb8949eca909b919ff465401f8d8a79f5fec1d11f9d27b832
   md5: 43d97d03202776ff8cc7019ee3a90179
