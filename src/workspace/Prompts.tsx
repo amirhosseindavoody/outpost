@@ -1,0 +1,143 @@
+// The permission requests that the workspace's agent sessions wait on: the
+// bar at the top of the window, and a desktop notification while the user is
+// in another app.
+import { cleanup, computed, effect, Notifications, platform, signal, Text, untracked, View } from "nsh";
+import { Application, focusedWindow, Window } from "nsh/desktop";
+import { Notices } from "outpost-native";
+import { answerAgentPermission } from "../agentClient";
+import { t } from "../i18n";
+import { Icon } from "../Icon";
+import { createPromptNotifications } from "../state/promptNotifications";
+import { answeredElsewhere, barPrompts, listPrompts, promptKey, promptsAvailable, type PendingPrompt } from "../state/prompts";
+import { colors, fontSize } from "../theme";
+import { Button as UiButton } from "../ui";
+import { layout, space } from "../ui/tokens";
+
+type PromptDeps = {
+  connected: () => boolean;
+  /** The host and folder the window shows, or null. */
+  place: () => string | null;
+  /** The session the window shows in its selected tab, which asks there. */
+  shownSession: () => string | null;
+  /** `notifications.agents` in client.json. */
+  notifications: () => boolean;
+  openSession: (session: string) => void;
+  notify: (message: string) => void;
+  onError: (failure: unknown) => void;
+};
+
+const NOTICES = typeof Notices?.claim === "function";
+
+export function createPrompts(deps: PromptDeps) {
+  const all = signal<PendingPrompt[]>([]);
+  const answering = signal<string | null>(null);
+  let last: Promise<unknown> = Promise.resolve();
+
+  /** Answers one request after another: a notification's button may be
+   * pressed while the answer from the bar is still on its way. */
+  function answer(prompt: PendingPrompt, optionId: string | null): Promise<void> {
+    const turn = last.then(async () => {
+      const key = promptKey(prompt);
+      answering.set(key);
+      try {
+        await answerAgentPermission(prompt.session, prompt.request_id, optionId ?? undefined);
+      } catch (failure) {
+        if (answeredElsewhere(failure)) deps.notify(t("prompts.answeredElsewhere", { title: prompt.title }));
+        else deps.onError(failure);
+      } finally {
+        answering.set(null);
+        all.set(all().filter((item) => promptKey(item) !== key));
+      }
+    });
+    last = turn;
+    void turn.then(refresh);
+    return turn;
+  }
+
+  // Not each change of the workspace, only another one.
+  const place = computed(() => (deps.connected() ? deps.place() : null));
+  const desktop = createPromptNotifications({
+    place: () => untracked(place),
+    // Not `lifecycle()`, which stays "active" on Linux while another app has the keyboard (nsh 0.12.0).
+    active: () => untracked(focusedWindow) !== null,
+    enabled: () => NOTICES && untracked(deps.notifications),
+    title: (prompt) => t("prompts.asks", { agent: prompt.agent || t("agent.untitled") }),
+    show: async (notification) => await Notifications.requestPermission() === "granted" && Notifications.show(notification),
+    close: (id) => { void Notifications.close(id).catch(() => {}); },
+    claim: async (id) => !NOTICES || Notices.claim(id),
+    release: async (id) => { if (NOTICES) await Notices.release(id); },
+    leavePress: async (id, action) => { if (NOTICES) await Notices.leavePress(id, action); },
+    takePress: async (id) => (NOTICES ? Notices.takePress(id) : null),
+    list: listPrompts,
+    answer,
+    open: (session) => {
+      deps.openSession(session);
+      // Windows brings forward the window that heard the press, which may show another folder.
+      Window.get("main")?.focus();
+    },
+    missed: (reason) => deps.notify(t(reason === "answered" ? "prompts.gone" : "prompts.otherFolder")),
+  });
+
+  async function refresh() {
+    if (!promptsAvailable() || !untracked(deps.connected)) return;
+    let next: PendingPrompt[];
+    try {
+      next = await listPrompts();
+    } catch {
+      // An older daemon has no prompt list; sessions still ask in their own tab.
+      return;
+    }
+    const before = untracked(all).map(promptKey).join(",");
+    if (next.map(promptKey).join(",") !== before) all.set(next);
+    await desktop.sync(next).catch(deps.onError);
+  }
+
+  effect(() => {
+    if (!place()) return;
+    void refresh();
+    const timer = setInterval(() => { void refresh(); }, 1500);
+    return () => {
+      clearInterval(timer);
+      desktop.clear();
+    };
+  });
+
+  if (promptsAvailable()) {
+    const stop = Notifications.on("press", ({ id, action }) => { void desktop.pressed(id, action ?? null).catch(deps.onError); });
+    cleanup(stop);
+    // On Linux a notification does nothing once its window is gone. On Windows and macOS a press opens outpost again.
+    if (platform.os === "linux") cleanup(Application.on("quit", desktop.clear));
+  }
+
+  return { all, answering, answer, refresh, bar: () => barPrompts(all(), deps.shownSession()) };
+}
+
+export type Prompts = ReturnType<typeof createPrompts>;
+
+/** The first request that no session on screen asks, with its options. */
+export function PromptBar(props: { prompts: Prompts; onOpen: (session: string) => void }) {
+  const { prompts } = props;
+  return (
+    <Each of={prompts.bar().slice(0, 1)} key={(prompt) => promptKey(prompt)}>
+      {(prompt) => (
+        <View testID="prompt-bar" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
+          <Icon name="bot" size={layout.iconSm} color={colors.muted} />
+          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("prompts.asks", { agent: prompt().agent || t("agent.untitled") })}</Text>
+          <Text testID="prompt-title" class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{prompt().title}</Text>
+          <If when={prompts.bar().length > 1}>
+            <Text testID="prompt-count" style={{ color: colors.muted, fontSize: fontSize.label }}>{t("prompts.more", { count: String(prompts.bar().length - 1) })}</Text>
+          </If>
+          <Each of={prompt().options.slice(0, 4)} key={(option) => option.id}>
+            {(option) => (
+              <UiButton testID={"prompt-option-" + option().id} size="sm"
+                variant={option().kind.startsWith("allow") ? "primary" : "secondary"}
+                label={option().name} disabled={prompts.answering() !== null}
+                onPress={() => { void prompts.answer(prompt(), option().id); }} />
+            )}
+          </Each>
+          <UiButton testID="prompt-open" size="sm" variant="ghost" label={t("prompts.open")} onPress={() => props.onOpen(prompt().session)} />
+        </View>
+      )}
+    </Each>
+  );
+}

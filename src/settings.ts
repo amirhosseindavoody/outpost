@@ -70,6 +70,8 @@ export type EffectiveSettings = {
   inlayHints: boolean;
   /** `updates.check`: whether to look for new releases, on unless turned off. */
   checkUpdates: boolean;
+  /** `notifications.agents`: desktop notifications when an agent asks for permission, on unless turned off. */
+  agentNotifications: boolean;
   /** `editor.colorSwatches`: a square before each color in the text, on unless turned off. */
   colorSwatches: boolean;
   indentGuides: boolean;
@@ -313,6 +315,7 @@ export function resolveEffectiveSettings(
     vim: clientEditor.vim === true,
     indentGuides,
     colorSwatches: clientEditor.colorSwatches !== false,
+    agentNotifications: !(isPlainObject(client.notifications) && client.notifications.agents === false),
     checkUpdates: !(isPlainObject(client.updates) && client.updates.check === false),
     rulers,
     hiddenPatterns,

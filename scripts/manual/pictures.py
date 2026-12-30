@@ -6,8 +6,9 @@
     scripts/manual/pictures.py OUT --keep git  # on the app that an earlier run with --keep left open
 
 It needs what scripts/site-screenshots/take.py needs, and python-docx, openpyxl,
-LibreOffice, poppler and cwebp. The X display must be 2600x1800 or larger, because
-the app runs at twice its size. Look at every picture before you commit it.
+LibreOffice, poppler, cwebp, openbox, xterm and xfce4-notifyd. The X display must
+be 2600x1800 or larger, because the app runs at twice its size. Look at every
+picture before you commit it.
 """
 
 import json
@@ -169,6 +170,31 @@ class Camera:
         run("import", "-window", "root", "-crop", crop, "+repage", "-strip", png)
         run("cwebp", "-quiet", "-lossless", "-z", "9", png, "-o", self.out / f"{name}.webp")
         print(name, flush=True)
+
+    def notification(self, name, session, words):
+        """The notification that comes when the agent of `session` asks for permission while another window
+        has the keyboard. xfce4-notifyd draws it."""
+        # Only a window manager tells the app that it is no longer in front.
+        manager = subprocess.Popen(["openbox"], stderr=subprocess.DEVNULL)
+        time.sleep(1)
+        other = subprocess.Popen(["xterm", "-geometry", "20x4+0+0"], stderr=subprocess.DEVNULL)
+        try:
+            run("xdotool", "search", "--sync", "--onlyvisible", "--class", "xterm", "windowactivate", "--sync")
+            time.sleep(0.5)
+            # Not with a press in the app, which would bring its window forward.
+            agent = next(line.split()[0] for line in self.cli("block", "list").splitlines() if line.endswith(session))
+            self.cli("block", "call", agent, "prompt", json.dumps({"text": words}))
+            window = subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--class", "xfce4-notifyd"],
+                                    check=True, capture_output=True, text=True, timeout=60).stdout.split()[0]
+            time.sleep(1.5)
+            png = WORK / f"{name}.png"
+            run("import", "-window", window, "-strip", png)
+            run("cwebp", "-quiet", "-lossless", "-z", "9", png, "-o", self.out / f"{name}.webp")
+            print(name, flush=True)
+        finally:
+            other.terminate()
+            manager.terminate()
+            self.size(1120, 720)
 
     def numbers(self, name, marks):
         """The last picture of the window with a number on each part."""

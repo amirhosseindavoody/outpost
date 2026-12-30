@@ -60,6 +60,16 @@ If the session is not open, the question shows in a bar at the top of the window
 
 ![The question in a bar at the top of the window](images/agent-permission-bar.webp)
 
+If you work in a different application, the question shows as a notification on your desktop. The notification has the same buttons. When you click a button, outpost gives your answer to the agent and the window comes to the front.
+
+![The question as a notification on the desktop](images/agent-notification.webp)
+
+On some Linux desktops, the notification has one more button with the symbol ✓. This button does not permit the step. It opens the session.
+
+If the question is long, the notification has no buttons. Click the notification to read the full question in the session.
+
+To stop these notifications, set **Agent notifications** to off. See [Settings](settings.md#change-the-look-of-the-window).
+
 > [!CAUTION]
 > Read each step before you permit it. An agent can change files and run commands on the host.
 

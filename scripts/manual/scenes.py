@@ -226,6 +226,8 @@ def agents(c):
         await app.waitUntil(() => says("This fork"), { timeout: 20_000 }); await ask("Run the tests");
         await app.waitFor("id:agent-permission-option-allow-once", { timeout: 30_000 });""")
     c.shot("agent-permission")
+    c.do('await app.press("id:agent-permission-option-allow-once"); await app.wait(3000);')
+    c.notification("agent-notification", "Run the tests", "Run the tests")
     c.do('await app.press("id:tab-explorer"); await file("tides.py"); await app.waitFor("id:prompt-bar", { timeout: 15_000 }); await app.wait(600);')
     c.shot("agent-permission-bar", box=(0, 0, 1120, 180))
     c.do('await app.press("id:prompt-option-allow-once"); await app.press("id:tab-agents"); await app.wait(3000);')

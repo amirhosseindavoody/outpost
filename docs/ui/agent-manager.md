@@ -50,6 +50,8 @@ When the agent asks before a step, its card shows the options. The same request 
 
 ![The permission bar at the top of the window while a file is open](../images/prompt-bar.png)
 
+While you're in another app, the request shows as a desktop notification with the same answers. See [desktop notifications](../behavior/agents.md#desktop-notifications).
+
 ## The Agents view
 
 - **"…"** in the header chooses what to list: this workspace's sessions, every session on the host grouped by workspace, or agent CLIs running in terminals. Opening a session from another workspace switches the window to it.

@@ -104,8 +104,16 @@ fn print_to_terminal(text: &str) {
     }
 }
 
+/// Arguments that aren't a folder to open: what Windows starts the app with
+/// when a notification is pressed after its window closed, and what the
+/// uninstaller passes for Native Shell to forget the app's notifications.
+const SYSTEM_ARGUMENTS: [&str; 3] = ["-ToastActivated", "-Embedding", "--nsh-unregister"];
+
 fn run() -> Result<ExitCode, String> {
-    let args = env::args().skip(1).collect::<Vec<_>>();
+    let args = env::args()
+        .skip(1)
+        .filter(|arg| !SYSTEM_ARGUMENTS.contains(&arg.as_str()))
+        .collect::<Vec<_>>();
     match args.as_slice() {
         [flag] if flag == "--version" || flag == "-V" => {
             print_to_terminal(&format!("outpost {}", outpost::RELEASE));
@@ -135,6 +143,8 @@ fn run() -> Result<ExitCode, String> {
     bundle.main_window = Some(MainWindowOptions::from_json(&manifest.window)?);
     let assets = unpack_assets(data.as_deref()).map_err(|error| format!("Cannot unpack outpost's assets: {error}"))?;
     let options = AppOptions {
+        // For notifications. The windows show the program's own.
+        icon: Some(assets.join("outpost.png")),
         asset_base: Some(AssetBase::Directory(assets)),
         appearance: appearance(manifest.appearance.as_deref()),
         app_id: manifest.id,
