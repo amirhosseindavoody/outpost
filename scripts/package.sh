@@ -85,9 +85,11 @@ package_bindir() (
   cp "$bindir/outpost" "$bindir/outpostd" "$stage/$name/"
   chmod 755 "$stage/$name/outpost" "$stage/$name/outpostd"
   # pixi's compiler writes the folder of its own libraries into what it links.
-  if command -v patchelf >/dev/null; then
-    case $triple in *-linux-gnu) patchelf --remove-rpath "$stage/$name/outpost" "$stage/$name/outpostd" ;; esac
-  fi
+  for bin in outpost outpostd; do
+    if [ -n "$(patchelf --print-rpath "$stage/$name/$bin" 2>/dev/null)" ]; then
+      patchelf --remove-rpath "$stage/$name/$bin"
+    fi
+  done
   cp "$root/scripts/install.sh" "$root/scripts/uninstall.sh" "$stage/$name/"
   chmod 755 "$stage/$name/install.sh" "$stage/$name/uninstall.sh"
   printf '%s\n' "$version" > "$stage/$name/VERSION"
