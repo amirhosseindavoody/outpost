@@ -98,8 +98,9 @@ fn pid_event(root: &Path, event: &str, pid: u32) -> Option<Value> {
 }
 
 fn signal(pid: u32, flag: &str) -> bool {
-    Command::new("/bin/kill")
-        .args([flag, &pid.to_string()])
+    // The shell has a kill of its own; a small system lacks /bin/kill.
+    Command::new("sh")
+        .args(["-c", "kill \"$@\"", "kill", flag, &pid.to_string()])
         .stderr(Stdio::null())
         .status()
         .unwrap()

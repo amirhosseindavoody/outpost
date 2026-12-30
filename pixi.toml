@@ -40,8 +40,9 @@ rust = ">=1.97"
 python = "3.14.*"
 
 [target.linux.dependencies]
-# outpost downloads its updates with it.
+# outpost downloads and unpacks its updates with these.
 curl = "*"
+unzip = "*"
 clang = "23.*"
 libclang = "23.*"
 pkgconf = "*"
