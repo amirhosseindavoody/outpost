@@ -4794,6 +4794,7 @@ function App() {
               <StatusItem testID="status-view-readonly" label={t("status.readOnlyView")} text={t("status.readOnlyView")} onPress={() => runCommandById("editor-toggle-readonly")} />
             </If>
             <If when={editor.active() && editorStatus().cursor && !isBlockPath(editor.selected() ?? "")}>
+              {/* The popover hears its trigger's press (nsh 0.12); onPress only keeps the entry enabled. */}
               <Popover
                 open={goToLineOpen()}
                 onOpenChange={({ open }) => goToLineOpen.set(open)}
@@ -4801,7 +4802,7 @@ function App() {
                 align="end"
                 offset={4}
                 popupStyle={popoverStyle({ width: 180 })}
-                trigger={<StatusItem testID="status-cursor" label={t("status.goToLine")} text={cursorLabel()} onPress={() => goToLineOpen.set(true)} />}
+                trigger={<StatusItem testID="status-cursor" label={t("status.goToLine")} text={cursorLabel()} onPress={() => {}} />}
               >
                 <Input testID="go-to-line" autoFocus value={goToLineText()} placeholder={t("status.goToLineHint")}
                   autoCorrect={false} autoCapitalize="none"
