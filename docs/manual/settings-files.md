@@ -63,6 +63,7 @@ The column **Workspace** tells you if you can also use the setting in `.outpost/
 | --- | --- | --- | --- |
 | `appearance.animation` | `snappy` | `natural` or `off` | No |
 | `appearance.panes` | `comfortable` | `compact` removes the space around the groups | No |
+| `appearance.smoothScrolling` | `false` | The content moves smoothly when you turn the mouse wheel. On Linux, it moves smoothly without this | No |
 | `appearance.uiZoom` | `100` | Size of the text in the status bar, from 80 to 200 | No |
 | `appearance.contentZoom` | `100` | Size of the text in the editor and the terminals, from 80 to 200 | No |
 | `theme` | `light` | Name of the theme | No |

@@ -93,7 +93,8 @@ export function DiffPane(props: {
     peer?.setScrollOffset(offset);
     syncResetTimer = setTimeout(() => {
       if (syncingFrom === from) syncingFrom = null;
-    }, 24);
+    // Longer than a frame of a gliding wheel takes, or the other side's echo would stop it.
+    }, 150);
   }
 
   function statusSummary() {

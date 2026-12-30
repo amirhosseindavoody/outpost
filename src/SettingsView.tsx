@@ -236,6 +236,7 @@ export function SettingsView(props: {
   const localPanes = signal<PaneStyle>("comfortable");
   const localUpdates = signal(true);
   const localAgentNotifications = signal(true);
+  const localSmoothScrolling = signal(false);
   const userBindings = signal<KeybindingRule[]>([]);
   const kbKey = signal("");
   const kbRecording = signal(false);
@@ -289,6 +290,7 @@ export function SettingsView(props: {
     localAnimation.set(parseAnimationStyle(look.animation));
     localPanes.set(parsePaneStyle(look.panes));
     localAgentNotifications.set(!(isPlainObject(doc.notifications) && doc.notifications.agents === false));
+    localSmoothScrolling.set(isPlainObject(doc.appearance) && doc.appearance.smoothScrolling === true);
     localUpdates.set(!(isPlainObject(doc.updates) && doc.updates.check === false));
     userBindings.set(parseKeybindings(doc.keybindings));
   }
@@ -407,6 +409,7 @@ export function SettingsView(props: {
       const look = ensureNestedObject(doc, "appearance");
       setOrDelete(look, "animation", localAnimation() === "snappy" ? undefined : localAnimation());
       setOrDelete(look, "panes", localPanes() === "comfortable" ? undefined : localPanes());
+      setOrDelete(look, "smoothScrolling", localSmoothScrolling() || undefined);
       pruneEmptySection(doc, "appearance");
       setOrDelete(ensureNestedObject(doc, "updates"), "check", localUpdates() ? undefined : false);
       setOrDelete(ensureNestedObject(doc, "notifications"), "agents", localAgentNotifications() ? undefined : false);
@@ -827,6 +830,9 @@ export function SettingsView(props: {
                         ]}
                         onChange={(value) => localAnimation.set(value)}
                       />
+                    </SettingRow>
+                    <SettingRow label={t("settings.label.smoothScrolling")} description={t("settings.description.smoothScrolling")}>
+                      <SettingSwitch testID="settings-local-smooth-scrolling" label={t("settings.label.smoothScrolling")} checked={localSmoothScrolling()} onChange={(checked) => localSmoothScrolling.set(checked)} />
                     </SettingRow>
                     <SettingRow testID="settings-local-panes-row" label={t("settings.panes.label")} description={t("settings.panes.description")}>
                       <Segmented

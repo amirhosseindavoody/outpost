@@ -20,6 +20,8 @@ Settings opens as a tab in the dock (`Ctrl+,` or the gear at the bottom of the a
 
 **Animation** (Snappy, Natural, Off) and **Panes** (Comfortable cards or Compact). See [the dock](dock.md#look).
 
+**Smooth scrolling** (`appearance.smoothScrolling`, off at first) makes the notches of a mouse wheel run together in one glide, in every pane: editors, terminals, lists, previews and diffs. How much that changes depends on the system. On macOS a notch lands at once without it. On Windows each notch glides by itself without it, so a quick turn moves in jerks. On Linux a turn glides either way, and only a wheel that reports parts of a notch moves differently. Nothing glides while animations are off in the system's settings. Touchpads and touchscreens already scroll smoothly and don't change. Programs that take the wheel themselves, such as `less` or `vim` in a terminal, still move by lines.
+
 ## Workspace overrides
 
 ![Workspace scope: Inherit, On or Off for each editor setting](../images/settings-workspace.png)

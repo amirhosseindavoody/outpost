@@ -690,6 +690,8 @@ export const zhHant: Catalog = {
   "updates.installing": "正在更新…",
   "settings.label.agentNotifications": "代理程式通知",
   "settings.description.agentNotifications": "當你在使用其他應用程式而代理程式需要權限時，在桌面上詢問，並提供回答按鈕。",
+  "settings.label.smoothScrolling": "平滑捲動",
+  "settings.description.smoothScrolling": "滑鼠滾輪讓每個窗格連貫平滑地捲動。Linux 上本來就是這樣。",
   "settings.label.updates": "檢查更新",
   "settings.description.updates": "每天向 GitHub 查詢一次是否有新版 outpost。",
   "command.checkUpdates": "更新：檢查新版本",

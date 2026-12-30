@@ -122,7 +122,7 @@ import {
 } from "./src/explorerOps";
 import { DISPLAY_LANGUAGES, rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
-import { Appear, Button as UiButton, PanelHeader, popoverStyle, setAnimationStyle, StatusDot, StatusItem } from "./src/ui";
+import { Appear, Button as UiButton, PanelHeader, popoverStyle, setAnimationStyle, smoothScrolling, StatusDot, StatusItem } from "./src/ui";
 import { detectIndentation, selectedLength } from "./src/indentation";
 import { packageTokens } from "./src/editor/packageTokens";
 import { isPreviewable, isViewerPath, packageOpenerKind, packageOpeners, viewerTarget } from "./src/blocks/openers";
@@ -464,7 +464,7 @@ function App() {
   });
   const welcome = signal(typeof WorkspaceHost.firstLaunch === "function" && WorkspaceHost.firstLaunch() === true);
   effect(() => {
-    setAnimationStyle(effective().animation);
+    setAnimationStyle(effective().animation); smoothScrolling.set(effective().smoothScrolling);
   });
   effect(() => {
     editor.setOpenerOverrides(effective().openers);
@@ -4790,4 +4790,4 @@ function App() {
   );
 }
 
-mount(() => <Window id="main"><App /></Window>);
+mount(() => <Window id="main" smoothWheel={smoothScrolling()}><App /></Window>);
