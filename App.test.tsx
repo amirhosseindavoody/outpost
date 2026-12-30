@@ -3024,6 +3024,7 @@ test("supports hover, snippet completions with additional edits, and signature h
   let pythonText = initialPython;
   let pythonRev = 0;
   let heldCompletion: Promise<void> | undefined;
+  let heldAnswer: "items" | "nothing" | "error" = "items";
 
   const app = await open("./App.tsx", {
     width: 1100,
@@ -3097,6 +3098,11 @@ test("supports hover, snippet completions with additional edits, and signature h
           if (feature === "completion") {
             const late = heldCompletion;
             heldCompletion = undefined;
+            // As ty does for a place inside a word, and the daemon for older text.
+            if (late && heldAnswer === "nothing") {
+              return late.then(() => JSON.stringify({ revision: pythonRev, servers: [{ name: "ty", error: null, result: null }] }));
+            }
+            if (late && heldAnswer === "error") return late.then(() => { throw new Error("stale language request revision"); });
             const items = [
               {
                 label: "build_call",
@@ -3212,24 +3218,30 @@ test("supports hover, snippet completions with additional edits, and signature h
   );
   await app.keyboard.press("ctrl+end");
 
-  // An answer that comes after more of the word was typed still ends in a list.
+  // An answer that comes after more of the word was typed still ends in a list,
+  // also when that answer is empty or an error.
   await app.keyboard.press("enter");
-  let release = () => {};
-  heldCompletion = new Promise<void>((resolve) => { release = resolve; });
   const asked = () => lspCalls.filter((call) => call.feature === "completion").length;
-  const before = asked();
-  await typeKeys("g");
-  await app.waitUntil(() => asked() === before + 1);
-  await typeKeys("re");
-  await app.waitUntil(() => pythonText.endsWith("\ngre"));
-  // The editor shows the word already, so the list is one more of it.
-  const shown = () => app.texts().filter((text) => text.includes("greet_imported")).length;
-  const inText = shown();
-  release();
-  await app.waitUntil(() => shown() > inText);
-  expect(asked()).toBe(before + 2);
-  await app.keyboard.press("escape");
-  for (let i = 0; i < 4; i++) await app.keyboard.press("backspace");
+  for (const answer of ["items", "nothing", "error"] as const) {
+    let release = () => {};
+    heldAnswer = answer;
+    heldCompletion = new Promise<void>((resolve) => { release = resolve; });
+    const before = asked();
+    await typeKeys("g");
+    await app.waitUntil(() => asked() === before + 1);
+    await typeKeys("re");
+    await app.waitUntil(() => pythonText.endsWith("\ngre"));
+    // The editor shows the word already, so the list is one more of it.
+    const shown = () => app.texts().filter((text) => text.includes("greet_imported")).length;
+    const inText = shown();
+    release();
+    await app.waitUntil(() => shown() > inText);
+    expect(asked()).toBe(before + 2);
+    await app.keyboard.press("escape");
+    for (let i = 0; i < 3; i++) await app.keyboard.press("backspace");
+    await app.waitUntil(() => pythonText.endsWith("\ngreet_imported\n"));
+  }
+  await app.keyboard.press("backspace");
   await app.waitUntil(() => pythonText.endsWith("\ngreet_imported"));
 
   // 3. Typing '(' triggers signature help; overload switch and ',' parameter progression work; ')' dismisses.

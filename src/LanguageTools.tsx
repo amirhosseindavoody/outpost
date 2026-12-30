@@ -945,14 +945,15 @@ export function createLanguageTools(
     const sequence = ++completionSequence;
     const textOf = () => editor.files().find((file) => file.path === path)?.value;
     const requested = textOf();
+    // After more typing an empty answer proves nothing: the editor asks again at the caret.
+    const typedOn = () => textOf() !== requested;
     clearTimeout(completionTimer);
     completionTimer = setTimeout(async () => {
       try {
         const reply = await call(path, "completion", event.position);
         if (sequence !== completionSequence) return;
         if (!reply) {
-          // The text moved on before the answer. The editor waits for one before
-          // it asks about the word again, so this has it ask at the caret.
+          // The text moved on before the answer, and the editor waits for one.
           editor.refs.get(path)?.presentCompletions(event.id, [], true);
           return;
         }
@@ -1003,10 +1004,9 @@ export function createLanguageTools(
             });
           }
         }
-        editor.refs.get(path)?.presentCompletions(event.id, choices, incomplete);
+        editor.refs.get(path)?.presentCompletions(event.id, choices, incomplete || (!choices.length && typedOn()));
       } catch {
-        // An unavailable completion is left empty, and the next letter asks again.
-        if (sequence === completionSequence) editor.refs.get(path)?.presentCompletions(event.id, [], false);
+        if (sequence === completionSequence) editor.refs.get(path)?.presentCompletions(event.id, [], typedOn());
       }
     }, event.trigger === "invoked" ? 0 : 100);
   }
