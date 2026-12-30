@@ -9,8 +9,9 @@ $ProgressPreference = 'SilentlyContinue'
 $repo = $env:GITHUB_WORKSPACE
 Set-Location $repo
 
-if (-not (Get-Command nsh -ErrorAction SilentlyContinue)) {
-    cargo install nsh-cli --version 0.12.0 --locked
+# --force: a cache can bring an older nsh along.
+if (-not (Get-Command nsh -ErrorAction SilentlyContinue) -or (nsh --version) -notlike '*0.12.0*') {
+    cargo install nsh-cli --version 0.12.0 --locked --force
     if ($LASTEXITCODE -ne 0) { throw "cargo install nsh-cli failed ($LASTEXITCODE)" }
 }
 nsh build --release -o .nsh/out/windows-portable-bundle
