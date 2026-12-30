@@ -28,7 +28,7 @@ CI runs the same tasks, so a check that fails there fails on your computer in th
 
 ### What pixi doesn't bring
 
-When pixi activates an environment it runs `scripts/pixi/activate.sh`, or `activate.bat` on Windows. That calls `scripts/pixi/setup.py`, which looks for the things below and installs what is missing. With everything there this takes a tenth of a second. pixi shows only "activating environment" meanwhile, so `setup.py` writes a line of its own to the terminal before it installs something, and keeps the installer's output in `.pixi/tools/<name>.log`.
+When pixi activates an environment it runs `scripts/pixi/activate.sh`, or `activate.bat` on Windows. That calls `scripts/pixi/setup.py`, which looks for the things below and installs what is missing. With everything there this takes a tenth of a second. It also makes the two files that GTK's package leaves to a script of its own, so you can ignore pixi's warning about "post-link scripts". pixi shows only "activating environment" meanwhile, so `setup.py` writes a line of its own to the terminal before it installs something, and keeps the installer's output in `.pixi/tools/<name>.log`.
 
 | What | For | Where it goes |
 | --- | --- | --- |
