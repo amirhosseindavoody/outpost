@@ -355,6 +355,15 @@ impl Folders {
     /// that appeared after the watch began may already hold entries, which
     /// `change` gets.
     fn watch_tree(&mut self, folder: &str, mut change: Option<&mut Change>) {
+        // Windows lists a folder before the walk gets to it, and so before its
+        // watch begins. What came in between is on neither, until the folders
+        // are listed once more with their watches in place.
+        while self.walk_tree(folder, change.as_deref_mut()) && cfg!(windows) {}
+    }
+
+    /// Whether it found a folder that was not watched.
+    fn walk_tree(&mut self, folder: &str, mut change: Option<&mut Change>) -> bool {
+        let mut found = false;
         let start = self.root.join(folder);
         let mut walk = WalkBuilder::new(&start);
         crate::files::rules(&mut walk, true);
@@ -375,6 +384,7 @@ impl Folders {
                 {
                     self.places.insert(watch, Place::Folder(relative.clone()));
                     self.watches.insert(relative.clone(), watch);
+                    found = true;
                 }
                 if let Some(change) = change.as_deref_mut() {
                     change.folders.insert(relative);
@@ -383,6 +393,7 @@ impl Folders {
                 change.files.insert(relative);
             }
         }
+        found
     }
 
     /// Forgets `folder` and everything under it after it moved or went away.
@@ -574,6 +585,26 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(watched.coverage(), Coverage::Complete);
+    }
+
+    #[test]
+    fn a_folder_that_fills_while_it_is_found_is_watched_whole() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::host::canonicalize(temp.path()).unwrap();
+        let watched = attach(&root);
+        ready(&watched);
+        let mut seen = watched.generation();
+        for round in 0..40 {
+            let name = format!("new{round}");
+            fs::create_dir(root.join(&name)).unwrap();
+            // The watch gets to the folder within a moment. A sleep is too coarse to meet it.
+            let made = Instant::now();
+            while made.elapsed() < Duration::from_micros(50 * round) {}
+            fs::create_dir_all(root.join(&name).join("inner")).unwrap();
+            let file = format!("{name}/inner/b.rs");
+            fs::write(root.join(&file), "b").unwrap();
+            wait_for(&watched, &mut seen, |c| c.files.contains(&file));
+        }
     }
 
     #[test]
