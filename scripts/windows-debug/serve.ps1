@@ -1,5 +1,4 @@
-# Runs on the Windows runner of .github/workflows/windows-debug.yml, and on the
-# Ubuntu runner of .github/workflows/linux-debug.yml.
+# Runs on the Windows or Ubuntu runner of .github/workflows/windows-debug.yml.
 #
 # Watches the session branch for scripts under .windows-debug/cmd/ (PowerShell)
 # or .linux-debug/cmd/ (bash), runs each one once, in name order, and pushes

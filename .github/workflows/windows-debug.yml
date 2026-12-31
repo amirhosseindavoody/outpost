@@ -1,29 +1,35 @@
-name: Windows debug session
+name: Debug session
 
-# A live Windows runner that you drive one PowerShell command at a time, to try
-# the Windows client by hand. scripts/windows-debug.sh starts a session by
-# pushing the branch claude/windows-debug with .windows-debug/start.json, sends
-# commands as files under .windows-debug/cmd/ and reads what comes back under
-# .windows-debug/out/. See docs/windows-debug.md.
+# A live runner that you drive one command at a time, to try the app by hand on
+# Windows, or on Linux with a virtual display. scripts/windows-debug.sh and
+# scripts/linux-debug.sh start a session by pushing the branch
+# claude/windows-debug or claude/linux-debug with start.json in the folder
+# .windows-debug or .linux-debug, send commands as files under its cmd/ and read
+# what comes back under its out/. See docs/windows-debug.md.
 #
 # The repository is public, so everything that goes through the branch, the
 # commands, their output and the screenshots, is public. Never send secrets.
 on:
   push:
-    branches: ["claude/windows-debug"]
-    paths: [".windows-debug/start.json"]
+    branches: [claude/windows-debug, claude/linux-debug]
+    paths: [.windows-debug/start.json, .linux-debug/start.json]
 
 permissions:
   contents: write
 
 concurrency:
-  group: windows-debug-${{ github.ref }}
+  group: debug-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  # As in ci.yml: the build cache is found by this too.
+  CARGO_TERM_COLOR: always
+  PIXI_LOCKED: "true"
 
 jobs:
   session:
-    name: Live Windows session
-    runs-on: windows-latest
+    name: Live session on ${{ github.ref_name == 'claude/linux-debug' && 'Linux' || 'Windows' }}
+    runs-on: ${{ github.ref_name == 'claude/linux-debug' && 'ubuntu-latest' || 'windows-latest' }}
     # GitHub stops a job at 6 hours. The session's own limit is lower (at most
     # 340 minutes) so that the steps below still run.
     timeout-minutes: 355
@@ -31,37 +37,42 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      # The toolchain, the build cache and Native Shell are there for
-      # build-client.ps1, which builds the client from the session's commit.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
+      # For the commands that build outpost: build-client.ps1 on Windows and
+      # app.sh on Linux. Each session starts from what CI built on main.
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-debug
-          workspaces: |
-            windows
-            ext/outpost-native
-      - name: Restore Native Shell
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/nsh.exe
-          key: nsh-cli-0.12.0-${{ runner.os }}
+          prefix-key: v0-pixi
+          cmd-format: pixi run {0}
+          shared-key: ${{ runner.os == 'Linux' && 'linux' || 'windows' }}
+          save-if: false
+          # The same list as the job in ci.yml has, since the key holds it.
+          workspaces: ${{ fromJSON(runner.os == 'Linux' && '".\next/outpost-native"' || '".\nwindows\next/outpost-native"') }}
+      - name: Start a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb x11-utils imagemagick xdotool dbus-x11
+          nohup Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >"$RUNNER_TEMP/xvfb.log" 2>&1 &
+          echo "DISPLAY=:99" >>"$GITHUB_ENV"
+          export DISPLAY=:99
+          for _ in $(seq 1 20); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.5; done
+          xdpyinfo | grep dimensions
       - name: Run the commands that arrive on the branch
         shell: pwsh
         run: ./scripts/windows-debug/serve.ps1
       - name: Keep the session's commands and output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: windows-debug-${{ github.run_id }}
-          path: .windows-debug/
+          name: debug-${{ github.run_id }}
+          path: |
+            .windows-debug/
+            .linux-debug/
           include-hidden-files: true
           retention-days: 7
           if-no-files-found: ignore
       - name: Delete the session branch
         if: always()
-        shell: pwsh
-        run: |
-          git push origin --delete "$env:GITHUB_REF_NAME"
-          exit 0
+        shell: bash
+        run: git push origin --delete "$GITHUB_REF_NAME" || true

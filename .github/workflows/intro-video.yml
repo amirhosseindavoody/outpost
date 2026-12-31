@@ -151,7 +151,7 @@ jobs:
       - *site
       - name: Push it to gh-pages
         run: git -C pages push origin HEAD:gh-pages
-      - name: Have GitHub Pages build it, and wait until it is live
+      - name: Wait until GitHub Pages has built it and it is live
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/wait-for-pages.sh "$(git -C pages rev-parse HEAD)"

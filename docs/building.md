@@ -198,11 +198,26 @@ The first two run `nsh package` for the window and add the command line and the 
 
 `OUTPOST_ALL_FORMATS=1` makes a missing tool an error instead of a format left out. pixi's `package` environment has all of them but `dpkg-deb`.
 
-`.github/workflows/app-packages.yml` builds all of them on x86_64 and ARM64, installs the .deb, opens the window from it, from the AppImage and from the Mac disk image, runs the daemon's tests on macOS, and measures the Linux window (see [how fast outpost is](performance.md)). It runs for a pull request that touches the packaging, and the release workflow calls it.
+CI builds all of them but the Windows zip and installers on x86_64 and ARM64, installs the .deb, opens the window from it, from the AppImage and from the Mac disk image, runs the daemon's tests on macOS, and measures the Linux window (see [how fast outpost is](performance.md)). It does that for a pull request that touches the packaging, for a release, and when you run it by hand; see [what runs on GitHub](#what-runs-on-github).
 
 `scripts/store-files.sh <dist> <out>` writes a Homebrew cask, a Scoop manifest, winget manifests and an Arch PKGBUILD for a release. The release workflow keeps them as the artifact `store-files`. Handing them in is the maintainer's to do, since each store wants to know who publishes under a name.
 
 macOS opens an app without a warning only when it is signed with a Developer ID certificate and notarized by Apple, which needs a paid Apple Developer account. Set `OUTPOST_MAC_SIGN` to the certificate's name to sign with it; notarizing is a step to add then.
+
+## What runs on GitHub
+
+| Workflow | Runs for | Does |
+| --- | --- | --- |
+| CI (`ci.yml`) | Every pull request and every push to `main` | Checks and tests on Linux and Windows |
+| | A pull request that touches the packaging, a release, a run by hand | Also builds, installs and opens the downloads for Linux, macOS and Windows on both processors |
+| Release (`release.yml`) | A run by hand, or a `v*` tag | Has CI build the files, publishes them, then runs the next one |
+| Intro video and website (`intro-video.yml`) | A release, a run by hand | Films the [intro video](intro-video.md) and publishes the website |
+| | A pull request that touches the recorder, the manual or the site | Films and builds the site, and publishes nothing |
+| Debug session (`windows-debug.yml`) | `scripts/windows-debug.sh` and `scripts/linux-debug.sh` | Keeps a [live runner](windows-debug.md) to try the app on |
+
+The job "See what to build" in `ci.yml` has the list of files that count as packaging. A push to `main` tests what its pull request tested already, and leaves the build caches there: GitHub gives a pull request only the caches of `main` and its own.
+
+GitHub adds one of its own, "pages build and deployment", which puts the `gh-pages` branch online. The Actions tab also lists workflows whose file is gone for as long as it has runs of them.
 
 ## Update a published release
 
@@ -237,9 +252,9 @@ Publish these files with the release:
 
 Each has a `.sha256` file beside it.
 
-`<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`. `.github/workflows/ci.yml` builds and tests every push to `main` and every pull request.
+`<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`.
 
-`.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It builds the tar.gz files and the .deb on Linux, and the desktop apps with the workflow above. Then it makes the Windows zip and installers, checks that every file is there and matches its `.sha256` file, and creates the tag and the GitHub release with all of them.
+`.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It has CI build the files on every system. Then it makes the Windows zip and installers, checks that every file is there and matches its `.sha256` file, and creates the tag and the GitHub release with all of them.
 
 After the release is out, the same run records the intro video of the new version and publishes the website with it. See [The intro video](intro-video.md).
 
