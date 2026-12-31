@@ -179,8 +179,8 @@ pub fn can_update(program: &Path) -> bool {
 /// `running` has ended.
 #[cfg(unix)]
 pub fn open_after(program: &Path, target: &str, running: u32) -> Result<()> {
-    use std::process::{Command, Stdio};
-    let mut command = Command::new("sh");
+    use std::process::Stdio;
+    let mut command = outpost_protocol::local::background("sh");
     command.args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; shift; exec "$@""#, "sh"]);
     command.arg(running.to_string());
     command.arg(image_of(program).unwrap_or_else(|| program.to_path_buf()));
@@ -246,7 +246,7 @@ fn update_app(manifest: &str, app: &Path) -> Result<String> {
 }
 
 fn run(program: &str, arguments: &[&std::ffi::OsStr]) -> Result<()> {
-    let output = std::process::Command::new(program).args(arguments).output().with_context(|| format!("run {program}"))?;
+    let output = outpost_protocol::local::background(program).args(arguments).output().with_context(|| format!("run {program}"))?;
     ensure!(output.status.success(), "{program} failed: {}", String::from_utf8_lossy(&output.stderr).trim());
     Ok(())
 }

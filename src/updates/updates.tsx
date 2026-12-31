@@ -1,6 +1,6 @@
 // New releases: a look for one now and then, a panel with what changed in it,
 // and the same panel for this version on the first start after an update.
-import { effect, keymap, openUrl, Overlay, platform, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, openUrl, Overlay, platform, signal, Text, untracked, View } from "nsh";
 import { Application } from "nsh/desktop";
 import { Releases } from "outpost-native";
 import { t } from "../i18n";
@@ -42,8 +42,10 @@ export function createUpdates(options: { enabled: () => boolean; /** The folder 
     shown.set({ release: JSON.parse(await Releases.notes()) as Release, about: "notes" });
   }
 
+  // On its own, so that settings that load again don't start another look.
+  const enabled = computed(options.enabled);
   effect(() => {
-    if (!options.enabled()) return;
+    if (!enabled()) return;
     // Without a network there is simply nothing new.
     const quietly = () => { void look(false).catch(() => {}); };
     untracked(() => {

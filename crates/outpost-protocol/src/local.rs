@@ -1,9 +1,11 @@
 //! Finding this computer's daemon, and starting it. It listens on a Unix socket,
 //! which Windows has too.
 
+mod background;
 mod detached;
 mod login;
 
+pub use background::background;
 pub use login::{command, login_path};
 
 use std::env;

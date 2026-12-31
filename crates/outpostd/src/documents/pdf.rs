@@ -29,7 +29,7 @@ fn poppler(command: &mut Command) -> Result<Vec<u8>> {
 
 pub(super) fn pages(file: &Path) -> Result<Vec<(u32, u32)>> {
     let last = MOST_PAGES.to_string();
-    let text = poppler(Command::new("pdfinfo").args(["-f", "1", "-l", &last, "--"]).arg(file))?;
+    let text = poppler(outpost_protocol::local::background("pdfinfo").args(["-f", "1", "-l", &last, "--"]).arg(file))?;
     let pages = parse_pages(&String::from_utf8_lossy(&text));
     ensure!(!pages.is_empty(), "the PDF has no pages");
     Ok(pages)
@@ -66,7 +66,7 @@ pub(super) fn page(file: &Path, page: u32, width: u32) -> Result<String> {
     loop {
         let number = page.to_string();
         let png = poppler(
-            Command::new("pdftoppm")
+            outpost_protocol::local::background("pdftoppm")
                 .args(["-png", "-f", &number, "-l", &number, "-singlefile"])
                 .args(["-scale-to-x", &width.to_string(), "-scale-to-y", "-1", "--"])
                 .arg(file),

@@ -29,7 +29,7 @@ pub fn login_path() -> Option<&'static OsStr> {
 
 /// Runs `program`, found as the user's login shell would find it.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new(program);
+    let mut command = super::background(program);
     if let Some(path) = login_path() {
         command.env("PATH", path);
     }
@@ -42,7 +42,7 @@ fn is_bare(path: &OsStr) -> bool {
 }
 
 fn ask(shell: &OsStr, patience: Duration) -> Option<OsString> {
-    let mut child = Command::new(shell)
+    let mut child = super::background(shell)
         .args(["-l", "-i", "-c", &format!("printf '\\n{MARK}%s\\n' \"$PATH\"")])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

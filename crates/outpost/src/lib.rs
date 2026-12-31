@@ -499,11 +499,6 @@ impl Client {
         install_container_daemon(container, &binary)?;
         let args = container_stdio_args(container, user);
         let mut command = outpost_protocol::local::command(devcontainer::docker_program());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
         let mut child = command
             .args(&args)
             .stdin(Stdio::piped())

@@ -172,7 +172,7 @@ fn root_of(mut pid: u32, roots: &[u32], parents: &HashMap<u32, u32>) -> Option<u
 #[cfg(target_os = "macos")]
 pub fn find(roots: &[u32]) -> Vec<Found> {
     let run = |program: &str, args: &[&str]| {
-        let output = std::process::Command::new(program).args(args).output().ok()?;
+        let output = outpost_protocol::local::background(program).args(args).output().ok()?;
         String::from_utf8(output.stdout).ok()
     };
     if roots.is_empty() {
@@ -232,7 +232,7 @@ pub fn find(roots: &[u32]) -> Vec<Found> {
     if roots.is_empty() {
         return Vec::new();
     }
-    let Ok(output) = std::process::Command::new("netstat").args(["-ano", "-p", "TCP"]).output() else {
+    let Ok(output) = outpost_protocol::local::background("netstat").args(["-ano", "-p", "TCP"]).output() else {
         return Vec::new();
     };
     parse_netstat(&String::from_utf8_lossy(&output.stdout), roots, &crate::host::processes())

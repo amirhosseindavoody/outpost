@@ -2,12 +2,12 @@
 
 use crate::release;
 use anyhow::{Context, Result, bail, ensure};
+use outpost_protocol::local::background;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The latest release page. GitHub redirects it to `/releases/tag/<tag>`, which
@@ -198,7 +198,7 @@ pub(crate) fn read_url(url: &str) -> Result<Vec<u8>> {
     );
     // curl reads the usual proxy variables (`https_proxy`, `no_proxy`), so an
     // update works behind the same proxy as other downloads.
-    let output = Command::new("curl")
+    let output = background("curl")
         .args([
             "--fail",
             "--silent",
@@ -283,7 +283,7 @@ fn github_release_assets(repo_url: &str, tag: &str, prefix: &str, suffix: &str) 
 
 /// Follows redirects from `url` with a HEAD request and returns where they end.
 pub(crate) fn effective_url(url: &str) -> Result<String> {
-    let output = Command::new("curl")
+    let output = background("curl")
         .args([
             "--fail",
             "--silent",
@@ -483,7 +483,7 @@ pub(crate) fn extract(archive: &Path, dest: &Path, most: usize) -> Result<()> {
             ],
         )
     };
-    let listed = Command::new(tool)
+    let listed = background(tool)
         .args(&list)
         .output()
         .with_context(|| format!("run {}", tool.to_string_lossy()))?;
@@ -499,7 +499,7 @@ pub(crate) fn extract(archive: &Path, dest: &Path, most: usize) -> Result<()> {
     for member in members {
         ensure!(member_is_safe(member), "archive path is not safe: {member}");
     }
-    let extracted = Command::new(tool)
+    let extracted = background(tool)
         .args(&unpack)
         .output()
         .with_context(|| format!("run {}", tool.to_string_lossy()))?;
@@ -683,7 +683,7 @@ fn bytes_named<'a>(files: &'a [(String, Vec<u8>)], name: &str) -> Result<&'a [u8
 
 fn resolve_daemon_version(binary: &Path, archive_version: &str) -> Result<String> {
     ensure!(binary.is_file(), "daemon binary is missing");
-    if let Ok(output) = Command::new(binary).arg("--version").output()
+    if let Ok(output) = background(binary).arg("--version").output()
         && output.status.success()
         && let Ok(text) = String::from_utf8(output.stdout)
     {
@@ -881,7 +881,7 @@ mod tests {
         fs::write(package.join("outpost"), b"cli").unwrap();
         fs::write(package.join("VERSION"), b"1.2.3\n").unwrap();
         let archive = work.0.join("release.tar.gz");
-        let packed = Command::new("tar")
+        let packed = std::process::Command::new("tar")
             .arg("-czf")
             .arg(&archive)
             .arg("-C")

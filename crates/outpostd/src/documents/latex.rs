@@ -10,7 +10,6 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -99,7 +98,7 @@ pub(super) fn typeset(root: &Path, file: &Path) -> Result<DocumentReply> {
     for (program, args, times) in commands(&main, &out) {
         let mut last = None;
         for _ in 0..times {
-            let mut command = Command::new(program);
+            let mut command = outpost_protocol::local::background(program);
             command
                 .args(&args)
                 .current_dir(main.parent().context("the file has no folder")?)

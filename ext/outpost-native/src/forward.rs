@@ -9,7 +9,7 @@ use outpost_protocol::{Request, Response};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -85,13 +85,7 @@ pub(crate) fn forward(port: u16) -> Result<String, String> {
                 .map_err(|error| error.to_string());
             }
             let local = local_port_for(port)?;
-            let mut command = Command::new("ssh");
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-            }
-            let mut child = command
+            let mut child = outpost_protocol::local::background("ssh")
                 .args([
                     "-N",
                     "-T",

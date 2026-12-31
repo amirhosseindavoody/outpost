@@ -12,8 +12,8 @@ pub(crate) use on_windows::start;
 /// Starts `program` with `argument`, in a process group of its own.
 #[cfg(unix)]
 pub(crate) fn start(program: &OsStr, argument: &str) -> io::Result<Child> {
-    use std::process::{Command, Stdio};
-    let mut command = Command::new(program);
+    use std::process::Stdio;
+    let mut command = super::background(program);
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command
         .arg(argument)
