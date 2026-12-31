@@ -50,6 +50,8 @@ type Pane = {
   view: ViewRef | undefined;
   /** The text the editor has, or will have once it took what was sent. */
   shown: string;
+  /** The text the open file had when it was last looked at. */
+  known: string;
   /** Texts sent to the editor that it hasn't answered with yet. */
   sent: string[];
   /** The selection last sent, until the editor answers with it or the time is up. */
@@ -94,7 +96,7 @@ export function createVimMode(options: {
         },
         readOnly: () => Boolean(editor.files().find((file) => file.path === path)?.readOnly) || editor.viewReadOnly(path),
       }),
-      view: undefined, shown: untracked(() => valueOf(path)), sent: [], aimed: null, lines: { first: 0, last: 0 }, waiting: [], busy: false,
+      view: undefined, shown: untracked(() => valueOf(path)), known: untracked(() => valueOf(path)), sent: [], aimed: null, lines: { first: 0, last: 0 }, waiting: [], busy: false,
     };
     panes.set(path, pane);
     follow(pane, untracked(() => editor.selections(path)));
@@ -228,6 +230,9 @@ export function createVimMode(options: {
         panes.delete(path);
         continue;
       }
+      // The file changes too when the workspace took a text: its value is then an old one, until the editor reports.
+      if (file.value === pane.known) continue;
+      pane.known = file.value;
       const answered = pane.sent.lastIndexOf(file.value);
       if (answered >= 0) pane.sent.splice(0, answered + 1);
       else if (file.value !== pane.shown && pane.vim.state().mode !== "insert") {
