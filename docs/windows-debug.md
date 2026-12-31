@@ -65,6 +65,8 @@ scripts/windows-debug.sh shot connected
 scripts/windows-debug.sh run 'ssh linux "ps -ef | grep outpostd"'
 ```
 
+`linux-host.ps1 -Ask` also adds a host that Windows knows nothing about, for what a user meets on the first connection: `outpost.exe ssh dev@stranger` has to ask about its key and for the password `harbour-7`, and the login shell there is tcsh.
+
 The client installs `outpostd` into `~/.local/share/outpost/bin` on the host the first time it connects. The host needs a readable `/proc/locks`, so WSL1 does not work.
 
 ## Drive a GUI by hand

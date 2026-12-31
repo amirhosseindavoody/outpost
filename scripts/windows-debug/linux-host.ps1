@@ -5,11 +5,17 @@
 #
 #   & "$env:DBG_TOOLS/linux-host.ps1"
 #
+# With -Ask nothing is known about the host yet, as on a user's own computer:
+# the SSH host "stranger" has a key that Windows has never seen, and its user
+# dev logs in with the password "harbour-7" and has the C shell.
+# Afterwards: outpost.exe ssh dev@stranger
+#
 # WSL1 does not work: it has no /proc/locks, which outpostd's installer reads.
 param(
     [string] $Name = 'linux',
     [int] $Port = 2222,
-    [string] $Alpine = '3.21.3'
+    [string] $Alpine = '3.21.3',
+    [switch] $Ask
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,3 +79,14 @@ Host $Name
 
 ssh -o BatchMode=yes $Name 'echo "ssh $(whoami)@$(hostname) ok, $(uname -sr)"'
 if ($LASTEXITCODE -ne 0) { throw "ssh $Name failed ($LASTEXITCODE)" }
+
+if ($Ask) {
+    $setup = "apk add --no-cache tcsh >/dev/null; id dev >/dev/null 2>&1 || adduser -D -s /bin/tcsh dev; echo 'dev:harbour-7' | chpasswd 2>/dev/null; " +
+        "sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config; pkill -HUP -o -x sshd"
+    wsl -d $distro -u root -- sh -c $setup
+    # Another name for the same host, whose key isn't known by it.
+    if (-not (Select-String -Quiet -Path $config -Pattern '^Host stranger$')) {
+        Add-Content -Encoding ascii -Path $config -Value "`nHost stranger`n  HostName 127.0.0.1`n  HostKeyAlias stranger`n  Port $Port"
+    }
+    ssh-keygen -R stranger 2>$null | Out-Null
+}

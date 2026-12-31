@@ -41,7 +41,9 @@ outpost uses the shortcut before the program. Click **More** in the terminal pan
 3. If `ssh` shows an error, correct it first.
 4. In outpost, click **Retry**.
 
-outpost cannot type a password for you. Use an SSH key, or an SSH agent that has the key.
+If the message says that the SSH key of the host is not the same as before, ask the person who controls the host. If the new key is correct, remove the old line from your `known_hosts` file. The message shows where the line is.
+
+To let outpost ask for a password, OpenSSH 8.4 or later is necessary on your computer. On Windows, 8.1 is sufficient. The command `ssh -V` shows the version. With an older version, use an SSH key.
 
 ## outpost asks to replace the daemon
 

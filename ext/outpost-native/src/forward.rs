@@ -85,28 +85,15 @@ pub(crate) fn forward(port: u16) -> Result<String, String> {
                 .map_err(|error| error.to_string());
             }
             let local = local_port_for(port)?;
-            let mut child = outpost_protocol::local::background("ssh")
-                .args([
-                    "-N",
-                    "-T",
-                    "-o",
-                    "BatchMode=yes",
-                    "-o",
-                    "ConnectTimeout=10",
-                    "-o",
-                    "ExitOnForwardFailure=yes",
-                    "-L",
-                    &format!("127.0.0.1:{local}:localhost:{port}"),
-                    "--",
-                    &outpost::ssh_destination(&host),
-                ])
+            let way = format!("127.0.0.1:{local}:localhost:{port}");
+            let mut child = outpost::hosts::tunnel(&host, &["-o", "ExitOnForwardFailure=yes", "-L", &way])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .spawn()
                 .map_err(|error| format!("launch OpenSSH client: {error}"))?;
             // Wait until the tunnel takes connections, or ssh gives up.
-            let started = Instant::now();
+            let mut started = Instant::now();
             loop {
                 if let Ok(Some(status)) = child.try_wait() {
                     let mut message = String::new();
@@ -126,6 +113,9 @@ pub(crate) fn forward(port: u16) -> Result<String, String> {
                 .is_ok()
                 {
                     break;
+                }
+                if outpost::ask::waiting() {
+                    started = Instant::now();
                 }
                 if started.elapsed() > Duration::from_secs(15) {
                     let _ = child.kill();

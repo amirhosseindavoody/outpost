@@ -7,6 +7,7 @@ use outpost::{
 };
 use outpost_protocol::{ClientCommand, window};
 use std::io::{self, IsTerminal, Read, Write};
+use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 use std::{
@@ -14,11 +15,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
+    if let Some(answered) = outpost::ask::helper() {
+        return Ok(answered);
+    }
+    if io::stdin().is_terminal() {
+        outpost::ask::in_terminal();
+    }
+    run().map(|()| ExitCode::SUCCESS)
+}
+
+fn run() -> Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host:path | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <file[:line[:col]] | file line [col] | folder>\n       outpost -a <folder>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]\n       outpost devcontainer open [path]\n       outpost block kinds | list | describe <id> | new <kind> [json] | call <id> <method> [json]\n       outpost api list | describe <kind>\n       outpost layout"
+            "Usage: outpost [--list] [[user@host:]path]\n       outpost [--list] ssh <[user@]host[:path] | name>\n       outpost --restore\n       outpost remotes\n       outpost status [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost stop [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost restart [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost reload [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost update [ssh <[user@]host[:path] | name> | [user@]host]\n       outpost open [--wait] <file[:line[:col]] | file line [col] | folder>\n       outpost -a <folder>\n       outpost run <action-id>\n       outpost show [--title T]\n       outpost devcontainer up|rebuild|down|status [path]\n       outpost devcontainer open [path]\n       outpost block kinds | list | describe <id> | new <kind> [json] | call <id> <method> [json]\n       outpost api list | describe <kind>\n       outpost layout"
         );
         return Ok(());
     }
@@ -465,6 +476,7 @@ fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<
         }
     };
     command
+        .env(outpost::ask::PROGRAM, &program)
         .env_remove("OUTPOST_HOST")
         .env_remove("OUTPOST_ROOT")
         .env_remove("OUTPOST_CONTAINER")

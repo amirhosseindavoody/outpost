@@ -1,5 +1,6 @@
 //! Shared launcher arguments and synchronous daemon client.
 
+pub mod ask;
 pub mod desktop;
 pub mod devcontainer;
 pub mod hosts;
@@ -95,6 +96,9 @@ pub struct ClientCommandState {
     pub result: Option<String>,
 }
 
+/// The folder of a host that was named without one.
+const HOME: &str = "~";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Local(PathBuf),
@@ -129,6 +133,10 @@ impl Target {
         }
         match remote_parts(value) {
             Some((host, path)) => Self::ssh(host, path.to_owned()),
+            // `user@host` alone, unless a file has that name.
+            None if value.contains('@') && !Path::new(value).exists() => {
+                Ok(Self::ssh(value, HOME.into()).unwrap_or_else(|_| Self::Local(PathBuf::from(value))))
+            }
             None => Ok(Self::Local(PathBuf::from(value))),
         }
     }
@@ -201,11 +209,16 @@ impl Target {
                 if let Some((host, path)) = remote_parts(remote) {
                     Self::ssh(host, path.to_owned())?
                 } else {
-                    remotes::lookup(&remotes::load()?, remote)?
+                    let remotes = remotes::load()?;
+                    if remotes.contains_key(remote) {
+                        remotes::lookup(&remotes, remote)?
+                    } else {
+                        Self::ssh(remote, HOME.into())?
+                    }
                 }
             }
             _ => bail!(
-                "usage: outpost [--list] [[user@host:]path] or outpost [--list] ssh <[user@]host:path | name>"
+                "usage: outpost [--list] [[user@host:]path] or outpost [--list] ssh <[user@]host[:path] | name>"
             ),
         };
         target.absolute()
@@ -1020,6 +1033,13 @@ mod tests {
                 path: "/src".into()
             }
         );
+        // Without a folder it is the home folder.
+        let home = |host: &str| Target::Ssh { host: host.into(), path: "~".into() };
+        for host in ["dev@lab", "lab", "dev@[::1]", "dev@10.0.0.7"] {
+            assert_eq!(Target::from_arguments(&["ssh".into(), host.into()]).unwrap(), home(host));
+        }
+        assert_eq!(Target::parse("dev@lab").unwrap(), home("dev@lab"));
+        assert_eq!(Target::parse("notes/dev@lab").unwrap(), Target::Local("notes/dev@lab".into()));
         assert!(Target::parse("-oProxyCommand:foo").is_err());
         assert!(Target::from_arguments(&["ssh".into(), "./local".into()]).is_err());
         assert_eq!(Target::daemon_target_from_arguments(&[]).unwrap(), None);
