@@ -102,6 +102,14 @@ function wordOnLine(row: string, line: number, start: number, end: number): { wo
   return { word, line, column: start };
 }
 
+/** Whether two lists mark the same places. */
+export function sameRanges(one: readonly EditorDecoration[], other: readonly EditorDecoration[]): boolean {
+  return one.length === other.length && one.every(({ range }, index) => {
+    const { start, end } = other[index]!.range;
+    return range.start.line === start.line && range.start.column === start.column && range.end.line === end.line && range.end.column === end.column;
+  });
+}
+
 export function occurrenceDecorations(text: string, selections: EditorSelection[]): EditorDecoration[] {
   const primary = selections[selections.length - 1];
   if (!primary) return [];

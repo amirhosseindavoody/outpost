@@ -25,6 +25,49 @@ test("builds a one-hunk patch from zero-based diff ranges", () => {
   expect(computeLineHunks(oldText, newText, 0)).toHaveLength(1);
 });
 
+/** How many lines two texts can keep, found by trying everything. */
+function mostKept(before: string[], after: string[]): number {
+  let below = new Array<number>(after.length + 1).fill(0);
+  for (const line of [...before].reverse()) {
+    const row = new Array<number>(after.length + 1).fill(0);
+    for (let j = after.length - 1; j >= 0; j--) row[j] = line === after[j] ? below[j + 1]! + 1 : Math.max(below[j]!, row[j + 1]!);
+    below = row;
+  }
+  return below[0]!;
+}
+
+test("finds the shortest changes between two texts", () => {
+  let seed = 7;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  const text = (lines: string[]) => lines.map((line) => `${line}\n`).join("");
+  for (let round = 0; round < 500; round++) {
+    const words = 1 + random(6);
+    const some = () => Array.from({ length: random(14) }, () => `line ${random(words)}`);
+    const before = some();
+    const after = round % 2 ? some() : before.flatMap((line) => [[line], [line], [line], [], [line, ...some()], ["other"]][random(6)]!);
+    const hunks = computeLineHunks(text(before), text(after), 0);
+    // The changes make the new text of the old one, and leave as much of it as can stay.
+    const made: string[] = [];
+    let from = 0;
+    for (const hunk of hunks) {
+      made.push(...before.slice(from, hunk.oldStart0), ...hunk.newLines);
+      from = hunk.oldStart0 + hunk.oldCount;
+    }
+    expect([...made, ...before.slice(from)]).toEqual(after);
+    expect(before.length - hunks.reduce((sum, hunk) => sum + hunk.oldCount, 0)).toBe(mostKept(before, after));
+  }
+});
+
+test("compares a long file with changes at both ends", () => {
+  const before = Array.from({ length: 90_000 }, (_, index) => `line ${index % 700}`);
+  const after = before.slice();
+  after[0] = "first";
+  after[10_000] = "middle";
+  after[89_999] = "last";
+  const hunks = computeLineHunks(before.join("\n"), after.join("\n"), 0);
+  expect(hunks.map((hunk) => [hunk.kind, hunk.newStart0, hunk.newCount])).toEqual([["modify", 0, 1], ["modify", 10_000, 1], ["modify", 89_999, 1]]);
+});
+
 test("parses diff3 conflicts and keeps ordinary marker text out of Git status", () => {
   const text = [
     "keep",

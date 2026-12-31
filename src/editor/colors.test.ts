@@ -11,6 +11,12 @@ test("colors are found where they are written, and numbers of issues are not", (
   expect(found("a.css", "a { color: rgb(var(--x), 1, 2) }")).toEqual([]);
 });
 
+test("colors are found on their lines in any case, and not over the end of one", () => {
+  expect(found("a.css", "\n\na { color: RGB(1, 2, 3) }\nb { color: Hsl(210, 50%, 40%); fill: #FFF }\nrgb(1,\n2, 3)\n#00ff00"))
+    .toEqual(["2:11 RGB(1, 2, 3)", "3:11 Hsl(210, 50%, 40%)", "3:37 #FFF", "6:0 #00ff00"]);
+  expect(found("a.css", `${"x".repeat(2_100)} #ffffff\n#ffffff`)).toEqual(["1:0 #ffffff"]);
+});
+
 test("each notation reads as the same color", () => {
   for (const text of ["#336699", "#369", "rgb(51, 102, 153)", "rgb(20% 40% 60%)", "hsl(210, 50%, 40%)", "hsl(210deg 50% 40%)"]) {
     expect(hexOf(parseColor(text)!)).toBe("#336699");

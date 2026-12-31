@@ -1,9 +1,10 @@
-import { Scroll, Storage, Text, View, cleanup, effect, keymap, signal, untracked, type JSX } from "nsh";
+import { Scroll, Storage, Text, View, cleanup, computed, effect, keymap, signal, untracked, type JSX } from "nsh";
 import type { PasteEvent, Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { ask } from "./daemon";
+import { fileDecorations } from "./editor/decorations";
 import { createBufferSender } from "./editor/editLog";
 import { changedLines, type FormatAnswer, type FormatPhase } from "./format";
 import { t } from "./i18n";
@@ -16,9 +17,7 @@ import { createLanguageTools, LanguagePanels, WorkspaceEditPreviewPane, language
 import { editorLanguageHint, type LanguageContext } from "./languages";
 import { isMarkdownFile } from "./MarkdownPreview";
 import { imageExtension, imageLink, parentFolder } from "./pastedImage";
-import { logDecorations } from "./logHighlight";
-import { computeLiveGutterDecorations } from "./gitDiff";
-import { conflictDecorations, parseMergeConflicts } from "./mergeConflicts";
+import { parseMergeConflicts } from "./mergeConflicts";
 import { ConflictBar } from "./ConflictBar";
 import {
   defaultFindOptions,
@@ -55,7 +54,6 @@ import { isBlockPath, type BlockInfo } from "./blocks/registry";
 import { DropHighlight, paneCard, type PaneStyle } from "./ui";
 import { FileViewer } from "./blocks/viewers";
 import {
-  bookmarkDecorations,
   nextBookmark,
   previousBookmark,
   pushMacro,
@@ -68,7 +66,6 @@ import { workspaceFilesWatched } from "./workspaceEvents";
 import { Icon, IconButton } from "./Icon";
 import { colors, font, fontSize, layout, radius, space, styles } from "./theme";
 import {
-  occurrenceDecorations,
   sameFolds,
   type EditorViewState,
   type FoldRange,
@@ -1735,7 +1732,6 @@ type ConflictCompareState = {
 };
 
 export type EditorStatusInfo = {
-  cursor: { line: number; column: number } | null;
   language: string | null;
   errorCount: number;
   warningCount: number;
@@ -1859,7 +1855,6 @@ export function FileEditor(props: {
     }
     const installFailures = new Set(installs.filter((status) => status.stage === "failed").map((status) => status.server));
     props.onStatusChange?.({
-      cursor: active ? editor.cursors()[active.path] ?? { line: 1, column: 1 } : null,
       language: active ? languageLabel(active.path, editor.languageContext()) : null,
       errorCount,
       warningCount,
@@ -1879,32 +1874,21 @@ export function FileEditor(props: {
     return props.mergeStages?.(file.path) ?? null;
   };
 
-  function editorDecorations(path: string, value: string) {
-    const items = [...logDecorations(path, value), ...(props.packageDecorations?.(path, value) ?? [])];
-    const stages = props.mergeStages?.(path);
-    if (stages) {
-      items.push(...conflictDecorations(parseMergeConflicts(value), conflictIndex(), {
-        currentBg: "rgba(65, 111, 210, 0.12)",
-        currentBar: colors.primary,
-        incomingBg: colors.warningBg,
-        incomingBar: colors.warning,
-        baseBg: colors.accent,
-        baseBar: colors.muted,
-      }));
-      return items;
-    }
-    const base = props.liveBaseText?.(path);
-    if (typeof base === "string") {
-      items.push(...computeLiveGutterDecorations(base, value, {
-        added: colors.git.added,
-        modified: colors.git.modified,
-        deleted: colors.git.deleted,
-      }));
-    }
-    items.push(...occurrenceDecorations(value, editor.selections(path)));
-    items.push(...bookmarkDecorations(editor.bookmarks()[path] ?? [], colors.primary));
-    return items;
-  }
+  /** The dock's tabs, the same list until a file opens, closes or moves: a new one makes the dock build every tab again. */
+  const panels = computed(() => editor.files().map((file) => ({ id: file.path, closable: true, zoomable: false })), {
+    equals: (before, after) => before.length === after.length && before.every((panel, index) => panel.id === after[index]!.id),
+  });
+
+  const editorDecorations = (path: string) => fileDecorations({
+    // Between two keys the buffer changes a few times, its text once.
+    text: () => editor.files().find((file) => file.path === path)?.value ?? "",
+    path,
+    selections: () => editor.selections(path),
+    committed: () => props.liveBaseText?.(path),
+    conflict: () => props.mergeStages?.(path) ? conflictIndex() : null,
+    bookmarks: () => editor.bookmarks()[path] ?? [],
+    more: (text) => props.packageDecorations?.(path, text) ?? [],
+  });
 
   function showForm(kind: "new" | "save-as", sourcePath = editor.selected(), closeAfter = false) {
     const file = sourcePath ? editor.files().find((entry) => entry.path === sourcePath) : editor.active();
@@ -2313,7 +2297,7 @@ export function FileEditor(props: {
           testID="editor-dock"
           compact={false}
           layout={editor.dockLayout()}
-          panels={editor.files().map((file) => ({ id: file.path, closable: true, zoomable: false }))}
+          panels={panels()}
           onLayoutChange={(event) => editor.applyDockLayout(event.layout)}
           style={{ flex: 1, minHeight: 0, padding: (props.paneStyle?.() ?? "comfortable") === "compact" ? 0 : 4, backgroundColor: (props.paneStyle?.() ?? "comfortable") === "compact" ? colors.background : colors.surface }}
           groupStyle={paneCard(props.paneStyle?.() ?? "comfortable")}
@@ -2414,6 +2398,7 @@ export function FileEditor(props: {
                 </If>
               );
             }
+            const decorations = editorDecorations(panel.id);
             return (
               <If when={file()}>
                 <View testID={"editor-pane-" + panel.id} style={{ flex: 1, flexDirection: "column", minHeight: 0, minWidth: 0 }}>
@@ -2453,7 +2438,7 @@ export function FileEditor(props: {
                         }}
                         onBlur={() => props.onFocusChange?.(props.vim?.blurred(panel.id) ?? false)}
                         diagnostics={tools.items(panel.id)}
-                        decorations={editorDecorations(panel.id, file()!.value)}
+                        decorations={decorations()}
                         search={isSelected() && editor.findOpen() && editor.findQuery() ? { query: editor.findQuery(), ...editor.findOptions() } : undefined}
                         onSearchChange={({ result }) => {
                           if (isSelected()) {
