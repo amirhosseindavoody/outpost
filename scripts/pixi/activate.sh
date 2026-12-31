@@ -2,6 +2,15 @@
 # pixi.toml. bash and zsh source it, so it must not leave options or names behind.
 
 export PATH="$PIXI_PROJECT_ROOT/.pixi/tools/bin:$PATH"
+# Jason Lee's Cargo, which setup.py installs; see docs/building.md. It ignores
+# CARGO_TARGET_DIR, so who sets that gets the usual one.
+if [ -z "${CI-}${CARGO_TARGET_DIR-}" ] && [ "${OUTPOST_CARGO-}" != stock ]; then
+  export OUTPOST_FAST_CARGO=1
+  export CARGO_FORK_AUTO_UPDATE=0
+  export PATH="$PIXI_PROJECT_ROOT/.pixi/tools/fast-cargo:$PATH"
+else
+  unset OUTPOST_FAST_CARGO
+fi
 case $(uname -s) in
   Linux)
     # The C compiler that belongs to the environment's libraries, for crates

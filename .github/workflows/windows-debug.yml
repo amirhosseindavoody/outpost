@@ -41,6 +41,11 @@ jobs:
       # app.sh on Linux. Each session starts from what CI built on main.
       - name: Get pixi and the tools
         uses: ./.github/actions/pixi
+      # As in ci.yml: the key of the cache holds it.
+      - name: Build outpost.exe without LTO
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v0-pixi

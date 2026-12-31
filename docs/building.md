@@ -33,6 +33,7 @@ When pixi activates an environment it runs `scripts/pixi/activate.sh`, or `activ
 | What | For | Where it goes |
 | --- | --- | --- |
 | [Native Shell](https://nsh.dev) (`nsh`), in the version that `ext/outpost-native/Cargo.toml` names | Every environment that builds | `.pixi/tools`, built with `cargo install`. That takes about 10 minutes on Linux and up to 40 on Windows. |
+| [Jason Lee's Cargo](https://github.com/huacnlee/cargo), in the version that `setup.py` names | Every environment that builds, but not on CI and not on Windows on ARM | `.pixi/tools/fast-cargo`. See [below](#the-faster-cargo). |
 | Rust's standard library for static Linux programs (musl) | `package` | The environment itself, from `static.rust-lang.org` |
 | cargo-xwin, and Microsoft's C runtime and Windows SDK | `windows` | `.pixi/tools`. The download accepts [Microsoft's license](https://go.microsoft.com/fwlink/?LinkId=2086102). |
 | Microsoft's Visual Studio Build Tools | Every build on Windows | The whole computer, with `winget`. Windows asks for your permission. Installing them accepts [Microsoft's license](https://visualstudio.microsoft.com/license-terms/). |
@@ -40,6 +41,30 @@ When pixi activates an environment it runs `scripts/pixi/activate.sh`, or `activ
 | ffmpeg, openbox, wmctrl, X tools and a pointer theme | `screen` | The whole computer. `setup.py` shows the `apt-get` command and stops, because it needs your password. |
 
 These aren't installed for you: `dpkg-deb`, which only Debian and its relatives have and without which the Linux scripts leave out the `.deb` files, and LibreOffice, which a few of the manual's pictures need.
+
+### The faster Cargo
+
+Builds on your computer run with [a fork of Cargo](https://github.com/huacnlee/cargo) by Jason Lee, who also develops Native Shell. It keeps what it built for every checkout of the repository, so the first build in a new worktree or clone takes what an older one has. Your own `cargo`, outside pixi, stays as it is.
+
+Seconds for the same builds one after another, on 4 cores with Rust 1.101:
+
+| | conda-forge's Cargo | The fork |
+| --- | ---: | ---: |
+| First checkout: the programs, every test program and Clippy | 211 | 138 |
+| The same in a second worktree | 208 | 29 |
+| Native Shell, for a second worktree | 625 | 6 |
+| After a small edit in the daemon | 2.3 | 2.5 |
+| After a small edit in the protocol, which everything uses | 4.5 | 4.3 |
+| After undoing that edit | 4.3 | 0.4 |
+| Disk space for both worktrees, without Native Shell | 11.2 GB | 3.7 GB |
+
+What is different from the usual Cargo:
+
+- Everything it compiles goes to `~/.cargo/targets`, which it keeps under a size limit by itself. The finished programs are in `target/` as before. A program that nobody built for a day can go from there; build again and it is back. So can what the usual Cargo wrote to `target/`, for example for a rust-analyzer that you started outside pixi.
+- After you undo a change or switch back to a branch, it takes the earlier build.
+- Development builds have line numbers in backtraces but no names of variables for a debugger. For those, set `CARGO_PROFILE_DEV_DEBUG=2`.
+
+To build with conda-forge's Cargo, set `OUTPOST_CARGO=stock`. Setting `CARGO_TARGET_DIR`, which the fork ignores, does that too. CI and the releases always do: a runner starts with nothing to share, and its cache holds what the usual Cargo writes. `setup.py` also goes on with that Cargo when it can't download the other one or that one doesn't run, as on a Linux older than Ubuntu 22.04, and tries again a day later. To take a newer release, change its version and the five checksums in `setup.py`; the release's `SHA256SUMS` file has them.
 
 ### The environments
 
@@ -159,6 +184,8 @@ pixi run start C:/path/to/project
 
 `pixi run build` builds `windows\target\<target>\release\outpost.exe`, and `pixi run build-daemon` builds `outpostd.exe` and puts it beside that. `pixi run start` does both and opens the folder. `<target>` is `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc` on an ARM64 computer.
 
+These builds, and CI's checks, leave out link-time optimization (LTO), which `windows/Cargo.toml` asks for: with it, each build after an edit takes 6 minutes instead of half a minute. The downloads have it. To build `outpost.exe` as in a release, set `CARGO_PROFILE_RELEASE_LTO=thin`.
+
 ### Build the Windows client on Linux
 
 ```sh
@@ -208,7 +235,7 @@ macOS opens an app without a warning only when it is signed with a Developer ID 
 
 | Workflow | Runs for | Does |
 | --- | --- | --- |
-| CI (`ci.yml`) | Every pull request and every push to `main` | Checks and tests on Linux and Windows |
+| CI (`ci.yml`) | Every pull request and every push to `main` | Checks and tests on Linux and Windows, with an `outpost.exe` that has no LTO |
 | | A pull request that touches the packaging, a release, a run by hand | Also builds, installs and opens the downloads for Linux, macOS and Windows on both processors |
 | Release (`release.yml`) | A run by hand, or a `v*` tag | Has CI build the files, publishes them, then runs the next one |
 | Intro video and website (`intro-video.yml`) | A release, a run by hand | Films the [intro video](intro-video.md) and publishes the website |
