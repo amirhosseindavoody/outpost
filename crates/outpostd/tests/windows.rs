@@ -87,20 +87,27 @@ fn serves_a_folder_a_terminal_and_git() {
     let Response::TerminalSpawned { id, shell } = daemon.ask(Request::TerminalSpawn { rows: 24, cols: 80 }) else {
         panic!("no terminal");
     };
-    daemon.json(Request::TerminalWrite { id, data: b"echo outpost-$(6 * 7)\r\n".to_vec() });
-    let started = Instant::now();
-    let mut text = String::new();
-    while !text.contains("outpost-42") {
-        assert!(started.elapsed() < Duration::from_secs(40), "{shell} said {text:?}");
-        let Response::TerminalOutput { data, .. } = daemon.ask(Request::TerminalRead { id }) else {
-            panic!("no output");
-        };
-        // A console asks where the cursor is before it says anything.
-        if data.windows(4).any(|bytes| bytes == b"\x1b[6n") {
-            daemon.json(Request::TerminalWrite { id, data: b"\x1b[1;1R".to_vec() });
+    let mut say_and_wait = |line: &[u8], answer: &str| {
+        daemon.json(Request::TerminalWrite { id, data: line.to_vec() });
+        let started = Instant::now();
+        let mut text = String::new();
+        while !text.contains(answer) {
+            assert!(started.elapsed() < Duration::from_secs(40), "{shell} said {text:?}");
+            let Response::TerminalOutput { data, .. } = daemon.ask(Request::TerminalRead { id }) else {
+                panic!("no output");
+            };
+            // A console asks where the cursor is before it says anything.
+            if data.windows(4).any(|bytes| bytes == b"\x1b[6n") {
+                daemon.json(Request::TerminalWrite { id, data: b"\x1b[1;1R".to_vec() });
+            }
+            text.push_str(&String::from_utf8_lossy(&data));
+            std::thread::sleep(Duration::from_millis(50));
         }
-        text.push_str(&String::from_utf8_lossy(&data));
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    };
+    say_and_wait(b"echo outpost-$(6 * 7)\r\n", "outpost-42");
+    // Ctrl+C stops a program that would run for good.
+    say_and_wait(b"ping -t 127.0.0.1\r\n", "TTL=");
+    say_and_wait(b"\x03", "Minimum");
+    say_and_wait(b"echo again-$(6 * 7)\r\n", "again-42");
     daemon.json(Request::TerminalClose { id });
 }
