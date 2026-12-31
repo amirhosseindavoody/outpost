@@ -26,6 +26,7 @@ export type KeyAction =
   | "findPrevious"
   | "explorer"
   | "sourceControl"
+  | "toggleSecondSidebar"
   | "toggleWrap"
   | "toggleMarkdownPreview"
   | "pinTab"
@@ -68,6 +69,7 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "findPrevious", label: "Find previous match" },
   { id: "explorer", label: "Show Explorer" },
   { id: "sourceControl", label: "Show Source Control" },
+  { id: "toggleSecondSidebar", label: "Toggle second sidebar" },
   { id: "toggleWrap", label: "Toggle word wrap" },
   { id: "toggleMarkdownPreview", label: "Toggle Markdown preview" },
   { id: "pinTab", label: "Pin or unpin tab" },
@@ -101,6 +103,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+n", action: "newUntitled", context: "global" },
   { key: "mod+b", action: "explorer", context: "global" },
   { key: "mod+shift+g", action: "sourceControl", context: "global" },
+  { key: "mod+alt+b", action: "toggleSecondSidebar", context: "global" },
   { key: "mod+shift+m", action: "toggleMarkdownPreview", context: "global" },
   { key: "alt+z", action: "toggleWrap", context: "editor" },
   { key: "alt+shift+f", action: "format", context: "editor" },

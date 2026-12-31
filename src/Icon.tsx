@@ -45,6 +45,8 @@ import listTree from "../assets/icons/list-tree.svg";
 import map from "../assets/icons/map.svg";
 import messageCircleQuestion from "../assets/icons/message-circle-question-mark.svg";
 import packageIcon from "../assets/icons/package.svg";
+import layers from "../assets/icons/layers.svg";
+import panelRight from "../assets/icons/panel-right.svg";
 import panelLeft from "../assets/icons/panel-left.svg";
 import pencil from "../assets/icons/pencil.svg";
 import pinOff from "../assets/icons/pin-off.svg";
@@ -123,6 +125,8 @@ export const ICONS = {
   map,
   "message-circle-question-mark": messageCircleQuestion,
   package: packageIcon,
+  layers,
+  "panel-right": panelRight,
   "panel-left": panelLeft,
   pencil,
   pin,
@@ -193,6 +197,7 @@ export function Icon(props: {
 export function IconButton(props: {
   icon: IconName;
   label: string;
+  /** What shows on hover: the label when left out, nothing when empty. */
   tooltip?: string;
   tooltipPlacement?: "top" | "bottom" | "left" | "right";
   size?: number;
@@ -232,7 +237,7 @@ export function IconButton(props: {
       expanded={props.expanded}
       hitSlop={props.hitSlop}
       onPress={props.onPress}
-      tooltip={
+      tooltip={props.tooltip === "" ? undefined :
         <Tooltip placement={props.tooltipPlacement ?? "bottom"} offset={4} style={styles.tooltip}>
           <Text style={{ ...styles.tooltipText, ...rtlLabel }}>{props.tooltip ?? props.label}</Text>
         </Tooltip>

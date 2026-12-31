@@ -5,6 +5,7 @@ import subprocess
 import time
 
 import quay
+from desktop import run
 
 # Where the rest of the picture is empty.
 TALL = {"log": 230, "hex": 420, "table": 440}
@@ -29,12 +30,22 @@ def window(c):
     time.sleep(20)  # the language servers start
     c.shot("window")
     c.numbers("window-parts", [("id:project-switcher", 1, 1.1), ("id:top-command-trigger", 2, 0.9), ("id:activity-bar", 3, 0.5),
-                               ("id:sidebar-panel", 4, 0.75), ("id:file-view", 5, 0.75), ("id:terminal-dock", 6, 0.75), ("id:status-bar", 7, 0.4)])
+                               ("id:sidebar-panel", 4, 0.75), ("id:file-view", 5, 0.75), ("id:terminal-dock", 6, 0.75), ("id:status-bar", 7, 0.4), ("id:second-sidebar", 8, 0.5)])
     c.shot("status-left", box=(0, -28, 300, 28))
     c.shot("status-right", box=(-470, -28, 470, 28))
     c.do('await app.press("id:project-switcher"); await app.waitFor("id:workspace-rail"); await app.wait(600);')
     c.shot("workspace-menu", box=(0, 0, 460, 400))
     c.do('await app.keyboard.press("Escape");')
+    # A real drag that Escape ends, so the views stay where they are.
+    c.point("id:view-icon-git")
+    run("xdotool", "mousedown", 1)
+    run("xdotool", "mousemove_relative", 20, 10)
+    c.point("id:view-section-explorer", 0.35, 0.7)
+    run("xdotool", "mousemove_relative", 4, 2)
+    c.shot("move-view", box=(0, 0, 460, 700))
+    c.key("Escape")
+    run("xdotool", "mouseup", 1)
+    c.away()
 
 
 def palette(c):

@@ -122,7 +122,13 @@ import {
 } from "./src/explorerOps";
 import { DISPLAY_LANGUAGES, rtlLabel, t } from "./src/i18n";
 import { colors, fontSize, gitStatusColor, layout, radius, space, styles } from "./src/theme";
-import { Appear, Button as UiButton, PanelHeader, popoverStyle, setAnimationStyle, smoothScrolling, StatusDot, StatusItem } from "./src/ui";
+import { ActivityBar, type ViewSign } from "./src/workspace/ActivityBar";
+import { keepEditorScroll } from "./src/editor/keepScroll";
+import { ViewStack } from "./src/workspace/ViewStack";
+import { WorkspaceList, workspaceListHeight } from "./src/workspace/WorkspaceList";
+import { activeView as sidebar, dragLeft, dragOver, draggedViews, draggingViews, drop, dropPlace, leftStack, resetViews, rightStack, secondSidebarShown, setOfferedViews, setSecondSidebar, showView, sidebarVisible, viewLayout, viewShown } from "./src/state/viewPlaces";
+import { extractViewLayout, updateViewLayoutDoc } from "./src/state/views";
+import { Appear, Button as UiButton, DropHighlight, PanelHeader, popoverStyle, setAnimationStyle, smoothScrolling, StatusDot, StatusItem } from "./src/ui";
 import { detectIndentation, selectedLength } from "./src/indentation";
 import { packageTokens } from "./src/editor/packageTokens";
 import { isPreviewable, isViewerPath, packageOpenerKind, packageOpeners, viewerTarget } from "./src/blocks/openers";
@@ -200,13 +206,12 @@ type RemoteUpgrade = { host: string; pid: number; version: string };
 function App() {
   const workspace = signal<Workspace | null>(null);
   const workspaceTrust = signal<WorkspaceTrustState | null>(null);
-  const sidebar = signal<Sidebar>("explorer");
   /** The packages of the daemon's host and the workspace, with their kinds. */
   const packages = signal<PackageEntry[]>([]);
   const languageModes = signal<Record<string, string>>({});
   const packagesBusy = signal(false);
+  const commitMessage = signal("");
   const scriptsReload = signal(0);
-  const sidebarVisible = signal(true);
   const sidebarWidth = signal(SIDEBAR_DEFAULT);
   const terminalHeight = signal(TERMINAL_DEFAULT);
   const terminalOpen = signal(false);
@@ -387,7 +392,7 @@ function App() {
   const editor = createFileEditor(reportError, (path) => {
     const parent = path.split("/").slice(0, -1).join("/");
     if (tree()[parent]) void refreshFolder(parent).catch(reportError);
-    if (gitStatus() !== null || sidebar() === "git") void runGit(() => loadGitStatus());
+    if (gitStatus() !== null || viewShown("git")) void runGit(() => loadGitStatus());
     if (path === COMMANDS_FILE || isWorkspaceTourPath(path)) scriptsReload.set(scriptsReload() + 1);
   }, (path) => clientCommands.finishWait(path));
 
@@ -412,7 +417,7 @@ function App() {
   const repositories = createRepositories();
   /** Every changed file, whichever repository it is in. */
   const changedEntries = () => [...(gitStatus()?.entries ?? []), ...repositories.elsewhere()];
-  const followsGitStatus = () => gitStatus() !== null || sidebar() === "git";
+  const followsGitStatus = () => gitStatus() !== null || viewShown("git");
   const diffs = createDiffTabs({ editor, status: gitStatus, runGit, reload: () => loadGitStatus(), followsStatus: followsGitStatus });
   const gitActions = createGitActions({
     editor, runGit, reload: () => loadGitStatus(), refreshExplorer: () => refreshExplorer(), notify: (message) => serverNotice.set(message),
@@ -566,6 +571,7 @@ function App() {
     }
     try {
       structuredAgents.setScope(extractAgentScope(cachedClientState));
+      viewLayout.set(extractViewLayout(cachedClientState));
       workspaces.set(extractWorkspaceRail(cachedClientState, opened));
       devcontainers.refreshLink(opened.host);
       const saved = extractWorkspaceState(cachedClientState, workspaceStateKey(opened.root, opened.host));
@@ -623,7 +629,7 @@ function App() {
       if (saved.diffTabs?.length) await diffs.restore(saved.diffTabs, saved.activeDiffId);
       if (saved.tour) tours.active.set(saved.tour);
       else tours.active.set(null);
-      if (saved.sidebar) switchSidebar(saved.sidebar);
+      if (saved.sidebar && !viewLayout().right.includes(saved.sidebar)) switchSidebar(saved.sidebar);
     } finally {
       restoring = false;
       restored.set(true);
@@ -844,7 +850,7 @@ function App() {
     await agents.load();
     // Before the status, which is about the repository this picks.
     await repositories.load().catch(() => {});
-    if (sidebar() === "git" || gitStatus() !== null) {
+    if (viewShown("git") || gitStatus() !== null) {
       void runGit(() => loadGitStatus());
     } else {
       void Promise.resolve().then(async () => {
@@ -1101,11 +1107,37 @@ function App() {
   });
 
   function switchSidebar(tab: Sidebar) {
-    sidebar.set(tab);
-    sidebarVisible.set(true);
-    if (tab === "git") void runGit(() => loadGitStatus());
+    const shown = viewShown(tab);
+    showView(tab);
+    if (tab === "git" && shown) void runGit(() => loadGitStatus());
     if (tab === "search") search.focus();
   }
+
+  setOfferedViews((view) => view === "git" ? modules().git
+    : view === "agents" ? modules().agents
+    : view === "tours" ? tours.list().length > 0 || sidebar() === "tours"
+    : view === "search" ? effective().searchView !== "dialog"
+    : true);
+
+  const toggleSecondSidebar = () => setSecondSidebar({ hidden: secondSidebarShown() });
+
+  // The layout of the views is the window's: it is saved whenever it changes, and not per workspace.
+  effect(() => {
+    const layout = viewLayout();
+    if (!restored()) return;
+    stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
+      const next = updateViewLayoutDoc(cachedClientState, layout);
+      if (disposed || next === cachedClientState) return;
+      cachedClientState = next;
+      await WorkspaceHost.clientStateUpdate(cachedClientState);
+    }).catch(() => {});
+  });
+
+  // Also when nobody asked for Source Control, and it comes on screen because another view moved away.
+  effect(() => {
+    if (workspace() && viewShown("git")) untracked(() => { void runGit(() => loadGitStatus()); });
+  });
+  keepEditorScroll(editor.refs, () => draggingViews() !== null);
 
   function activeWorkspaceName(): string {
     const current = workspace();
@@ -1394,12 +1426,12 @@ function App() {
 
   const agents = createAgentSessions({
     connected: () => connectionState() === "connected",
-    listVisible: () => sidebar() === "agents",
+    listVisible: () => viewShown("agents"),
     reportError,
   });
   const structuredAgents = createStructuredAgents({
     connected: () => connectionState() === "connected",
-    listVisible: () => sidebar() === "agents" || askOpen(),
+    listVisible: () => viewShown("agents") || askOpen(),
     backgroundSessionId: () => askOpen() ? askSessionId() : null,
     workspaceRoot: () => {
       const current = workspace();
@@ -1413,7 +1445,7 @@ function App() {
   const askView = () => structuredAgents.views()[askSessionId() ?? ""];
   const structuredAskNames = () => structuredAgents.picker().map((agent) => agent.name);
   const agentChatOpen = () => structuredAgentsAvailable()
-    && sidebar() === "agents"
+    && viewShown("agents")
     && structuredAgents.screen() !== "list"
     && !settingsOpen()
     && !historyOpen()
@@ -1692,7 +1724,7 @@ function App() {
     open: openExplorerSelection,
     find: () => runCommandById("filter-explorer"),
   };
-  bindPlaceKeys({ enabled: () => effective().vim && !editorFocused() && !terminalFocused(), tree: () => (sidebarVisible() && sidebar() === "explorer" ? treePlace : null) });
+  bindPlaceKeys({ enabled: () => effective().vim && !editorFocused() && !terminalFocused(), tree: () => (sidebarVisible() && viewShown("explorer") ? treePlace : null) });
 
   function moveExplorerCursor(direction: number) {
     const paths = treeRows().map((row) => row.path);
@@ -2214,7 +2246,7 @@ function App() {
   }
 
   effect(() => {
-    const active = sidebar() === "explorer" && !editorFocused() && !terminalFocused();
+    const active = viewShown("explorer") && !editorFocused() && !terminalFocused();
     if (!active) return;
     const disposers: Array<() => void> = [];
     disposers.push(keymap.bind({
@@ -2516,6 +2548,9 @@ function App() {
     "source-control": () => switchSidebar("git"),
     "agents": () => switchSidebar("agents"),
     "tours-open": () => switchSidebar("tours"),
+    "workspaces": () => switchSidebar("workspaces"),
+    "toggle-second-sidebar": () => toggleSecondSidebar(),
+    "reset-views": resetViews,
     "dashboard-open": () => openDashboard(),
     "ask-agent": () => askOpen.set(true),
     "insert-answer": () => insertAgentAnswer(),
@@ -3652,7 +3687,7 @@ function App() {
                   onApplied={(_appliedFiles, buffers) => {
                     editor.applyBufferUpdates(buffers);
                     if (workspace()) void refreshExplorer().catch(reportError);
-                    if (gitStatus() !== null || sidebar() === "git") void runGit(() => loadGitStatus());
+                    if (gitStatus() !== null || viewShown("git")) void runGit(() => loadGitStatus());
                   }}
                 />
               )}
@@ -3660,6 +3695,330 @@ function App() {
       </>
     );
   }
+
+  /** Where the second sidebar would be while it is put away or empty: a view dropped there opens it. */
+  const atSecondSidebar = (x: number, width: number) => (!secondSidebarShown() && x > width - viewLayout().width ? { kind: "second" } as const : null);
+
+  function viewSign(view: Sidebar): ViewSign {
+    switch (view) {
+      case "git": {
+        const count = gitStatus()?.entries.length ?? 0;
+        return { label: count ? t("activity.sourceControlCount", { count }) : t("activity.sourceControl"), count };
+      }
+      case "agents":
+        return { label: t("activity.agents"), waiting: structuredAgentsAvailable() && Object.values(structuredAgents.views()).some((item) => item.info.status === "waiting_approval") };
+      case "search":
+        return { label: t("activity.search"), keys: shortcut("search") || "Ctrl+Shift+F" };
+      default:
+        return { label: t(view === "workspaces" ? "workspaces.title" : `activity.${view}`) };
+    }
+  }
+
+  const naturalHeight = (view: Sidebar) => (view === "workspaces" ? workspaceListHeight(workspaces().length) : null);
+
+  function viewBody(view: Sidebar): JSX.Element {
+    switch (view) {
+      case "explorer": return (
+            <View onMouseUp={() => takeKeys(null)} style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
+              <PanelHeader view="explorer" title={t("activity.explorer")}>
+                <IconButton testID="explorer-new-file" icon="file-plus" label={t("menu.newFile")} size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(false)} />
+                <IconButton testID="explorer-new-folder" icon="folder-plus" label={t("menu.newFolder")} size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(true)} />
+                <IconButton testID="explorer-view-options" icon="ellipsis" label={t("ui.more")} selected={multiSelecting()} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openExplorerViewMenu} />
+              </PanelHeader>
+              <If when={explorerFilterOpen() || explorerFilter()}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingBottom: space.cozy }}>
+                  <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
+                    value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
+                    onChange={({ value }) => setExplorerFilter(value)}
+                    onKeyDown={(event) => { if (event.key === "Escape") { setExplorerFilter(""); explorerFilterOpen.set(false); } }}
+                    style={[styles.compactInput, { flex: 1, height: 26 }]} />
+                  <IconButton testID="clear-explorer-filter" icon="x" label={t("explorer.closeFilter")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { setExplorerFilter(""); explorerFilterOpen.set(false); }} />
+                </View>
+              </If>
+              <If when={cutPaths().length > 0}>
+                <Text testID="explorer-cut-status" style={{ color: colors.muted, fontSize: fontSize.label, paddingHorizontal: space.section, paddingBottom: space.cozy }}>
+                  {`${cutPaths().length} cut. Paste here. Escape cancels.`}
+                </Text>
+              </If>
+              <If when={explorerSelection().length > 0}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.base, paddingVertical: space.cozy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{explorerSelection().length} selected</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
+                    <IconButton testID="explorer-cut" icon="arrow-left-right" label="Cut" size={layout.controlXs} iconSize={layout.iconXs} onPress={cutExplorerSelection} />
+                    <IconButton testID="explorer-copy-path" icon="copy" label="Copy path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(true)} />
+                    <IconButton testID="explorer-copy-relative" icon="file-text" label="Copy relative path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(false)} />
+                    <IconButton testID="explorer-rename" icon="pencil" label="Rename" disabled={explorerSelection().length !== 1} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => startRenaming(explorerSelection()[0])} />
+                    <IconButton testID="explorer-delete" icon="trash-2" label="Delete" color={colors.destructive} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void deleteExplorerSelection(); }} />
+                  </View>
+                </View>
+              </If>
+              <If when={renaming()}>
+                <View style={{ width: 232, maxWidth: "100%", padding: space.cozy, gap: space.snug }}>
+                  <Input testID="explorer-rename-input" value={renameName()} autoCorrect={false} autoCapitalize="none" onChange={({ value }) => renameName.set(value)} onSubmit={() => { void renameExplorerEntry(); }} onKeyDown={(event) => { if (event.key === "Escape") cancelRenaming(); }} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
+                  <View style={{ flexDirection: "row", gap: space.cozy }}>
+                    <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{t("menu.save")}</Text></Button>
+                    <Button testID="explorer-rename-cancel" onPress={cancelRenaming} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("dialog.cancel")}</Text></Button>
+                  </View>
+                </View>
+              </If>
+              <If when={creating()}>
+                <View testID="explorer-create" style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
+                    {`${creating()?.directory ? "New folder" : "New file"} in ${creating()?.parent || "the workspace root"}`}
+                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
+                    <Input
+                      testID="explorer-create-input"
+                      value={createName()}
+                      placeholder={creating()?.directory ? "name or a/b" : "name.ext or dir/name.ext"}
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                      onChange={({ value }) => createName.set(value)}
+                      onSubmit={() => { void createExplorerEntry(); }}
+                      style={[styles.compactInput, { flex: 1, height: 26 }]}
+                    />
+                    <IconButton testID="explorer-create-save" icon="check" label="Create" disabled={!createName().trim() || busy()} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void createExplorerEntry(); }} />
+                    <IconButton testID="explorer-create-cancel" icon="x" label="Cancel" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => creating.set(null)} />
+                  </View>
+                </View>
+              </If>
+              <If when={markdownContents() && isMarkdownFile(editor.selected())}>
+                <View testID="markdown-contents" style={{ maxHeight: 180, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+                  <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: space.cozy }}>{t("explorer.contents")}</Text>
+                  <Scroll style={{ maxHeight: 152 }}>
+                    <View style={{ paddingHorizontal: space.cozy, paddingBottom: space.cozy, gap: 1 }}>
+                      <If when={outlineHeadings().length === 0}>
+                        <Text testID="markdown-contents-empty" style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>No headings</Text>
+                      </If>
+                      <Each of={outlineHeadings()} key={(heading) => `${heading.line}:${heading.text}`}>
+                        {(heading, index) => {
+                          const active = () => index() === activeHeadingIndex(outlineHeadings(), editor.cursors()[outlinedFile()]?.line ?? 1);
+                          return (
+                            <Button
+                              testID={"markdown-heading-" + heading().line}
+                              accessibilityLabel={heading().text || "Untitled heading"}
+                              onPress={() => jumpMarkdownHeading(heading().line)}
+                              hoverStyle={{ backgroundColor: colors.accent }}
+                              style={{
+                                height: layout.treeRowHeight,
+                                justifyContent: "center",
+                                paddingLeft: space.snug + Math.max(0, heading().level - 1) * space.base,
+                                paddingRight: space.snug,
+                                borderRadius: radius.base,
+                                backgroundColor: active() ? colors.selected : "transparent",
+                              }}
+                            >
+                              <Text testID={active() ? "markdown-heading-active" : undefined} class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>
+                                {heading().text || "Untitled heading"}
+                              </Text>
+                            </Button>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </Scroll>
+                </View>
+              </If>
+              <Scroll style={{ flex: 1, minHeight: 0 }}>
+                <View testID="explorer-tree" role="tree" style={{ paddingHorizontal: space.snug, paddingVertical: space.snug, borderRadius: radius.base, ...(dropFolder() === "" ? { backgroundColor: colors.accent } : {}) }}>
+                  <Each of={treeRows()} key={(row) => row.path}>
+                    {(row) => {
+                      const entry = () => row().entry;
+                      const path = () => row().path;
+                      const depth = () => row().depth;
+                      const isFolder = () => entry().kind === "directory";
+                      const gitMatch = () => gitEntryStatus(changedEntries(), path(), isFolder());
+                      const nameColor = () => {
+                        const match = gitMatch();
+                        if (match) return gitStatusColor(match.code, match.staged);
+                        if (isFolder() && isMutedDirectory(entry().name)) return colors.subtle;
+                        return entry().kind === "other" ? colors.muted : colors.foreground;
+                      };
+                      const isEntrySelected = () => explorerSelection().includes(path());
+                      const isRowHighlighted = () => editor.selected() === path() || isEntrySelected();
+                      return (
+                        <View style={{ flexDirection: "row", alignItems: "center", height: layout.treeRowHeight, opacity: cutPaths().includes(path()) ? 0.45 : 1 }}>
+                          <If when={multiSelecting()}>
+                            <View
+                              testID={"select-entry-" + path()}
+                              role="checkbox"
+                              focusable
+                              accessibilityLabel={"Select " + entry().name}
+                              accessibilityState={{ checked: isEntrySelected(), selected: isEntrySelected() }}
+                              onPress={(event) => {
+                                if (event.modifiers.shift) selectExplorerRange(path());
+                                else toggleExplorerSelection(path());
+                              }}
+                              hoverStyle={{ backgroundColor: colors.accent }}
+                              style={{ width: 20, height: layout.treeRowHeight, alignItems: "center", justifyContent: "center", borderRadius: radius.sm }}
+                            >
+                              <View style={{
+                                width: 14,
+                                height: 14,
+                                borderRadius: 3,
+                                borderWidth: 1,
+                                borderColor: isEntrySelected() ? colors.primary : colors.subtle,
+                                backgroundColor: isEntrySelected() ? colors.primary : "transparent",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}>
+                                <If when={isEntrySelected()}>
+                                  <Icon name="check" size={10} color={colors.foreground} />
+                                </If>
+                              </View>
+                            </View>
+                          </If>
+                          <View
+                            testID={"entry-" + path()}
+                            role="treeitem"
+                            {...holdMenu((at) => openEntryMenu(path(), at))}
+                            onPressDown={(event) => { dragGrab = { path: path(), offsetY: event.position.y }; }}
+                            onPanStart={() => startEntryDrag(path())}
+                            onPanEnd={(event) => { void endEntryDrag(path(), event).catch(reportError); }}
+                            onMouseMove={() => hoverEntryDrag(path())}
+                            accessibilityLabel={entry().name}
+                            accessibilityLevel={depth() + 1}
+                            focusable={!busy() && entry().kind !== "other"}
+                            disabled={busy() || entry().kind === "other"}
+                            accessibilityState={{ selected: isRowHighlighted(), expanded: isFolder() ? row().open : undefined }}
+                            onPress={(event) => {
+                              if (endsHold()) return;
+                              if (event.modifiers.control || event.modifiers.platform) {
+                                toggleExplorerSelection(path());
+                                return;
+                              }
+                              if (event.modifiers.shift) {
+                                selectExplorerRange(path());
+                                return;
+                              }
+                              selectionAnchor = path();
+                              selectionCursor = path();
+                              const now = Date.now();
+                              const double = lastEntryPress.path === path() && now - lastEntryPress.time < 1000;
+                              lastEntryPress = { path: path(), time: now };
+                              if (isFolder()) {
+                                void run(() => toggleFolder(path()));
+                              } else {
+                                setCurrentFolder(parentFolder(path()));
+                                void openFile(path(), undefined, !double);
+                              }
+                            }}
+                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + depth() * TREE_INDENT, paddingRight: space.snug, borderRadius: radius.base, ...(dropFolder() !== null && dropFolder() === path() ? { backgroundColor: colors.selected, borderWidth: 1, borderColor: colors.primary } : {}) }}
+                            hoverStyle={{ backgroundColor: colors.accent }}
+                            selectedStyle={{ backgroundColor: colors.selected }}
+                          >
+                            <TreeRowContent row={row()} nameColor={nameColor()} git={gitMatch()?.code ?? null} testID={path()}
+                              agent={isFolder() ? null : agentMarks().get(path()) ?? null}
+                              badge={isFolder() ? agentBadges().get(path()) ?? null : null} />
+                          </View>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                  <If when={!treeRows().length}>
+                    <Text testID="explorer-empty" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.base }}>
+                      {unhiddenEntries().length ? "No matching files or folders" : "This folder is empty"}
+                    </Text>
+                  </If>
+                </View>
+              </Scroll>
+              <Each of={packageSidebarKinds(packages(), workspaceTrust()?.choice === "trusted")} key={(section) => section.kind}>
+                {(section) => (
+                  <PackageSidebarSection kind={section().kind} title={section().title} testID={"pkg-sidebar-" + blockTestId(section().kind)} />
+                )}
+              </Each>
+            </View>
+      );
+      case "git": return (
+            <View style={{ flex: 1, minHeight: 0 }}>
+              <SourceControl status={gitStatus()} message={commitMessage}
+                repository={repositories.several() ? repositoryName(repositories.shown()) : null} onPickRepository={openRepositories} loading={gitLoading()} selectedDiffPath={diffs.active()?.spec.path ?? null}
+                onRefresh={() => runGit(() => refreshRepositories())} onSelectDiff={diffs.open}
+                onStage={gitActions.stage} onUnstage={gitActions.unstage}
+                onRevert={gitActions.revert} onRemoveUntracked={gitActions.removeUntracked}
+                onCommit={gitActions.commit} onCommitPaths={gitActions.commitPaths}
+                ticks={effective().commitWith === "ticked"} onTicks={(on) => { void saveSetting("git", "commitWith", on ? "ticked" : undefined).catch(reportError); }}
+                onOpenChanges={(section) => { void changes.show(section === "changes" ? "unstaged" : section); }}
+                onPull={gitActions.pull} onPush={gitActions.push}
+                onShowHistory={() => openHistory(null)}
+                branches={branches} graphBranch={graphBranch()} onError={reportError}
+                onGraphBranch={(name) => { graphBranch.set(name); void loadGraph(100).catch(reportError); }}
+                onCompare={(sha) => { void changes.show(`against:${sha}`); }}
+                graphRows={graphRows()} graphHasMore={graphHasMore()} graphLoading={graphLoading()}
+                graphSelected={graphSelected()} graphCollapsed={graphCollapsed()} graphHeight={graphHeight()}
+                onGraphToggle={() => graphCollapsed.set(!graphCollapsed())}
+                onGraphSelect={(sha) => { void selectGraphCommit(sha).catch(reportError); }}
+                onGraphLoadMore={() => { void loadGraph(Math.min(500, graphLimit() + 100)).catch(reportError); }}
+                onGraphRefresh={() => { void loadGraph(graphLimit()).catch(reportError); }}
+                onGraphResize={(height) => graphHeight.set(clampSize(height, GRAPH_MIN, GRAPH_MAX))} />
+            </View>
+      );
+      case "agents": return (
+            <View style={{ flex: 1, minHeight: 0 }}>
+            <If when={viewShown("agents")}>
+              {structuredAgentsAvailable() ? (
+                <AgentSidebar
+                  store={structuredAgents}
+                  root={workspace()?.root ?? ""}
+                  connected={connectionState() === "connected"}
+                  onScope={setAgentScope}
+                  onOpenInWorkspace={(root, id) => { void openAgentInWorkspace(root, id); }}
+                  onSessionMenu={(id, at) => {
+                    void Menu.popup([
+                      { label: t("agent.open"), onSelect: () => { clearCenterOverlays(); structuredAgents.openSession(id); } },
+                      { label: t("agent.openToSide"), onSelect: () => openAgentToSide(id) },
+                    ], at).catch(reportError);
+                  }}
+                  onSettings={() => openSettings("daemon", "agents")}
+                  onShowChat={clearCenterOverlays}
+                  terminal={(menu) => (
+                    <AgentsPanel menu={menu} names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
+                      selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
+                      notice={agents.notice()}
+                      onStart={agents.start} onSelect={agents.show} onClose={agents.close}
+                      onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
+                  )}
+                />
+              ) : (
+                <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
+                  selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
+                  notice={agents.notice()}
+                  onStart={agents.start} onSelect={agents.show} onClose={agents.close}
+                  onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
+              )}
+            </If>
+            </View>
+      );
+      case "tours": return (
+            <View style={{ flex: 1, minHeight: 0 }}>
+              <ToursPanel
+                tours={tours.list()}
+                activeId={tours.active()?.id ?? null}
+                activeStep={tours.active()?.step ?? 0}
+                onStart={tours.start}
+                onPrevious={() => tours.move(-1)}
+                onNext={() => tours.move(1)}
+                onStop={() => tours.active.set(null)}
+                onOpenFile={(path, location) => openFile(path, location).then(() => {})}
+                onError={reportError}
+              />
+            </View>
+      );
+      case "search": return <View style={{ flex: 1, minHeight: 0 }}>{search.sidebar()}</View>;
+      case "workspaces": return (
+            <WorkspaceList items={workspaces()} isActive={isActiveWorkspaceItem} disabled={busy() || switchingWorkspace()}
+              onOpen={(item) => { void switchWorkspace(item); }}
+              onEdit={(item) => editWorkspace(item ? workspaces().indexOf(item) : null)}
+              onRemove={(item) => removeWorkspace(workspaces().indexOf(item))}
+              form={<If when={workspaceForm() && !projectMenuOpen()}>{workspaceFormFields()}</If>} />
+      );
+    }
+  }
+
+  const workspaceFormFields = () => (
+    <WorkspaceForm name={workspaceName} target={workspaceTargetInput} inputStyle={styles.compactInput}
+      onSave={saveWorkspaceForm} onCancel={() => workspaceForm.set(false)} />
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -3923,8 +4282,7 @@ function App() {
                   </If>
                 </View>
                 <If when={workspaceForm()}>
-                  <WorkspaceForm name={workspaceName} target={workspaceTargetInput} inputStyle={styles.compactInput}
-                    onSave={saveWorkspaceForm} onCancel={() => workspaceForm.set(false)} />
+                  {workspaceFormFields()}
                 </If>
               </Appear>
             </Popover>
@@ -3974,6 +4332,10 @@ function App() {
               selected={!panelHidden()}
               onPress={() => panelHidden.set(!panelHidden())}
             />
+            </If>
+            <If when={rightStack().length > 0}>
+              <IconButton testID="toggle-second-sidebar" icon="panel-right" label={t("ui.toggleSecondSidebar")} size={layout.controlSm} iconSize={layout.iconSm}
+                selected={secondSidebarShown()} onPress={toggleSecondSidebar} />
             </If>
           </View>
         </If>
@@ -4092,132 +4454,26 @@ function App() {
           </If>
         </View>
       }>
-        <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
-          <View
-            testID="activity-bar"
-            style={{
-              width: layout.activityBarWidth,
-              paddingVertical: space.base,
-              alignItems: "center",
-              justifyContent: "space-between",
-              backgroundColor: colors.surface,
-              borderRightWidth: 1,
-              borderColor: colors.border,
-            }}
-          >
-            <View style={{ alignItems: "center", gap: space.snug }}>
-              <IconButton
-                testID="tab-explorer"
-                icon="files"
-                label={t("activity.explorer")}
-                role="tab"
-                tooltipPlacement="right"
-                size={layout.controlLg}
-                iconSize={layout.activityIcon}
-                selected={sidebarVisible() && sidebar() === "explorer"}
-                onPress={() => switchSidebar("explorer")}
-              />
-              <If when={modules().git}>
-              <IconButton
-                testID="tab-source-control"
-                icon="git-branch"
-                label={gitStatus()?.entries.length ? t("activity.sourceControlCount", { count: gitStatus()!.entries.length }) : t("activity.sourceControl")}
-                role="tab"
-                tooltipPlacement="right"
-                size={layout.controlLg}
-                iconSize={layout.activityIcon}
-                selected={sidebarVisible() && sidebar() === "git"}
-                onPress={() => switchSidebar("git")}
-              >
-                <If when={(gitStatus()?.entries.length ?? 0) > 0}>
-                  <View
-                    style={{
-                      position: "absolute",
-                      right: 3,
-                      top: 3,
-                      minWidth: 14,
-                      height: 14,
-                      paddingHorizontal: 3,
-                      borderRadius: 7,
-                      backgroundColor: colors.primary,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 700 }}>
-                      {gitStatus()!.entries.length > 99 ? "99+" : String(gitStatus()!.entries.length)}
-                    </Text>
-                  </View>
-                </If>
-              </IconButton>
-              </If>
-              <If when={modules().agents}>
-              <IconButton
-                testID="tab-agents"
-                icon="bot"
-                label={t("activity.agents")}
-                role="tab"
-                tooltipPlacement="right"
-                size={layout.controlLg}
-                iconSize={layout.activityIcon}
-                selected={sidebarVisible() && sidebar() === "agents"}
-                onPress={() => switchSidebar("agents")}
-              >
-                <If when={structuredAgentsAvailable() && Object.values(structuredAgents.views()).some((view) => view.info.status === "waiting_approval")}>
-                  <View
-                    testID="agent-waiting-badge"
-                    style={{
-                      position: "absolute",
-                      right: 6,
-                      top: 6,
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: colors.warning,
-                    }}
-                  />
-                </If>
-              </IconButton>
-              </If>
-              <IconButton
-                testID="activity-search"
-                icon="search"
-                label={t("activity.search")}
-                tooltip={`${t("activity.search")} (${shortcut("search") || "Ctrl+Shift+F"})`}
-                tooltipPlacement="right"
-                size={layout.controlLg}
-                iconSize={layout.activityIcon}
-                selected={sidebarVisible() && sidebar() === "search"}
-                onPress={() => search.open()}
-              />
-<If when={tours.list().length > 0 || sidebar() === "tours"}>
-              <IconButton
-                testID="tab-tours"
-                icon="map"
-                label={t("activity.tours")}
-                role="tab"
-                tooltipPlacement="right"
-                size={layout.controlLg}
-                iconSize={layout.activityIcon}
-                selected={sidebarVisible() && sidebar() === "tours"}
-                onPress={() => switchSidebar("tours")}
-              />
-</If>
-            </View>
-            <View style={{ alignItems: "center", gap: space.snug }}>
-              <IconButton
-                testID="open-settings"
-                icon="settings"
-                label={t("activity.settings")}
-                tooltip={`${t("activity.settings")} (${shortcut("settings") || "Ctrl+,"})`}
-                tooltipPlacement="right"
-                size={layout.controlLg}
-                iconSize={layout.activityIcon}
-                selected={settingsOpen() !== null}
-                onPress={() => openSettings("local")}
-              />
-            </View>
-          </View>
+        <View
+          canDrop={(value) => draggedViews(value) !== null}
+          onDragOver={({ value, x, width }) => dragOver(draggedViews(value)!, atSecondSidebar(x, width))}
+          onDragLeave={dragLeft}
+          onDrop={({ value, x, width }) => drop(draggedViews(value)!, atSecondSidebar(x, width))}
+          style={{ flex: 1, minHeight: 0, flexDirection: "row" }}
+        >
+          <ActivityBar sign={viewSign} always={(view) => view === "search"} onOpen={(view) => (view === "search" ? search.open() : switchSidebar(view))}>
+            <IconButton
+              testID="open-settings"
+              icon="settings"
+              label={t("activity.settings")}
+              tooltip={`${t("activity.settings")} (${shortcut("settings") || "Ctrl+,"})`}
+              tooltipPlacement="right"
+              size={layout.controlLg}
+              iconSize={layout.activityIcon}
+              selected={settingsOpen() !== null}
+              onPress={() => openSettings("local")}
+            />
+          </ActivityBar>
           <ResizablePanelGroup
             axis="horizontal"
             handleAccessibilityLabel="Resize sidebar"
@@ -4229,7 +4485,7 @@ function App() {
               minSize={SIDEBAR_MIN}
               maxSize={SIDEBAR_MAX}
               fixed
-              visible={sidebarVisible()}
+              visible={sidebarVisible() && leftStack().length > 0}
               onResize={(event) => {
                 const size = readResizeSize(event);
                 if (size !== null) sidebarWidth.set(clampSize(size, SIDEBAR_MIN, SIDEBAR_MAX));
@@ -4243,285 +4499,8 @@ function App() {
             borderRightWidth: 1,
             borderColor: colors.border,
           }}>
-            <View onMouseUp={() => takeKeys(null)} style={{ flex: 1, minHeight: 0, flexDirection: "column", display: sidebar() === "explorer" ? "flex" : "none" }}>
-              <PanelHeader title={t("activity.explorer")}>
-                <IconButton testID="explorer-new-file" icon="file-plus" label={t("menu.newFile")} size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(false)} />
-                <IconButton testID="explorer-new-folder" icon="folder-plus" label={t("menu.newFolder")} size={layout.controlXs} iconSize={layout.iconSm} disabled={busy()} onPress={() => startCreating(true)} />
-                <IconButton testID="explorer-view-options" icon="ellipsis" label={t("ui.more")} selected={multiSelecting()} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openExplorerViewMenu} />
-              </PanelHeader>
-              <If when={explorerFilterOpen() || explorerFilter()}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingBottom: space.cozy }}>
-                  <Input testID="explorer-filter" ref={(ref) => { explorerFilterInput = ref; }}
-                    value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
-                    onChange={({ value }) => setExplorerFilter(value)}
-                    onKeyDown={(event) => { if (event.key === "Escape") { setExplorerFilter(""); explorerFilterOpen.set(false); } }}
-                    style={[styles.compactInput, { flex: 1, height: 26 }]} />
-                  <IconButton testID="clear-explorer-filter" icon="x" label={t("explorer.closeFilter")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { setExplorerFilter(""); explorerFilterOpen.set(false); }} />
-                </View>
-              </If>
-              <If when={cutPaths().length > 0}>
-                <Text testID="explorer-cut-status" style={{ color: colors.muted, fontSize: fontSize.label, paddingHorizontal: space.section, paddingBottom: space.cozy }}>
-                  {`${cutPaths().length} cut. Paste here. Escape cancels.`}
-                </Text>
-              </If>
-              <If when={explorerSelection().length > 0}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.base, paddingVertical: space.cozy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated }}>
-                  <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{explorerSelection().length} selected</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
-                    <IconButton testID="explorer-cut" icon="arrow-left-right" label="Cut" size={layout.controlXs} iconSize={layout.iconXs} onPress={cutExplorerSelection} />
-                    <IconButton testID="explorer-copy-path" icon="copy" label="Copy path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(true)} />
-                    <IconButton testID="explorer-copy-relative" icon="file-text" label="Copy relative path" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => copyExplorerPaths(false)} />
-                    <IconButton testID="explorer-rename" icon="pencil" label="Rename" disabled={explorerSelection().length !== 1} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => startRenaming(explorerSelection()[0])} />
-                    <IconButton testID="explorer-delete" icon="trash-2" label="Delete" color={colors.destructive} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void deleteExplorerSelection(); }} />
-                  </View>
-                </View>
-              </If>
-              <If when={renaming()}>
-                <View style={{ width: 232, maxWidth: "100%", padding: space.cozy, gap: space.snug }}>
-                  <Input testID="explorer-rename-input" value={renameName()} autoCorrect={false} autoCapitalize="none" onChange={({ value }) => renameName.set(value)} onSubmit={() => { void renameExplorerEntry(); }} onKeyDown={(event) => { if (event.key === "Escape") cancelRenaming(); }} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
-                  <View style={{ flexDirection: "row", gap: space.cozy }}>
-                    <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{t("menu.save")}</Text></Button>
-                    <Button testID="explorer-rename-cancel" onPress={cancelRenaming} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("dialog.cancel")}</Text></Button>
-                  </View>
-                </View>
-              </If>
-              <If when={creating()}>
-                <View testID="explorer-create" style={{ paddingHorizontal: space.base, paddingVertical: space.cozy, gap: space.snug, borderBottomWidth: 1, borderColor: colors.border }}>
-                  <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
-                    {`${creating()?.directory ? "New folder" : "New file"} in ${creating()?.parent || "the workspace root"}`}
-                  </Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug }}>
-                    <Input
-                      testID="explorer-create-input"
-                      value={createName()}
-                      placeholder={creating()?.directory ? "name or a/b" : "name.ext or dir/name.ext"}
-                      autoCorrect={false}
-                      autoCapitalize="none"
-                      onChange={({ value }) => createName.set(value)}
-                      onSubmit={() => { void createExplorerEntry(); }}
-                      style={[styles.compactInput, { flex: 1, height: 26 }]}
-                    />
-                    <IconButton testID="explorer-create-save" icon="check" label="Create" disabled={!createName().trim() || busy()} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void createExplorerEntry(); }} />
-                    <IconButton testID="explorer-create-cancel" icon="x" label="Cancel" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => creating.set(null)} />
-                  </View>
-                </View>
-              </If>
-              <If when={markdownContents() && isMarkdownFile(editor.selected())}>
-                <View testID="markdown-contents" style={{ maxHeight: 180, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
-                  <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: space.cozy }}>{t("explorer.contents")}</Text>
-                  <Scroll style={{ maxHeight: 152 }}>
-                    <View style={{ paddingHorizontal: space.cozy, paddingBottom: space.cozy, gap: 1 }}>
-                      <If when={outlineHeadings().length === 0}>
-                        <Text testID="markdown-contents-empty" style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>No headings</Text>
-                      </If>
-                      <Each of={outlineHeadings()} key={(heading) => `${heading.line}:${heading.text}`}>
-                        {(heading, index) => {
-                          const active = () => index() === activeHeadingIndex(outlineHeadings(), editor.cursors()[outlinedFile()]?.line ?? 1);
-                          return (
-                            <Button
-                              testID={"markdown-heading-" + heading().line}
-                              accessibilityLabel={heading().text || "Untitled heading"}
-                              onPress={() => jumpMarkdownHeading(heading().line)}
-                              hoverStyle={{ backgroundColor: colors.accent }}
-                              style={{
-                                height: layout.treeRowHeight,
-                                justifyContent: "center",
-                                paddingLeft: space.snug + Math.max(0, heading().level - 1) * space.base,
-                                paddingRight: space.snug,
-                                borderRadius: radius.base,
-                                backgroundColor: active() ? colors.selected : "transparent",
-                              }}
-                            >
-                              <Text testID={active() ? "markdown-heading-active" : undefined} class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>
-                                {heading().text || "Untitled heading"}
-                              </Text>
-                            </Button>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  </Scroll>
-                </View>
-              </If>
-              <Scroll style={{ flex: 1, minHeight: 0 }}>
-                <View testID="explorer-tree" role="tree" style={{ paddingHorizontal: space.snug, paddingVertical: space.snug, borderRadius: radius.base, ...(dropFolder() === "" ? { backgroundColor: colors.accent } : {}) }}>
-                  <Each of={treeRows()} key={(row) => row.path}>
-                    {(row) => {
-                      const entry = () => row().entry;
-                      const path = () => row().path;
-                      const depth = () => row().depth;
-                      const isFolder = () => entry().kind === "directory";
-                      const gitMatch = () => gitEntryStatus(changedEntries(), path(), isFolder());
-                      const nameColor = () => {
-                        const match = gitMatch();
-                        if (match) return gitStatusColor(match.code, match.staged);
-                        if (isFolder() && isMutedDirectory(entry().name)) return colors.subtle;
-                        return entry().kind === "other" ? colors.muted : colors.foreground;
-                      };
-                      const isEntrySelected = () => explorerSelection().includes(path());
-                      const isRowHighlighted = () => editor.selected() === path() || isEntrySelected();
-                      return (
-                        <View style={{ flexDirection: "row", alignItems: "center", height: layout.treeRowHeight, opacity: cutPaths().includes(path()) ? 0.45 : 1 }}>
-                          <If when={multiSelecting()}>
-                            <View
-                              testID={"select-entry-" + path()}
-                              role="checkbox"
-                              focusable
-                              accessibilityLabel={"Select " + entry().name}
-                              accessibilityState={{ checked: isEntrySelected(), selected: isEntrySelected() }}
-                              onPress={(event) => {
-                                if (event.modifiers.shift) selectExplorerRange(path());
-                                else toggleExplorerSelection(path());
-                              }}
-                              hoverStyle={{ backgroundColor: colors.accent }}
-                              style={{ width: 20, height: layout.treeRowHeight, alignItems: "center", justifyContent: "center", borderRadius: radius.sm }}
-                            >
-                              <View style={{
-                                width: 14,
-                                height: 14,
-                                borderRadius: 3,
-                                borderWidth: 1,
-                                borderColor: isEntrySelected() ? colors.primary : colors.subtle,
-                                backgroundColor: isEntrySelected() ? colors.primary : "transparent",
-                                alignItems: "center",
-                                justifyContent: "center",
-                              }}>
-                                <If when={isEntrySelected()}>
-                                  <Icon name="check" size={10} color={colors.foreground} />
-                                </If>
-                              </View>
-                            </View>
-                          </If>
-                          <View
-                            testID={"entry-" + path()}
-                            role="treeitem"
-                            {...holdMenu((at) => openEntryMenu(path(), at))}
-                            onPressDown={(event) => { dragGrab = { path: path(), offsetY: event.position.y }; }}
-                            onPanStart={() => startEntryDrag(path())}
-                            onPanEnd={(event) => { void endEntryDrag(path(), event).catch(reportError); }}
-                            onMouseMove={() => hoverEntryDrag(path())}
-                            accessibilityLabel={entry().name}
-                            accessibilityLevel={depth() + 1}
-                            focusable={!busy() && entry().kind !== "other"}
-                            disabled={busy() || entry().kind === "other"}
-                            accessibilityState={{ selected: isRowHighlighted(), expanded: isFolder() ? row().open : undefined }}
-                            onPress={(event) => {
-                              if (endsHold()) return;
-                              if (event.modifiers.control || event.modifiers.platform) {
-                                toggleExplorerSelection(path());
-                                return;
-                              }
-                              if (event.modifiers.shift) {
-                                selectExplorerRange(path());
-                                return;
-                              }
-                              selectionAnchor = path();
-                              selectionCursor = path();
-                              const now = Date.now();
-                              const double = lastEntryPress.path === path() && now - lastEntryPress.time < 1000;
-                              lastEntryPress = { path: path(), time: now };
-                              if (isFolder()) {
-                                void run(() => toggleFolder(path()));
-                              } else {
-                                setCurrentFolder(parentFolder(path()));
-                                void openFile(path(), undefined, !double);
-                              }
-                            }}
-                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + depth() * TREE_INDENT, paddingRight: space.snug, borderRadius: radius.base, ...(dropFolder() !== null && dropFolder() === path() ? { backgroundColor: colors.selected, borderWidth: 1, borderColor: colors.primary } : {}) }}
-                            hoverStyle={{ backgroundColor: colors.accent }}
-                            selectedStyle={{ backgroundColor: colors.selected }}
-                          >
-                            <TreeRowContent row={row()} nameColor={nameColor()} git={gitMatch()?.code ?? null} testID={path()}
-                              agent={isFolder() ? null : agentMarks().get(path()) ?? null}
-                              badge={isFolder() ? agentBadges().get(path()) ?? null : null} />
-                          </View>
-                        </View>
-                      );
-                    }}
-                  </Each>
-                  <If when={!treeRows().length}>
-                    <Text testID="explorer-empty" style={{ color: colors.muted, padding: space.base, fontSize: fontSize.base }}>
-                      {unhiddenEntries().length ? "No matching files or folders" : "This folder is empty"}
-                    </Text>
-                  </If>
-                </View>
-              </Scroll>
-              <Each of={packageSidebarKinds(packages(), workspaceTrust()?.choice === "trusted")} key={(section) => section.kind}>
-                {(section) => (
-                  <PackageSidebarSection kind={section().kind} title={section().title} testID={"pkg-sidebar-" + blockTestId(section().kind)} />
-                )}
-              </Each>
-            </View>
-            <View style={{ flex: 1, minHeight: 0, display: sidebar() === "git" ? "flex" : "none" }}>
-              <SourceControl status={gitStatus()}
-                repository={repositories.several() ? repositoryName(repositories.shown()) : null} onPickRepository={openRepositories} loading={gitLoading()} selectedDiffPath={diffs.active()?.spec.path ?? null}
-                onRefresh={() => runGit(() => refreshRepositories())} onSelectDiff={diffs.open}
-                onStage={gitActions.stage} onUnstage={gitActions.unstage}
-                onRevert={gitActions.revert} onRemoveUntracked={gitActions.removeUntracked}
-                onCommit={gitActions.commit} onCommitPaths={gitActions.commitPaths}
-                ticks={effective().commitWith === "ticked"} onTicks={(on) => { void saveSetting("git", "commitWith", on ? "ticked" : undefined).catch(reportError); }}
-                onOpenChanges={(section) => { void changes.show(section === "changes" ? "unstaged" : section); }}
-                onPull={gitActions.pull} onPush={gitActions.push}
-                onShowHistory={() => openHistory(null)}
-                branches={branches} graphBranch={graphBranch()} onError={reportError}
-                onGraphBranch={(name) => { graphBranch.set(name); void loadGraph(100).catch(reportError); }}
-                onCompare={(sha) => { void changes.show(`against:${sha}`); }}
-                graphRows={graphRows()} graphHasMore={graphHasMore()} graphLoading={graphLoading()}
-                graphSelected={graphSelected()} graphCollapsed={graphCollapsed()} graphHeight={graphHeight()}
-                onGraphToggle={() => graphCollapsed.set(!graphCollapsed())}
-                onGraphSelect={(sha) => { void selectGraphCommit(sha).catch(reportError); }}
-                onGraphLoadMore={() => { void loadGraph(Math.min(500, graphLimit() + 100)).catch(reportError); }}
-                onGraphRefresh={() => { void loadGraph(graphLimit()).catch(reportError); }}
-                onGraphResize={(height) => graphHeight.set(clampSize(height, GRAPH_MIN, GRAPH_MAX))} />
-            </View>
-            <If when={sidebar() === "agents"}>
-              {structuredAgentsAvailable() ? (
-                <AgentSidebar
-                  store={structuredAgents}
-                  root={workspace()?.root ?? ""}
-                  connected={connectionState() === "connected"}
-                  onScope={setAgentScope}
-                  onOpenInWorkspace={(root, id) => { void openAgentInWorkspace(root, id); }}
-                  onSessionMenu={(id, at) => {
-                    void Menu.popup([
-                      { label: t("agent.open"), onSelect: () => { clearCenterOverlays(); structuredAgents.openSession(id); } },
-                      { label: t("agent.openToSide"), onSelect: () => openAgentToSide(id) },
-                    ], at).catch(reportError);
-                  }}
-                  onSettings={() => openSettings("daemon", "agents")}
-                  onShowChat={clearCenterOverlays}
-                  terminal={(menu) => (
-                    <AgentsPanel menu={menu} names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
-                      selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
-                      notice={agents.notice()}
-                      onStart={agents.start} onSelect={agents.show} onClose={agents.close}
-                      onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
-                  )}
-                />
-              ) : (
-                <AgentsPanel names={configuredAgents(daemonConfig().json)} sessions={agents.sessions()}
-                  selected={agents.selected()?.id ?? null} busy={agents.busy() || connectionState() !== "connected"}
-                  notice={agents.notice()}
-                  onStart={agents.start} onSelect={agents.show} onClose={agents.close}
-                  onRefresh={agents.load} onSettings={() => openSettings("daemon", "agents")} />
-              )}
-            </If>
-            <View style={{ flex: 1, minHeight: 0, display: sidebar() === "tours" ? "flex" : "none" }}>
-              <ToursPanel
-                tours={tours.list()}
-                activeId={tours.active()?.id ?? null}
-                activeStep={tours.active()?.step ?? 0}
-                onStart={tours.start}
-                onPrevious={() => tours.move(-1)}
-                onNext={() => tours.move(1)}
-                onStop={() => tours.active.set(null)}
-                onOpenFile={(path, location) => openFile(path, location).then(() => {})}
-                onError={reportError}
-              />
-            </View>
-            <View style={{ flex: 1, minHeight: 0, display: sidebar() === "search" ? "flex" : "none" }}>
-              {search.sidebar()}
-            </View>
+            <ViewStack testID="primary-stack" views={viewLayout().left.flat()} shown={(view) => leftStack().includes(view)}
+              natural={naturalHeight} render={viewBody} handleClass={RESIZE_HANDLE_CLASS} />
           </View>
             </ResizablePanel>
             <ResizablePanel>
@@ -4575,7 +4554,7 @@ function App() {
                     onToolsReady={(actions) => { editorToolActions = actions; }}
                     onWorkspaceFilesMutated={() => {
                       if (workspace()) void refreshExplorer().catch(reportError);
-                      if (gitStatus() !== null || sidebar() === "git") void runGit(() => loadGitStatus());
+                      if (gitStatus() !== null || viewShown("git")) void runGit(() => loadGitStatus());
                     }}
                     onOpenPalette={(mode) => showPalette(mode)}
                     onStatusChange={(next) => editorStatus.set(next)}
@@ -4647,7 +4626,28 @@ function App() {
                 </ResizablePanel>
               </ResizablePanelGroup>
             </ResizablePanel>
+            <ResizablePanel
+              size={viewLayout().width}
+              minSize={SIDEBAR_MIN}
+              maxSize={SIDEBAR_MAX}
+              fixed
+              visible={secondSidebarShown()}
+              onResize={(event) => {
+                const size = readResizeSize(event);
+                if (size !== null) setSecondSidebar({ width: clampSize(size, SIDEBAR_MIN, SIDEBAR_MAX) });
+              }}
+            >
+              <View testID="second-sidebar" style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: colors.surface, borderLeftWidth: 1, borderColor: colors.border }}>
+                <ViewStack testID="second-stack" views={viewLayout().right} shown={(view) => rightStack().includes(view)}
+                  natural={naturalHeight} render={viewBody} handleClass={RESIZE_HANDLE_CLASS} />
+              </View>
+            </ResizablePanel>
           </ResizablePanelGroup>
+          <If when={draggingViews() && !secondSidebarShown()}>
+            <View focusable={false} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: viewLayout().width, opacity: dropPlace()?.kind === "second" ? 1 : 0.3 }}>
+              <DropHighlight side={null} testID="view-drop-second" />
+            </View>
+          </If>
         </View>
         <View
           testID="status-bar"

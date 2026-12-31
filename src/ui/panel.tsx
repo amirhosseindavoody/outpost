@@ -150,11 +150,11 @@ export function Appear(props: { enter?: Enter; testID?: string; style?: Record<s
 /** Where a dragged tab would land in the dock: a tinted, rounded zone that
  * eases in where the drop would go (an edge splits that side, the middle
  * joins the group). */
-export function DropHighlight(props: { side: string | null }) {
+export function DropHighlight(props: { side: string | null; testID?: string }) {
   const m = useEnter("fadeIn", motion.popover);
   return (
     <View
-      testID={"dock-drop-" + (props.side ?? "center")}
+      testID={props.testID ?? "dock-drop-" + (props.side ?? "center")}
       style={{
         flex: 1,
         margin: 4,

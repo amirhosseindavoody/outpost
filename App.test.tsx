@@ -1642,7 +1642,7 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
 
   const app = await open("./App.tsx", {
     platform: "linux",
-    width: 1100,
+    width: 1340,
     height: 750,
     modules: {
       "outpost-native": {
@@ -5087,7 +5087,7 @@ test("resizes the shared sidebar and the terminal dock", async () => {
   await app.waitFor("text:Source Control");
   expect(Math.abs((app.layout("id:sidebar-panel")?.width ?? 0) - 320)).toBeLessThanOrEqual(4);
   const before = app.layout("id:sidebar-panel")!.width;
-  await app.drag("Resize sidebar", { x: 40, y: 0 });
+  await app.drag("Resize sidebar >> nth=0", { x: 40, y: 0 });
   await app.waitUntil(() => (app.layout("id:sidebar-panel")?.width ?? 0) >= before + 20);
   await app.waitUntil(() => {
     const saved = JSON.parse(stateJson).workspaces?.["dev@lab:/home/dev/project"];

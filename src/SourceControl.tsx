@@ -1,6 +1,6 @@
 import { Menu } from "nsh/desktop";
 import { PanelHeader, Tick } from "./ui";
-import { Scroll, Text, View, signal } from "nsh";
+import { Scroll, Text, View, signal, type Signal } from "nsh";
 import { Button, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { FileIcon } from "./fileIcons";
 import { BranchTree } from "./git/BranchTree";
@@ -21,6 +21,8 @@ export function SourceControl(props: {
   /** The repository shown, when the workspace has several. */
   repository: string | null;
   onPickRepository: () => void;
+  /** What is typed so far. It is kept outside, because the view starts again when it moves to the other sidebar. */
+  message: Signal<string>;
   loading: boolean;
   selectedDiffPath: string | null;
   onRefresh: () => void | Promise<void>;
@@ -56,7 +58,7 @@ export function SourceControl(props: {
   onGraphRefresh: () => void;
   onGraphResize: (height: number) => void;
 }) {
-  const commitMessage = signal("");
+  const commitMessage = props.message;
   const collapsedDirs = signal(new Set<string>());
   const collapsedSections = signal(new Set<GitSection>());
   const graphSpace = signal(0);
@@ -281,7 +283,7 @@ export function SourceControl(props: {
 
   return (
     <View testID="source-control-panel" style={{ flex: 1, minHeight: 0 }}>
-      <PanelHeader title={t("activity.sourceControl")}>
+      <PanelHeader view="git" title={t("activity.sourceControl")}>
         <IconButton testID="sc-refresh" icon="refresh-cw" label={t("ui.refresh")} disabled={props.loading} size={layout.controlXs} iconSize={layout.iconSm} onPress={props.onRefresh} />
         <IconButton testID="sc-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
       </PanelHeader>

@@ -43,7 +43,7 @@ export function AgentsPanel(props: {
 
   return (
     <View testID="agents-panel" style={{ flex: 1, minHeight: 0 }}>
-      <PanelHeader title={t("agent.terminalAgents")}>
+      <PanelHeader view="agents" title={t("agent.terminalAgents")}>
           <Popover
             open={pickerOpen()}
             onOpenChange={({ open }) => pickerOpen.set(open)}
