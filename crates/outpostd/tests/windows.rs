@@ -107,7 +107,8 @@ fn serves_a_folder_a_terminal_and_git() {
     say_and_wait(b"echo outpost-$(6 * 7)\r\n", "outpost-42");
     // Ctrl+C stops a program that would run for good.
     say_and_wait(b"ping -t 127.0.0.1\r\n", "TTL=");
-    say_and_wait(b"\x03", "Minimum");
+    // Until the shell asks for a line again, it may drop what is typed.
+    say_and_wait(b"\x03", "a project>");
     say_and_wait(b"echo again-$(6 * 7)\r\n", "again-42");
     daemon.json(Request::TerminalClose { id });
 }
