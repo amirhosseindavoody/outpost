@@ -90,13 +90,15 @@ test("a folder from the command line joins the window's workspaces", async () =>
         },
         "WorkspaceHost.clientCommandPoll": (after: number) => JSON.stringify({
           type: "client_commands",
-          commands: after < 1 ? [{ id: 1, command: { type: "open_folder", path: "/home/dev/other" } }] : [],
+          // The daemon of the workspace it opens has no command waiting.
+          commands: after < 1 && !opened.length ? [{ id: 1, command: { type: "open_folder", path: "/home/dev/other" } }] : [],
         }),
         "WorkspaceHost.clientCommandDone": (_id: number, result?: string | null) => { done.push(result ?? null); },
       },
     },
   });
   await app.waitUntil(() => opened.length > 0);
+  await app.wait(700); // one more poll, on the new connection
   expect(opened).toEqual(["dev@lab:/home/dev/other"]);
   expect(done).toEqual(["opened"]);
 });
