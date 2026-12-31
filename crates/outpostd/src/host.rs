@@ -416,6 +416,25 @@ mod system {
             .collect()
     }
 
+    /// Lets Ctrl+C stop what runs in a terminal. A program that starts in a
+    /// group of its own, as the daemon does, ignores Ctrl+C, and so does
+    /// everything that it starts.
+    pub fn let_ctrl_c_through() {
+        use windows_sys::Win32::System::Console::{CTRL_C_EVENT, GetConsoleWindow, SetConsoleCtrlHandler};
+        unsafe extern "system" fn ignore(event: u32) -> i32 {
+            i32::from(event == CTRL_C_EVENT)
+        }
+        // SAFETY: the handler is a plain function that lives as long as the program.
+        unsafe {
+            // Nobody types in a console without a window, so a Ctrl+C there comes
+            // from a program that shares it, and isn't for the daemon.
+            if GetConsoleWindow().is_null() {
+                SetConsoleCtrlHandler(Some(ignore), 1);
+            }
+            SetConsoleCtrlHandler(None, 0);
+        }
+    }
+
     /// Windows ends a program without a window without asking it.
     pub fn on_end(_: impl FnOnce() + Send + 'static) -> Result<()> {
         Ok(())

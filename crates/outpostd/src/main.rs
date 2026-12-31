@@ -80,6 +80,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn listen() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    host::let_ctrl_c_through();
     if let Some(path) = outpost_protocol::local::login_path() {
         // SAFETY: no other thread of the daemon runs yet that reads the environment.
         unsafe { std::env::set_var("PATH", path) };
