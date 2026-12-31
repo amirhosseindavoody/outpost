@@ -13,7 +13,7 @@ GROUPS = [
                         "replace", "queryReplace", "documentSymbols", "workspaceSymbols", "references",
                         "implementation", "navigateBack", "navigateForward"]),
     ("Editor", ["format", "rename", "signatureHelp", "toggleWrap", "toggleMarkdownPreview"]),
-    ("Window", ["settings", "explorer", "sourceControl", "refreshExplorer", "gitRefresh", "workspaceNext", "workspacePrevious"]),
+    ("Window", ["settings", "explorer", "sourceControl", "toggleSecondSidebar", "refreshExplorer", "gitRefresh", "workspaceNext", "workspacePrevious"]),
     ("Terminal", ["newTerminal", "splitTerminal", "splitTerminalDown"]),
 ]
 WHERE = {"global": "All parts", "editor": "Editor", "terminal": "Terminal"}

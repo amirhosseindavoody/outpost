@@ -183,7 +183,7 @@ export function AgentSidebar(props: {
   return (
     <View testID="agent-manager" style={{ flex: 1, minHeight: 0 }}>
       <If when={mode() !== "terminal"}>
-      <PanelHeader title={t("agent.sessions")}>
+      <PanelHeader view="agents" title={t("agent.sessions")}>
         <IconButton testID="agent-new-session" icon="plus" label={t("agent.new")} disabled={!props.connected || props.store.busy()} size={layout.controlXs} iconSize={layout.iconSm} onPress={openNew} />
         <IconButton testID="agent-more" icon="ellipsis" label={t("ui.more")} hasPopup size={layout.controlXs} iconSize={layout.iconSm} onPress={openMore} />
       </PanelHeader>

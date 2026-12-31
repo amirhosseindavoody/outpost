@@ -52,7 +52,7 @@ export function SearchPanel(props: {
 
   return (
     <View testID="search-panel" style={{ flex: 1, minHeight: 0 }}>
-      <PanelHeader title={t("ui.search")}>
+      <PanelHeader view={props.dialog ? undefined : "search"} title={t("ui.search")}>
         <If when={searching()}>
           <IconButton testID="ws-search-cancel" icon="x" label={t("search.cancel")} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => { void props.search.cancel(); }} />
         </If>

@@ -7,13 +7,14 @@ Every outpost window has the same parts. The names below are the ones the rest o
 | # | Part | What it holds | More |
 | --- | --- | --- | --- |
 | 1 | **Title bar: sidebar toggle and project switcher** | Shows or hides the sidebar; the switcher opens the workspace rail (saved workspaces and Git worktrees). | [Workspaces](../concepts/workspaces-and-hosts.md#the-workspace-rail) |
-| 2 | **Command search** | Opens the command palette. Back and forward sit to its left; the terminal panel's button is at the right end of the title bar. | [Palette](palette.md) |
-| 3 | **Activity bar** | Explorer, Source Control (with a count of changes), Agents (with a dot when a session waits for approval), Search, Tours when the workspace has some, and Settings at the bottom. | [Sidebar views](sidebar.md) |
+| 2 | **Command search** | Opens the command palette. Back and forward sit to its left; the buttons of the terminal panel and the second sidebar are at the right end of the title bar. | [Palette](palette.md) |
+| 3 | **Activity bar** | Explorer, Source Control (with a count of changes), Agents (with a dot when a session waits for approval), Search, Tours when the workspace has some, and Settings at the bottom. Every icon but Settings can be [dragged](sidebar.md#move-a-view) to another place. | [Sidebar views](sidebar.md) |
 | 4 | **Sidebar** | The view chosen in the activity bar. One width for all views; drag its edge to change it. | [Sidebar views](sidebar.md) |
 | 5 | **Dock** | Files, viewers and every other block, as tabs in groups that split. Shows the workspace dashboard when nothing is open. | [The dock](dock.md) |
 | 6 | **Terminal panel** | The workspace's terminals as tabs and splits. Drag its top edge to change its height. | [Terminal](terminal.md) |
 | 7 | **Status bar** | Host and connection, branch, commits to pull and push, problems and ports on the left; the file's cursor, indentation, encoding, line ending and language on the right. | [Status bar](status-bar.md) |
 | 8 | **Tab bar of a dock group** | The group's tabs, with a menu on the right. | [The dock](dock.md) |
+| 9 | **Second sidebar** | Starts with the list of workspaces, and takes any view you drag to it. The button at the right end of the title bar shows or hides it. | [Move a view](sidebar.md#move-a-view) |
 
 ## Buttons
 

@@ -14,6 +14,7 @@ summary: The parts of the window, the command palette, and the size of the text.
 | 5 | Dock | Shows files and other blocks as tabs. |
 | 6 | Terminal panel | Shows your terminals. |
 | 7 | Status bar | Shows data about the workspace and the open file. |
+| 8 | Second sidebar | Shows the list of workspaces. |
 
 Drag the edge of the sidebar to change its width. Drag the top edge of the terminal panel to change its height.
 
@@ -41,9 +42,39 @@ The activity bar is at the left edge of the window.
 | **Agents** | The sessions with coding agents | |
 | **Search in workspace** | Text in all files | <kbd>Ctrl+Shift+F</kbd> |
 | **Tours** | Guided tours of the code, if the workspace has some | |
+| **Workspaces** | All your workspaces. This view is in the second sidebar at first. | |
 | **Settings** | The settings, as a tab in the dock | <kbd>Ctrl+,</kbd> |
 
 A number on **Source Control** is the number of changed files. A dot on **Agents** tells you that an agent waits for your answer.
+
+## Go to a different workspace
+
+The second sidebar is at the right edge of the window. It shows all your workspaces. The name of the host is at the right of a remote workspace.
+
+- Click a workspace to open it in this window.
+- Click **Add workspace** (the plus sign) to add a workspace.
+- Point at a workspace to see the buttons that edit it or remove it from the list.
+
+Press <kbd>Ctrl+Alt+B</kbd> to show or hide the second sidebar.
+
+## Move a view
+
+You can drag each view of the activity bar to a different place. Drag its icon, or drag the title at the top of the view.
+
+| Where you drop it | What occurs |
+| --- | --- |
+| On a different view | The two views show together, one above the other. |
+| At the right edge of the window | The view goes to the second sidebar. |
+| On the activity bar | The view gets its own icon. |
+| Between two icons | The icon moves there. |
+
+A blue area shows where the view will go. Press <kbd>Esc</kbd> to stop.
+
+![Source Control on its way to a position below the explorer](images/move-view.webp "Drop the view in the blue area.")
+
+When two views show together, click the title of a view to close it or to open it again. Drag the line between the views to change their heights.
+
+To move a view without a drag, right-click its icon or its title and select a place. To put all views back, select **Reset the places of the views** in the same menu.
 
 ## Read the status bar
 

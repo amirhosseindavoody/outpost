@@ -10,7 +10,7 @@
 │   ├── tours/               code tours: their files and the one being followed
 │   ├── terminal/, editor/   mouse reports and file locations; names of files and encodings
 │   ├── state/               logic without UI: commands, hosts, ports, prompts, activity
-│   ├── workspace/           dock blocks: explorer block, activity list, ports list
+│   ├── workspace/           the activity bar, stacked sidebar views, the list of workspaces, dock blocks
 │   ├── ui/                  design system: tokens, buttons, controls, panels
 │   ├── lsp/                 the question about a project's language servers
 │   ├── welcome/             the page of the first launch

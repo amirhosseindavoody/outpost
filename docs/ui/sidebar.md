@@ -9,7 +9,30 @@ The activity bar on the far left picks what the sidebar shows. Each view has the
 | Robot | Agents | A dot while a session waits for approval |
 | Magnifier | Search (`Ctrl+Shift+F`) | |
 | Map | Tours, when the workspace has some | |
+| Layers | [Workspaces](#workspaces); it starts in the second sidebar, so it has no icon until you move it to the bar | |
 | Gear (bottom) | Opens [Settings](settings.md) as a tab in the dock | |
+
+## Move a view
+
+Each view can be in one of three places:
+
+- **behind an icon of its own** in the activity bar, one view at a time;
+- **under or above another view**, as an accordion: both show at once, and each header folds its view;
+- **in the second sidebar** on the right, which stays as it is while the first one changes. It can hold several views too, stacked in the same way.
+
+Drag an icon of the activity bar, or a view's header, to move it. The place where it would land is tinted: half of the view it would stack with, the right edge of the window while the second sidebar is empty or hidden, a line between two icons, or the whole bar. `Escape` drops nothing. An icon with a stack behind it moves the whole stack; a header moves only its own view. Drag the line between two stacked views to share out their height.
+
+![The Workspaces view on its way to the second sidebar, whose place is tinted](../images/sidebar-view-drag.png)
+
+![Explorer, Source Control and Workspaces stacked in the sidebar](../images/sidebar-views-stacked.png)
+
+Right-click an icon or a header (or hold a finger on it) for the same moves in a menu, and **Reset the places of the views** to undo all of them; the palette has that command too. The button at the right end of the title bar, or `Ctrl+Alt+B`, hides and shows the second sidebar.
+
+The places, the folded views, their heights and the second sidebar's width belong to the window, not to a workspace, so nothing moves when you switch workspaces.
+
+## Workspaces
+
+Every saved workspace, one row each, with the name of its host beside it when that is not this computer; the open one is marked. Press a row to switch the window to it. `+` adds a workspace, and pointing at a row shows its buttons to edit or remove it. It is the same list as in the project menu at the top left, which also has the Git worktrees. See [workspaces and hosts](../concepts/workspaces-and-hosts.md#the-workspace-rail).
 
 ## Explorer
 

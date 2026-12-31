@@ -249,6 +249,9 @@ The palette also shows your [saved commands](terminal.md#save-a-command), the co
 | Show Explorer | <kbd>Ctrl+B</kbd> | `explorer` |
 | Show Source Control | <kbd>Ctrl+Shift+G</kbd> | `source-control` |
 | Show Agents | | `agents` |
+| Show Workspaces | | `workspaces` |
+| Toggle second sidebar | <kbd>Ctrl+Alt+B</kbd> | `toggle-second-sidebar` |
+| Reset the places of the views | | `reset-views` |
 | Dashboard: Open | | `dashboard-open` |
 
 ## Workspaces

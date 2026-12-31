@@ -29,7 +29,7 @@ export function ToursPanel(props: {
 
   return (
     <View testID="tours-panel" style={{ flex: 1, minHeight: 0 }}>
-      <PanelHeader title={t("activity.tours")} />
+      <PanelHeader view="tours" title={t("activity.tours")} />
       {active() ? (
         <View style={{ flex: 1, minHeight: 0, padding: space.section, gap: space.base }}>
           <Text testID="tour-step-title" style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>

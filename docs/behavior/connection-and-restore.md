@@ -21,6 +21,8 @@ Nothing on the daemon stops. The next window on the same workspace restores, fro
 - the terminal panel's splits and which shell each pane shows;
 - up to 16 diff tabs.
 
+Where the views of the sidebars are, which are folded, and the width of the second sidebar are saved once for all workspaces, so [the list of workspaces](../ui/sidebar.md#workspaces) stays where it is when you switch.
+
 `outpost --restore` reopens the last target.
 
 ## Switching workspaces

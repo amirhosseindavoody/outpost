@@ -19,7 +19,7 @@ import { sanitizeTerminalScrollback, type SavedTerminalScrollback } from "./term
 import { sanitizeEditorExtras, type PersistedEditorExtras } from "./editorExtras";
 import { sanitizeActiveTour, type ActiveTour } from "./tours/files";
 
-export type Sidebar = "explorer" | "git" | "agents" | "search" | "tours";
+export type Sidebar = "explorer" | "git" | "agents" | "search" | "tours" | "workspaces";
 
 export type NamedWorkspace = { name: string; target: string };
 
@@ -156,6 +156,12 @@ export function formatWorkspaceTarget(target: string): string {
   return target;
 }
 
+/** The host of a target in a word or two, or "" for a folder of this computer. */
+export function workspaceHostLabel(target: string): string {
+  const label = formatWorkspaceTarget(target);
+  return label === target ? "" : label.slice(0, label.indexOf(" · ")).replace(/^[^@\s]+@/, "");
+}
+
 export function extractWorkspaceRail(
   json: string,
   opened?: { root: string; host: string | null },
@@ -259,7 +265,7 @@ export function extractWorkspaceState(json: string, key: string): PersistedWorks
       ? Array.from(new Set(raw.expandedFolders.filter((item): item is string =>
         typeof item === "string" && item.length > 0 && !item.startsWith("/") && !item.split("/").includes("..")))).slice(0, 500)
       : [];
-    const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents" || raw.sidebar === "search" || raw.sidebar === "tours"
+    const sidebar = raw.sidebar === "git" || raw.sidebar === "explorer" || raw.sidebar === "agents" || raw.sidebar === "search" || raw.sidebar === "tours" || raw.sidebar === "workspaces"
       ? raw.sidebar : undefined;
     const pinnedTabs = Array.isArray(raw.pinnedTabs)
       ? Array.from(new Set(raw.pinnedTabs.filter((item): item is string => typeof item === "string" && item.length > 0)))
