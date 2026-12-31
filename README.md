@@ -60,7 +60,7 @@ The files without the window are enough to run `outpostd` as an SSH host and to 
 ## Run
 
 Run `outpost /path/to/project` to open a local project.
-Run `outpost ssh user@host:/path` to open a project over SSH.
+Run `outpost ssh user@host:/path` to open a project over SSH, or `outpost ssh user@host` for your home folder there.
 To build from source, clone the repository and run `pixi run start /path/to/project` with [pixi](https://pixi.sh); see [docs/building.md](docs/building.md).
 
 ## Features

@@ -11,6 +11,7 @@
 //! - `devcontainer`: background dev container jobs,
 //! - `notices`: desktop notifications shared by this computer's windows,
 //! - `paste`: images pasted into a file, saved beside it,
+//! - `questions`: what SSH asks the user on the way to a host,
 //! - `peers`: other hosts open in the same window, and copies between hosts.
 
 mod agents;
@@ -25,6 +26,7 @@ mod mermaid;
 mod notices;
 mod paste;
 mod peers;
+mod questions;
 mod repositories;
 mod stream;
 mod terminal;
@@ -41,5 +43,6 @@ fn native(registry: &mut Registry) {
     registry.module::<WorkspaceHost>();
     registry.module::<updates::Releases>();
     registry.module::<notices::Notices>();
+    registry.module::<questions::SshQuestions>();
     registry.module::<edits::BufferEdits>();
 }

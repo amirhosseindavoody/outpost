@@ -46,6 +46,8 @@ unzip = "*"
 clang = "23.*"
 libclang = "23.*"
 pkgconf = "*"
+# A login shell that takes command lines apart as no other does, for the tests.
+tcsh = "*"
 # GTK's .pc files ask for theirs.
 expat = "*"
 zlib = "*"

@@ -69,7 +69,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 
 ## CLI: `crates/outpost/src`
 
-`main.rs` parses the command line and starts the app. `remote.rs` probes and installs the daemon on SSH hosts, `remotes.rs` reads saved names, `devcontainer.rs` runs dev containers, and `update.rs` implements `outpost update`. `lib.rs` is the client library, including `Client::subscribe`, which splits a connection into an event sender and receiver.
+`main.rs` parses the command line and starts the app. `remote.rs` probes and installs the daemon on SSH hosts, `hosts.rs` runs commands there, `ask.rs` hands what OpenSSH asks to the window, `remotes.rs` reads saved names, `devcontainer.rs` runs dev containers, and `update.rs` implements `outpost update`. `lib.rs` is the client library, including `Client::subscribe`, which splits a connection into an event sender and receiver.
 
 ## Native module: `ext/outpost-native/src`
 

@@ -14,6 +14,7 @@ Each terminal in outpost has the command `outpost`. To use it in other terminals
 | --- | --- |
 | `outpost` | Opens the folder of the terminal |
 | `outpost ~/projects/harbour` | Opens a folder |
+| `outpost ssh ada@pier` | Opens your home folder on a remote host |
 | `outpost ssh ada@pier:/home/ada/harbour` | Opens a folder on a remote host |
 | `outpost ssh pier` | Opens a host with a [short name](remote.md#give-a-short-name-to-a-host) |
 | `outpost --restore` | Opens the last folder again |

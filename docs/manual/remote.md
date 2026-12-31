@@ -9,20 +9,22 @@ If the network stops, your programs continue. outpost connects again automatical
 
 ## Open a folder on a remote host
 
-You must be able to connect to the host with `ssh`. outpost uses your SSH keys and your SSH configuration.
+outpost uses the `ssh` program of your computer, with your SSH keys and your SSH configuration.
 
 From a terminal:
 
 ```sh
-outpost ssh ada@pier:/home/ada/harbour
+outpost ssh ada@pier
 ```
+
+This opens your home folder on the host. To open a different folder, add it: `outpost ssh ada@pier:/home/ada/harbour`.
 
 From the window:
 
 1. Click the name of the folder at the top left of the window.
 2. Click **Add workspace** (the plus symbol).
 3. Type a name.
-4. Type the target, such as `ada@pier:/home/ada/harbour`.
+4. Type the target, such as `ada@pier` or `ada@pier:/home/ada/harbour`.
 5. Click **Save**.
 6. Click the new workspace.
 
@@ -31,6 +33,19 @@ From the window:
 ![The window with a workspace on a remote host](images/remote.webp "The status bar shows the name of the host.")
 
 The first time, outpost installs its daemon on the host. No other steps are necessary.
+
+### The questions of SSH
+
+| What SSH wants | What to do |
+| --- | --- |
+| Is the key of this new host correct? | Compare the fingerprint with the fingerprint of the host. If they are the same, click **Connect**. outpost asks this one time for each host. |
+| Your password | Type your password for the host. |
+| The passphrase of your SSH key | Type the passphrase of the key file. |
+| A one-time code, or something else | Type what the host wants. |
+
+outpost keeps a password or a passphrase until the window closes. It does not write them to the disk. outpost asks for a one-time code again for each connection, and a window uses some connections at the same time. Thus an SSH key is better for these hosts.
+
+If the key of a host changes, outpost does not connect. It shows which line of your `known_hosts` file has the old key.
 
 | Host | What is necessary |
 | --- | --- |

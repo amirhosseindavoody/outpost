@@ -29,7 +29,7 @@ outpost keeps your settings and its state in a handful of files. Files on **your
 | Large-file journals | `$XDG_STATE_HOME/outpost/large/` | Edits to a file over 1 MiB, written before they apply, so a crash can recover them. |
 | Agent transcripts | `$XDG_STATE_HOME/outpost/agents/` | Each session's transcript and the agent's own session id, for resume after a restart. |
 | Language servers | `$XDG_CACHE_HOME/outpost/lsp/` | Managed language server downloads, checked by SHA-256. |
-| Runtime folder | `$OUTPOST_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/outpost`, else `/tmp/outpost-<uid>` | `outpostd.sock`, `outpostd.lock`, and `memory.log` after a clean stop. |
+| Runtime folder | `$OUTPOST_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/outpost`, else `/tmp/outpost-<uid>` | `outpostd.sock`, `outpostd.lock`, `memory.log` after a clean stop, and an `ask-<process>.sock` for each window, where SSH's questions reach it. |
 | Installed daemon | `~/.local/share/outpost/bin/outpostd` | The daemon the app installs on SSH hosts. |
 
 ## Agent setup files

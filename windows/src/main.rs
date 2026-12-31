@@ -73,7 +73,7 @@ fn appearance(value: Option<&str>) -> Appearance {
     }
 }
 
-const USAGE: &str = "Usage: outpost [path]\n       outpost [user@]host:path\n       outpost ssh <[user@]host:path | name>\n       outpost --version";
+const USAGE: &str = "Usage: outpost [path]\n       outpost [user@]host:path\n       outpost ssh <[user@]host[:path] | name>\n       outpost --version";
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -161,6 +161,9 @@ fn run() -> Result<ExitCode, String> {
 }
 
 fn main() -> ExitCode {
+    if let Some(answered) = outpost::ask::helper() {
+        return answered;
+    }
     match run() {
         Ok(code) => code,
         Err(error) => {

@@ -286,7 +286,7 @@ fn look(host: &str) -> Result<Probe> {
     }
     match run(host, PROBE).and_then(|told| parse_probe(&told)) {
         // A Windows computer has no `sh`, or Git's, which tells of no system we know.
-        Err(_) if crate::hosts::is_windows(host) => look(host),
+        Err(error) if !error.is::<Unreachable>() && crate::hosts::is_windows(host) => look(host),
         told => told,
     }
 }
@@ -295,13 +295,53 @@ fn finish(host: &str, mut command: Command) -> Result<String> {
     let output = command
         .output()
         .context("launch OpenSSH client")?;
-    ensure!(
-        output.status.success(),
-        "{} command failed: {}",
-        crate::hosts::way(host),
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
+    if !output.status.success() {
+        let told = String::from_utf8_lossy(&output.stderr);
+        if output.status.code() == Some(255) && crate::hosts::distribution(host).is_none() {
+            return Err(unreachable(host, told.trim()).into());
+        }
+        bail!("{} command failed: {}", crate::hosts::way(host), told.trim());
+    }
     String::from_utf8(output.stdout).context("remote output is not UTF-8")
+}
+
+/// OpenSSH did not get to the host, or the host did not let it in.
+#[derive(Debug)]
+struct Unreachable(String);
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
+/// What an error says after the user gave a connection up. The window's app
+/// looks for it.
+const CANCELED: &str = "the connection was canceled";
+
+/// Why OpenSSH, which `told` this, did not connect to `host`.
+fn unreachable(host: &str, told: &str) -> Unreachable {
+    if crate::ask::canceled(host) {
+        return Unreachable(CANCELED.into());
+    }
+    if told.contains("Permission denied") {
+        crate::ask::forget(host);
+    }
+    if told.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        let place = told
+            .lines()
+            .find_map(|line| line.split_once("Offending ")?.1.split_once(" key in "))
+            // OpenSSH doubles the backslashes of a Windows path.
+            .map_or_else(|| "your known_hosts file".to_owned(), |(_, place)| place.trim().replace("\\\\", "\\"));
+        return Unreachable(format!(
+            "its SSH key is not the one it had before, so outpost did not connect. \
+             Someone may be between the two computers, or the host was set up again. \
+             Ask who runs it. If the new key is right, remove the old one, which is in {place}"
+        ));
+    }
+    Unreachable(format!("SSH command failed: {told}"))
 }
 
 /// The daemon to install on a computer: one that came with this program,
@@ -575,6 +615,15 @@ mod tests {
         assert!(windows.running.is_none());
         assert!(parse_probe("FreeBSD\namd64\n\nmissing\n\nmissing\n\n").is_err());
         assert!(parse_probe("Linux\nriscv64\n\nmissing\n\nmissing\n\n").is_err());
+    }
+    #[test]
+    fn a_changed_host_key_is_explained() {
+        let told = "@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@\n\
+            Offending ED25519 key in C:\\\\Users\\\\dev/.ssh/known_hosts:3\nHost key verification failed.";
+        let error = unreachable("changed-key", told).to_string();
+        assert!(error.contains("did not connect") && error.ends_with("which is in C:\\Users\\dev/.ssh/known_hosts:3"), "{error}");
+        let error = unreachable("closed", "ssh: connect to host closed port 22: Connection refused").to_string();
+        assert_eq!(error, "SSH command failed: ssh: connect to host closed port 22: Connection refused");
     }
     #[test]
     fn shell_quotes_host_output_safely() {

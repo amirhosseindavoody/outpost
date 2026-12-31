@@ -133,6 +133,7 @@ import { callBlock, daemonBlocks, daemonLayout, isPackageKind, newBlock, saveDae
 import { formatBytes } from "./src/blocks/fs";
 import { forwardPort, listeningPorts, newPorts, portTunnels, portsAvailable, stopForward, type ListeningPort } from "./src/state/ports";
 import { createPrompts, PromptBar } from "./src/workspace/Prompts";
+import { canceledConnection, createSshQuestions, SshQuestionDialog } from "./src/workspace/SshQuestion";
 import { PortsList } from "./src/workspace/PortsList";
 import { baseName, closePeer, copyBetween, copyLocal, dropTarget, listOn, localPathFromUri, openPeer, readTextOn, statOn, type HostResource } from "./src/state/hosts";
 import { buildCommands, commandForKey, type CommandHandler } from "./src/state/commands";
@@ -901,9 +902,9 @@ function App() {
     } catch (failure) {
       if (disposed) return;
       reportError(failure);
-      if (!intentionalStop) {
-        scheduleNextReconnect(nextFailureAttempt);
-      }
+      // The next try would only ask again.
+      if (canceledConnection(failure)) reconnectAttempt.set(0);
+      else if (!intentionalStop) scheduleNextReconnect(nextFailureAttempt);
     } finally {
       reconnectInFlight = false;
       if (connectionState() === "reconnecting" && reconnectAttempt() > 0 && reconnectTimer === undefined) {
@@ -2910,6 +2911,7 @@ function App() {
   });
 
   void loadClientConfig();
+  const sshQuestions = createSshQuestions(reportError);
   void connect();
 
   const connectionLabel = () => {
@@ -4012,6 +4014,9 @@ function App() {
           onClose={() => welcome.set(false)}
         />
       </If>
+      <Each of={sshQuestions.question() ? [sshQuestions.question()!] : []} key={(question) => String(question.id)}>
+        {(question) => <SshQuestionDialog question={question()} onAnswer={(text) => sshQuestions.answer(question(), text)} />}
+      </Each>
       <Each of={updates.shown() ? [updates.shown()!] : []} key={(shown) => shown.release.version + shown.about}>
         {(shown) => <UpdatePanel updates={updates} shown={shown()} onError={reportError} />}
       </Each>

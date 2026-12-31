@@ -5,7 +5,7 @@ The app reaches a daemon in one of four ways. Whichever it uses, the protocol on
 | Target | How you open it | How the app connects |
 | --- | --- | --- |
 | Local folder | `outpost /path`, or `outpost.exe C:\path` | The per-user Unix socket, which Windows has too. The app starts the daemon if none is running; on Windows from a copy in `%LOCALAPPDATA%\outpost\daemon`, so that an update never meets a running program. |
-| SSH host | `outpost ssh user@host:/path`, or a name from `remotes.json` | `ssh host outpostd --stdio`. The gateway relays frames to that host's daemon socket. |
+| SSH host | `outpost ssh user@host:/path`, `outpost ssh user@host` for the home folder, or a name from `remotes.json` | `ssh host outpostd --stdio`. The gateway relays frames to that host's daemon socket. |
 | WSL, from Windows | `outpost.exe wsl:<distribution>:<path>`, or a distribution's name in the project menu's **Add** form | As an SSH host, with `wsl.exe` in place of `ssh`: the distribution needs no SSH server. Its ports are already on this computer's `localhost`. |
 | Dev container | Palette: **Dev Container: Reopen in Container**, or `outpost devcontainer open` | The app copies `outpostd` into the container and runs it with `docker exec`. The target is `container:<id>:<path>`. |
 
@@ -14,6 +14,21 @@ The app reaches a daemon in one of four ways. Whichever it uses, the protocol on
 ![The Windows client connected over SSH to a Linux host in WSL](../images/windows-ssh-window.png)
 
 SSH carries only frames: it allocates no terminal, uses stdout for frames and stderr for errors, and inherits OpenSSH's authentication and host-key checks. The remote path travels in a frame, not on the command line.
+
+### What OpenSSH asks
+
+OpenSSH has no terminal here, so it asks a program: `SSH_ASKPASS` is outpost itself (`outpost.exe`, or the command line beside the window elsewhere), with `SSH_ASKPASS_REQUIRE=force`. That process sends the question through a socket in the private runtime folder to the window that started `ssh`, and prints the answer (`crates/outpost/src/ask.rs`). The window shows a dialog for a new host's key with its fingerprint, a password, a key's passphrase, or anything else, such as a one-time code.
+
+- `StrictHostKeyChecking` stays as the user has it, so a changed key is refused without a question.
+- Each connection is an `ssh` of its own. The window keeps passwords and passphrases in its memory and answers the next connections with them. When the host doesn't take one, it is forgotten and the window asks again. A one-time code is asked each time.
+- **Cancel** ends that connection, and a reconnect then waits until the user asks for it.
+- `outpost --list`, `status` and the other commands let OpenSSH ask in their terminal. Without a terminal, or with an OpenSSH that is too old to ask a program (before 8.4, on Windows before 8.1), it runs with `BatchMode=yes` and fails instead.
+
+### The user's shell on the host
+
+An SSH server hands the command line to the user's login shell, which may be csh or fish. csh ends a quoted text at a line end and reads `!` even inside one. So each script goes as one line of quoted words in which all but plain characters are octal numbers, and `sh` turns it back (`for_any_shell` in `crates/outpost/src/hosts.rs`). A test runs such a line through every shell that the computer has.
+
+### The daemon on the host
 
 Before it opens the stream, the app makes sure the host has a daemon that speaks its protocol version:
 
