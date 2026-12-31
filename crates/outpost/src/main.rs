@@ -7,7 +7,6 @@ use outpost::{
 };
 use outpost_protocol::{ClientCommand, window};
 use std::io::{self, IsTerminal, Read, Write};
-use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 use std::{
@@ -453,14 +452,14 @@ fn launch_app(target: Option<Target>, container_user: Option<String>) -> Result<
     let checkout = env::var_os("OUTPOST_APP_DIR").map(PathBuf::from);
     let window = outpost::desktop::window_of(&program).filter(|_| checkout.is_none());
     let mut command = match &window {
-        Some(window) => Command::new(window),
+        Some(window) => outpost_protocol::local::background(window),
         None => {
             let dir = checkout.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
             ensure!(
                 dir.join("nsh.json").is_file(),
                 "this copy of outpost has no window; install the outpost-desktop download, or set OUTPOST_APP_DIR to the outpost app checkout"
             );
-            let mut command = Command::new("nsh");
+            let mut command = outpost_protocol::local::background("nsh");
             command.arg("run").arg(dir);
             command
         }

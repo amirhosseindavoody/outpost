@@ -2,7 +2,7 @@
 
 use super::manifest::{self, Archive, Asset, Release, Target};
 use anyhow::{Context, Result, bail, ensure};
-use outpost_protocol::{LspInstallStage as Stage, LspInstallStatus};
+use outpost_protocol::{LspInstallStage as Stage, LspInstallStatus, local::background};
 use crate::host::{Careful, Private};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -381,7 +381,7 @@ fn install(
 }
 
 fn download(url: &str, path: &Path) -> Result<()> {
-    run(Command::new("curl")
+    run(background("curl")
         .args([
             "--disable",
             "--fail",
@@ -428,13 +428,13 @@ fn verify_checksum(archive: &Path, expected: &str) -> Result<()> {
 
 fn extract(archive: Archive, file: &Path, dest: &Path, executable: &str) -> Result<()> {
     match archive {
-        Archive::TarGz => run(Command::new("tar")
+        Archive::TarGz => run(background("tar")
             .env_remove("TAR_OPTIONS")
             .arg("-xzf")
             .arg(file)
             .arg("-C")
             .arg(dest)),
-        Archive::TarXz(members) => run(Command::new("tar")
+        Archive::TarXz(members) => run(background("tar")
             .env_remove("TAR_OPTIONS")
             .arg("-xJf")
             .arg(file)
@@ -448,7 +448,7 @@ fn extract(archive: Archive, file: &Path, dest: &Path, executable: &str) -> Resu
             .and_then(|file| Ok(zip::ZipArchive::new(BufReader::new(file))?.extract(dest)?)),
         Archive::Gzip => {
             let output = File::create(dest.join(executable))?;
-            run(Command::new("gzip")
+            run(background("gzip")
                 .arg("-dc")
                 .arg(file)
                 .stdout(Stdio::from(output)))

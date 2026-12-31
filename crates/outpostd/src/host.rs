@@ -94,7 +94,7 @@ pub fn command(name: impl AsRef<OsStr>) -> Command {
     let found = (cfg!(windows) && Path::new(name).components().count() == 1)
         .then(|| find_in(&std::env::var_os("PATH")?, name.to_str()?))
         .flatten();
-    Command::new(found.as_deref().map_or(name, Path::as_os_str))
+    outpost_protocol::local::background(found.as_deref().map_or(name, Path::as_os_str))
 }
 
 /// Files and folders of the daemon's own.
@@ -352,9 +352,8 @@ mod system {
     }
 
     pub fn kill_group(child: &Child) {
-        let _ = Command::new("taskkill")
+        let _ = outpost_protocol::local::background("taskkill")
             .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .creation_flags(CREATE_NO_WINDOW)
             .output();
     }
 

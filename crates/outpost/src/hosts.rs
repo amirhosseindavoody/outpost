@@ -1,7 +1,7 @@
 //! Running a command on the computer that has the folder: over SSH, or with
 //! `wsl.exe` in a WSL distribution of this computer (`wsl:<distribution>`).
 
-use outpost_protocol::base64;
+use outpost_protocol::{base64, local::background};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io;
@@ -25,16 +25,6 @@ fn wsl() -> OsString {
     std::env::var_os("OUTPOST_WSL").unwrap_or_else(|| "wsl.exe".into())
 }
 
-/// No console window for a program that a window starts.
-pub(crate) fn quiet(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let _ = command;
-}
-
 /// `sh` running `script` on `host`, in the home folder.
 pub(crate) fn shell(host: &str, script: &str) -> Command {
     let mut command;
@@ -42,7 +32,7 @@ pub(crate) fn shell(host: &str, script: &str) -> Command {
         // wsl.exe takes quotes, dollars and line ends apart, so it gets none
         // of the script's own.
         let script = base64::encode(format!("cd\n{script}").as_bytes());
-        command = Command::new(wsl());
+        command = background(wsl());
         command.args(["--distribution", name, "--exec", "sh", "-c"]);
         command.arg(format!("eval \"$(echo {script} | base64 -d)\""));
     } else {
@@ -51,16 +41,14 @@ pub(crate) fn shell(host: &str, script: &str) -> Command {
             script.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`")
         ));
     }
-    quiet(&mut command);
     command
 }
 
 /// `line` for the shell of `host`'s SSH server.
 pub(crate) fn remote(host: &str, line: &str) -> Command {
-    let mut command = Command::new("ssh");
+    let mut command = background("ssh");
     command.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"]);
     command.arg(crate::ssh_destination(host)).arg(line);
-    quiet(&mut command);
     command
 }
 
@@ -68,11 +56,10 @@ pub(crate) fn remote(host: &str, line: &str) -> Command {
 pub(crate) fn copy(host: &str, file: &Path, place: &str) -> io::Result<Command> {
     // From its folder, since `scp` takes what is before a colon for a host.
     let file = std::path::absolute(file)?;
-    let mut command = Command::new("scp");
+    let mut command = background("scp");
     command.args(["-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--"]);
     command.current_dir(file.parent().unwrap_or(&file));
     command.arg(file.file_name().unwrap_or_default()).arg(format!("{host}:{place}"));
-    quiet(&mut command);
     Ok(command)
 }
 
@@ -101,9 +88,8 @@ pub fn distributions() -> Vec<String> {
     if !cfg!(windows) && std::env::var_os("OUTPOST_WSL").is_none() {
         return Vec::new();
     }
-    let mut command = Command::new(wsl());
+    let mut command = background(wsl());
     command.args(["--list", "--quiet"]);
-    quiet(&mut command);
     match command.output() {
         Ok(output) if output.status.success() => names(&output.stdout),
         _ => Vec::new(),

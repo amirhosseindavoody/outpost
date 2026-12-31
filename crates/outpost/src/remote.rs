@@ -2,6 +2,7 @@
 
 use crate::windows_host;
 use anyhow::{Context, Result, bail, ensure};
+use outpost_protocol::local::background;
 use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -379,15 +380,14 @@ pub fn running(host: &str) -> Result<Option<RunningDaemon>> {
 fn here(script: &str, args: &[&str]) -> Result<String> {
     let mut command = if cfg!(windows) {
         let mut words = script.split(' ');
-        let mut command = Command::new(words.next().unwrap_or_default());
+        let mut command = background(words.next().unwrap_or_default());
         command.args(words);
         command
     } else {
-        let mut command = Command::new("sh");
+        let mut command = background("sh");
         command.args(["-c", script, "sh"]).args(args);
         command
     };
-    crate::hosts::quiet(&mut command);
     let output = command.output().context("ask this computer about its outpostd")?;
     ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
     String::from_utf8(output.stdout).context("the answer is not UTF-8")

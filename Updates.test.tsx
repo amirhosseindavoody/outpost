@@ -88,3 +88,16 @@ test("turned off, nothing is asked", async () => {
   await app.wait(5500);
   expect(asked).toBe(0);
 });
+
+test("settings that load again don't start another look for a new version", async () => {
+  let looks = 0;
+  const app = await open("./App.tsx", {
+    platform: "windows", width: 1100, height: 720,
+    modules: host({ "Releases.latest": () => { looks++; return release({ newer: false }); } }),
+  });
+  await app.waitUntil(() => looks === 1, { timeout: 8000 });
+  await app.press("id:open-settings");
+  await app.waitFor("id:settings-view");
+  await app.wait(6000);
+  expect(looks).toBe(1);
+});

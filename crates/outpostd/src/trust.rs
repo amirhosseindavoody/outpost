@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdout, Command, Stdio};
+use std::process::{ChildStdout, Stdio};
 use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -316,7 +316,7 @@ fn run_on_path(
     timeout: Duration,
 ) -> Option<String> {
     let binary = find_on_path(program, path_var)?;
-    let mut child = Command::new(&binary)
+    let mut child = outpost_protocol::local::background(&binary)
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())

@@ -41,7 +41,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut command = Command::new("git");
+    let mut command = outpost_protocol::local::background("git");
     command
         .current_dir(cwd)
         .env_remove("GIT_DIR")

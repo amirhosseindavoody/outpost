@@ -121,7 +121,7 @@ pub fn format(
         return Ok(None);
     };
     let args = formatter.args.iter().map(|arg| arg.replace("{path}", path));
-    let mut command = Command::new(program);
+    let mut command = outpost_protocol::local::background(program);
     command.args(args).current_dir(root).envs(environment);
     let output = run(command, text).with_context(|| formatter.name)?;
     if output.is_empty() && !text.trim().is_empty() {
