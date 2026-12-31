@@ -1,12 +1,33 @@
 name: CI
 
+# Every check of outpost, and the desktop app's downloads for Linux, macOS and
+# Windows on both processors.
+#
+# A pull request and a push to main build and test on Linux and Windows. The
+# downloads are built, installed and opened too when a pull request touches how
+# they are made, when you run this by hand from the Actions tab, and for a
+# release, which calls this workflow and publishes what it built.
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: Build the files of a release. The Linux checks have run on its commit already.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+# A new push to a pull request replaces the run of the one before it. Other runs
+# never cancel each other.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,8 +35,48 @@ env:
   PIXI_LOCKED: "true"
 
 jobs:
+  plan:
+    name: See what to build
+    runs-on: ubuntu-latest
+    outputs:
+      downloads: ${{ steps.plan.outputs.downloads }}
+      windows: ${{ steps.plan.outputs.windows }}
+    steps:
+      # A pull request is checked out as its merge, whose first parent is main.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - id: plan
+        name: See whether this run builds the downloads
+        env:
+          ALWAYS: ${{ inputs.release || github.event_name == 'workflow_dispatch' }}
+        run: |
+          downloads=$ALWAYS
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD -- \
+              .github/actions \
+              .github/workflows/ci.yml \
+              assets/app \
+              crates/outpost/src/desktop.rs \
+              crates/outpostd/src/watch \
+              packaging \
+              pixi.lock \
+              scripts/pixi \
+              ':(glob)scripts/package*.sh' \
+              windows)
+            if [ -n "$changed" ]; then
+              echo "These files change how the downloads are made:"
+              echo "$changed"
+              downloads=true
+            fi
+          fi
+          echo "downloads=$downloads" | tee -a "$GITHUB_OUTPUT"
+          if [ "$downloads" = true ]; then windows='["x86_64","aarch64"]'; else windows='["x86_64"]'; fi
+          echo "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+
   linux:
     name: Linux daemon, CLI and desktop app
+    if: ${{ !inputs.release }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -68,8 +129,13 @@ jobs:
           "$RUNNER_TEMP/outpost/bin/outpostd" --version
 
   windows:
-    name: Portable Windows client
-    runs-on: windows-latest
+    name: Windows client
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.plan.outputs.windows) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'windows-11-arm' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v6
       - name: Get pixi and the tools
@@ -82,13 +148,19 @@ jobs:
             .
             windows
             ext/outpost-native
+          cache-on-failure: true
       - name: Build the Windows client
         run: pixi run build
+      - name: Build the daemon
+        if: ${{ needs.plan.outputs.downloads == 'true' }}
+        run: pixi run build-daemon
       - name: Test the native bridge
+        if: ${{ matrix.arch == 'x86_64' }}
         run: pixi run test-native
       - name: Test the client library and the daemon
         run: pixi run test-crates
       - name: Install the latest release with install.ps1 in PowerShell 7
+        if: ${{ matrix.arch == 'x86_64' && !inputs.release }}
         shell: pwsh
         run: |
           $env:OUTPOST_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'outpost-pwsh'
@@ -97,6 +169,7 @@ jobs:
           if (-not (Test-Path (Join-Path $env:OUTPOST_INSTALL_DIR 'outpost.exe'))) { throw 'outpost.exe was not installed' }
           Get-Content (Join-Path $env:OUTPOST_INSTALL_DIR 'VERSION')
       - name: Install the latest release with install.ps1 in Windows PowerShell 5.1
+        if: ${{ matrix.arch == 'x86_64' && !inputs.release }}
         shell: powershell
         run: |
           $env:OUTPOST_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'outpost-ps5'
@@ -104,3 +177,126 @@ jobs:
           Get-Content -Raw ./install.ps1 | Invoke-Expression
           if (-not (Test-Path (Join-Path $env:OUTPOST_INSTALL_DIR 'outpost.exe'))) { throw 'outpost.exe was not installed' }
           Get-Content (Join-Path $env:OUTPOST_INSTALL_DIR 'VERSION')
+      - uses: actions/upload-artifact@v6
+        if: ${{ needs.plan.outputs.downloads == 'true' }}
+        with:
+          name: windows-exe-${{ matrix.arch }}
+          path: |
+            windows/target/${{ matrix.arch }}-pc-windows-msvc/release/outpost.exe
+            windows/target/${{ matrix.arch }}-pc-windows-msvc/release/outpostd.exe
+          if-no-files-found: error
+
+  linux-downloads:
+    name: Linux downloads
+    needs: plan
+    if: ${{ needs.plan.outputs.downloads == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      OUTPOST_ALL_FORMATS: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
+        with:
+          environment: package
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v0-pixi
+          cmd-format: pixi run -e package {0}
+          cache-on-failure: true
+      - name: Build the downloads
+        run: pixi run package-linux-app dist
+      # The rest is what someone who installs outpost has: Ubuntu 24.04, the
+      # oldest system that the window runs on, with its own GTK.
+      - name: Install a display to try them on
+        run: sudo apt-get update && sudo apt-get install -y xvfb dbus libxtst6 desktop-file-utils
+      - name: Install the Debian package and open the window
+        run: |
+          desktop-file-validate --no-hints "$(dpkg-deb --fsys-tarfile dist/*.deb | tar -xO ./usr/share/applications/com.amirhosseindavoody.outpost.desktop > /tmp/outpost.desktop; echo /tmp/outpost.desktop)"
+          sudo apt-get install -y ./dist/*.deb
+          outpost --version
+          sh scripts/try-app.sh outpost "$PWD"
+      - name: Open the AppImage
+        run: |
+          sudo apt-get remove -y outpost-desktop
+          APPIMAGE_EXTRACT_AND_RUN=1 sh scripts/try-app.sh "$(ls "$PWD"/dist/*.AppImage)" "$PWD"
+      - name: Measure the window against its budgets
+        run: |
+          tar -C /tmp -xzf dist/outpost-desktop-*-linux-${{ matrix.arch }}.tar.gz
+          python3 scripts/measure-window.py /tmp/outpost-desktop-*/bin/outpost --check
+      # The command line and the daemon on their own, for both processors. After
+      # the steps above, which look for the only .deb in dist.
+      - name: Build the downloads without the window
+        if: ${{ matrix.arch == 'x86_64' }}
+        run: pixi run package
+      # The daemon that goes to hosts with this processor, from any system.
+      - name: Set the daemon apart
+        run: |
+          mkdir daemon
+          cp "target/${{ matrix.arch }}-unknown-linux-musl/release/outpostd" "daemon/outpostd-linux-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: daemon-${{ matrix.arch }}
+          path: daemon/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: app-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  mac-downloads:
+    name: macOS downloads
+    needs: linux-downloads
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Get pixi and the tools
+        uses: ./.github/actions/pixi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v0-pixi
+          cmd-format: pixi run {0}
+          cache-on-failure: true
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: daemon-*
+          merge-multiple: true
+          path: daemons
+      - name: Test the daemon and the client on macOS
+        run: pixi run test-crates
+      # The program around the app, which takes 15 to 35 minutes on these
+      # computers. rust-cache throws it away, since no crate of ours needs it.
+      - uses: actions/cache@v4
+        with:
+          path: target/runner
+          key: nsh-runner-pixi-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ext/outpost-native/Cargo.lock', 'pixi.lock') }}
+          restore-keys: nsh-runner-pixi-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build the app and its disk image
+        env:
+          OUTPOST_LINUX_DAEMONS: ${{ github.workspace }}/daemons
+        run: pixi run package-mac-app dist
+      - name: Open the app from the disk image
+        run: |
+          hdiutil attach -quiet -mountpoint /tmp/outpost-image dist/*.dmg
+          cp -R /tmp/outpost-image/outpost.app /tmp/
+          hdiutil detach -quiet /tmp/outpost-image
+          /tmp/outpost.app/Contents/Resources/bin/outpost --version
+          sh scripts/try-app.sh /tmp/outpost.app/Contents/Resources/bin/outpost "$PWD"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: app-macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error

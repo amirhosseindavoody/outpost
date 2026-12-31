@@ -78,8 +78,8 @@ cmd_start() {
         esac
     done
     branch_exists && die "the branch $branch exists, so a session is already running or starting; see: $0 status"
-    git cat-file -e "HEAD:.github/workflows/$name.yml" 2>/dev/null ||
-        die "HEAD has no .github/workflows/$name.yml; start from a commit that has it"
+    git show HEAD:.github/workflows/windows-debug.yml 2>/dev/null | grep -q "claude/$name" ||
+        die "HEAD has no .github/workflows/windows-debug.yml for $os; start from a commit that has it"
 
     if [ -d "$tree" ]; then git worktree remove --force "$tree"; fi
     git worktree prune

@@ -13,7 +13,7 @@ The repository is public, so the commands, their output, the screenshots and the
 
 ## Use it
 
-You need `git` with push access to the repository, and `jq`, which `pixi shell -e lite` has. Run it from a checkout whose `HEAD` has `.github/workflows/windows-debug.yml`; the session branch starts from `HEAD`.
+You need `git` with push access to the repository, and `jq`, which `pixi shell -e lite` has. Run it from a checkout whose `HEAD` has that workflow; the session branch starts from `HEAD`.
 
 ```sh
 scripts/windows-debug.sh start                  # 60 minutes, stops after 30 idle minutes
@@ -79,11 +79,11 @@ Send-Click 548 49
 Send-Drag 400 90 800 400; Send-Release
 ```
 
-To try a client built from your own commit, run `& "$env:DBG_TOOLS/build-client.ps1"` with a long timeout (about 10 minutes, plus 10 the first time while it installs Native Shell). A client whose protocol differs from the latest release needs a matching Linux daemon: build `outpostd` for `x86_64-unknown-linux-musl`, send it with `put`, and start the client with `$env:OUTPOST_DAEMON_ARTIFACT` set to it.
+To try a client built from your own commit, run `& "$env:DBG_TOOLS/build-client.ps1"` with a long timeout (about 10 minutes). It runs `pixi run build`; the runner has pixi and Native Shell. A client whose protocol differs from the latest release needs a matching Linux daemon: build `outpostd` for `x86_64-unknown-linux-musl`, send it with `put`, and start the client with `$env:OUTPOST_DAEMON_ARTIFACT` set to it.
 
 ## A Linux session
 
-`scripts/linux-debug.sh` takes the same commands and drives an Ubuntu runner through the branch `claude/linux-debug`, with bash commands instead of PowerShell. The runner has an X display at `:99` (1280x800), the desktop build dependencies and Native Shell. `"$DBG_TOOLS/screenshot.sh" NAME` saves a screenshot, and `"$DBG_TOOLS/app.sh"` checks out a branch, builds outpost, starts it on a demo project and drives it with `nsh test --attach` (see the script's header). `ci/live/*.live.tsx` holds the runs used to try changes in the real app.
+`scripts/linux-debug.sh` takes the same commands and drives an Ubuntu runner through the branch `claude/linux-debug`, with bash commands instead of PowerShell. The same workflow starts it. The runner has an X display at `:99` (1280x800), and pixi with what builds outpost, so run `cargo` or `nsh` as `pixi run cargo …` in `$GITHUB_WORKSPACE`. `"$DBG_TOOLS/screenshot.sh" NAME` saves a screenshot, and `"$DBG_TOOLS/app.sh"` checks out a branch, builds outpost, starts it on a demo project and drives it with `nsh test --attach` (see the script's header). `ci/live/*.live.tsx` holds the runs used to try changes in the real app.
 
 ## Ending a session
 

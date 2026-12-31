@@ -15,6 +15,8 @@
 set -euo pipefail
 
 session=${GITHUB_WORKSPACE:-$(git -C "$(dirname "$0")" rev-parse --show-toplevel)}
+# The compiler, GTK and Native Shell are in pixi's environment.
+[ -n "${PIXI_IN_SHELL:-}" ] || exec pixi run --manifest-path "$session/pixi.toml" "$(realpath "$0")" "$@"
 work=${DBG_WORK:-/tmp/linux-debug-work}
 # What gets built: a checkout of its own (see checkout) once there is one, so
 # that the session's own branch stays clean for the runner; else the session's.
@@ -24,8 +26,6 @@ home=$work/home
 mkdir -p "$home/config" "$home/state" "$home/cache" "$home/data"
 export XDG_CONFIG_HOME=$home/config XDG_STATE_HOME=$home/state XDG_CACHE_HOME=$home/cache XDG_DATA_HOME=$home/data
 export DISPLAY=${DISPLAY:-:99}
-# In pixi's environment the tools are its own.
-[ -n "${PIXI_IN_SHELL:-}" ] || export PATH="$HOME/.cargo/bin:$HOME/.nsh/bin:$PATH"
 cd "$repo"
 
 demo() {

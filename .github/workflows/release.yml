@@ -77,43 +77,21 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  linux:
-    name: Linux files
+  build:
+    name: Build
     needs: check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: Get pixi and the tools
-        uses: ./.github/actions/pixi
-        with:
-          environment: package
-      - name: Build the tar.gz and .deb files
-        env:
-          OUTPOST_PACKAGE_DIST: ${{ github.workspace }}/dist
-        run: pixi run package
-      - uses: actions/upload-artifact@v6
-        with:
-          name: linux
-          path: dist/*
-          if-no-files-found: error
-
-  apps:
-    name: Desktop apps
-    needs: check
-    uses: ./.github/workflows/app-packages.yml
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
 
   publish:
     name: Publish the release
-    needs: [check, linux, apps]
+    needs: [check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with:
-          name: linux
-          path: dist
       - uses: actions/download-artifact@v7
         with:
           pattern: app-*
