@@ -115,7 +115,7 @@ struct Desk {
     answered: BTreeMap<u64, Option<String>>,
     /// Passwords and passphrases, by host and OpenSSH's words.
     kept: BTreeMap<(String, String), String>,
-    asked: BTreeSet<Asked>,
+    asked: BTreeMap<Asked, u32>,
     /// The `ssh` programs whose question the user refused.
     refused: BTreeSet<u64>,
     /// The hosts whose last connection ended with that.
@@ -146,8 +146,11 @@ impl Office {
         if desk.refused.contains(&launch) {
             return None;
         }
-        // OpenSSH asks the same again when the answer was wrong.
-        let again = !desk.asked.insert((launch, prompt.to_owned()));
+        // OpenSSH asks the same again when the answer was wrong. But a jump host
+        // has an `ssh` of its own, which asks for the same key's passphrase.
+        let times = desk.asked.entry((launch, prompt.to_owned())).or_default();
+        *times += 1;
+        let again = *times > if matches!(about, About::Passphrase { .. }) { 2 } else { 1 };
         if again {
             desk.kept.remove(&words);
         }
@@ -467,6 +470,22 @@ mod tests {
         assert!(answer(&office, Some("sesame")).again);
         assert_eq!(second.join().unwrap().as_deref(), Some("sesame"));
         assert_eq!(office.ask(2, "lab", PASSWORD).as_deref(), Some("sesame"));
+    }
+
+    #[test]
+    fn a_jump_host_gets_the_passphrase_too() {
+        const PASSPHRASE: &str = "Enter passphrase for key '/home/dev/.ssh/id_ed25519': ";
+        let office = Arc::new(Office::default());
+        let first = ask(&office, 1, PASSPHRASE);
+        answer(&office, Some("open sea"));
+        first.join().unwrap();
+        for launch in [1, 2, 2, 3, 3] {
+            assert_eq!(office.ask(launch, "lab", PASSPHRASE).as_deref(), Some("open sea"));
+        }
+        // Once more from the same connection means that it is wrong.
+        let last = ask(&office, 3, PASSPHRASE);
+        assert!(answer(&office, Some("sesame")).again);
+        assert_eq!(last.join().unwrap().as_deref(), Some("sesame"));
     }
 
     #[test]
