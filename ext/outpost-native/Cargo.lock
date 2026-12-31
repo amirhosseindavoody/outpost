@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "outpost"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "ed25519-dalek",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-protocol"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "rustix",
  "serde",
