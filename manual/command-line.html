@@ -48,7 +48,7 @@
 <p>Each terminal in outpost has the command <code>outpost</code>. To use it in other terminals, see <a href="install.html#install-the-terminal-command">Install the terminal command</a>.</p>
 <div class="note note" role="note"><p class="note-kind">Note</p><p>On Windows, <code>outpost.exe</code> only opens a folder. The other commands work in the terminals of a Linux or macOS host.</p></div>
 <h2 id="open-a-folder">Open a folder<a class="anchor" href="#open-a-folder" aria-label="Link to this section"></a></h2>
-<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>outpost</code></td><td>Opens the folder of the terminal</td></tr><tr><td><code>outpost ~/projects/harbour</code></td><td>Opens a folder</td></tr><tr><td><code>outpost ssh ada@pier:/home/ada/harbour</code></td><td>Opens a folder on a remote host</td></tr><tr><td><code>outpost ssh pier</code></td><td>Opens a host with a <a href="remote.html#give-a-short-name-to-a-host">short name</a></td></tr><tr><td><code>outpost --restore</code></td><td>Opens the last folder again</td></tr><tr><td><code>outpost open &lt;folder&gt;</code></td><td>Adds a folder to the open window and shows it</td></tr></tbody></table></div>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>outpost</code></td><td>Opens the folder of the terminal</td></tr><tr><td><code>outpost ~/projects/harbour</code></td><td>Opens a folder</td></tr><tr><td><code>outpost ssh ada@pier</code></td><td>Opens your home folder on a remote host</td></tr><tr><td><code>outpost ssh ada@pier:/home/ada/harbour</code></td><td>Opens a folder on a remote host</td></tr><tr><td><code>outpost ssh pier</code></td><td>Opens a host with a <a href="remote.html#give-a-short-name-to-a-host">short name</a></td></tr><tr><td><code>outpost --restore</code></td><td>Opens the last folder again</td></tr><tr><td><code>outpost open &lt;folder&gt;</code></td><td>Adds a folder to the open window and shows it</td></tr></tbody></table></div>
 <h2 id="open-a-file-in-the-window">Open a file in the window<a class="anchor" href="#open-a-file-in-the-window" aria-label="Link to this section"></a></h2>
 <pre tabindex="0"><code>outpost open report.py
 outpost open report.py:12
@@ -87,7 +87,7 @@ outpost block call "$id" snapshot '{"lines":40}' --raw</code></pre>
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="packages.html"><span>Previous</span>Packages</a><a rel="next" href="problems.html"><span>Next</span>Problems and answers</a></nav>
       <footer>
-        <p>This manual is for outpost 0.13.0.</p>
+        <p>This manual is for outpost 0.13.1.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/command-line.md">Source of this page</a></li>

@@ -48,14 +48,19 @@
 <p>outpost can work on a folder that is on a different computer. The files, the terminals and the language servers stay on that computer. The window is on your computer.</p>
 <p>If the network stops, your programs continue. outpost connects again automatically.</p>
 <h2 id="open-a-folder-on-a-remote-host">Open a folder on a remote host<a class="anchor" href="#open-a-folder-on-a-remote-host" aria-label="Link to this section"></a></h2>
-<p>You must be able to connect to the host with <code>ssh</code>. outpost uses your SSH keys and your SSH configuration.</p>
+<p>outpost uses the <code>ssh</code> program of your computer, with your SSH keys and your SSH configuration.</p>
 <p>From a terminal:</p>
-<pre tabindex="0"><code>outpost ssh ada@pier:/home/ada/harbour</code></pre>
+<pre tabindex="0"><code>outpost ssh ada@pier</code></pre>
+<p>This opens your home folder on the host. To open a different folder, add it: <code>outpost ssh ada@pier:/home/ada/harbour</code>.</p>
 <p>From the window:</p>
-<ol><li>Click the name of the folder at the top left of the window.</li><li>Click <b>Add workspace</b> (the plus symbol).</li><li>Type a name.</li><li>Type the target, such as <code>ada@pier:/home/ada/harbour</code>.</li><li>Click <b>Save</b>.</li><li>Click the new workspace.</li></ol>
+<ol><li>Click the name of the folder at the top left of the window.</li><li>Click <b>Add workspace</b> (the plus symbol).</li><li>Type a name.</li><li>Type the target, such as <code>ada@pier</code> or <code>ada@pier:/home/ada/harbour</code>.</li><li>Click <b>Save</b>.</li><li>Click the new workspace.</li></ol>
 <figure><a href="images/workspace-form.webp"><img src="images/workspace-form.webp" width="460" height="330" loading="lazy" alt="The form for a new workspace"></a></figure>
 <figure><a href="images/remote.webp"><img src="images/remote.webp" width="1120" height="720" loading="lazy" alt="The window with a workspace on a remote host"></a><figcaption>The status bar shows the name of the host.</figcaption></figure>
 <p>The first time, outpost installs its daemon on the host. No other steps are necessary.</p>
+<h3 id="the-questions-of-ssh">The questions of SSH<a class="anchor" href="#the-questions-of-ssh" aria-label="Link to this section"></a></h3>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">What SSH wants</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>Is the key of this new host correct?</td><td>Compare the fingerprint with the fingerprint of the host. If they are the same, click <b>Connect</b>. outpost asks this one time for each host.</td></tr><tr><td>Your password</td><td>Type your password for the host.</td></tr><tr><td>The passphrase of your SSH key</td><td>Type the passphrase of the key file.</td></tr><tr><td>A one-time code, or something else</td><td>Type what the host wants.</td></tr></tbody></table></div>
+<p>outpost keeps a password or a passphrase until the window closes. It does not write them to the disk. outpost asks for a one-time code again for each connection, and a window uses some connections at the same time. Thus an SSH key is better for these hosts.</p>
+<p>If the key of a host changes, outpost does not connect. It shows which line of your <code>known_hosts</code> file has the old key.</p>
 <div class="table" tabindex="0"><table><thead><tr><th scope="col">Host</th><th scope="col">What is necessary</th></tr></thead><tbody><tr><td>Linux</td><td>x86-64 or ARM64</td></tr><tr><td>macOS</td><td><b>Remote Login</b> must be on in the system settings</td></tr><tr><td>Windows</td><td>The OpenSSH server must be on in the system settings</td></tr></tbody></table></div>
 <div class="note caution" role="note"><p class="note-kind">Caution</p><p>The daemon on the host must have the same version as the window. If an old daemon runs, outpost asks before it replaces it. The replacement stops all programs in the terminals of that host.</p></div>
 <h2 id="give-a-short-name-to-a-host">Give a short name to a host<a class="anchor" href="#give-a-short-name-to-a-host" aria-label="Link to this section"></a></h2>
@@ -87,7 +92,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="agents.html"><span>Previous</span>Agents</a><a rel="next" href="workspaces.html"><span>Next</span>Workspaces and trust</a></nav>
       <footer>
-        <p>This manual is for outpost 0.13.0.</p>
+        <p>This manual is for outpost 0.13.1.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/remote.md">Source of this page</a></li>

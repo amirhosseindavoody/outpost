@@ -56,7 +56,8 @@
 <p>outpost uses the shortcut before the program. Click <b>More</b> in the terminal panel and select <b>Send every key to the shell</b>. Press <span class="keys"><kbd>Esc</kbd></span> to stop this.</p>
 <h2 id="outpost-cannot-connect-to-a-remote-host">outpost cannot connect to a remote host<a class="anchor" href="#outpost-cannot-connect-to-a-remote-host" aria-label="Link to this section"></a></h2>
 <ol><li>Open a terminal on your computer.</li><li>Connect with <code>ssh</code> to the same host.</li><li>If <code>ssh</code> shows an error, correct it first.</li><li>In outpost, click <b>Retry</b>.</li></ol>
-<p>outpost cannot type a password for you. Use an SSH key, or an SSH agent that has the key.</p>
+<p>If the message says that the SSH key of the host is not the same as before, ask the person who controls the host. If the new key is correct, remove the old line from your <code>known_hosts</code> file. The message shows where the line is.</p>
+<p>To let outpost ask for a password, OpenSSH 8.4 or later is necessary on your computer. On Windows, 8.1 is sufficient. The command <code>ssh -V</code> shows the version. With an older version, use an SSH key.</p>
 <h2 id="outpost-asks-to-replace-the-daemon">outpost asks to replace the daemon<a class="anchor" href="#outpost-asks-to-replace-the-daemon" aria-label="Link to this section"></a></h2>
 <p>The daemon on the host has a different version. Click <b>Replace and connect</b> to install the correct version. This stops the programs in the terminals of that host. Click <b>Cancel</b> to keep them.</p>
 <h2 id="my-shortcut-does-not-work">My shortcut does not work<a class="anchor" href="#my-shortcut-does-not-work" aria-label="Link to this section"></a></h2>
@@ -72,7 +73,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="command-line.html"><span>Previous</span>Command line</a><a rel="next" href="shortcuts.html"><span>Next</span>Shortcuts</a></nav>
       <footer>
-        <p>This manual is for outpost 0.13.0.</p>
+        <p>This manual is for outpost 0.13.1.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/problems.md">Source of this page</a></li>
