@@ -12,7 +12,7 @@ const MOST = 2_000;
 
 /** Where `#fff` is a color for sure; elsewhere three digits are as likely an issue's number. */
 const STYLES = /\.(css|scss|sass|less|styl|html?|svg|vue|svelte|astro)$/i;
-const COLOR = /(?<![\w&/#-])#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])|(?<![\w-])(?:rgb|hsl)a?\([^()]{5,60}\)/gi;
+const COLOR = /(?<![\w&/#-])#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])|(?<![\w-])(?:rgb|hsl)a?\([^()\n]{5,60}\)/iy;
 
 const unit = (value: number) => Math.min(1, Math.max(0, value));
 const byte = (value: number) => Math.min(255, Math.max(0, Math.round(value)));
@@ -80,23 +80,45 @@ export function writeLike(text: string, color: Rgba): string {
   return commas ? `${name}a(${parts.join(", ")}, ${alpha})` : `${name}(${parts.join(" ")} / ${alpha})`;
 }
 
+/** Where a color can begin. This runs at every key, and `indexOf` is many times faster than a pattern. */
+function candidates(text: string): number[] {
+  const small = text.toLowerCase();
+  // A few letters get longer in lower case, and then the places would be wrong.
+  const searched = small.length === text.length ? small : text;
+  const found: number[] = [];
+  for (const [start, next] of [["#", /[0-9a-f]/i], ["rgb", /[(a]/i], ["hsl", /[(a]/i]] as const) {
+    for (let at = searched.indexOf(start); at !== -1; at = searched.indexOf(start, at + 1)) {
+      if (next.test(searched[at + start.length] ?? "")) found.push(at);
+    }
+  }
+  return found.sort((one, other) => one - other);
+}
+
 /** The colors in a file's text, from the top. */
 export function findColors(path: string, text: string): ColorText[] {
   if (text.length > MOST_TEXT) return [];
   const styles = STYLES.test(path);
   const found: ColorText[] = [];
-  const lines = text.split("\n");
-  for (let line = 0; line < lines.length && found.length < MOST; line++) {
-    const content = lines[line]!;
-    if (content.length > LONGEST_LINE || !/#|rgb|hsl/i.test(content)) continue;
-    for (const match of content.matchAll(COLOR)) {
-      const written = match[0];
-      const quoted = /["'`]/.test(content[match.index - 1] ?? "");
-      if (match[1] && match[1].length < 6 && !styles && !quoted) continue;
-      const color = parseColor(written);
-      if (!color) continue;
-      found.push({ range: { start: { line, column: match.index }, end: { line, column: match.index + written.length } }, text: written, color });
+  let line = 0;
+  let start = 0;
+  let end = text.indexOf("\n");
+  for (const at of candidates(text)) {
+    if (found.length >= MOST) break;
+    for (; end !== -1 && end < at; end = text.indexOf("\n", start)) {
+      line++;
+      start = end + 1;
     }
+    if ((end === -1 ? text.length : end) - start > LONGEST_LINE) continue;
+    COLOR.lastIndex = at;
+    const match = COLOR.exec(text);
+    if (!match) continue;
+    const written = match[0];
+    const quoted = /["'`]/.test(text[at - 1] ?? "");
+    if (match[1] && match[1].length < 6 && !styles && !quoted) continue;
+    const color = parseColor(written);
+    if (!color) continue;
+    const column = at - start;
+    found.push({ range: { start: { line, column }, end: { line, column: column + written.length } }, text: written, color });
   }
   return found;
 }

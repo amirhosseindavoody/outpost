@@ -222,7 +222,6 @@ function App() {
   const goToLineText = signal("");
   const projectMenuOpen = signal(false);
   const editorStatus = signal<EditorStatusInfo>({
-    cursor: null,
     language: null,
     errorCount: 0,
     warningCount: 0,
@@ -2157,8 +2156,9 @@ function App() {
   });
   /** Where the caret is, and how much is selected. */
   const cursorLabel = () => {
-    const cursor = editorStatus().cursor;
-    if (!cursor) return "";
+    const path = editor.active()?.path;
+    if (!path) return "";
+    const cursor = editor.cursors()[path] ?? { line: 1, column: 1 };
     const at = t("status.cursor", { line: cursor.line, column: cursor.column });
     const selections = editor.selections(editor.selected() ?? "") ?? [];
     if (selections.length > 1) return `${selections.length} cursors`;
@@ -4747,7 +4747,7 @@ function App() {
             <If when={editor.viewReadOnly()}>
               <StatusItem testID="status-view-readonly" label={t("status.readOnlyView")} text={t("status.readOnlyView")} onPress={() => runCommandById("editor-toggle-readonly")} />
             </If>
-            <If when={editor.active() && editorStatus().cursor && !isBlockPath(editor.selected() ?? "")}>
+            <If when={editor.active() && !isBlockPath(editor.selected() ?? "")}>
               <Popover
                 open={goToLineOpen()}
                 onOpenChange={({ open }) => goToLineOpen.set(open)}

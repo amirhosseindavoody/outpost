@@ -26,7 +26,8 @@ export type LineHunk = {
   contextAfter: string[];
 };
 
-const MAX_LCS_CELLS = 2_500_000;
+/** Two texts that share lines in so different an order that more of them than this must go or come show one large change. */
+const MAX_CHANGES = 1_000;
 
 export function isDiffTabId(id: string): boolean {
   return id.startsWith("diff:");
@@ -79,6 +80,83 @@ export function splitGitLines(text: string): { lines: string[]; trailingNewline:
 
 type RawOp = { kind: "eq" | "del" | "ins"; oldLine?: number; newLine?: number };
 
+/**
+ * How far one can get from the end of both lists with 0, 1, 2... lines deleted or
+ * added (Myers' algorithm, from the end): `reach[d][(k + d) / 2]` is the most old
+ * lines that `d` changes leave behind, where that is `k` more than the new lines.
+ * The work grows with the changes and not with the lines between them. Null when
+ * it would take more than MAX_CHANGES.
+ */
+function reachFromEnd(before: Int32Array, after: Int32Array): Int32Array[] | null {
+  const oldCount = before.length;
+  const newCount = after.length;
+  const reach: Int32Array[] = [];
+  for (let d = 0; d <= Math.min(MAX_CHANGES, oldCount + newCount); d++) {
+    const row = new Int32Array(d + 1).fill(-1);
+    const last = reach[d - 1];
+    for (let at = Math.max(0, d - newCount); at <= d - Math.max(0, d - oldCount); at++) {
+      const k = 2 * at - d;
+      let x = 0;
+      if (last) {
+        const added = at < d ? last[at]! : -1;
+        const deleted = at > 0 && last[at - 1]! >= 0 ? last[at - 1]! + 1 : -1;
+        x = added > deleted ? added : deleted;
+      }
+      if (x < 0) continue;
+      // Not past the start of either list.
+      x = Math.min(x, oldCount, newCount + k);
+      let y = x - k;
+      while (x < oldCount && y < newCount && before[oldCount - 1 - x] === after[newCount - 1 - y]) {
+        x++;
+        y++;
+      }
+      row[at] = x;
+      if (x === oldCount && y === newCount) {
+        reach.push(row);
+        return reach;
+      }
+    }
+    reach.push(row);
+  }
+  return null;
+}
+
+/** Adds the shortest way from `oldLines` to `newLines`, which begin at line `start` of both files. */
+function diffMiddle(ops: RawOp[], oldLines: string[], newLines: string[], start: number) {
+  // Only lines that both have can stay. Numbers compare faster than lines.
+  const ids = new Map<string, number>();
+  const inOld = new Set(oldLines);
+  for (const line of newLines) if (inOld.has(line) && !ids.has(line)) ids.set(line, ids.size);
+  const shared = (lines: string[]) => lines.flatMap((line, at) => ids.has(line) ? [at] : []);
+  const oldAt = shared(oldLines);
+  const newAt = shared(newLines);
+  const before = Int32Array.from(oldAt, (at) => ids.get(oldLines[at]!)!);
+  const after = Int32Array.from(newAt, (at) => ids.get(newLines[at]!)!);
+  const reach = reachFromEnd(before, after);
+
+  let oldLine = 0;
+  let newLine = 0;
+  const changeUpTo = (oldEnd: number, newEnd: number) => {
+    while (oldLine < oldEnd) ops.push({ kind: "del", oldLine: start + oldLine++ });
+    while (newLine < newEnd) ops.push({ kind: "ins", newLine: start + newLine++ });
+  };
+  let left = reach ? reach.length - 1 : 0;
+  for (let i = 0, j = 0; reach && i < before.length && j < after.length;) {
+    if (before[i] === after[j]) {
+      changeUpTo(oldAt[i++]!, newAt[j++]!);
+      ops.push({ kind: "eq", oldLine: start + oldLine++, newLine: start + newLine++ });
+      continue;
+    }
+    left--;
+    // Without the old line, is the rest still that much shorter?
+    const x = before.length - i - 1;
+    const at = (x - (after.length - j) + left) / 2;
+    if (at >= 0 && at <= left && reach[left]![at]! >= x) i++;
+    else j++;
+  }
+  changeUpTo(oldLines.length, newLines.length);
+}
+
 function diffSequence(oldLines: string[], newLines: string[]): RawOp[] {
   let prefix = 0;
   const minLen = Math.min(oldLines.length, newLines.length);
@@ -98,60 +176,13 @@ function diffSequence(oldLines: string[], newLines: string[]): RawOp[] {
     ops.push({ kind: "eq", oldLine: i, newLine: i });
   }
 
-  const midOldStart = prefix;
-  const midNewStart = prefix;
   const midOldLen = oldLines.length - prefix - suffix;
   const midNewLen = newLines.length - prefix - suffix;
 
   if (midOldLen === 0 && midNewLen === 0) {
     // Identical inside.
-  } else if (midOldLen * midNewLen > MAX_LCS_CELLS) {
-    for (let i = 0; i < midOldLen; i++) {
-      ops.push({ kind: "del", oldLine: midOldStart + i });
-    }
-    for (let j = 0; j < midNewLen; j++) {
-      ops.push({ kind: "ins", newLine: midNewStart + j });
-    }
   } else {
-    const cols = midNewLen + 1;
-    const dp = new Int32Array((midOldLen + 1) * cols);
-    for (let i = midOldLen - 1; i >= 0; i--) {
-      const rowOffset = i * cols;
-      const nextRowOffset = (i + 1) * cols;
-      const aLine = oldLines[midOldStart + i];
-      for (let j = midNewLen - 1; j >= 0; j--) {
-        if (aLine === newLines[midNewStart + j]) {
-          dp[rowOffset + j] = dp[nextRowOffset + j + 1] + 1;
-        } else {
-          const down = dp[nextRowOffset + j];
-          const right = dp[rowOffset + j + 1];
-          dp[rowOffset + j] = down >= right ? down : right;
-        }
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < midOldLen && j < midNewLen) {
-      if (oldLines[midOldStart + i] === newLines[midNewStart + j]) {
-        ops.push({ kind: "eq", oldLine: midOldStart + i, newLine: midNewStart + j });
-        i++;
-        j++;
-      } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
-        ops.push({ kind: "del", oldLine: midOldStart + i });
-        i++;
-      } else {
-        ops.push({ kind: "ins", newLine: midNewStart + j });
-        j++;
-      }
-    }
-    while (i < midOldLen) {
-      ops.push({ kind: "del", oldLine: midOldStart + i });
-      i++;
-    }
-    while (j < midNewLen) {
-      ops.push({ kind: "ins", newLine: midNewStart + j });
-      j++;
-    }
+    diffMiddle(ops, oldLines.slice(prefix, prefix + midOldLen), newLines.slice(prefix, prefix + midNewLen), prefix);
   }
 
   for (let k = 0; k < suffix; k++) {
