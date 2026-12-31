@@ -140,6 +140,12 @@ jobs:
       - uses: actions/checkout@v6
       - name: Get pixi and the tools
         uses: ./.github/actions/pixi
+      # LTO makes outpost.exe smaller and takes minutes of each build. Only the
+      # downloads need it. Before the cache, whose key holds this.
+      - name: Build outpost.exe without LTO
+        if: ${{ needs.plan.outputs.downloads != 'true' }}
+        shell: bash
+        run: echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v0-pixi

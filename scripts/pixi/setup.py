@@ -19,12 +19,23 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TOOLS = ROOT / ".pixi" / "tools"
 CARGO_XWIN = "0.25.0"
+# https://github.com/huacnlee/cargo: its release, and the SHA-256 of each archive.
+FAST_CARGO = "0.103.0-6"
+FAST_CARGO_ARCHIVES = {
+    ("linux", "x86_64"): ("x86_64-unknown-linux-gnu.tar.gz", "f372e8a1bc0b8d2839c3c3f43684de81d153ee3c33952767cb12abe127fe06ec"),
+    ("linux", "aarch64"): ("aarch64-unknown-linux-gnu.tar.gz", "2b3d75ad820ff5968b0a817e7973ab2d94338662b6231d1746abf0edb4d53766"),
+    ("darwin", "x86_64"): ("x86_64-apple-darwin.tar.gz", "71d9ed26988b67a7c606bfed6353c1646a8502f98036ec259a8c243f168c0843"),
+    ("darwin", "arm64"): ("aarch64-apple-darwin.tar.gz", "b3770f5ae0032577c6e66fb33902a81a467628c81a53099709d48daea47fe71a"),
+    ("win32", "AMD64"): ("x86_64-pc-windows-msvc.zip", "e96d8cd6e8a645958285b177d366fc4d23904552387fa59f13eb9e7da36509fd"),
+}
 
 
 class Missing(Exception):
@@ -61,6 +72,62 @@ def installed_by_cargo(name, version):
         return f'"{name} {version} (' in (TOOLS / ".crates2.json").read_text()
     except FileNotFoundError:
         return False
+
+
+class FastCargo:
+    """Jason Lee's Cargo, which keeps what it built for the next checkout.
+
+    The activation scripts put its folder on PATH, except on CI and when
+    OUTPOST_CARGO is `stock`. All it does is save time, so a computer that it
+    isn't made for, or can't download it, builds with conda-forge's Cargo.
+    """
+
+    folder = TOOLS / "fast-cargo"
+    stamp = folder / ".outpost-version"
+    failed = folder / ".outpost-failed"
+
+    def present(self):
+        if (sys.platform, platform.machine()) not in FAST_CARGO_ARCHIVES:
+            return True
+        if self.stamp.is_file() and self.stamp.read_text() == FAST_CARGO:
+            return True
+        # Not each time again, but a day later.
+        return self.failed.is_file() and time.time() - self.failed.stat().st_mtime < 86400
+
+    def install(self):
+        name, wanted = FAST_CARGO_ARCHIVES[sys.platform, platform.machine()]
+        self.folder.mkdir(parents=True, exist_ok=True)
+        # An older one must not go on under the new one's name.
+        self.stamp.unlink(missing_ok=True)
+        try:
+            archive = fetch(f"https://github.com/huacnlee/cargo/releases/download/v{FAST_CARGO}/cargo-{FAST_CARGO}-{name}")
+        except Missing as problem:
+            return self.go_without(problem)
+        if hashlib.sha256(archive).hexdigest() != wanted:
+            raise Missing(f"cargo-{FAST_CARGO}-{name} is not the file that scripts/pixi/setup.py expects.")
+        program = self.folder / ("cargo.exe" if os.name == "nt" else "cargo")
+        if name.endswith(".zip"):
+            with zipfile.ZipFile(io.BytesIO(archive)) as packed:
+                content = packed.read(program.name)
+        else:
+            with tarfile.open(fileobj=io.BytesIO(archive)) as packed:
+                content = packed.extractfile(program.name).read()
+        # Tried, then put in place at once: another terminal may be building with the old one.
+        fresh = self.folder / f"new-{program.name}"
+        fresh.write_bytes(content)
+        fresh.chmod(0o755)
+        try:
+            answer(str(fresh), "--version")
+        except (OSError, subprocess.CalledProcessError):
+            fresh.unlink()
+            return self.go_without("Jason Lee's Cargo doesn't run on this system, which may be too old for it.")
+        fresh.replace(program)
+        self.failed.unlink(missing_ok=True)
+        self.stamp.write_text(FAST_CARGO)
+
+    def go_without(self, problem):
+        say(f"{problem}\nGoing on without it, so building in a new checkout takes longer.")
+        self.failed.touch()
 
 
 class GtkFiles:
@@ -214,6 +281,9 @@ def fetch(url):
 def needed(environment):
     if environment == "lite":
         return
+    # First, so that it builds the rest.
+    if os.environ.get("OUTPOST_FAST_CARGO"):
+        yield FastCargo()
     if sys.platform == "win32":
         yield VisualStudio()
     if sys.platform == "darwin":
