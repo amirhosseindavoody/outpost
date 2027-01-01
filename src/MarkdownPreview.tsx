@@ -239,7 +239,7 @@ function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code:
           </View>
         </Scroll>
       ) : (
-        <Scroll horizontal contentStyle={{ padding: space.comfy, flexDirection: "row", minWidth: Math.max(0, cardWidth() - 2), justifyContent: "center" }}>
+        <Scroll horizontal contentStyle={{ padding: space.comfy, flexDirection: "row", minWidth: Math.max(0, cardWidth() - 2 - 2 * space.comfy), justifyContent: "center" }}>
           <View testID="mermaid-open" role="imagebutton" accessibilityLabel={t("preview.enlarge")} style={{ cursor: "zoom-in" }}
             onPress={() => props.onPicture({ ...drawn()!, name: "Mermaid" })}>
             <Image

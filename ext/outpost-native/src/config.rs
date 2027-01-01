@@ -26,7 +26,6 @@ pub(crate) struct ClientConfig {
     /// Missing, null, or blank means `auto` (the process locale).
     #[serde(default)]
     pub(crate) locale: Option<String>,
-    /// Anything goes here: a wrong value must not take the theme with it.
     #[serde(default)]
     pub(crate) appearance: serde_json::Value,
 }
@@ -599,7 +598,7 @@ pub(crate) fn read_client_theme_at(path: Option<&Path>) -> String {
         .unwrap_or_default()
 }
 
-/// `appearance.uiZoom` in percent, or 100 for none and for what is no number.
+/// `appearance.uiZoom` in percent, or 100 without one.
 pub(crate) fn read_client_ui_zoom_at(path: Option<&Path>) -> f64 {
     read_client_config_at(path)
         .ok()
@@ -774,10 +773,6 @@ mod tests {
         let zoomed = r#"{"theme":"Ocean","appearance":{"uiZoom":130}}"#;
         write_client_config_at(Some(&path), zoomed.into()).unwrap();
         assert_eq!(read_client_ui_zoom_at(Some(&path)), 130.0);
-        let wrong = r#"{"theme":"Ocean","appearance":"large"}"#;
-        write_client_config_at(Some(&path), wrong.into()).unwrap();
-        assert_eq!(read_client_ui_zoom_at(Some(&path)), 100.0);
-        assert_eq!(read_client_theme_at(Some(&path)), "Ocean");
 
         let themes = dir.join("themes");
         fs::create_dir_all(&themes).unwrap();

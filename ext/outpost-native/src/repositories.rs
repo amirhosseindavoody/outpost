@@ -2,7 +2,7 @@
 //! file is in, or else the one the window shows.
 
 use crate::connection::{GIT_CLIENT, background_request};
-use outpost_protocol::{GitRequest, Request};
+use outpost_protocol::{GitDiffRef, GitRequest, Request};
 use std::sync::{LazyLock, Mutex};
 
 #[derive(Default)]
@@ -82,6 +82,18 @@ impl Repositories {
             .max_by_key(|folder| folder.len())
             .map_or("", String::as_str)
     }
+}
+
+/// Sends a Git request whose answer says nothing more than that it worked.
+pub(crate) async fn git_done(request: Request) -> Result<(), String> {
+    git_request(request).await.map(|_| ())
+}
+
+pub(crate) fn git_ref(json: Option<String>) -> Result<Option<GitDiffRef>, String> {
+    json.filter(|text| !text.trim().is_empty())
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|error| format!("Invalid Git ref: {error}"))
 }
 
 #[cfg(test)]

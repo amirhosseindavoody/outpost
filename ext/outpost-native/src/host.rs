@@ -6,7 +6,7 @@ use crate::config::*;
 use crate::connection::*;
 use crate::devcontainer::*;
 use crate::agents::{agent_mock_enabled, command_visible};
-use crate::repositories::git_request;
+use crate::repositories::{git_done, git_ref, git_request};
 use crate::terminal::terminal_text;
 use nsh_core::prelude::*;
 use outpost::remote;
@@ -16,7 +16,7 @@ use outpost::{
     stop_local_daemon, stop_ssh_daemon,
 };
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, GitDiffRef, GitHunkAction, LspFeature,
+    BufferRefreshAction, BufferRevision, GitHunkAction, LspFeature,
     LspPosition, LspServerAction, Request, Response, TerminalSize,
 };
 use serde::Serialize;
@@ -102,18 +102,6 @@ pub(crate) fn workspace_config_request(request: Request) -> Result<String, Strin
 /// Lists and reads files in the connected workspace.
 #[module]
 pub struct WorkspaceHost;
-
-/// Sends a Git request whose answer says nothing more than that it worked.
-async fn git_done(request: Request) -> Result<(), String> {
-    git_request(request).await.map(|_| ())
-}
-
-fn git_ref(json: Option<String>) -> Result<Option<GitDiffRef>, String> {
-    json.filter(|text| !text.trim().is_empty())
-        .map(|text| serde_json::from_str(&text))
-        .transpose()
-        .map_err(|error| format!("Invalid Git ref: {error}"))
-}
 
 #[module]
 impl WorkspaceHost {

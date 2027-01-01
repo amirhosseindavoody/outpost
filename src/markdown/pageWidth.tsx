@@ -74,7 +74,7 @@ export function SizedPage(props: { children: (margin: () => number) => JSX.Eleme
         }}
       >
         <View class="opacity-0 group-hover:opacity-100 group-active:opacity-100" style={{ width: 2, height: "100%", backgroundColor: colors.primary, ...colorTransition() }} />
-        <View class="group-hover:opacity-0" style={{ position: "absolute", width: px(3), height: px(36), borderRadius: px(2), backgroundColor: colors.border }} />
+        <View class="group-hover:opacity-0 group-active:opacity-0" style={{ position: "absolute", width: px(3), height: px(36), borderRadius: px(2), backgroundColor: colors.border }} />
       </View>
     );
   }

@@ -1,6 +1,5 @@
 import { endsHold, holdMenu } from "./ui/holdMenu";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { PanelHeader } from "./ui";
 import { Clipboard, List, Scroll, Text, View, computed, effect, keymap, openUrl, signal } from "nsh";
 import { Button, DiffView, Input, Popover, TextView } from "nsh/base";
 import type { JSX } from "nsh";
@@ -9,7 +8,7 @@ import { resolveMarkdownTarget } from "./MarkdownPreview";
 import { Icon, IconButton, type IconName } from "./Icon";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
-import { Appear, popoverStyle } from "./ui";
+import { Appear, PanelHeader, popoverStyle } from "./ui";
 import {
   agentAcceptsModel,
   agentModelChoices,
