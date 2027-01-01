@@ -46,7 +46,7 @@
         <p class="mark">Chapter 3</p><h1>The window</h1>
         <p class="summary">The parts of the window, the command palette, and the size of the text.</p>
 <figure><a href="images/window-parts.webp"><img src="images/window-parts.webp" width="1120" height="720" loading="lazy" alt="The parts of the window with numbers"></a><figcaption>The parts of the window.</figcaption></figure>
-<div class="table" tabindex="0"><table><thead><tr><th scope="col">Number</th><th scope="col">Part</th><th scope="col">What it does</th></tr></thead><tbody><tr><td>1</td><td>Sidebar button and workspace menu</td><td>Shows or hides the sidebar. Opens a different workspace.</td></tr><tr><td>2</td><td>Command palette</td><td>Finds commands and files by name.</td></tr><tr><td>3</td><td>Activity bar</td><td>Selects what the sidebar shows.</td></tr><tr><td>4</td><td>Sidebar</td><td>Shows the explorer, source control, agents or search.</td></tr><tr><td>5</td><td>Dock</td><td>Shows files and other blocks as tabs.</td></tr><tr><td>6</td><td>Terminal panel</td><td>Shows your terminals.</td></tr><tr><td>7</td><td>Status bar</td><td>Shows data about the workspace and the open file.</td></tr></tbody></table></div>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Number</th><th scope="col">Part</th><th scope="col">What it does</th></tr></thead><tbody><tr><td>1</td><td>Sidebar button and workspace menu</td><td>Shows or hides the sidebar. Opens a different workspace.</td></tr><tr><td>2</td><td>Command palette</td><td>Finds commands and files by name.</td></tr><tr><td>3</td><td>Activity bar</td><td>Selects what the sidebar shows.</td></tr><tr><td>4</td><td>Sidebar</td><td>Shows the explorer, source control, agents or search.</td></tr><tr><td>5</td><td>Dock</td><td>Shows files and other blocks as tabs.</td></tr><tr><td>6</td><td>Terminal panel</td><td>Shows your terminals.</td></tr><tr><td>7</td><td>Status bar</td><td>Shows data about the workspace and the open file.</td></tr><tr><td>8</td><td>Second sidebar</td><td>Shows the list of workspaces.</td></tr></tbody></table></div>
 <p>Drag the edge of the sidebar to change its width. Drag the top edge of the terminal panel to change its height.</p>
 <h2 id="use-the-command-palette">Use the command palette<a class="anchor" href="#use-the-command-palette" aria-label="Link to this section"></a></h2>
 <p>The command palette has all commands. If you do not know where a function is, look here first.</p>
@@ -55,8 +55,19 @@
 <p>Press <span class="keys"><kbd>Esc</kbd></span> to close the palette. The chapter <a href="commands.html">Commands</a> has a list of all commands.</p>
 <h2 id="use-the-activity-bar">Use the activity bar<a class="anchor" href="#use-the-activity-bar" aria-label="Link to this section"></a></h2>
 <p>The activity bar is at the left edge of the window.</p>
-<div class="table" tabindex="0"><table><thead><tr><th scope="col">View</th><th scope="col">What it shows</th><th scope="col">Shortcut</th></tr></thead><tbody><tr><td><b>Explorer</b></td><td>The files and folders of the workspace</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>B</kbd></span></td></tr><tr><td><b>Source Control</b></td><td>Your changes, the commits and the branches</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></span></td></tr><tr><td><b>Agents</b></td><td>The sessions with coding agents</td><td></td></tr><tr><td><b>Search in workspace</b></td><td>Text in all files</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></span></td></tr><tr><td><b>Tours</b></td><td>Guided tours of the code, if the workspace has some</td><td></td></tr><tr><td><b>Settings</b></td><td>The settings, as a tab in the dock</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>,</kbd></span></td></tr></tbody></table></div>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">View</th><th scope="col">What it shows</th><th scope="col">Shortcut</th></tr></thead><tbody><tr><td><b>Explorer</b></td><td>The files and folders of the workspace</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>B</kbd></span></td></tr><tr><td><b>Source Control</b></td><td>Your changes, the commits and the branches</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></span></td></tr><tr><td><b>Agents</b></td><td>The sessions with coding agents</td><td></td></tr><tr><td><b>Search in workspace</b></td><td>Text in all files</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></span></td></tr><tr><td><b>Tours</b></td><td>Guided tours of the code, if the workspace has some</td><td></td></tr><tr><td><b>Workspaces</b></td><td>All your workspaces. This view is in the second sidebar at first.</td><td></td></tr><tr><td><b>Settings</b></td><td>The settings, as a tab in the dock</td><td><span class="keys"><kbd>Ctrl</kbd>+<kbd>,</kbd></span></td></tr></tbody></table></div>
 <p>A number on <b>Source Control</b> is the number of changed files. A dot on <b>Agents</b> tells you that an agent waits for your answer.</p>
+<h2 id="go-to-a-different-workspace">Go to a different workspace<a class="anchor" href="#go-to-a-different-workspace" aria-label="Link to this section"></a></h2>
+<p>The second sidebar is at the right edge of the window. It shows all your workspaces. The name of the host is at the right of a remote workspace.</p>
+<ul><li>Click a workspace to open it in this window.</li><li>Click <b>Add workspace</b> (the plus sign) to add a workspace.</li><li>Point at a workspace to see the buttons that edit it or remove it from the list.</li></ul>
+<p>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd></span> to show or hide the second sidebar.</p>
+<h2 id="move-a-view">Move a view<a class="anchor" href="#move-a-view" aria-label="Link to this section"></a></h2>
+<p>You can drag each view of the activity bar to a different place. Drag its icon, or drag the title at the top of the view.</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Where you drop it</th><th scope="col">What occurs</th></tr></thead><tbody><tr><td>On a different view</td><td>The two views show together, one above the other.</td></tr><tr><td>At the right edge of the window</td><td>The view goes to the second sidebar.</td></tr><tr><td>On the activity bar</td><td>The view gets its own icon.</td></tr><tr><td>Between two icons</td><td>The icon moves there.</td></tr></tbody></table></div>
+<p>A blue area shows where the view will go. Press <span class="keys"><kbd>Esc</kbd></span> to stop.</p>
+<figure><a href="images/move-view.webp"><img src="images/move-view.webp" width="460" height="700" loading="lazy" alt="Source Control on its way to a position below the explorer"></a><figcaption>Drop the view in the blue area.</figcaption></figure>
+<p>When two views show together, click the title of a view to close it or to open it again. Drag the line between the views to change their heights.</p>
+<p>To move a view without a drag, right-click its icon or its title and select a place. To put all views back, select <b>Reset the places of the views</b> in the same menu.</p>
 <h2 id="read-the-status-bar">Read the status bar<a class="anchor" href="#read-the-status-bar" aria-label="Link to this section"></a></h2>
 <p>The left side is about the workspace. The right side is about the open file. An item shows only when it has something to tell you.</p>
 <figure><a href="images/status-left.webp"><img src="images/status-left.webp" width="300" height="28" loading="lazy" alt="The left side of the status bar"></a><figcaption>The left side.</figcaption></figure>
@@ -77,7 +88,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="install.html"><span>Previous</span>Install and start</a><a rel="next" href="open.html"><span>Next</span>Open files and move between them</a></nav>
       <footer>
-        <p>This manual is for outpost 0.13.1.</p>
+        <p>This manual is for outpost 0.14.0.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/window.md">Source of this page</a></li>
@@ -85,7 +96,7 @@
         </ul>
       </footer>
     </main>
-    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#use-the-command-palette">Use the command palette</a></li><li><a href="#use-the-activity-bar">Use the activity bar</a></li><li><a href="#read-the-status-bar">Read the status bar</a></li><li><a href="#use-the-dashboard">Use the dashboard</a></li><li><a href="#change-the-size-of-the-text">Change the size of the text</a></li><li><a href="#answer-a-message-bar">Answer a message bar</a></li></ul></nav></aside>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#use-the-command-palette">Use the command palette</a></li><li><a href="#use-the-activity-bar">Use the activity bar</a></li><li><a href="#go-to-a-different-workspace">Go to a different workspace</a></li><li><a href="#move-a-view">Move a view</a></li><li><a href="#read-the-status-bar">Read the status bar</a></li><li><a href="#use-the-dashboard">Use the dashboard</a></li><li><a href="#change-the-size-of-the-text">Change the size of the text</a></li><li><a href="#answer-a-message-bar">Answer a message bar</a></li></ul></nav></aside>
   </div>
 </body>
 </html>

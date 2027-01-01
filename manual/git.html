@@ -49,10 +49,10 @@
 <figure><a href="images/source-control.webp"><img src="images/source-control.webp" width="420" height="720" loading="lazy" alt="Source control with changes and the commit graph"></a></figure>
 <h2 id="look-at-your-changes">Look at your changes<a class="anchor" href="#look-at-your-changes" aria-label="Link to this section"></a></h2>
 <p>Click a file in the list to see its changes. The old text is on the left side and the new text is on the right side.</p>
-<figure><a href="images/diff.webp"><img src="images/diff.webp" width="1060" height="190" loading="lazy" alt="The changes in one file, side by side"></a></figure>
+<figure><a href="images/diff.webp"><img src="images/diff.webp" width="827" height="190" loading="lazy" alt="The changes in one file, side by side"></a></figure>
 <div class="table" tabindex="0"><table><thead><tr><th scope="col">Button</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><b>Previous change</b>, <b>Next change</b></td><td>Goes to a change</td></tr><tr><td><b>Edit the file here</b></td><td>Lets you change the new text</td></tr><tr><td><b>Show in one column</b></td><td>Shows the old and the new lines together</td></tr><tr><td><b>Open file</b></td><td>Opens the file in the editor</td></tr></tbody></table></div>
 <p>To see all changes in one tab, select <b>Git: Open all changes</b> in the command palette.</p>
-<figure><a href="images/all-changes.webp"><img src="images/all-changes.webp" width="1060" height="420" loading="lazy" alt="All changes in one tab"></a></figure>
+<figure><a href="images/all-changes.webp"><img src="images/all-changes.webp" width="827" height="420" loading="lazy" alt="All changes in one tab"></a></figure>
 <h2 id="make-a-commit">Make a commit<a class="anchor" href="#make-a-commit" aria-label="Link to this section"></a></h2>
 <ol><li>Point at a file in <b>Changes</b>.</li><li>Click <b>Stage changes</b> (the plus symbol). The file moves to <b>Staged</b>.</li><li>Do steps 1 and 2 for each file.</li><li>Type a message in the box at the top.</li><li>Press <span class="keys"><kbd>Enter</kbd></span>.</li></ol>
 <p>To stage only one part of a file, open its changes. Point at the part and click <b>Stage this change</b>.</p>
@@ -73,15 +73,15 @@
 <h2 id="look-at-the-history">Look at the history<a class="anchor" href="#look-at-the-history" aria-label="Link to this section"></a></h2>
 <p><b>Graph</b> at the bottom of the view shows the commits of all branches. Click a commit to see its files.</p>
 <div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>See the full history</td><td>Click <b>More</b> and select <b>Show history</b>.</td></tr><tr><td>See the history of one file</td><td>Open the file. Then select <b>Git: Show file history</b> in the command palette.</td></tr><tr><td>See all changes of a commit</td><td>Point at the commit and click <b>Open every file of this commit in one tab</b>.</td></tr><tr><td>Compare a commit with your files</td><td>Point at the commit and click <b>Compare this commit with the working tree</b>.</td></tr></tbody></table></div>
-<figure><a href="images/history.webp"><img src="images/history.webp" width="811" height="430" loading="lazy" alt="The history of the repository"></a></figure>
+<figure><a href="images/history.webp"><img src="images/history.webp" width="578" height="430" loading="lazy" alt="The history of the repository"></a></figure>
 <h2 id="see-who-changed-a-line">See who changed a line<a class="anchor" href="#see-who-changed-a-line" aria-label="Link to this section"></a></h2>
 <p>The status bar shows who changed the line of the cursor last. Click it to open the commit.</p>
 <p>To show this for all lines, select <b>Git: Show or hide who wrote each line</b> in the command palette.</p>
-<figure><a href="images/blame.webp"><img src="images/blame.webp" width="829" height="470" loading="lazy" alt="The names of the authors beside the lines"></a></figure>
+<figure><a href="images/blame.webp"><img src="images/blame.webp" width="596" height="470" loading="lazy" alt="The names of the authors beside the lines"></a></figure>
 <h2 id="solve-a-merge-conflict">Solve a merge conflict<a class="anchor" href="#solve-a-merge-conflict" aria-label="Link to this section"></a></h2>
 <p>When a merge stops, the files with a conflict show in the list.</p>
 <ol><li>Click a file with a conflict.</li><li>Click <b>Current</b>, <b>Incoming</b>, <b>Both</b> or <b>Base</b> in the bar above the text.</li><li>Go to the next conflict and do step 2 again.</li><li>Save the file.</li><li>Stage the file.</li><li>Make a commit.</li></ol>
-<figure><a href="images/conflict.webp"><img src="images/conflict.webp" width="829" height="440" loading="lazy" alt="The merge bar above a conflict"></a></figure>
+<figure><a href="images/conflict.webp"><img src="images/conflict.webp" width="596" height="440" loading="lazy" alt="The merge bar above a conflict"></a></figure>
 <h2 id="use-worktrees">Use worktrees<a class="anchor" href="#use-worktrees" aria-label="Link to this section"></a></h2>
 <p>A worktree is a second folder for the same repository, with a different branch. With worktrees, you can work on two branches at the same time.</p>
 <ol><li>Select <b>Git: New worktree</b> in the command palette.</li><li>Type the name of the branch.</li><li>If it is a new branch, set <b>Create new branch</b>.</li><li>Type a path for the folder.</li><li>Click <b>Create</b>.</li></ol>
@@ -92,7 +92,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="folders.html"><span>Previous</span>Work with files and folders</a><a rel="next" href="terminal.html"><span>Next</span>Terminals</a></nav>
       <footer>
-        <p>This manual is for outpost 0.13.1.</p>
+        <p>This manual is for outpost 0.14.0.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/git.md">Source of this page</a></li>

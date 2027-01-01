@@ -71,14 +71,14 @@
 <div class="note note" role="note"><p class="note-kind">Note</p><p><b>Run</b> works only in a <a href="workspaces.html#trust-a-workspace">trusted</a> workspace.</p></div>
 <h2 id="see-which-programs-wait-for-you">See which programs wait for you<a class="anchor" href="#see-which-programs-wait-for-you" aria-label="Link to this section"></a></h2>
 <p>The bell at the right end of the status bar opens the <b>Activity</b> list. It shows your terminals and agent sessions in groups. The items that wait for you are at the top.</p>
-<figure><a href="images/activity.webp"><img src="images/activity.webp" width="829" height="200" loading="lazy" alt="The activity list with a program that waits"></a></figure>
+<figure><a href="images/activity.webp"><img src="images/activity.webp" width="596" height="200" loading="lazy" alt="The activity list with a program that waits"></a></figure>
 <p>A program can tell outpost its status. For example, this command shows a question in the list:</p>
 <pre tabindex="0"><code>printf '\033]7501;blocked;Approve the migration?\007'</code></pre>
 <p>The status can be <code>idle</code>, <code>working</code>, <code>blocked</code>, <code>error</code> or <code>done</code>.</p>
 <h2 id="open-a-port">Open a port<a class="anchor" href="#open-a-port" aria-label="Link to this section"></a></h2>
 <p>When a program in a terminal uses a port, the number of ports shows in the status bar.</p>
 <ol><li>Click the number.</li><li>Click <b>Open in browser</b> beside the port.</li></ol>
-<figure><a href="images/ports.webp"><img src="images/ports.webp" width="829" height="150" loading="lazy" alt="The list of ports"></a></figure>
+<figure><a href="images/ports.webp"><img src="images/ports.webp" width="596" height="150" loading="lazy" alt="The list of ports"></a></figure>
 <p>If the workspace is on a remote host, the button is <b>Forward and open</b>. outpost makes an SSH tunnel to the port and then opens it on your computer.</p>
 <h2 id="start-a-program-again">Start a program again<a class="anchor" href="#start-a-program-again" aria-label="Link to this section"></a></h2>
 <p>When the daemon stops, all programs in the terminals stop. When you open the workspace again, each terminal shows its old text and starts a new shell.</p>
@@ -87,7 +87,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="git.html"><span>Previous</span>Git</a><a rel="next" href="agents.html"><span>Next</span>Agents</a></nav>
       <footer>
-        <p>This manual is for outpost 0.13.1.</p>
+        <p>This manual is for outpost 0.14.0.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/terminal.md">Source of this page</a></li>
