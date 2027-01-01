@@ -35,6 +35,9 @@ export function AgentDiff(props: { testID: string; diff: string; maxHeight?: num
         oldValue: shown.mode === "texts" ? shown.oldText : undefined,
         newValue: shown.mode === "texts" ? shown.newText : undefined,
         patch: shown.mode === "patch" ? shown.patch : undefined,
+        // The view starts a patch with a row for its first "@@", which is
+        // empty when git names no function there.
+        skipped: shown.mode === "patch" && /^@@ [^@]* @@\s*$/.test(shown.patch.split("\n").find((text) => text.startsWith("@@")) ?? "") ? 1 : 0,
       },
     };
   });
@@ -42,7 +45,7 @@ export function AgentDiff(props: { testID: string; diff: string; maxHeight?: num
     <View>
       <If when={diff().editor}>
         {(editor) => (
-          <View style={{ height: Math.min(most(), editor().rows * rowHeight() + 4), ...(props.bare ? {} : { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md }), overflow: "hidden" }}>
+          <View style={{ height: Math.min(most(), (editor().rows - editor().skipped) * rowHeight() + 4), ...(props.bare ? {} : { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md }), overflow: "hidden" }}>
             <DiffView
               testID={props.testID}
               oldValue={editor().oldValue}
@@ -51,7 +54,8 @@ export function AgentDiff(props: { testID: string; diff: string; maxHeight?: num
               layout="unified"
               fontFamily={font.mono}
               fontSize={fontSize.sm}
-              style={{ flex: 1 }}
+              lineHeight={rowHeight()}
+              style={{ flex: 1, marginTop: -editor().skipped * rowHeight() }}
             />
           </View>
         )}
