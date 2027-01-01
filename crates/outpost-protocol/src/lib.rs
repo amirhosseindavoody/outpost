@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 
 pub mod agentguide;
+mod agents;
+pub use agents::*;
 pub mod base64;
 pub mod blockcli;
 pub mod digest;
@@ -23,7 +25,7 @@ pub mod window;
 pub use git::*;
 pub use lsp::*;
 
-pub const VERSION: u32 = 61;
+pub const VERSION: u32 = 62;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -223,6 +225,10 @@ pub enum Request {
     LspSelect {
         #[serde(default)]
         answer: Option<bool>,
+    },
+    /// Agent requests added since protocol 62; see [`AgentRequest`].
+    Agent {
+        request: AgentRequest,
     },
     /// Git requests added since protocol 60; see [`git::GitRequest`].
     Git {
@@ -836,179 +842,6 @@ pub struct PtySession {
     pub activity_message: Option<String>,
 }
 
-/// How a structured agent session talks to its CLI.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentBackend {
-    /// Agent Client Protocol, JSON-RPC 2.0 over stdio.
-    Acp,
-    /// Cursor `agent -p --output-format stream-json`.
-    Cursor,
-    /// Codex `exec --json`.
-    Codex,
-    /// Claude Code `--output-format stream-json`.
-    Claude,
-}
-
-/// Lifecycle of a structured agent session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentStatus {
-    Starting,
-    Resuming,
-    Running,
-    WaitingApproval,
-    /// The last turn finished and the session can take a follow-up.
-    Idle,
-    /// The process is gone. The next prompt restarts it.
-    Done,
-    Error,
-    Canceled,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentToolKind {
-    Read,
-    Edit,
-    Delete,
-    Move,
-    Search,
-    Execute,
-    Think,
-    Fetch,
-    Other,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentToolStatus {
-    Pending,
-    InProgress,
-    Completed,
-    Failed,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentPlanEntry {
-    pub content: String,
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentPermissionOption {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentSessionInfo {
-    pub id: String,
-    pub agent: String,
-    pub command: String,
-    pub backend: AgentBackend,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub available_models: Vec<String>,
-    pub cwd: String,
-    pub title: String,
-    pub status: AgentStatus,
-    pub created_ms: u64,
-    pub updated_ms: u64,
-    pub seq: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    /// The permission request the session is waiting on, when status is `waiting_approval`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_request: Option<String>,
-    /// The session this one was forked from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forked_from: Option<String>,
-    /// The session this side question is about. Clients show side sessions
-    /// with their parent instead of in the session list.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub side_of: Option<String>,
-    /// The last event copied from another session by a fork or side question.
-    /// Later events are this session's own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copied_seq: Option<u64>,
-}
-
-/// The agent sessions of one workspace on the daemon's host.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentWorkspaceSessions {
-    /// The canonical workspace root, as `Opened` reports it.
-    pub root: String,
-    pub sessions: Vec<AgentSessionInfo>,
-}
-
-/// One normalized transcript event. Assistant text and thoughts are deltas to append.
-/// A tool call is a full snapshot; the same `id` replaces the previous snapshot.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum AgentEventBody {
-    UserMessage {
-        text: String,
-    },
-    AssistantText {
-        text: String,
-    },
-    Thought {
-        text: String,
-    },
-    ToolCall {
-        id: String,
-        title: String,
-        kind: AgentToolKind,
-        status: AgentToolStatus,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        command: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        diff: Option<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        locations: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        output: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        raw_input: Option<String>,
-    },
-    Plan {
-        entries: Vec<AgentPlanEntry>,
-    },
-    PermissionRequest {
-        request_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tool_call_id: Option<String>,
-        title: String,
-        options: Vec<AgentPermissionOption>,
-    },
-    PermissionResolved {
-        request_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        option_id: Option<String>,
-    },
-    Status {
-        status: AgentStatus,
-    },
-    Error {
-        message: String,
-    },
-    Done {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        stop_reason: Option<String>,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentEvent {
-    pub seq: u64,
-    pub session_id: String,
-    pub body: AgentEventBody,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1490,6 +1323,9 @@ pub enum Response {
     },
     Git {
         reply: GitReply,
+    },
+    Agent {
+        reply: AgentReply,
     },
     LspSelection {
         selection: LspSelection,
@@ -2520,6 +2356,7 @@ mod tests {
                     forked_from: Some("abc-0".into()),
                     side_of: None,
                     copied_seq: Some(3),
+                    live: Default::default(),
                 },
                 events: vec![AgentEvent {
                     seq: 3,
@@ -2550,6 +2387,7 @@ mod tests {
                         forked_from: None,
                         side_of: None,
                         copied_seq: None,
+                        live: Default::default(),
                     }],
                 }],
             },

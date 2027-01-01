@@ -2,15 +2,23 @@ import { Scroll, Text, View, signal } from "nsh";
 import { Button, Popover } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { agentStatusText, type PtySession } from "./TerminalPane";
-import { parseConfiguredAgents } from "./agentTranscript";
 import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
+import { tryParseJsonObject } from "./settings";
 import { colors, fontSize, layout, radius, space } from "./theme";
 import { Appear, PanelHeader, popoverStyle } from "./ui";
 import { px } from "./uiScale";
 
+/** The daemon's own list (crates/outpostd/src/shell.rs), when its configuration names no agents. */
+const DEFAULT_AGENTS = ["Codex", "Claude Code", "Claude Code ACP", "Codex ACP", "Cursor", "Cursor Agent", "Gemini", "GitHub Copilot", "OpenCode"];
+
+/** The names of the agents in the daemon's configuration. */
 export function configuredAgents(json: string): string[] {
-  return parseConfiguredAgents(json).map((agent) => agent.name);
+  const { agents } = tryParseJsonObject(json);
+  if (!Array.isArray(agents)) return DEFAULT_AGENTS;
+  return agents.flatMap((agent: { name?: unknown; command?: unknown } | null) => (
+    typeof agent?.name === "string" && agent.name.trim() && typeof agent.command === "string" && agent.command.trim() ? [agent.name.trim()] : []
+  ));
 }
 
 export function AgentsPanel(props: {

@@ -32,6 +32,7 @@ def turn(id, text):
         cover_highest()
     else:
         return run(id, text)  # "Run the tests" is one of the video's
+    demo.update("usage_update", used=34_000, size=128_000)
     demo.send({"id": id, "result": {"stopReason": "end_turn"}})
 
 

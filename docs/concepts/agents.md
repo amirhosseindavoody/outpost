@@ -6,17 +6,18 @@ An **agent session** is a coding agent run by the daemon in a workspace, shown i
 
 | Agent | Command | How the daemon talks to it |
 | --- | --- | --- |
-| Claude Code | `claude` | `stream-json`; `claude-code-acp` uses ACP |
-| Codex | `codex` | `codex exec --json` |
+| Claude Code | `claude` | `stream-json`; `claude-agent-acp` uses ACP |
+| Codex | `codex` | `codex exec --json`; `codex-acp` uses ACP |
 | Cursor | `agent` or `cursor-agent` | ACP |
 | Gemini | `gemini` | ACP |
 | GitHub Copilot | `copilot --acp` | ACP (only in a trusted workspace) |
+| OpenCode | `opencode acp` | ACP |
 
-The list comes from the `agents` array in the daemon config, or a default list when it is unset. Each entry has `name` and `command`, and optionally `args`, `backend` (`acp`, `codex`, `claude` or `cursor`) and `models`. On SSH and container workspaces the new-session form only offers agents whose command the remote daemon can run.
+The list comes from the `agents` array in the daemon config, or a default list when it is unset. Each entry has `name` and `command`, and optionally `args`, `backend` (`acp`, `codex`, `claude` or `cursor`) and `models`. The agents run on the workspace's host, so a remote workspace uses the agents of the remote host.
 
 ### Setting up an agent
 
-Install the agent's CLI on the workspace host and sign in there; outpost runs it as the daemon's user. For GitHub Copilot, for example: run `npm install -g @github/copilot` and `copilot login` on the host, and trust the workspace. You can then type a Copilot model id, or pick one from the list Copilot reported in an earlier session.
+Choose the agent in a new session. If the host doesn't have it, or it is signed out, a card under the message box offers the next step: **Install**, then **Sign in**. outpost downloads GitHub Copilot itself; the other agents run their own install command in a terminal. An agent that is on the host's `PATH` already needs no installing. See [starting a session](../behavior/agents.md#starting-a-session).
 
 ```json
 {
@@ -30,7 +31,10 @@ Install the agent's CLI on the workspace host and sign in there; outpost runs it
 
 - **Transcript**: your prompts, the agent's replies and thoughts, its plan, and **tool calls** (reads, edits, commands) with their diffs and output.
 - **Permission requests**: when the agent asks before a step, the session waits as *blocked* until someone picks an option. Every window of the workspace shows the request, in the session or in a bar at the top, and any of them (or `outpost block call agent:<id> answer`) can answer it.
-- **Changes** and **Artifacts**: lists built from the tool calls: every file the agent added, changed, moved or deleted, and what it made (new files, code blocks, links, side questions, forks).
+- **Questions**: an agent can ask you something in the middle of its work, as a small form. Its turn waits for the answer.
+- **Options**: the modes, models, effort levels and permissions that the agent offers.
+- **Changes**: every file the agent added, changed, moved or deleted. You keep or undo each change.
+- **Side column**: what else there is to know: the plan, how full the context is, code and links from the replies, side questions and forks.
 
 ## Forks and side questions
 

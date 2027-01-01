@@ -9,23 +9,17 @@ import {
   forkAgentSession,
   listAgentSessions,
   listAllAgentSessions,
-  loadAgentHostInfo,
-  promptAgentSession,
-  startAgentSession,
   structuredAgentsAvailable,
 } from "./agentClient";
+import { askAgents, type AgentAnswer, type AgentAttachment, type AgentEntry, type AgentMessage, type AgentReviewFile } from "./agents/protocol";
 import {
-  agentsForPicker,
   agentTurnBusy,
   emptyTranscript,
-  parseConfiguredAgents,
   pendingPermission,
   reduceAgentEvents,
-  type AgentBackend,
   type AgentEvent,
   type AgentSessionInfo,
   type AgentStatus,
-  type ConfiguredAgent,
   type Transcript,
 } from "./agentTranscript";
 import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
@@ -56,9 +50,16 @@ type StartInput = {
   agent: string;
   model?: string;
   cwd?: string;
-  prompt: string;
-  backend?: AgentBackend;
+  message: AgentMessage;
 };
+
+/** The draft of a new session's first message. */
+export const NEW_SESSION = "new";
+
+/** What is written in a message box and goes along with it. */
+export type Draft = { text: string; attachments: AgentAttachment[] };
+
+const EMPTY_DRAFT: Draft = { text: "", attachments: [] };
 
 /// What the structured sessions need from the window that owns them.
 export type StructuredAgentHost = {
@@ -72,6 +73,8 @@ export type StructuredAgentHost = {
   workspacePath(): string;
   workspaceTrust(): string | undefined;
   configJson(): string;
+  /// Shows a terminal that a sign-in or an install runs in.
+  showTerminal(id: string): void;
   reportError(failure: unknown): void;
 };
 
@@ -113,13 +116,22 @@ function withTranscript(info: AgentSessionInfo, transcript: Transcript): AgentVi
  */
 export function createStructuredAgents(host: StructuredAgentHost) {
   const views = signal<Record<string, AgentView>>({});
-  const picker = signal<ConfiguredAgent[]>([]);
+  const catalog = signal<AgentEntry[]>([]);
+  /** The agents that can start now. */
+  const picker = computed(() => catalog().filter((agent) => agent.state === "ready"));
+  /** The new session's agent, connected ahead of its first message. */
+  const prepared = signal<AgentSessionInfo | null>(null);
+  const prepareError = signal("");
+  /** Whether changes and facts show beside a conversation that has the room. */
+  const sideColumn = signal(true);
   const selectedId = signal<string | null>(null);
   const screen = signal<"list" | "new" | "session">("list");
+  /** Grows with each ask to open one, so that its tab comes to the front again. */
+  const openings = signal(0);
   const busy = signal(false);
   const now = signal(Date.now());
-  /** Unsent follow-up text per session, so a fork can start with a message ready to edit. */
-  const drafts = signal<Record<string, string>>({});
+  /** The unsent message per session, so a fork can start with one ready to edit. */
+  const drafts = signal<Record<string, Draft>>({});
   const scope = signal<AgentScope>("workspace");
   const others = signal<OtherWorkspace[]>([]);
   /** A session to open once the window has switched to its workspace. */
@@ -210,24 +222,63 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     for (const [id, batch] of groups) applyEvents(id, batch);
   }
 
+  async function loadCatalog() {
+    if (!structuredAgentsAvailable() || !host.connected()) return;
+    try {
+      const { agents } = await askAgents("catalog", {});
+      if (!disposed) catalog.set(agents);
+    } catch {
+      // Nothing to choose from; the new session says so.
+      if (!disposed) catalog.set([]);
+    }
+  }
+
   effect(() => {
     if (!structuredAgentsAvailable()) return;
     const connected = host.connected();
     host.workspaceRoot();
     host.workspaceTrust();
-    const configured = parseConfiguredAgents(host.configJson());
-    let stop = false;
-    picker.set([]);
-    if (!connected) return;
-    void loadAgentHostInfo(configured.map((agent) => agent.command)).then((info) => {
-      if (stop || disposed) return;
-      picker.set(agentsForPicker(configured, new Set(info.found), info.mock, info.local));
-    }).catch(() => {
-      if (stop || disposed) return;
-      picker.set([]);
-    });
-    return () => { stop = true; };
+    host.configJson();
+    if (connected) void loadCatalog();
+    else catalog.set([]);
   });
+
+  // A download has no event of its own.
+  const installing = computed(() => catalog().some((agent) => agent.state === "installing"));
+  effect(() => {
+    if (!installing()) return;
+    const timer = setInterval(() => { void loadCatalog(); }, 700);
+    return () => clearInterval(timer);
+  });
+
+  // The daemon says when a connecting agent is ready. This asks as well, for
+  // a window whose event stream is down.
+  const connecting = computed(() => screen() === "new" && prepared()?.status === "starting");
+  effect(() => {
+    if (!connecting()) return;
+    const timer = setInterval(() => { if (wanted) void prepare(wanted.agent, wanted.cwd); }, 1500);
+    return () => clearInterval(timer);
+  });
+
+  /** Nobody trusts this workspace: an agent connects only with its first message, and some not at all. */
+  const restricted = () => { const trust = host.workspaceTrust(); return trust === "restricted" || trust === "blocked"; };
+
+  let preparing = 0;
+  let wanted: { agent: string; cwd?: string } | null = null;
+  /** Connects `agent` for the new session, or reads what the connected one says now. */
+  async function prepare(agent: string, cwd?: string) {
+    const ticket = ++preparing;
+    wanted = { agent, cwd };
+    if (prepared()?.agent !== agent) prepared.set(null);
+    prepareError.set("");
+    if (!host.connected() || restricted()) return;
+    try {
+      const { session } = await askAgents("prepare", { agent, cwd });
+      if (!disposed && ticket === preparing) prepared.set(session);
+    } catch (failure) {
+      if (!disposed && ticket === preparing) prepareError.set(failure instanceof Error ? failure.message : String(failure));
+    }
+  }
 
   effect(() => {
     const root = host.workspaceRoot();
@@ -237,6 +288,8 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       seenRoot = root;
       views.set({});
       others.set([]);
+      prepared.set(null);
+      wanted = null;
       selectedId.set(null);
       if (screen() === "session" || screen() === "new") screen.set("list");
       // A session opened from another workspace's group opens once the
@@ -256,7 +309,11 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     let timer: number | undefined;
     if (workspaceEventsAvailable()) {
       stopWatch = watchWorkspaceEvents({
-        agents: () => { if (watching) void refresh(); },
+        agents: () => {
+          if (!watching) return;
+          void refresh();
+          if (screen() === "new" && wanted) void prepare(wanted.agent, wanted.cwd);
+        },
         agentEvents: (events) => { if (watching && !disposed) ingest(events); },
       });
     } else {
@@ -322,9 +379,28 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     return chain;
   }
 
-  function setDraft(id: string, text: string) {
-    if ((drafts()[id] ?? "") === text) return;
-    drafts.set({ ...drafts(), [id]: text });
+  const draftOf = (id: string): Draft => drafts()[id] ?? EMPTY_DRAFT;
+
+  function setDraft(id: string, text: string, attachments?: AgentAttachment[]) {
+    const old = draftOf(id);
+    const next = { text, attachments: attachments ?? old.attachments };
+    if (old.text === next.text && old.attachments === next.attachments) return;
+    drafts.set({ ...drafts(), [id]: next });
+  }
+
+  function attachToDraft(id: string, ...added: AgentAttachment[]) {
+    const draft = draftOf(id);
+    const has = (one: AgentAttachment) => draft.attachments.some((old) => old.kind === one.kind && old.name === one.name && old.path === one.path);
+    setDraft(id, draft.text, [...draft.attachments, ...added.filter((one) => !has(one))]);
+  }
+
+  /** Runs a request that answers with the session it changed. */
+  function changeSession(id: string, run: () => Promise<{ session: AgentSessionInfo }>) {
+    return change(async () => {
+      const { session } = await run();
+      if (!disposed) applyEvents(id, [], session);
+      await attach(id);
+    });
   }
 
   // A side question that was asked before this view opened (or in another
@@ -358,6 +434,24 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     }
   }
 
+  async function copySession(copy: () => Promise<AgentSessionInfo>, draft?: AgentMessage) {
+    let made: string | null = null;
+    await change(async () => {
+      const epoch = ++listEpoch;
+      const session = await copy();
+      if (disposed || epoch !== listEpoch || !session.id) return;
+      made = session.id;
+      applyEvents(session.id, [], session);
+      if (draft) setDraft(session.id, draft.text, (draft.attachments ?? []).filter((one) => one.path || one.text));
+      selectedId.set(session.id);
+      screen.set("session");
+      listEpoch += 1;
+      await attach(session.id);
+      void refresh();
+    });
+    return made;
+  }
+
   return {
     views,
     others,
@@ -381,21 +475,33 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     cancelOpenAfterSwitch() {
       pendingOpen = null;
     },
+    catalog,
+    loadCatalog,
     picker,
+    prepared,
+    prepareError,
+    sideColumn,
+    restricted,
+    prepare,
     selectedId,
     screen,
     busy,
     now,
     drafts,
+    draftOf,
     setDraft,
+    attachToDraft,
     sideViews,
     forksOf,
     ancestors,
     refresh,
+    openings,
     openNew() {
+      openings.set(openings() + 1);
       screen.set("new");
     },
     openSession(id: string) {
+      openings.set(openings() + 1);
       selectedId.set(id);
       screen.set("session");
     },
@@ -406,9 +512,12 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       let id: string | null = null;
       await change(async () => {
         const epoch = ++listEpoch;
-        const session = await startAgentSession(input);
+        const draft = prepared();
+        const { session } = await askAgents("start", { ...input, prepared: draft?.agent === input.agent ? draft.id : undefined });
         if (disposed || epoch !== listEpoch) return;
         id = session.id;
+        prepared.set(null);
+        wanted = null;
         applyEvents(session.id, [], session);
         if (open) {
           selectedId.set(session.id);
@@ -420,13 +529,57 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       });
       return id;
     },
-    prompt(id: string, text: string) {
+    /** Sends a message, which waits while a turn runs; `now` stops that turn first. */
+    send: (id: string, message: AgentMessage, now = false) => changeSession(id, () => askAgents("send", { id, message, now })),
+    /** Takes a waiting message back into the message box. */
+    async unqueue(id: string, index: number): Promise<AgentMessage | null> {
+      let taken: AgentMessage | null = null;
+      await change(async () => {
+        taken = (await askAgents("unqueue", { id, index })).message;
+        await refresh();
+      });
+      return taken;
+    },
+    retry: (id: string) => changeSession(id, () => askAgents("retry", { id })),
+    answer: (id: string, requestId: string, action: AgentAnswer, content?: Record<string, unknown>) => (
+      changeSession(id, () => askAgents("answer", { id, request_id: requestId, action, content }))
+    ),
+    rename: (id: string, title: string) => changeSession(id, () => askAgents("rename", { id, title })),
+    /** Chooses a value of one of the agent's options, in a session or in the new one. */
+    choose(id: string, option: string, value: string) {
+      if (prepared()?.id !== id) return changeSession(id, () => askAgents("choose", { id, option, value }));
       return change(async () => {
-        const session = await promptAgentSession(id, text);
-        if (!disposed) applyEvents(id, [], session);
-        await attach(id);
+        const { session } = await askAgents("choose", { id, option, value });
+        if (!disposed && prepared()?.id === id) prepared.set(session);
       });
     },
+    signIn: (id: string, method: string) => change(async () => {
+      const terminal = (await askAgents("sign_in", { id, method })).id;
+      if (terminal) host.showTerminal(terminal);
+      await refresh();
+      if (prepared()?.id === id && wanted) await prepare(wanted.agent, wanted.cwd);
+    }),
+    signOut: (id: string) => change(async () => { await askAgents("sign_out", { id }); }),
+    /** Downloads the agent's program, or runs its own install command in a terminal. */
+    install: (agent: AgentEntry) => change(async () => {
+      if (agent.install) await askAgents("install", { agent: agent.name });
+      else host.showTerminal((await askAgents("install_in_terminal", { agent: agent.name })).id);
+      await loadCatalog();
+    }),
+    uninstall: (agent: string) => change(async () => {
+      await askAgents("remove", { agent });
+      await loadCatalog();
+    }),
+    async review(id: string): Promise<AgentReviewFile[]> {
+      return (await askAgents("review", { id })).files;
+    },
+    /** Keeps or undoes one change, a file's, or all of them; answers with what is left. */
+    async settle(id: string, keep: boolean, path?: string, hunk?: string): Promise<AgentReviewFile[] | null> {
+      let left: AgentReviewFile[] | null = null;
+      await change(async () => { left = (await askAgents("settle", { id, keep, path, hunk })).files; });
+      return left;
+    },
+    restore: (id: string, seq: number, check = false) => askAgents("restore", { id, seq, check }),
     permission(id: string, requestId: string, optionId?: string) {
       return change(async () => {
         const session = await answerAgentPermission(id, requestId, optionId);
@@ -446,23 +599,9 @@ export function createStructuredAgents(host: StructuredAgentHost) {
      * `beforeSeq` the copy stops before that event; `draft` is put in the
      * copy's message box, for a fork that retries an earlier message.
      */
-    async fork(id: string, beforeSeq?: number, draft?: string) {
-      let forked: string | null = null;
-      await change(async () => {
-        const epoch = ++listEpoch;
-        const session = await forkAgentSession(id, beforeSeq);
-        if (disposed || epoch !== listEpoch || !session.id) return;
-        forked = session.id;
-        applyEvents(session.id, [], session);
-        if (draft) setDraft(session.id, draft);
-        selectedId.set(session.id);
-        screen.set("session");
-        listEpoch += 1;
-        await attach(session.id);
-        void refresh();
-      });
-      return forked;
-    },
+    fork: (id: string, beforeSeq?: number, draft?: AgentMessage) => copySession(() => forkAgentSession(id, beforeSeq), draft),
+    /** Copies the conversation into a new idle session of another agent and opens it. */
+    handOver: (id: string, agent: string) => copySession(async () => (await askAgents("hand_over", { id, agent })).session),
     /** Asks `text` in a new side session about `id`. Earlier side questions stay. */
     async askSide(id: string, text: string) {
       let side: string | null = null;
@@ -500,6 +639,8 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       attachTickets.clear();
       views.set({});
       others.set([]);
+      prepared.set(null);
+      wanted = null;
       selectedId.set(null);
       screen.set("list");
     },

@@ -1,3 +1,5 @@
+mod agents;
+
 use crate::{
     buffer::Buffers,
     shell::{ConfigState, Shell},
@@ -256,22 +258,6 @@ fn workspace_trust_response(workspace: &crate::workspace::Workspace) -> Result<R
         environment_path: report.path.as_deref().map(crate::host::lossy),
         applied: choice == outpost_protocol::TrustChoice::Trusted && report.applicable,
     })
-}
-
-fn agent_command_visible(
-    command: &str,
-    path_env: Option<&std::ffi::OsStr>,
-    cwd: &std::path::Path,
-) -> bool {
-    if command.is_empty() || command.contains('\0') {
-        return false;
-    }
-    let executable = |path: &std::path::Path| crate::host::program(&cwd.join(path)).is_some();
-    if command.contains(std::path::is_separator) {
-        return executable(std::path::Path::new(command));
-    }
-    path_env
-        .is_some_and(|path| std::env::split_paths(path).any(|dir| executable(&dir.join(command))))
 }
 
 impl Session {
@@ -1812,104 +1798,18 @@ impl Session {
                 crate::events::pulse();
                 Response::Ok
             }
-            Request::AgentList => Response::AgentList {
-                sessions: state.agents.list(self.workspace()?)?,
-            },
-            Request::AgentListAll => {
-                // Like every agent request, this needs an open workspace, but
-                // it lists the sessions of every workspace on this daemon.
-                self.workspace()?;
-                Response::AgentListAll {
-                    workspaces: state.agents.list_all(),
-                }
-            }
-            Request::AgentCommands { commands } => {
-                let workspace = self.workspace()?;
-                ensure!(commands.len() <= 256, "too many agent commands");
-                let environment = crate::trust::workspace_env(workspace)?;
-                let path = environment
-                    .iter()
-                    .rev()
-                    .find(|(name, _)| name == "PATH")
-                    .map(|(_, value)| std::ffi::OsString::from(value))
-                    .or_else(|| std::env::var_os("PATH"));
-                Response::AgentCommands {
-                    found: commands
-                        .into_iter()
-                        .filter(|command| {
-                            agent_command_visible(command, path.as_deref(), workspace.path())
-                        })
-                        .collect(),
-                }
-            }
-            Request::AgentStart {
-                agent,
-                model,
-                cwd,
-                prompt,
-                backend,
-            } => {
-                let agents = {
-                    let config = config
-                        .lock()
-                        .map_err(|_| anyhow!("daemon configuration unavailable"))?;
-                    config.config().clone()
-                };
-                let workspace = self.workspace()?;
-                let extra = crate::trust::workspace_env(workspace)?;
-                let session = state.agents.start(
-                    workspace,
-                    &agents,
-                    crate::agent::StartRequest {
-                        agent,
-                        model,
-                        cwd,
-                        prompt,
-                        backend,
-                    },
-                    &extra,
-                )?;
-                Response::AgentStarted { session }
-            }
-            Request::AgentAttach { id, after } => {
-                let (session, events) = state.agents.attach(self.workspace()?, &id, after)?;
-                Response::AgentAttached { session, events }
-            }
-            Request::AgentPrompt { id, text } => {
-                let workspace = self.workspace()?;
-                let extra = crate::trust::workspace_env(workspace)?;
-                let session = state.agents.prompt(workspace, &id, text, &extra)?;
-                Response::AgentUpdated { session }
-            }
-            Request::AgentPermission {
-                id,
-                request_id,
-                option_id,
-            } => {
-                let session =
-                    state
-                        .agents
-                        .permission(self.workspace()?, &id, &request_id, option_id)?;
-                Response::AgentUpdated { session }
-            }
-            Request::AgentCancel { id } => {
-                let session = state.agents.cancel(self.workspace()?, &id)?;
-                Response::AgentUpdated { session }
-            }
-            Request::AgentClose { id } => {
-                state.agents.close(self.workspace()?, &id)?;
-                Response::Ok
-            }
-            Request::AgentFork { id, before_seq } => {
-                let session = state.agents.fork(self.workspace()?, &id, before_seq)?;
-                Response::AgentStarted { session }
-            }
-            Request::AgentSideQuestion { id, text } => {
-                let workspace = self.workspace()?;
-                let extra = crate::trust::workspace_env(workspace)?;
-                let session = state.agents.side_question(workspace, &id, text, &extra)?;
-                Response::AgentStarted { session }
-            }
+            Request::AgentList
+            | Request::AgentListAll
+            | Request::AgentCommands { .. }
+            | Request::AgentStart { .. }
+            | Request::AgentAttach { .. }
+            | Request::AgentPrompt { .. }
+            | Request::AgentPermission { .. }
+            | Request::AgentCancel { .. }
+            | Request::AgentClose { .. }
+            | Request::AgentFork { .. }
+            | Request::AgentSideQuestion { .. }
+            | Request::Agent { .. } => self.agent(request, config, buffers, state)?,
             Request::ClientCommandPost { root, command } => {
                 let id = state.commands()?.post(root, command)?;
                 crate::events::pulse();

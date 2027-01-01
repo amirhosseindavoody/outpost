@@ -286,7 +286,12 @@ fn cache_base(
 }
 
 fn install_dir(root: &Path, name: &str, version: &str) -> PathBuf {
-    root.join("outpost").join("lsp").join(name).join(version)
+    let kind = if manifest::AGENTS.contains(&name) {
+        "agents"
+    } else {
+        "lsp"
+    };
+    root.join("outpost").join(kind).join(name).join(version)
 }
 
 pub(super) fn is_executable(path: &Path) -> bool {
@@ -458,7 +463,7 @@ fn extract(archive: Archive, file: &Path, dest: &Path, executable: &str) -> Resu
             Ok(())
         }
     }
-    .context("extract language server release")
+    .context("extract the release")
 }
 
 fn run(command: &mut Command) -> Result<()> {
@@ -475,6 +480,52 @@ fn run(command: &mut Command) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Agents that outpost can install, by the name of their program.
+pub(crate) mod agent_programs {
+    use super::*;
+
+    static INSTALLS: LazyLock<WorkspaceInstalls> = LazyLock::new(Default::default);
+
+    fn release(name: &str) -> Option<Release> {
+        manifest::AGENTS
+            .contains(&name)
+            .then(|| manifest::lookup(name, Target::current()?))?
+    }
+
+    /// The version that [`install`] gets on this host.
+    pub(crate) fn version(name: &str) -> Option<&'static str> {
+        release(name).map(|release| release.version)
+    }
+
+    pub(crate) fn installed(name: &str) -> Option<PathBuf> {
+        let release = release(name)?;
+        let dir = install_dir(&cache_root().ok()?, name, release.version);
+        super::installed(&dir, release).map(|launch| launch.program)
+    }
+
+    pub(crate) fn status(name: &str) -> Option<LspInstallStatus> {
+        INSTALLS.status(name)
+    }
+
+    /// Starts to download the agent. [`status`] says how far that is.
+    pub(crate) fn install(name: &str) -> Result<()> {
+        INSTALLS.prepare(name, true)?;
+        Ok(())
+    }
+
+    /// Takes every version of outpost's own copy away.
+    pub(crate) fn remove(name: &str) -> Result<()> {
+        ensure!(release(name).is_some(), "outpost did not install {name}");
+        let dir = install_dir(&cache_root()?, name, "");
+        match fs::remove_dir_all(&dir) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).with_context(|| format!("remove {}", dir.display()))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -515,7 +566,7 @@ mod tests {
             Target::MacArm64,
             Target::WindowsX64,
         ] {
-            for name in ["ty", "ruff", "tombi", "clangd", "rust-analyzer", "json"] {
+            for name in ["ty", "ruff", "tombi", "clangd", "rust-analyzer", "json", "copilot"] {
                 let release = manifest::lookup(name, target).unwrap();
                 assert!(!release.version.is_empty());
                 assert_eq!(release.asset.sha256.len(), 64);
@@ -773,7 +824,7 @@ mod tests {
     fn every_zip_release_for_this_platform_installs_and_starts() {
         let temp = tempfile::tempdir().unwrap();
         let target = Target::current().unwrap();
-        for name in ["ty", "ruff", "tombi", "clangd", "rust-analyzer", "json"] {
+        for name in ["ty", "ruff", "tombi", "clangd", "rust-analyzer", "json", "copilot"] {
             let release = manifest::lookup(name, target).unwrap();
             if !matches!(release.asset.archive, Archive::Zip) {
                 continue;

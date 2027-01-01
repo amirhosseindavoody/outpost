@@ -3,7 +3,7 @@ title: Agents
 summary: Give work to a coding agent, give it permission, examine its changes, and copy a session.
 ---
 
-An agent is a program that writes code for you. outpost shows the work of the agent in a tab. It does not include an agent. You install the agent and sign in to it.
+An agent is a program that writes code for you. outpost shows the work of the agent in a tab. It does not include an agent. outpost can help you to install an agent and sign in to it.
 
 outpost can use these agents:
 
@@ -15,19 +15,30 @@ outpost can use these agents:
 | Gemini | `gemini` |
 | GitHub Copilot | `copilot` |
 
+The agent must be on the host: the computer that has the workspace.
+
 ## Prepare an agent
 
-1. Install the program of the agent on the host.
-2. Sign in to the agent in a terminal.
-3. Trust the workspace. Some agents, such as GitHub Copilot, start only in a trusted workspace.
+1. Trust the workspace. In a workspace without trust, GitHub Copilot does not start.
+2. Click **Agents** in the activity bar.
+3. Click **New session** (the plus symbol).
+4. Select the agent below the box.
+5. If a card shows **Install**, click it. Wait until the installation is complete.
+6. If a card shows **Sign in**, click it. Then do the steps that the terminal shows.
+
+![A card that installs GitHub Copilot](images/agent-install.webp)
+
+outpost downloads GitHub Copilot into its own folder. Your system does not change. For a different agent, outpost shows the command that installs it and runs the command in a terminal.
+
+outpost does not install an agent before you click **Install**.
 
 ## Start a session
 
 1. Click **Agents** in the activity bar.
 2. Click **New session** (the plus symbol).
 3. Type the task for the agent.
-4. Select the agent and the model below the box.
-5. Click the arrow.
+4. Select the agent, the mode and the model below the box.
+5. Press Enter or click the arrow.
 
 ![The form for a new session](images/agent-new.webp)
 
@@ -37,15 +48,25 @@ The session opens as a tab. A workspace can have 8 sessions at the same time.
 
 ![A session with the steps and the answer of the agent](images/agent-session.webp)
 
-The session shows your messages, the steps of the agent and its answers. Click a step to see its data.
+The session shows your messages, the steps of the agent and its answers. One line can contain many steps. Click the line to see the steps. Click a step to see its data.
 
-| Tab | What it shows |
-| --- | --- |
-| **Conversation** | All messages and steps |
-| **Changes** | Each file that the agent changed |
-| **Artifacts** | New files, code, links, side questions and forks |
+The column on the right shows more data: the plan, the changed files, the code and links from the answers, and your side questions. To show or hide the column, click the symbol with the two panels at the top of the session.
 
-To send a new message, type it in the box and click the arrow. To stop the agent, click the square.
+To find a word in the session, press Ctrl+F. On a Mac, press Command+F.
+
+## Send a message to the agent
+
+Type the message in the box and press Enter.
+
+- To add a file, type `@` and a part of the file name. Then select the file.
+- To use a command of the agent, type `/`. Then select the command.
+- To add the selected code, the changes in Git or the problems of the file, click the plus symbol.
+- To add a picture, copy it and paste it into the box.
+- To add a part of an answer, select the text and click the quotation mark.
+
+You can send a message when the agent works. The message waits above the box, and the agent gets it after the current work. To stop the work and send the message immediately, press Ctrl+Enter.
+
+To stop the agent, click the square.
 
 ## Give permission to an agent
 
@@ -73,13 +94,23 @@ To stop these notifications, set **Agent notifications** to off. See [Settings](
 > [!CAUTION]
 > Read each step before you permit it. An agent can change files and run commands on the host.
 
+Some agents also ask you questions. Select or type your answer and click **Answer**. To continue without an answer, click **Skip**.
+
 ## Examine the changes
 
-1. Click **Changes** in the session.
-2. Click the arrow beside a file to see its changes.
-3. Click **Open file** to open the file in the editor.
+1. Click the numbers at the top of the session. They show how many lines the agent added and removed.
+2. Read each change.
+3. To keep a change, click the ✓ symbol.
+4. To remove a change, click the arrow that points to the left. The file then contains the text from before.
 
 ![The files that the agent changed](images/agent-changes.webp)
+
+The two buttons at the top of the list keep or remove all changes.
+
+To remove all file changes that came after one of your messages, point at the message and click **Undo file changes from here**. outpost shows the names of the files before it changes them.
+
+> [!NOTE]
+> This list contains only the changes that the agent made itself. It does not contain files that changed because of a command.
 
 The explorer also shows a mark on each file that an agent read or changed. See [Read the colors and marks](folders.md#read-the-colors-and-marks).
 
@@ -87,9 +118,9 @@ The explorer also shows a mark on each file that an agent read or changed. See [
 
 A side question does not go into the conversation. The agent answers and continues its work at the same time.
 
-1. Click **Side question** (the question mark) beside the message box.
+1. Click the plus symbol in the message box and select **Side question**.
 2. Type the question.
-3. Click the arrow.
+3. Press Enter.
 
 ![The answer to a side question in a panel](images/agent-side-question.webp)
 
@@ -99,6 +130,8 @@ A fork is a copy of a session. Use it to try a different solution and keep the f
 
 - To copy all of the conversation, click **More** and select **Fork conversation**.
 - To copy a part, point at one of your messages and click **Fork from here**.
+
+To give the conversation to a different agent, click **More** and select **Continue with another agent**.
 
 The list shows the forks below their session.
 

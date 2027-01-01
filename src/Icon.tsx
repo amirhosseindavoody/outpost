@@ -83,6 +83,16 @@ import play from "../assets/icons/play.svg";
 import replace from "../assets/icons/replace.svg";
 import replaceAll from "../assets/icons/replace-all.svg";
 import textSelect from "../assets/icons/text-select.svg";
+import checkCheck from "../assets/icons/check-check.svg";
+import clock from "../assets/icons/clock.svg";
+import image from "../assets/icons/image.svg";
+import folder from "../assets/icons/folder.svg";
+import undo2 from "../assets/icons/undo-2.svg";
+import quote from "../assets/icons/quote.svg";
+import logIn from "../assets/icons/log-in.svg";
+import cornerDownLeft from "../assets/icons/corner-down-left.svg";
+import atSign from "../assets/icons/at-sign.svg";
+import globe from "../assets/icons/globe.svg";
 import { px } from "./uiScale";
 
 export const ICONS = {
@@ -164,6 +174,16 @@ export const ICONS = {
   replace,
   "replace-all": replaceAll,
   "text-select": textSelect,
+  "check-check": checkCheck,
+  clock,
+  image,
+  folder,
+  "undo-2": undo2,
+  quote,
+  "log-in": logIn,
+  "corner-down-left": cornerDownLeft,
+  "at-sign": atSign,
+  globe,
 } satisfies Record<string, ImageAsset>;
 
 export type IconName = keyof typeof ICONS;

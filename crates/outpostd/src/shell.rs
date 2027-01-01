@@ -89,7 +89,12 @@ fn default_agents() -> Vec<AgentConfig> {
         ),
         (
             "Claude Code ACP",
-            "claude-code-acp",
+            "claude-agent-acp",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
+        (
+            "Codex ACP",
+            "codex-acp",
             Some(outpost_protocol::AgentBackend::Acp),
         ),
         ("Cursor", "agent", Some(outpost_protocol::AgentBackend::Acp)),
@@ -106,6 +111,11 @@ fn default_agents() -> Vec<AgentConfig> {
         (
             "GitHub Copilot",
             "copilot",
+            Some(outpost_protocol::AgentBackend::Acp),
+        ),
+        (
+            "OpenCode",
+            "opencode",
             Some(outpost_protocol::AgentBackend::Acp),
         ),
     ]

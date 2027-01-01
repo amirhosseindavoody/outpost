@@ -3,7 +3,7 @@
 mod actions;
 mod config;
 mod document;
-mod install;
+pub(crate) mod install;
 mod lifecycle;
 mod manifest;
 mod select;

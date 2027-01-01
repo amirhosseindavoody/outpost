@@ -82,7 +82,19 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 
 **Choice:** sessions use each agent's structured mode (ACP, Codex `exec --json`, Claude `stream-json`) rather than scraping a terminal.
 
-**Why:** tool calls, diffs, approvals and transcripts become data: the Changes and Artifacts tabs, forks, side questions, explorer marks and approvals from any window all come from it. The agent's own CLI is still one click away with **Open in terminal**.
+**Why:** tool calls, diffs, approvals and transcripts become data: the change review, the side column, forks, side questions, explorer marks and approvals from any window all come from it. The agent's own CLI is still one click away with **Open in terminal**.
+
+## The daemon follows an agent's edits itself
+
+**Choice:** the daemon reads a file when a tool call says it will change it, and again when the call is done. Keep, undo and going back to a message work from those two texts.
+
+**Why:** it works the same for every agent, and in a folder without Git. The price is that a file that a command of the agent writes, such as a formatter's, is not in the review.
+
+## Copilot comes from outpost at a pinned version
+
+**Choice:** outpost can download GitHub Copilot's CLI into its own cache folder, at a version and checksum written in the source, when the user presses **Install**. It never installs an agent by itself, and its own copy doesn't update itself.
+
+**Why:** an agent's protocol changes between versions, so a known one is a tested one. The user's system stays as it is, and a `copilot` that is on `PATH` already is used as before.
 
 ## One kind of add-on: packages of blocks
 

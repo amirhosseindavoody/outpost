@@ -180,9 +180,7 @@ def agent_three(app):
 def review(app):
     app.go("id:agent-live-list >> text:Add a test for highest()")
     app.go("id:agent-tab-changes")
-    pause(1.5)
-    app.go("id:agent-change-toggle-test_tides.py")
-    pause(3)
+    pause(4)
 
 
 @step("Stop the second, and let the third run the tests")

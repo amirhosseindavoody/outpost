@@ -112,6 +112,8 @@ export function modules() {
       // the real daemon. Tests of the terminal agent list open its tab.
       "WorkspaceHost.agentList": null,
       "WorkspaceHost.agentAttach": null,
+      // No agent is configured. `fakeAgents` has some.
+      "WorkspaceHost.agentRequest": () => JSON.stringify({ agents: [], files: [] }),
       "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
       "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 0, dropped: 0, eof: false, cwd: "/home/dev/project" }),
       "WorkspaceHost.ptyClose": () => {},

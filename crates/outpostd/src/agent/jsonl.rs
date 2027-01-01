@@ -5,14 +5,16 @@
 //! spawns the CLI again with the resume id captured from the first turn.
 //! Claude's stdio permission prompt is answered on the same stdin.
 
-use super::{
-    PendingPermission, PermissionReply, Session, ToolPatch, clip, kind_from_name, option_allows,
-    parse_tool_status,
-};
-use crate::agent::process::{Process, lock, read_line};
+use super::message;
+use super::process::{Process, lock, read_line};
+use super::questions::{self, Question};
+use super::session::{Answer, Session, Turn};
+use super::tools::{Piece, ToolPatch, kind_from_name, parse_tool_status};
+use super::{PendingPermission, PermissionReply, catalog, clip, option_allows, review};
 use anyhow::{Context, Result, bail};
 use outpost_protocol::{
-    AgentBackend, AgentEventBody, AgentPermissionOption, AgentPlanEntry, AgentStatus,
+    AgentAnswer, AgentBackend, AgentChoice, AgentEventBody, AgentField, AgentFieldKind,
+    AgentOption, AgentOptionRole, AgentPermissionOption, AgentPlanEntry, AgentStatus,
     AgentToolKind, AgentToolStatus,
 };
 use serde_json::{Value, json};
@@ -20,6 +22,9 @@ use std::io::BufReader;
 use std::process::ChildStdout;
 use std::sync::Arc;
 use std::thread;
+
+/// Claude Code's tool that asks its user.
+const QUESTION_TOOL: &str = "AskUserQuestion";
 
 #[derive(Default)]
 struct MapState {
@@ -118,23 +123,68 @@ pub(crate) fn command_args(
     args
 }
 
-pub(crate) fn start(
-    session: Arc<Session>,
-    prompt: String,
-    env: Vec<(String, String)>,
-    follow_up: bool,
-) -> Result<()> {
-    let mut env = env;
-    env.extend(crate::pty::outpost_environment(
-        &format!("agent:{}", session.id),
-        &session.root,
-    ));
-    let resume = follow_up.then(|| session.resume_id()).flatten();
-    let replay = follow_up.then(|| session.prompt_with_replay(&prompt));
+/// What an agent that can't say it itself lets its user choose: the configured
+/// models, and Claude Code's permission modes.
+pub(super) fn own_options(
+    backend: AgentBackend,
+    models: &[String],
+    model: Option<&str>,
+) -> Vec<AgentOption> {
+    let choice = |value: &str, name: &str, description: Option<&str>| AgentChoice {
+        value: value.into(),
+        name: name.into(),
+        description: description.map(str::to_owned),
+        group: None,
+    };
+    let mut options = Vec::new();
+    if backend == AgentBackend::Claude {
+        options.push(AgentOption {
+            id: "mode".into(),
+            name: "Mode".into(),
+            description: None,
+            role: AgentOptionRole::Mode,
+            value: "default".into(),
+            choices: vec![
+                choice("default", "Ask first", Some("Asks before it edits or runs anything")),
+                choice("acceptEdits", "Edit freely", Some("Edits files without asking")),
+                choice("plan", "Plan", Some("Reads and plans, and changes nothing")),
+            ],
+        });
+    }
+    if backend != AgentBackend::Acp && !models.is_empty() {
+        let mut choices = vec![choice("", "Default", None)];
+        choices.extend(models.iter().map(|model| choice(model, model, None)));
+        if let Some(model) = model.filter(|model| models.iter().all(|known| known != model)) {
+            choices.push(choice(model, model, None));
+        }
+        options.push(AgentOption {
+            id: "model".into(),
+            name: "Model".into(),
+            description: None,
+            role: AgentOptionRole::Model,
+            value: model.unwrap_or("").into(),
+            choices,
+        });
+    }
+    options
+}
+
+/// Starts the turn. With `again` its message is in the conversation already.
+pub(super) fn start(session: Arc<Session>, turn: Turn, again: bool) -> Result<()> {
+    let resume = turn
+        .replay
+        .is_some()
+        .then(|| session.resume_id())
+        .flatten();
+    let plain = message::flat(&turn.message, &turn.message.text);
+    let replay = turn
+        .replay
+        .as_deref()
+        .map(|replay| message::flat(&turn.message, replay));
     let agent_prompt = if resume.is_none() {
-        replay.as_deref().unwrap_or(&prompt)
+        replay.as_deref().unwrap_or(&plain)
     } else {
-        &prompt
+        &plain
     };
     let fallback = if resume.is_some() && session.launch.backend == AgentBackend::Codex {
         replay.clone()
@@ -144,8 +194,7 @@ pub(crate) fn start(
     launch(
         session,
         agent_prompt,
-        Some(&prompt),
-        env,
+        (!again).then_some(&turn),
         resume.as_deref(),
         fallback,
     )
@@ -154,8 +203,7 @@ pub(crate) fn start(
 fn launch(
     session: Arc<Session>,
     agent_prompt: &str,
-    user_message: Option<&str>,
-    env: Vec<(String, String)>,
+    new: Option<&Turn>,
     resume: Option<&str>,
     fallback: Option<String>,
 ) -> Result<()> {
@@ -165,24 +213,35 @@ fn launch(
         .to_str()
         .context("working folder must be UTF-8")?;
     let backend = session.launch.backend;
-    let args = command_args(
+    let model = session.model();
+    let mut args = command_args(
         backend,
         &session.launch.args,
         cwd,
-        session.launch.model.as_deref(),
+        model.as_deref(),
         resume,
         agent_prompt,
     );
-    let (process, stdout) =
-        Process::spawn(&session.launch.program, &args, &session.launch.cwd, &env)?;
+    if backend == AgentBackend::Claude
+        && let Some(mode) = session.chosen(AgentOptionRole::Mode)
+    {
+        push_pair(&mut args, "--permission-mode", &mode);
+    }
+    let mut env = lock(&session.env).clone();
+    let program = catalog::program(&session.launch.program, &env, &session.launch.cwd);
+    env.extend(crate::pty::outpost_environment(
+        &format!("agent:{}", session.id),
+        &session.root,
+    ));
+    let (process, stdout) = Process::spawn(&program, &args, &session.launch.cwd, &env)?;
     session.set_process(Arc::clone(&process));
     session.prepare_turn(if session.status() == AgentStatus::Starting {
         AgentStatus::Starting
     } else {
         AgentStatus::Resuming
     });
-    if let Some(prompt) = user_message {
-        session.record_user(prompt);
+    if let Some(turn) = new {
+        session.record_user(&turn.message);
     }
     let start_seq = session.info().seq;
     if backend == AgentBackend::Claude {
@@ -225,7 +284,7 @@ fn launch(
                 && stderr.contains("already has an active writer")
             {
                 if let Err(error) =
-                    launch(Arc::clone(&reader_session), &replay, None, env, None, None)
+                    launch(Arc::clone(&reader_session), &replay, None, None, None)
                 {
                     reader_session.fail(format!("{error:#}"));
                 }
@@ -245,17 +304,33 @@ fn launch(
     Ok(())
 }
 
-pub(crate) fn answer_claude(
+pub(super) fn answer_claude(
     session: &Session,
     pending: &PendingPermission,
-    option_id: Option<String>,
+    answer: Option<&Answer>,
 ) -> Result<()> {
     let process = session.process().context("agent process is not running")?;
-    let allow = option_allows(option_id.as_deref(), &pending.options);
-    let response = if allow {
-        json!({"behavior": "allow", "updatedInput": pending.claude_input})
-    } else {
-        json!({"behavior": "deny", "message": "Denied in Outpost"})
+    let input = match answer {
+        Some(Answer::Option(id)) if option_allows(Some(id), &pending.options) => {
+            pending.claude_input.clone()
+        }
+        Some(Answer::Question(AgentAnswer::Accept, answers)) => {
+            let mut input = pending.claude_input.clone().unwrap_or_else(|| json!({}));
+            let fields = pending.question.iter().flat_map(|question| &question.fields);
+            input["answers"] = fields
+                .filter_map(|field| {
+                    let answer = answers.iter().find(|answer| answer.title == field.title)?;
+                    Some((field.id.clone(), Value::from(answer.answer.clone())))
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into();
+            Some(input)
+        }
+        _ => None,
+    };
+    let response = match input {
+        Some(input) => json!({"behavior": "allow", "updatedInput": input}),
+        None => json!({"behavior": "deny", "message": "Denied in Outpost"}),
     };
     process.write_json(&json!({
         "type": "control_response",
@@ -265,6 +340,48 @@ pub(crate) fn answer_claude(
             "response": response,
         }
     }))
+}
+
+/// Claude Code asks its user through a tool call that waits for answers.
+fn claude_question(input: &Value) -> Option<Question> {
+    let fields: Vec<_> = input["questions"]
+        .as_array()?
+        .iter()
+        .filter_map(|question| {
+            let text = question["question"].as_str()?;
+            let choices: Vec<_> = question["options"]
+                .as_array()?
+                .iter()
+                .filter_map(|option| {
+                    let label = option["label"].as_str()?;
+                    Some(AgentChoice {
+                        value: label.to_owned(),
+                        name: label.to_owned(),
+                        description: option["description"].as_str().map(str::to_owned),
+                        group: None,
+                    })
+                })
+                .collect();
+            Some(AgentField {
+                id: text.to_owned(),
+                title: clip(text, 2_000),
+                description: None,
+                kind: if question["multiSelect"] == true {
+                    AgentFieldKind::Choices
+                } else {
+                    AgentFieldKind::Choice
+                },
+                choices,
+                default: None,
+                required: true,
+            })
+        })
+        .collect();
+    (!fields.is_empty()).then(|| Question {
+        message: String::new(),
+        fields,
+        url: None,
+    })
 }
 
 fn read_stdout(
@@ -442,28 +559,13 @@ fn cursor_tool(value: &Value, subtype: &str) -> Option<ToolPatch> {
     let tool_call = value.get("tool_call")?.as_object()?;
     let (name, body) = tool_call.iter().find(|(_, body)| body.is_object())?;
     let args = json_arg(body.get("args").or_else(|| body.get("arguments")));
-    let mut patch = ToolPatch {
-        id: id.to_owned(),
-        title: Some(name.trim_end_matches("ToolCall").to_owned()),
-        kind: Some(kind_from_name(name)),
-        status: Some(if subtype == "completed" {
-            AgentToolStatus::Completed
-        } else {
-            AgentToolStatus::InProgress
-        }),
-        command: command_of(&args),
-        diff: diff_of(&args),
-        locations: {
-            let locations = locations_of(&args);
-            if locations.is_empty() {
-                None
-            } else {
-                Some(locations)
-            }
-        },
-        output: None,
-        raw_input: Some(clip(&args.to_string(), 8_000)),
+    let status = if subtype == "completed" {
+        AgentToolStatus::Completed
+    } else {
+        AgentToolStatus::InProgress
     };
+    let mut patch = described_call(id, name, status, &args);
+    patch.title = Some(name.trim_end_matches("ToolCall").to_owned());
     if subtype == "completed"
         && let Some(result) = body.get("result")
     {
@@ -562,14 +664,12 @@ fn map_codex_item(effect: &mut LineEffect, phase: &str, item: &Value) {
                 kind: Some(AgentToolKind::Execute),
                 status: Some(status),
                 command: text_field(item, "command"),
-                diff: None,
-                locations: None,
                 output: text_field(item, "aggregated_output")
                     .map(|text| clip(&text, super::MAX_TEXT)),
-                raw_input: None,
+                ..Default::default()
             });
         }
-        "file_change" if phase == "item.completed" => {
+        "file_change" => {
             let changes = item.get("changes").and_then(|changes| changes.as_array());
             let diff = changes.and_then(|changes| {
                 let parts: Vec<_> = changes
@@ -600,12 +700,16 @@ fn map_codex_item(effect: &mut LineEffect, phase: &str, item: &Value) {
                 id: id.to_owned(),
                 title: Some("Edit files".into()),
                 kind: Some(AgentToolKind::Edit),
-                status: Some(AgentToolStatus::Completed),
-                command: None,
+                status: Some(if phase != "item.completed" {
+                    AgentToolStatus::InProgress
+                } else if item["status"] == "failed" {
+                    AgentToolStatus::Failed
+                } else {
+                    AgentToolStatus::Completed
+                }),
                 diff,
                 locations,
-                output: None,
-                raw_input: None,
+                ..Default::default()
             });
         }
         "todo_list" | "plan" => {
@@ -656,14 +760,11 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                     } else {
                         AgentToolStatus::Completed
                     }),
-                    command: None,
-                    diff: None,
-                    locations: None,
                     output: Some(clip(
                         &content_to_text(block.get("content")),
                         super::MAX_TEXT,
                     )),
-                    raw_input: None,
+                    ..Default::default()
                 });
             }
         }
@@ -732,24 +833,23 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                 text_field(request, "tool_use_id").unwrap_or_else(|| request_id.clone());
             let tool = text_field(request, "tool_name").unwrap_or_else(|| "tool".into());
             let input = request.get("input").cloned().unwrap_or(Value::Null);
-            effect.tools.push(ToolPatch {
-                id: tool_call_id.clone(),
-                title: Some(tool.clone()),
-                kind: Some(kind_from_name(&tool)),
-                status: Some(AgentToolStatus::Pending),
-                command: command_of(&input),
-                diff: diff_of(&input),
-                locations: {
-                    let locations = locations_of(&input);
-                    if locations.is_empty() {
-                        None
-                    } else {
-                        Some(locations)
-                    }
-                },
-                output: None,
-                raw_input: Some(clip(&input.to_string(), 8_000)),
-            });
+            if let Some(question) = claude_question(&input).filter(|_| tool == QUESTION_TOOL) {
+                let title = question.fields[0].title.clone();
+                effect.permission = Some(PendingPermission {
+                    request_id,
+                    title,
+                    options: questions::as_options(&question),
+                    reply: PermissionReply::Claude,
+                    claude_input: Some(input),
+                    question: Some(question),
+                    ..Default::default()
+                });
+                return effect;
+            }
+            let status = AgentToolStatus::Pending;
+            effect
+                .tools
+                .push(described_call(&tool_call_id, &tool, status, &input));
             effect.permission = Some(PendingPermission {
                 request_id,
                 title: format!("Allow {tool}?"),
@@ -766,10 +866,9 @@ fn map_claude(state: &mut MapState, value: &Value) -> LineEffect {
                     },
                 ],
                 tool_call_id: Some(tool_call_id),
-                acp_id: None,
                 reply: PermissionReply::Claude,
-                question_id: None,
                 claude_input: Some(input),
+                ..Default::default()
             });
         }
         _ => {}
@@ -803,24 +902,16 @@ fn apply_claude_block(state: &mut MapState, effect: &mut LineEffect, block: &Val
                 .and_then(|name| name.as_str())
                 .unwrap_or("tool");
             let input = block.get("input").cloned().unwrap_or(Value::Null);
-            effect.tools.push(ToolPatch {
-                id: id.to_owned(),
-                title: Some(name.to_owned()),
-                kind: Some(kind_from_name(name)),
-                status: Some(AgentToolStatus::InProgress),
-                command: command_of(&input),
-                diff: diff_of(&input),
-                locations: {
-                    let locations = locations_of(&input);
-                    if locations.is_empty() {
-                        None
-                    } else {
-                        Some(locations)
-                    }
-                },
-                output: None,
-                raw_input: Some(clip(&input.to_string(), 8_000)),
-            });
+            if let Some(entries) = plan_from(input.get("todos")).filter(|_| name == "TodoWrite") {
+                effect.plan = entries;
+                return;
+            }
+            // Its question comes as a request of its own.
+            if name != QUESTION_TOOL {
+                effect
+                    .tools
+                    .push(described_call(id, name, AgentToolStatus::InProgress, &input));
+            }
         }
         _ => {}
     }
@@ -903,9 +994,15 @@ fn command_of(value: &Value) -> Option<String> {
         .map(|command| clip(command, super::MAX_TEXT))
 }
 
+fn path_of(value: &Value) -> Option<&str> {
+    ["path", "file_path", "filePath", "notebook_path"]
+        .iter()
+        .find_map(|key| value[*key].as_str())
+}
+
 fn locations_of(value: &Value) -> Vec<String> {
     let mut locations = Vec::new();
-    if let Some(path) = value.get("path").and_then(|path| path.as_str()) {
+    if let Some(path) = path_of(value) {
         locations.push(path.to_owned());
     }
     if let Some(paths) = value.get("paths").and_then(|paths| paths.as_array()) {
@@ -918,32 +1015,46 @@ fn locations_of(value: &Value) -> Vec<String> {
     locations
 }
 
-fn diff_of(value: &Value) -> Option<String> {
+/// What an editing tool's input says it changes.
+fn change_of(value: &Value) -> (Option<String>, Vec<Piece>) {
     if let Some(diff) = value.get("diff").and_then(|diff| diff.as_str()) {
-        return Some(clip(diff, super::MAX_TEXT));
+        return (Some(clip(diff, super::MAX_TEXT)), Vec::new());
     }
-    let path = value
-        .get("path")
-        .and_then(|path| path.as_str())
-        .unwrap_or("");
-    let old = value
-        .get("old_string")
-        .or_else(|| value.get("oldText"))
-        .and_then(|text| text.as_str());
-    let new = value
-        .get("new_string")
-        .or_else(|| value.get("newText"))
-        .or_else(|| value.get("contents"))
-        .and_then(|text| text.as_str());
-    match (old, new) {
-        (Some(old), Some(new)) => Some(clip(
-            &format!("--- a/{path}\n+++ b/{path}\n-{old}\n+{new}"),
-            super::MAX_TEXT,
-        )),
-        (None, Some(new)) if !path.is_empty() => {
-            Some(clip(&format!("+++ b/{path}\n+{new}"), super::MAX_TEXT))
-        }
-        _ => None,
+    let path = path_of(value).unwrap_or("");
+    let first = |keys: &[&str]| keys.iter().find_map(|key| value[*key].as_str());
+    let old = first(&["old_string", "oldText"]);
+    let whole = first(&["contents"]).or_else(|| first(&["content"]).filter(|_| !path.is_empty()));
+    let Some(new) = first(&["new_string", "newText"]).or(whole) else {
+        return (None, Vec::new());
+    };
+    let diff = clip(&review::patch(path, old, Some(new)), super::MAX_TEXT);
+    let pieces = old.map(|old| Piece {
+        path: path.to_owned(),
+        old: Some(old.to_owned()),
+        new: new.to_owned(),
+    });
+    (Some(diff), pieces.into_iter().collect())
+}
+
+/// A call as the agent's input describes it.
+fn described_call(id: &str, name: &str, status: AgentToolStatus, input: &Value) -> ToolPatch {
+    let kind = kind_from_name(name);
+    let (diff, pieces) = match kind {
+        AgentToolKind::Edit | AgentToolKind::Delete | AgentToolKind::Move => change_of(input),
+        _ => (None, Vec::new()),
+    };
+    let locations = locations_of(input);
+    ToolPatch {
+        id: id.to_owned(),
+        title: Some(name.to_owned()),
+        kind: Some(kind),
+        status: Some(status),
+        command: command_of(input),
+        diff,
+        pieces,
+        locations: (!locations.is_empty()).then_some(locations),
+        output: None,
+        raw_input: Some(clip(&input.to_string(), 8_000)),
     }
 }
 

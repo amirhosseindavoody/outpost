@@ -5,6 +5,7 @@ import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "../Icon";
 import { rtlLabel } from "../i18n";
+import { hint } from "./hint";
 import { colorTransition, colors, fontSize, layout, radius, size, space } from "./tokens";
 
 export type ButtonVariant =
@@ -62,7 +63,7 @@ export function Button(props: {
       disabled={props.disabled}
       selected={props.selected}
       onPress={props.onPress}
-      tooltip={props.tooltip}
+      tooltip={hint(props.tooltip)}
       style={{
         flexDirection: "row",
         alignItems: "center",

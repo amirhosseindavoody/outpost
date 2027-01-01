@@ -7,7 +7,7 @@ import type { CommandHandler } from "./commands";
 export type EditorTools = {
   toggleProblems: () => void;
   toggleServers: () => void;
-  problemLines: (path: string) => number[];
+  problems: (path: string) => { message: string; severity?: string; source?: string | null; range: { start: { line: number } } }[];
   showHover: () => Promise<void>;
   restartLanguageServers: () => Promise<void>;
   showSignatureHelp: () => Promise<void>;

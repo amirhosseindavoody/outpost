@@ -55,6 +55,8 @@ type Pushed = {
 const waitMs = 15000;
 /** Pause after a failed wait, so a dropped connection is not hammered. */
 const retryMs = 1000;
+/** Pause while the window opens its workspace. */
+const openingMs = 200;
 /** How long listeners poll after the stream failed for another reason. */
 const unsupportedMs = 30000;
 
@@ -111,6 +113,11 @@ async function run() {
         pushed = JSON.parse(await WorkspaceHost.workspaceEventsNext(lspSeen, ptysSeen, commandsAfter(), waitMs));
       } catch (failure) {
         watched.set(false);
+        if (String(failure).includes("Open a workspace first")) {
+          // The window listens before its workspace is open. That takes a moment, and says nothing about the stream.
+          await new Promise((resolve) => setTimeout(resolve, openingMs));
+          continue;
+        }
         if (!isDisconnectError(failure)) {
           // Poll for a while, then try the stream again.
           supported.set(false);

@@ -1,18 +1,13 @@
 import { expect, test } from "nsh/test";
 import {
-  agentAcceptsModel,
-  agentModelChoices,
-  agentsForPicker,
   emptyTranscript,
   isAgentTrustError,
-  parseConfiguredAgents,
   permissionDenies,
   presentAgentDiff,
   reduceAgentEvents,
   relativeAge,
   sessionTitleText,
   type AgentEvent,
-  type ConfiguredAgent,
 } from "./agentTranscript";
 
 function event(seq: number, body: AgentEvent["body"]): AgentEvent {
@@ -252,66 +247,6 @@ test("plan rows update in place and empty deltas do not open a bubble", () => {
   expect(plan?.kind).toBe("plan");
   if (plan?.kind === "plan") expect(plan.entries).toEqual([{ content: "Update the readme", status: "completed", priority: "high" }]);
   expect(reduceAgentEvents(planned, [])).toBe(planned);
-});
-
-test("the picker keeps commands on PATH and shows mock only in mock mode", () => {
-  const configured = parseConfiguredAgents(JSON.stringify({
-    agents: [
-      { name: "Codex", command: "codex", backend: "codex", models: ["gpt"] },
-      { name: "Missing", command: "not-installed" },
-      { name: "Mock ACP", command: "/usr/bin/outpostd", args: ["--agent-mock", "acp"], backend: "acp" },
-    ],
-  }));
-  expect(parseConfiguredAgents("{}").map((agent) => agent.name)).toEqual([
-    "Codex",
-    "Claude Code",
-    "Claude Code ACP",
-    "Cursor",
-    "Cursor Agent",
-    "Gemini",
-    "GitHub Copilot",
-  ]);
-  const foundBuiltins = new Set(["codex", "agent", "gemini", "claude-code-acp"]);
-  expect(agentsForPicker(parseConfiguredAgents("{}"), foundBuiltins, false).map((agent) => [agent.name, agent.command, agent.backend])).toEqual([
-    ["Codex", "codex", "codex"],
-    ["Claude Code ACP", "claude-code-acp", "acp"],
-    ["Cursor", "agent", "acp"],
-    ["Gemini", "gemini", "acp"],
-  ]);
-  expect(parseConfiguredAgents(JSON.stringify({
-    agents: [{ name: "Only", command: "only" }],
-  })).map((agent) => agent.name)).toEqual(["Only"]);
-  const found = new Set(["codex"]);
-  expect(agentsForPicker(configured, found, false).map((agent) => agent.name)).toEqual(["Codex"]);
-  const mocked = agentsForPicker(configured, found, true);
-  expect(mocked.map((agent) => agent.name)).toEqual(["Codex", "Mock ACP"]);
-  expect(agentsForPicker(configured, found, true, false).map((agent) => agent.name)).toEqual(["Codex"]);
-  expect(agentsForPicker(configured, new Set(["/usr/bin/outpostd"]), true, false).map((agent) => agent.name)).toEqual(["Mock ACP"]);
-  expect(agentsForPicker([], new Set(), true, false)).toEqual([]);
-  const [copilot] = agentsForPicker(parseConfiguredAgents("{}"), new Set(["copilot"]), false, false);
-  expect(copilot?.name).toBe("GitHub Copilot");
-  expect(copilot?.backend).toBe("acp");
-  const synthetic = agentsForPicker(
-    configured.filter((agent) => agent.name !== "Mock ACP"),
-    found,
-    true,
-  );
-  expect(synthetic.some((agent: ConfiguredAgent) => agent.syntheticMock)).toBe(true);
-});
-
-test("Copilot uses the model IDs reported by the latest session", () => {
-  const [copilot] = agentsForPicker(parseConfiguredAgents("{}"), new Set(["copilot"]), false);
-  if (!copilot) throw new Error("missing Copilot default");
-  expect(agentAcceptsModel(copilot)).toBe(true);
-  expect(agentModelChoices(copilot, [])).toEqual([]);
-  const reported = [
-    { agent: copilot.name, command: "copilot", updated_ms: 2, available_models: ["auto", "fake-local", "auto"] },
-    { agent: copilot.name, command: "copilot", updated_ms: 1, available_models: ["old-model"] },
-    { agent: copilot.name, command: "copilot", updated_ms: 3 },
-    { agent: "Custom", command: "copilot", updated_ms: 4, available_models: ["other-model"] },
-  ];
-  expect(agentModelChoices(copilot, reported)).toEqual(["auto", "fake-local"]);
-  expect(agentModelChoices({ ...copilot, models: ["configured"] }, reported)).toEqual(["configured"]);
 });
 
 test("relative time and diff presentation stay pure", () => {

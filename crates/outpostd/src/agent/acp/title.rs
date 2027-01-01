@@ -169,7 +169,7 @@ fn workspace_path(path: &str, root: &Path, cwd: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::ToolSnap;
+    use crate::agent::tools::ToolSnap;
     use serde_json::json;
 
     fn apply(tool: &mut ToolSnap, update: &Value, cwd: &str) {
@@ -181,7 +181,7 @@ mod tests {
             Path::new("/fixture/workspace"),
             Path::new(cwd),
         );
-        tool.merge(patch);
+        tool.merge(patch, 0);
     }
 
     #[test]
@@ -194,7 +194,7 @@ mod tests {
             json!({"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed","rawOutput":{"content":"TWO = 2\nTHREE = 3\nFOUR = 4"}}),
         ];
         let cwd = "/fixture/workspace";
-        let mut tool = ToolSnap::new("read");
+        let mut tool = ToolSnap::new("read", 0);
         apply(&mut tool, &updates[0], cwd);
         assert_eq!(tool.title, "Read File");
         for update in &updates[1..] {
@@ -207,7 +207,7 @@ mod tests {
         // Reuse the capture with the descriptive title omitted.
         let mut without_title = updates[1].clone();
         without_title.as_object_mut().unwrap().remove("title");
-        let mut tool = ToolSnap::new("read");
+        let mut tool = ToolSnap::new("read", 0);
         for update in [&updates[0], &without_title, &updates[2], &updates[3]] {
             apply(&mut tool, update, cwd);
         }
@@ -250,7 +250,7 @@ mod tests {
         ] {
             let mut update = update;
             update["toolCallId"] = json!("tool");
-            let mut tool = ToolSnap::new("tool");
+            let mut tool = ToolSnap::new("tool", 0);
             apply(&mut tool, &update, cwd);
             assert_eq!(tool.title, expected);
         }

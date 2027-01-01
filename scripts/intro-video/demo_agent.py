@@ -35,6 +35,9 @@ NOTES = '''
 `python3 -m unittest` checks the highest tide of a day.
 '''
 
+chosen = {"mode": "agent", "model": "demo"}
+CHOICES = [("mode", "Mode", {"agent": "Agent", "plan": "Plan"}), ("model", "Model", {"demo": "Demo model", "small": "Small demo model"})]
+
 out_lock = threading.Lock()
 cancelled = threading.Event()
 answered = threading.Event()
@@ -51,6 +54,12 @@ def send(message):
 def update(update_kind, /, **fields):
     send({"method": "session/update",
           "params": {"sessionId": "demo", "update": {"sessionUpdate": update_kind, **fields}}})
+
+
+def options():
+    return [{"type": "select", "id": id, "name": name, "category": id, "currentValue": chosen[id],
+             "options": [{"value": value, "name": shown} for value, shown in choices.items()]}
+            for id, name, choices in CHOICES]
 
 
 def think(text):
@@ -138,6 +147,7 @@ def turn(id, text):
         run_tests()
     else:
         say("I'm the scripted agent from outpost's intro video, so I only know its three requests.")
+    update("usage_update", used=21_000, size=128_000)
     send({"id": id, "result": {"stopReason": "cancelled" if cancelled.is_set() else "end_turn"}})
 
 
@@ -158,7 +168,10 @@ def main():
             send({"id": id, "result": {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
         elif method == "session/new":
             cwd = Path(params.get("cwd") or cwd)
-            send({"id": id, "result": {"sessionId": "demo"}})
+            send({"id": id, "result": {"sessionId": "demo", "configOptions": options()}})
+        elif method == "session/set_config_option":
+            chosen[params["configId"]] = params["value"]
+            send({"id": id, "result": {"configOptions": options()}})
         elif method == "session/prompt":
             cancelled.clear()
             text = "\n".join(part.get("text", "") for part in params.get("prompt", []))

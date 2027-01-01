@@ -65,6 +65,7 @@ These pages are grouped by the question they answer. Each page is short and link
 - [Agent guide](agents/SKILL.md): what an agent running in an outpost terminal reads to drive the workspace.
 - [Roadmap](ROADMAP.md): what is done, in progress and missing, by area.
 - [Outpost and Winc, compared](winc.md): which of Winc's design choices and features outpost has.
+- [Outpost's agents and Athas's, compared](athas.md): what agent sessions took over from Athas, and what not.
 - [Debugging on live runners](windows-debug.md): the Windows and Linux debug sessions.
 - [The user manual](user-manual.md): how its pages, lists and pictures are made.
 - [The intro video](intro-video.md): how each release records the video and publishes the website.

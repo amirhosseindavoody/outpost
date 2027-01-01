@@ -15,7 +15,6 @@
 //! - `keys`: what a shortcut can't say about the key that was pressed,
 //! - `peers`: other hosts open in the same window, and copies between hosts.
 
-mod agents;
 mod arguments;
 mod config;
 mod connection;

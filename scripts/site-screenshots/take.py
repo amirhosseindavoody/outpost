@@ -138,26 +138,27 @@ def settings(s):
 
 
 def agents(s):
-    s.do("""await command("Close all tabs"); await app.press("id:tab-agents");
+    # Without the list of workspaces there is room for a session's side column.
+    s.do("""await command("Close all tabs"); await app.press("id:toggle-second-sidebar"); await app.press("id:tab-agents");
         await app.waitFor("id:agent-new-session", { timeout: 20_000 }); await app.press("id:agent-new-session");
         await app.type("id:agent-prompt", "Cover highest() with tests"); await app.press("id:agent-start");
         await app.waitUntil(() => says("python3 -m unittest"), { timeout: 40_000 });""")
     s.shot("agent-conversation")
-    s.do('await app.press("id:agent-tab-changes"); await app.press("id:agent-change-toggle-docs/notes.md");')
+    s.do('await app.press("id:agent-tab-changes"); await app.waitFor("id:agent-change-docs/notes.md");')
     s.shot("agent-changes")
-    s.do("""await app.press("id:agent-tab-chat"); await app.press("id:agent-side-toggle");
+    s.do("""await app.press("id:agent-tab-changes"); await app.press("id:agent-attach"); await app.chooseMenuItem("Side question");
         await ask("What does highest() do on an empty day?");
         await app.waitUntil(() => says("nothing to choose from"), { timeout: 30_000 });""")
     s.shot("agent-side-question")
     s.do("""await app.press("id:agent-side-close"); await app.press("id:agent-session-more");
         await app.chooseMenuItem("Fork conversation");
-        await app.waitUntil(() => says("This fork"), { timeout: 20_000 }); await ask("Run the tests");
+        await app.waitFor("id:agent-breadcrumb", { timeout: 20_000 }); await ask("Run the tests");
         await app.waitFor("id:agent-permission-option-allow-once", { timeout: 30_000 });""")
     s.shot("agent-permission")
     s.do("""await app.press("id:agent-permission-option-allow-once");
         await app.waitUntil(() => says("Both tests pass"), { timeout: 30_000 });""")
     s.shot("agent-fork-tree")
-    s.do('await refresh(); await app.waitFor("id:entry-test_tides.py");'
+    s.do('await app.press("id:toggle-second-sidebar"); await refresh(); await app.waitFor("id:entry-test_tides.py");'
          'await file("docs/notes.md"); await file("tides.py");')
     s.shot("explorer-agent-marks")
 

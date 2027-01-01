@@ -488,8 +488,8 @@ mod tests {
         assert_eq!(
             pairs,
             vec![
-                ("EMPTY".into(), "".into()),
                 ("FOO".into(), "bar".into()),
+                ("EMPTY".into(), "".into()),
                 ("OK".into(), "z".into()),
             ]
         );

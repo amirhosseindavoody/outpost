@@ -1,4 +1,4 @@
-import { tryParseJsonObject } from "./settings";
+import type { AgentAnswer, AgentAttachment, AgentField, AgentLive } from "./agents/protocol";
 
 export type AgentBackend = "acp" | "cursor" | "codex" | "claude";
 
@@ -37,6 +37,8 @@ export type AgentPermissionOption = {
   kind: string;
 };
 
+export type AgentFieldAnswer = { title: string; answer: string };
+
 export type AgentSessionInfo = {
   id: string;
   agent: string;
@@ -58,10 +60,12 @@ export type AgentSessionInfo = {
   side_of?: string;
   /** The last event copied from another session by a fork or side question. */
   copied_seq?: number;
+  /** What the agent offers and reports besides the conversation. */
+  live?: AgentLive;
 };
 
 export type AgentEventBody =
-  | { type: "user_message"; text: string }
+  | { type: "user_message"; text: string; attachments?: AgentAttachment[] }
   | { type: "assistant_text"; text: string }
   | { type: "thought"; text: string }
   | {
@@ -75,6 +79,8 @@ export type AgentEventBody =
       locations?: string[];
       output?: string;
       raw_input?: string;
+      started_ms?: number;
+      ended_ms?: number;
     }
   | { type: "plan"; entries: AgentPlanEntry[] }
   | {
@@ -85,6 +91,9 @@ export type AgentEventBody =
       options: AgentPermissionOption[];
     }
   | { type: "permission_resolved"; request_id: string; option_id?: string }
+  | { type: "question"; request_id: string; tool_call_id?: string; message: string; fields?: AgentField[]; url?: string }
+  | { type: "question_answered"; request_id: string; action: AgentAnswer; answers?: AgentFieldAnswer[] }
+  | { type: "notice"; text: string; warning?: boolean }
   | { type: "status"; status: AgentStatus }
   | { type: "error"; message: string }
   | { type: "done"; stop_reason?: string };
@@ -96,7 +105,7 @@ export type AgentEvent = {
 };
 
 export type TranscriptItem =
-  | { kind: "user"; key: string; text: string }
+  | { kind: "user"; key: string; text: string; attachments?: AgentAttachment[] }
   | { kind: "assistant"; key: string; text: string }
   | { kind: "thought"; key: string; text: string }
   | {
@@ -111,6 +120,8 @@ export type TranscriptItem =
       locations: string[];
       output?: string;
       rawInput?: string;
+      startedMs?: number;
+      endedMs?: number;
     }
   | { kind: "plan"; key: string; entries: AgentPlanEntry[] }
   | {
@@ -123,6 +134,18 @@ export type TranscriptItem =
       resolved: boolean;
       optionId?: string;
     }
+  | {
+      kind: "question";
+      key: string;
+      requestId: string;
+      message: string;
+      fields: AgentField[];
+      url?: string;
+      /** What the user did; undefined while the agent waits. */
+      action?: AgentAnswer;
+      answers: AgentFieldAnswer[];
+    }
+  | { kind: "notice"; key: string; text: string; warning: boolean }
   | { kind: "error"; key: string; message: string }
   | { kind: "done"; key: string; stopReason?: string };
 
@@ -144,112 +167,118 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * Fold daemon events into a transcript.
  * Assistant text and thoughts append while the previous row is the same kind.
  * A tool call replaces the row with the same id, keeping fields the new
- * snapshot omits. A permission stays pending until `permission_resolved`.
- * Events at or below `lastSeq` are ignored.
+ * snapshot omits. A permission stays pending until `permission_resolved`, and
+ * a question until `question_answered`.
+ * Events at or below `lastSeq` are ignored. Rows that didn't change stay the
+ * same objects, so that what is made from a row can be kept with it.
  */
 export function reduceAgentEvents(state: Transcript, events: readonly AgentEvent[]): Transcript {
   if (events.length === 0) return state;
   const ordered = events.length === 1 ? events : [...events].sort((left, right) => left.seq - right.seq);
-  let next = state;
+  let next: Transcript | null = null;
   for (const event of ordered) {
-    if (!isRecord(event) || typeof event.seq !== "number" || event.seq <= next.lastSeq) continue;
-    if (!isRecord(event.body) || typeof event.body.type !== "string") {
-      next = { ...next, lastSeq: event.seq };
-      continue;
-    }
-    next = applyEvent(next, event);
+    if (!isRecord(event) || typeof event.seq !== "number" || event.seq <= (next ?? state).lastSeq) continue;
+    next ??= { ...state, items: state.items.slice() };
+    next.lastSeq = event.seq;
+    if (isRecord(event.body) && typeof event.body.type === "string") apply(next, event);
   }
-  return next;
+  return next ?? state;
 }
 
-function applyEvent(state: Transcript, event: AgentEvent): Transcript {
+/** Applies `event` to a transcript that nothing else holds yet. */
+function apply(state: Transcript, event: AgentEvent): void {
   const seq = event.seq;
   const body = event.body;
+  const items = state.items;
   switch (body.type) {
     case "user_message":
-      return {
-        ...state,
-        lastSeq: seq,
-        items: [...state.items, { kind: "user", key: `user:${seq}`, text: body.text }],
-      };
+      items.push({ kind: "user", key: `user:${seq}`, text: body.text, ...(body.attachments?.length ? { attachments: body.attachments } : {}) });
+      return;
     case "assistant_text":
-      return appendDelta(state, seq, "assistant", body.text);
+      return appendDelta(items, seq, "assistant", body.text);
     case "thought":
-      return appendDelta(state, seq, "thought", body.text);
+      return appendDelta(items, seq, "thought", body.text);
     case "tool_call":
-      return mergeTool(state, seq, body);
+      return mergeTool(items, seq, body);
     case "plan":
-      return mergePlan(state, seq, body.entries ?? []);
+      return put(items, turnItemIndex(items, (item) => item.kind === "plan"), (key) => (
+        { kind: "plan", key: key ?? `plan:${seq}`, entries: body.entries ?? [] }
+      ));
     case "permission_request":
-      return upsertPermission(state, seq, body);
+      return put(items, turnItemIndex(items, (row) => row.kind === "permission" && row.requestId === body.request_id), (key) => ({
+        kind: "permission",
+        key: key ?? `permission:${seq}`,
+        requestId: body.request_id,
+        toolCallId: body.tool_call_id,
+        title: body.title,
+        options: body.options ?? [],
+        resolved: false,
+      }));
     case "permission_resolved":
-      return resolvePermission(state, seq, body);
+      return resolvePermission(state, body);
+    case "question":
+      return put(items, turnItemIndex(items, (row) => row.kind === "question" && row.requestId === body.request_id), (key) => ({
+        kind: "question",
+        key: key ?? `question:${seq}`,
+        requestId: body.request_id,
+        message: body.message,
+        fields: body.fields ?? [],
+        url: body.url,
+        answers: [],
+      }));
+    case "question_answered": {
+      const index = turnItemIndex(items, (row) => row.kind === "question" && row.requestId === body.request_id);
+      const question = items[index];
+      if (question?.kind !== "question") return;
+      items[index] = { ...question, action: body.action, answers: body.answers ?? [] };
+      return settleStatus(state);
+    }
+    case "notice":
+      items.push({ kind: "notice", key: `notice:${seq}`, text: body.text, warning: body.warning === true });
+      return;
     case "status":
-      return { ...state, lastSeq: seq, status: body.status };
+      state.status = body.status;
+      return;
     case "error": {
-      if (body.message === "The daemon restarted and this agent process is gone.") {
-        return { ...state, lastSeq: seq };
-      }
-      const last = state.items[state.items.length - 1];
-      if (last?.kind === "error" && last.message === body.message) {
-        return { ...state, lastSeq: seq, status: "error" };
-      }
-      return {
-        ...state,
-        lastSeq: seq,
-        status: "error",
-        items: [...state.items, { kind: "error", key: `error:${seq}`, message: body.message }],
-      };
+      if (body.message === "The daemon restarted and this agent process is gone.") return;
+      state.status = "error";
+      const last = items[items.length - 1];
+      if (last?.kind !== "error" || last.message !== body.message) items.push({ kind: "error", key: `error:${seq}`, message: body.message });
+      return;
     }
     case "done":
-      return {
-        ...state,
-        lastSeq: seq,
-        items: [...state.items, { kind: "done", key: `done:${seq}`, stopReason: body.stop_reason }],
-      };
-    default:
-      return { ...state, lastSeq: seq };
+      items.push({ kind: "done", key: `done:${seq}`, stopReason: body.stop_reason });
   }
 }
 
-function appendDelta(
-  state: Transcript,
-  seq: number,
-  kind: "assistant" | "thought",
-  text: string,
-): Transcript {
-  if (!text) return { ...state, lastSeq: seq };
-  const last = state.items[state.items.length - 1];
-  if (last?.kind === kind) {
-    const items = state.items.slice();
-    items[items.length - 1] = { ...last, text: last.text + text };
-    return { ...state, lastSeq: seq, items };
-  }
-  return {
-    ...state,
-    lastSeq: seq,
-    items: [...state.items, { kind, key: `${kind}:${seq}`, text }],
-  };
+/** Replaces the row at `index`, whose key it keeps, or adds one. */
+function put(items: TranscriptItem[], index: number, make: (key: string | undefined) => TranscriptItem): void {
+  const item = make(items[index]?.key);
+  if (index >= 0) items[index] = item;
+  else items.push(item);
 }
 
-function mergeTool(
-  state: Transcript,
-  seq: number,
-  body: Extract<AgentEventBody, { type: "tool_call" }>,
-): Transcript {
-  const index = turnItemIndex(state.items, (item) => item.kind === "tool" && item.id === body.id);
-  const previous = index >= 0 ? state.items[index] : undefined;
+function appendDelta(items: TranscriptItem[], seq: number, kind: "assistant" | "thought", text: string): void {
+  if (!text) return;
+  const last = items[items.length - 1];
+  if (last?.kind === kind) items[items.length - 1] = { ...last, text: last.text + text };
+  else items.push({ kind, key: `${kind}:${seq}`, text });
+}
+
+function mergeTool(items: TranscriptItem[], seq: number, body: Extract<AgentEventBody, { type: "tool_call" }>): void {
+  const index = turnItemIndex(items, (item) => item.kind === "tool" && item.id === body.id);
+  const previous = index >= 0 ? items[index] : undefined;
   const base = previous?.kind === "tool" ? previous : undefined;
-  const resolvedPermission = turnItemIndex(state.items, (item) =>
+  const resolvedPermission = turnItemIndex(items, (item) =>
     item.kind === "permission" && item.toolCallId === body.id && item.resolved,
   ) >= 0;
   const staleApprovalNote = body.status === "completed"
     && resolvedPermission
     && base?.output?.startsWith("Not in allowlist:")
     && (body.output === undefined || body.output === base.output);
-  const merged: TranscriptItem = {
+  put(items, index, (key) => ({
     kind: "tool",
-    key: base?.key ?? `tool:${seq}`,
+    key: key ?? `tool:${seq}`,
     id: body.id,
     title: body.title || base?.title || body.id,
     toolKind: body.kind || base?.toolKind || "other",
@@ -259,11 +288,9 @@ function mergeTool(
     locations: body.locations && body.locations.length > 0 ? body.locations : base?.locations ?? [],
     output: staleApprovalNote ? undefined : body.output !== undefined ? body.output : base?.output,
     rawInput: body.raw_input !== undefined ? body.raw_input : base?.rawInput,
-  };
-  const items = state.items.slice();
-  if (index >= 0) items[index] = merged;
-  else items.push(merged);
-  return { ...state, lastSeq: seq, items };
+    startedMs: body.started_ms ?? base?.startedMs,
+    endedMs: body.ended_ms ?? base?.endedMs,
+  }));
 }
 
 function turnItemIndex(items: readonly TranscriptItem[], match: (item: TranscriptItem) => boolean): number {
@@ -275,63 +302,40 @@ function turnItemIndex(items: readonly TranscriptItem[], match: (item: Transcrip
   return -1;
 }
 
-function mergePlan(state: Transcript, seq: number, entries: AgentPlanEntry[]): Transcript {
-  const index = state.items.findIndex((item) => item.kind === "plan");
-  const plan: TranscriptItem = { kind: "plan", key: "plan", entries };
-  const items = state.items.slice();
-  if (index >= 0) items[index] = plan;
-  else items.push(plan);
-  return { ...state, lastSeq: seq, items };
-}
-
-function upsertPermission(
-  state: Transcript,
-  seq: number,
-  body: Extract<AgentEventBody, { type: "permission_request" }>,
-): Transcript {
-  const index = turnItemIndex(state.items, (row) => row.kind === "permission" && row.requestId === body.request_id);
-  const item: TranscriptItem = {
-    kind: "permission",
-    key: state.items[index]?.key ?? `permission:${seq}`,
-    requestId: body.request_id,
-    toolCallId: body.tool_call_id,
-    title: body.title,
-    options: body.options ?? [],
-    resolved: false,
-  };
-  const items = state.items.slice();
-  if (index >= 0) items[index] = item;
-  else items.push(item);
-  return { ...state, lastSeq: seq, items };
-}
-
-function resolvePermission(
-  state: Transcript,
-  seq: number,
-  body: Extract<AgentEventBody, { type: "permission_resolved" }>,
-): Transcript {
-  const index = turnItemIndex(state.items, (row) => row.kind === "permission" && row.requestId === body.request_id);
-  if (index < 0) return { ...state, lastSeq: seq };
-  const current = state.items[index];
-  if (current?.kind !== "permission") return { ...state, lastSeq: seq };
-  const items = state.items.slice();
+function resolvePermission(state: Transcript, body: Extract<AgentEventBody, { type: "permission_resolved" }>): void {
+  const items = state.items;
+  const index = turnItemIndex(items, (row) => row.kind === "permission" && row.requestId === body.request_id);
+  const current = items[index];
+  if (current?.kind !== "permission") return;
   items[index] = { ...current, resolved: true, optionId: body.option_id };
   const toolIndex = turnItemIndex(items, (item) => item.kind === "tool" && item.id === current.toolCallId);
   const tool = items[toolIndex];
   if (tool?.kind === "tool" && tool.status === "completed" && tool.output?.startsWith("Not in allowlist:")) {
     items[toolIndex] = { ...tool, output: undefined };
   }
-  const stillPending = items.some((row) => row.kind === "permission" && !row.resolved);
-  const status = !stillPending && state.status === "waiting_approval" ? "running" : state.status;
-  return { ...state, lastSeq: seq, items, status };
+  settleStatus(state);
+}
+
+/** The agent goes on once nothing waits for its user. */
+function settleStatus(state: Transcript): void {
+  if (state.status === "waiting_approval" && pendingRequests(state).length === 0) state.status = "running";
+}
+
+export type PendingRequest = Extract<TranscriptItem, { kind: "permission" | "question" }>;
+
+/** What the running turn waits for its user with, oldest first. */
+export function pendingRequests(transcript: Transcript): PendingRequest[] {
+  const pending: PendingRequest[] = [];
+  for (let index = transcript.items.length - 1; index >= 0; index--) {
+    const item = transcript.items[index];
+    if (!item || item.kind === "user") break;
+    if ((item.kind === "permission" && !item.resolved) || (item.kind === "question" && !item.action)) pending.unshift(item);
+  }
+  return pending;
 }
 
 export function pendingPermission(transcript: Transcript): Extract<TranscriptItem, { kind: "permission" }> | null {
-  for (let index = transcript.items.length - 1; index >= 0; index--) {
-    const item = transcript.items[index];
-    if (item?.kind === "permission" && !item.resolved) return item;
-  }
-  return null;
+  return pendingRequests(transcript).findLast((item) => item.kind === "permission") ?? null;
 }
 
 export function agentTurnBusy(status: AgentStatus | null | undefined): boolean {
@@ -395,109 +399,6 @@ export function sessionTitleText(title: string, items: readonly TranscriptItem[]
 export function isAgentTrustError(message: string): boolean {
   const text = message.toLowerCase();
   return text.includes("workspace trust") || text.includes("not trusted");
-}
-
-export type ConfiguredAgent = {
-  name: string;
-  command: string;
-  args: string[];
-  backend?: AgentBackend;
-  models: string[];
-  /** True when this row exists only because mock mode is on and no mock is configured. */
-  syntheticMock?: boolean;
-};
-
-const DEFAULT_AGENTS: ConfiguredAgent[] = [
-  { name: "Codex", command: "codex", args: [], backend: "codex", models: [] },
-  { name: "Claude Code", command: "claude", args: [], backend: "claude", models: [] },
-  { name: "Claude Code ACP", command: "claude-code-acp", args: [], backend: "acp", models: [] },
-  { name: "Cursor", command: "agent", args: [], backend: "acp", models: [] },
-  { name: "Cursor Agent", command: "cursor-agent", args: [], backend: "acp", models: [] },
-  { name: "Gemini", command: "gemini", args: [], backend: "acp", models: [] },
-  { name: "GitHub Copilot", command: "copilot", args: [], backend: "acp", models: [] },
-];
-
-function asStrings(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => typeof item === "string" && item.trim() ? [item] : []);
-}
-
-function asBackend(value: unknown): AgentBackend | undefined {
-  return value === "acp" || value === "cursor" || value === "codex" || value === "claude" ? value : undefined;
-}
-
-/** Agents from daemon config. A missing `agents` array uses the daemon defaults. */
-export function parseConfiguredAgents(json: string): ConfiguredAgent[] {
-  const { agents } = tryParseJsonObject(json);
-  if (!Array.isArray(agents)) return DEFAULT_AGENTS.map((agent) => ({ ...agent, args: [], models: [] }));
-  return agents.flatMap((entry) => {
-    if (!isRecord(entry) || typeof entry.name !== "string" || typeof entry.command !== "string") return [];
-    const name = entry.name.trim();
-    const command = entry.command.trim();
-    if (!name || !command) return [];
-    return [{
-      name,
-      command,
-      args: asStrings(entry.args),
-      backend: asBackend(entry.backend),
-      models: asStrings(entry.models).slice(0, 32),
-    }];
-  });
-}
-
-export function isMockAgent(agent: ConfiguredAgent): boolean {
-  return agent.syntheticMock === true || agent.args.includes("--agent-mock");
-}
-
-/**
- * Agents the new-session form can offer.
- * `found` is the set of commands that exist on the workspace host.
- * Mock entries are included only when `mockMode` is set.
- */
-export function agentsForPicker(
-  configured: readonly ConfiguredAgent[],
-  found: ReadonlySet<string>,
-  mockMode: boolean,
-  local = true,
-): ConfiguredAgent[] {
-  const visible = configured.filter((agent) => {
-    if (isMockAgent(agent)) return mockMode && (local || found.has(agent.command));
-    return found.has(agent.command);
-  });
-  if (local && mockMode && !visible.some((agent) => isMockAgent(agent) || agent.name === "Mock")) {
-    visible.push({
-      name: "Mock",
-      command: "outpostd",
-      args: ["--agent-mock", "acp"],
-      backend: "acp",
-      models: [],
-      syntheticMock: true,
-    });
-  }
-  return visible;
-}
-
-const MODEL_COMMANDS = new Set(["codex", "claude", "gemini", "agent", "cursor-agent", "copilot"]);
-
-function commandName(command: string): string {
-  return command.split(/[/\\]/).pop() ?? command;
-}
-
-export function agentAcceptsModel(agent: ConfiguredAgent): boolean {
-  if (agent.models.length > 0) return true;
-  if (agent.backend === "cursor" || agent.backend === "codex" || agent.backend === "claude") return true;
-  return MODEL_COMMANDS.has(commandName(agent.command));
-}
-
-export function agentModelChoices(
-  agent: ConfiguredAgent,
-  sessions: readonly Pick<AgentSessionInfo, "agent" | "command" | "available_models" | "updated_ms">[],
-): string[] {
-  if (agent.models.length || commandName(agent.command) !== "copilot") return agent.models;
-  const latest = sessions
-    .filter((session) => session.agent === agent.name && session.command === agent.command && session.available_models?.length)
-    .sort((left, right) => right.updated_ms - left.updated_ms)[0];
-  return [...new Set(asStrings(latest?.available_models))];
 }
 
 export function workspaceFolderLabel(cwd: string, root: string): string {

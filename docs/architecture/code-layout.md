@@ -50,7 +50,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 | `names.rs` | Definitions and usages by name, where no language server answers. |
 | `search.rs`, `workspace_edit.rs` | Quick open, search and replace, and multi-file edits with rollback. |
 | `lsp.rs`, `lsp/` | Language server processes, installs and their lifecycle. |
-| `agent/` | Agent sessions: ACP, Codex and Claude JSON lines, processes, the mock agent. |
+| `agent/` | Agent sessions: ACP (`acp.rs`), Codex and Claude JSON lines (`jsonl.rs`), the sessions and their transcripts (`session.rs`), which agents there are and how to install them (`catalog.rs`), modes and models (`options.rs`), questions, the change review (`review.rs`), and a mock agent for tests. |
 | `agent_setup.rs` | Teach agents to use outpost: stub skills and session hooks. |
 | `blocks.rs` | The block registry: kinds, methods, schemas, `block_call`. |
 | `documents.rs` | PDF pages (`documents/pdf.rs`, with poppler), LaTeX (`latex.rs`), Word (`word.rs`) and spreadsheets (`sheet.rs`), sent as pictures, Markdown and rows. |

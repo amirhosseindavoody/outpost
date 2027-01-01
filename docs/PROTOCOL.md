@@ -1,4 +1,4 @@
-# Protocol v61
+# Protocol v62
 
 The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
@@ -6,7 +6,7 @@ SSH does not allocate its own terminal. The client sends the remote workspace pa
 
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":61}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":62}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
@@ -44,6 +44,7 @@ The client sends one request at a time and receives one reply before it sends th
 | `daemon_config` | | `daemon_config` with optional `path` and `json` |
 | `daemon_config_update` | `json` | `daemon_config` with optional `path` and `json` |
 | `daemon_reload` | | `daemon_config` with optional `path` and `json` |
+| `agent` | `request`, an object with an `op` | `agent` with `reply`, an object with an `op`. See [Agent requests with an op](#agent-requests-with-an-op). |
 | `agent_setup` | `action` (`status`, `install`, or `remove`) | `agent_setup` with `agents` (`name`, `present`, `skill_path`, `skill`, optional `hook_path` and `hook`) and `changed`, the lines that say what the request added or removed |
 | `daemon_stop` | | `ok`, followed by language server shutdown, socket unlink, and daemon exit |
 | `workspace_config` | | `workspace_config` with `path` and `json` |
@@ -133,6 +134,34 @@ An open connection has one workspace at a time. Daemon configuration requests (`
 Relative `open` paths resolve against the daemon user's home, and the local client makes local paths absolute first. For `list` and `read`, paths are workspace-relative and cannot contain `..`. Entry kinds are `directory`, `file`, and `other`, and directories can contain at most 4,096 entries. The daemon omits names that UTF-8 cannot represent. Reads cover UTF-8 files up to 1 MiB and reject NUL bytes.
 
 Explorer operations use workspace-relative paths, reject overwrites, and block changes to entries that contain unsaved drafts. Delete removes directories recursively.
+
+### Agent requests with an op
+
+`{"type":"agent","request":{"op":…}}` is about the workspace's agent sessions and the agents they run. A session's `live` has what its agent says now: `options` (each `id`, `name`, `role` of `mode`, `model`, `effort`, `permissions` or `other`, `value` and `choices`), `commands`, `usage`, `queue`, `sign_in`, `images`, `sign_out` and `draft`.
+
+| `op` | Fields | Reply |
+| --- | --- | --- |
+| `catalog` | | `catalog` with `agents`: each configured agent's `name`, `command`, `backend`, `models`, `state` (`ready`, `missing` or `installing`), `program`, `managed` (outpost's own copy), `install` (the version outpost would download), `install_command` (what installs it otherwise), `needs_trust` and `error` |
+| `install`, `remove` | `agent` | `done`. Downloads outpost's own copy of the agent's program, or takes it away. The catalog says how far it is. |
+| `install_in_terminal` | `agent` | `terminal` with the `id` of the terminal that runs its `install_command` |
+| `prepare` | `agent`, optional `cwd` | `session`: a connected session with no message yet, which no list shows. The workspace must be trusted. Asking again returns the same one. |
+| `start` | `agent`, `message`, optional `prepared`, `model`, `cwd` | `session` |
+| `send` | `id`, `message`, optional `now` | `session`. Queues the message while a turn runs; `now` stops that turn and sends it first. |
+| `unqueue` | `id`, `index` | `message` |
+| `retry` | `id` | `session`. Sends the last message again after a turn that failed. |
+| `choose` | `id`, `option`, `value` | `session` |
+| `sign_in` | `id`, `method` | `terminal` with an `id`, or `session` for a method the agent runs itself |
+| `sign_out` | `id` | `done` |
+| `answer` | `id`, `request_id`, `action` (`accept`, `decline` or `cancel`), optional `content` (a value for each field) | `session` |
+| `hand_over` | `id`, `agent` | `session`: a copy of the conversation for another agent |
+| `rename` | `id`, `title` | `session` |
+| `review` | `id` | `review` with `files`: each `path`, `change`, `additions`, `deletions` and `hunks` (`id`, `line`, `patch`) that nobody kept or undid yet |
+| `settle` | `id`, `keep`, optional `path`, `hunk` | `review`. Keeps or undoes one hunk, a file's or all of them. |
+| `restore` | `id`, `seq`, optional `check` | `restored` with `files` and `skipped`. Puts files back as they were before the message at `seq`; with `check` it only says which. |
+
+A `message` has `text` and optional `attachments`, each with a `kind` (`file`, `folder`, `image`, `selection`, `changes` or `text`), a `name`, and a `path` or `text`. An image with no path has its bytes in `text` as base64.
+
+The events `question` (`request_id`, `message`, and `fields` or a `url`), `question_answered` and `notice` join the transcript's.
 
 ### Git requests with an op
 
