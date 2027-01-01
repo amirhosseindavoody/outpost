@@ -1,11 +1,10 @@
 //! The `WorkspaceHost` module the UI calls. Methods stay thin and delegate to
 //! the connection, configuration, stream and dev container modules.
 
-use crate::arguments::{blank_to_none, parse_agent_backend};
+use crate::arguments::blank_to_none;
 use crate::config::*;
 use crate::connection::*;
 use crate::devcontainer::*;
-use crate::agents::{agent_mock_enabled, command_visible};
 use crate::repositories::{git_done, git_ref, git_request};
 use crate::terminal::terminal_text;
 use nsh_core::prelude::*;
@@ -1804,37 +1803,6 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
-    /// Start a structured agent session and send its first prompt.
-    /// `model`, `cwd`, and `backend` are omitted when blank.
-    pub async fn agent_start(
-        agent: String,
-        model: Option<String>,
-        cwd: Option<String>,
-        prompt: String,
-        backend: Option<String>,
-    ) -> Result<String, String> {
-        let backend = parse_agent_backend(backend)?;
-        blocking(move || {
-            with_client_request(
-                Request::AgentStart {
-                    agent,
-                    model: blank_to_none(model),
-                    cwd: blank_to_none(cwd),
-                    prompt,
-                    backend,
-                },
-                |response| match response {
-                    Response::AgentStarted { session } => {
-                        serde_json::to_string(&session).map_err(|error| error.to_string())
-                    }
-                    _ => Err("Unexpected agent start response".into()),
-                },
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
     /// Replay transcript events with `seq` greater than `after`. `after` of 0
     /// is the full transcript.
     pub async fn agent_attach(id: String, after: u64) -> Result<String, String> {
@@ -1847,23 +1815,6 @@ impl WorkspaceHost {
                     )
                     .map_err(|error| error.to_string()),
                     _ => Err("Unexpected agent attach response".into()),
-                },
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Send a follow-up prompt. The session must not be mid-turn.
-    pub async fn agent_prompt(id: String, text: String) -> Result<String, String> {
-        blocking(move || {
-            with_client_request(
-                Request::AgentPrompt { id, text },
-                |response| match response {
-                    Response::AgentUpdated { session } => {
-                        serde_json::to_string(&session).map_err(|error| error.to_string())
-                    }
-                    _ => Err("Unexpected agent prompt response".into()),
                 },
             )
         })
@@ -1974,46 +1925,6 @@ impl WorkspaceHost {
                     _ => Err("Unexpected agent side question response".into()),
                 },
             )
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Which of `commands_json` (a JSON array of command names) can be started
-    /// here, and whether the mock agent entry should be offered.
-    ///
-    /// A local workspace checks `PATH` (absolute paths must be executable).
-    /// An SSH or container workspace checks the daemon host's PATH.
-    /// `mock` is true for a debug build or when
-    /// `OUTPOST_AGENT_MOCK` is `1`, `true`, `yes`, or `on`.
-    pub async fn agent_host_info(commands_json: String) -> Result<String, String> {
-        blocking(move || {
-            let commands: Vec<String> = serde_json::from_str(&commands_json).unwrap_or_default();
-            let local = match active_target() {
-                Ok(Target::Local(_)) | Err(_) => true,
-                Ok(_) => false,
-            };
-            let found: Vec<String> = if local {
-                let path = std::env::var_os("PATH");
-                commands
-                    .into_iter()
-                    .filter(|command| command_visible(command, path.as_deref()))
-                    .collect()
-            } else {
-                with_client_request(
-                    Request::AgentCommands { commands },
-                    |response| match response {
-                        Response::AgentCommands { found } => Ok(found),
-                        _ => Err("Unexpected agent command response".into()),
-                    },
-                )?
-            };
-            serde_json::to_string(&serde_json::json!({
-                "found": found,
-                "mock": agent_mock_enabled(),
-                "local": local,
-            }))
-            .map_err(|error| error.to_string())
         })
         .await
         .map_err(|error| error.to_string())?

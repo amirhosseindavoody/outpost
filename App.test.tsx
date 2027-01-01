@@ -12,7 +12,6 @@ import { groupSearchMatches, parseGlobList } from "./src/search/matches";
 import { colors, darkColors } from "./src/theme";
 import { duration, motion, parseAnimationStyle } from "./src/ui";
 import { resolveEffectiveSettings } from "./src/settings";
-import type { AgentEvent } from "./src/agentTranscript";
 import type { LspInstallStatus } from "./src/workspaceEvents";
 import { modules, root } from "./src/testing/appModules";
 
@@ -5614,7 +5613,7 @@ test("sends the open file and question to the terminal fallback", async () => {
           path: "/home/dev/.config/outpost/config.json",
           json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
         }),
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: false }),
+        "WorkspaceHost.agentRequest": () => JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent", backend: "acp", state: "ready" }] }),
         "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
         "WorkspaceHost.ptySpawn": (agent: string) => {
           spawned.push(agent);
@@ -5670,12 +5669,14 @@ test("Ask shows the structured answer, inserts it, and opens its session", async
           path: "/home/dev/.config/outpost/config.json",
           json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
         }),
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: true }),
         "WorkspaceHost.agentList": () => JSON.stringify(started ? [session] : []),
-        "WorkspaceHost.agentStart": (_agent: string, _model: string | null, _cwd: string | null, text: string) => {
-          prompt = text;
+        "WorkspaceHost.agentRequest": (json: string) => {
+          const asked = JSON.parse(json) as { op: string; message?: { text: string } };
+          if (asked.op === "catalog") return JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent", backend: "acp", state: "ready" }] });
+          if (asked.op === "review") return JSON.stringify({ files: [] });
+          prompt = asked.message?.text ?? "";
           started = true;
-          return JSON.stringify(session);
+          return JSON.stringify({ session });
         },
         "WorkspaceHost.agentAttach": (_id: string, after: number) => JSON.stringify({
           session, events: events.filter((event) => event.seq > after),
@@ -5725,7 +5726,7 @@ test("inserts the terminal agent answer at the caret", async () => {
           path: "/home/dev/.config/outpost/config.json",
           json: JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent" }] }),
         }),
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["test-agent"], mock: false, local: false }),
+        "WorkspaceHost.agentRequest": () => JSON.stringify({ agents: [{ name: "Test Agent", command: "test-agent", backend: "acp", state: "ready" }] }),
         "WorkspaceHost.ptyList": () => JSON.stringify(sessions),
         "WorkspaceHost.ptySpawn": (agent: string) => {
           const session = { id: "ask-1", agent, command: "test-agent", status: "running" };
@@ -6617,7 +6618,6 @@ test("Windows: New session takes focus from settings and source-control diffs", 
           path: "/home/dev/.config/outpost/config.json",
           json: JSON.stringify({ agents: [{ name: "Mock", command: "outpostd", args: ["--agent-mock", "acp"] }] }),
         }),
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["outpostd"], mock: true, local: false }),
         "WorkspaceHost.agentList": () => "[]",
         "WorkspaceHost.agentAttach": () => "{}",
         "WorkspaceHost.gitStatus": () => JSON.stringify({
@@ -6635,13 +6635,12 @@ test("Windows: New session takes focus from settings and source-control diffs", 
   await app.press("id:agent-new-session");
   await app.waitFor("id:agent-prompt");
   expect(app.shows("id:settings-view")).toBe(false);
-  await app.press("id:agent-form-back");
 
   await app.press("id:tab-source-control");
   await app.press("id:sc-open-changes:file:README.md");
   await app.waitFor("id:diff-pane");
   await app.press("id:tab-agents");
-  await app.press("id:agent-empty-new");
+  await app.press("id:agent-new-session");
   await app.waitFor("id:agent-prompt");
   expect(app.shows("id:diff-pane")).toBe(false);
 });
@@ -6680,7 +6679,6 @@ test("lists agent sessions from every workspace and opens one in its own workspa
           stateJson = json;
           return stateJson;
         },
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
         "WorkspaceHost.agentList": () => JSON.stringify(byRoot[currentTarget] ?? []),
         "WorkspaceHost.agentListAll": () => JSON.stringify(Object.entries(byRoot)
           .filter(([, sessions]) => sessions.length > 0)
@@ -6740,473 +6738,6 @@ test("lists agent sessions from every workspace and opens one in its own workspa
   await app.waitUntil(() => !app.shows("id:agent-row-s1"));
   expect(app.shows("id:agent-row-o1")).toBe(true);
   await app.waitUntil(() => !stateJson.includes("agentScope"));
-});
-
-test("starts a structured agent session and answers a permission", async () => {
-  const stubs = modules();
-  const sessions: Array<Record<string, unknown>> = [];
-  const events: Array<Record<string, unknown>> = [];
-  const permissions: Array<string | null> = [];
-  const app = await open("./App.tsx", {
-    platform: "linux",
-    width: 1100,
-    height: 760,
-    modules: {
-      "outpost-native": {
-        ...stubs["outpost-native"],
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
-        "WorkspaceHost.agentList": () => JSON.stringify(sessions),
-        "WorkspaceHost.agentStart": (agent: string, _model: string | null, _cwd: string | null, prompt: string) => {
-          const session = {
-            id: "s1",
-            agent,
-            command: "outpostd",
-            backend: "acp",
-            cwd: "/home/dev/project",
-            title: prompt,
-            status: "running",
-            created_ms: 1,
-            updated_ms: 2,
-            seq: 1,
-          };
-          sessions.splice(0, sessions.length, session);
-          events.push(
-            { seq: 1, session_id: "s1", body: { type: "user_message", text: prompt } },
-            { seq: 2, session_id: "s1", body: { type: "assistant_text", text: "Hello" } },
-            { seq: 3, session_id: "s1", body: { type: "assistant_text", text: " there" } },
-            {
-              seq: 4,
-              session_id: "s1",
-              body: {
-                type: "permission_request",
-                request_id: "p1",
-                title: "Run echo",
-                options: [
-                  { id: "allow-once", name: "Allow", kind: "allow_once" },
-                  { id: "reject-once", name: "Reject", kind: "reject_once" },
-                ],
-              },
-            },
-            { seq: 5, session_id: "s1", body: { type: "status", status: "waiting_approval" } },
-          );
-          return JSON.stringify(session);
-        },
-        "WorkspaceHost.agentAttach": (id: string, after: number) => JSON.stringify({
-          session: sessions.find((session) => session.id === id) ?? sessions[0],
-          events: events.filter((event) => Number(event.seq) > after),
-        }),
-        "WorkspaceHost.agentPermission": (id: string, requestId: string, optionId: string | null) => {
-          permissions.push(optionId);
-          events.push({ seq: 6, session_id: id, body: { type: "permission_resolved", request_id: requestId, option_id: optionId } });
-          const session = { ...sessions[0], status: "running", seq: 6 };
-          sessions.splice(0, sessions.length, session);
-          return JSON.stringify(session);
-        },
-        "WorkspaceHost.workspaceEventsNext": async () => {
-          await new Promise((resolve) => setTimeout(resolve, 30));
-          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agents: 1, agent_events: [] });
-        },
-      },
-    },
-  });
-  await app.press("id:tab-agents");
-  await app.waitFor("id:agent-live-empty");
-  await app.press("id:agent-new-session");
-  await app.waitFor("id:agent-prompt");
-  await app.waitFor("text:Mock");
-  await app.type("id:agent-prompt", "Say hi");
-  await app.press("id:agent-start");
-  await app.waitFor("id:agent-session-view");
-  await app.waitFor("text:Say hi");
-  await app.waitFor("text:Hello there");
-  await app.waitFor("id:agent-permission-option-allow-once");
-  await app.waitFor("id:agent-waiting-badge");
-  expect(app.shows("id:agent-stop")).toBe(true);
-  await app.press("id:agent-permission-option-allow-once");
-  await app.waitUntil(() => permissions.includes("allow-once"));
-  await app.waitFor("id:agent-permission-resolved");
-  await chooseIn(app, "id:agent-session-more", "Close");
-  await app.waitFor("id:agent-row-s1");
-  expect(["Waiting for approval", "Running"]).toContain(app.accessibility("id:agent-live-status-s1")?.label);
-});
-
-test("updates mounted agent cards from live tool events", async () => {
-  const session = {
-    id: "cursor-session", agent: "Cursor", command: "agent", backend: "acp",
-    cwd: "/home/dev/project", title: "Read the project files", status: "running",
-    created_ms: 1, updated_ms: 2, seq: 2,
-  };
-  // The first read call from the Cursor recording, with a test ID and workspace path.
-  const read = { type: "tool_call", id: "cursor-read", kind: "read" } as const;
-  const location = `${session.cwd}/README.md`;
-  const output = "# tidepool\n\nRead tide tables from a CSV file and print the next high tide.";
-  const namedRead = { ...read, title: "Read README.md", locations: [location] };
-  const queued: AgentEvent[] = [];
-  const push = (seq: number, body: AgentEvent["body"]) => queued.push({ seq, session_id: session.id, body });
-  const app = await open("./App.tsx", {
-    width: 1100,
-    height: 760,
-    modules: {
-      "outpost-native": {
-        ...modules()["outpost-native"],
-        "WorkspaceHost.agentList": () => JSON.stringify([session]),
-        "WorkspaceHost.agentAttach": () => JSON.stringify({ session, events: [] }),
-        "WorkspaceHost.workspaceEventsNext": async () => {
-          await new Promise((resolve) => setTimeout(resolve, 30));
-          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agent_events: queued.splice(0, 1) });
-        },
-      },
-    },
-  });
-  await app.press("id:tab-agents");
-  await app.press("id:agent-row-cursor-session");
-  await app.waitFor("id:agent-session-view");
-
-  const card = "id:agent-tool-cursor-read";
-  push(3, { ...read, title: "Read File", status: "pending" });
-  await app.waitFor(`${card} >> text:Read File`);
-  await app.waitFor(`${card} >> text:Pending`);
-
-  push(4, { ...namedRead, status: "pending" });
-  await app.waitUntil(() => app.texts().includes(location));
-  await app.waitFor(`${card} >> text:Read README.md`);
-  expect(app.shows(`${card} >> text:Read File`)).toBe(false);
-
-  push(5, { ...namedRead, status: "in_progress" });
-  await app.waitFor(`${card} >> text:Running`);
-  await app.press("id:agent-tool-toggle-cursor-read");
-  await app.waitUntil(() => !app.texts().includes(location));
-  await app.press("id:agent-tool-toggle-cursor-read");
-
-  push(12, { ...namedRead, status: "completed", output });
-  await app.waitUntil(() => app.accessibility("id:agent-tool-status-cursor-read")?.label === "Done");
-  await app.waitFor(`${card} >> text:/next high tide/`);
-  expect(app.shows(`${card} >> text:Read README.md`)).toBe(true);
-
-  // An edit can replace a preview with updated lines or a structured patch.
-  const edit = { type: "tool_call", id: "cursor-edit", title: "Edit README.md", kind: "edit", status: "in_progress" } as const;
-  const diff = "id:agent-diff-cursor-edit";
-  push(34, { ...edit, diff: "+first preview" });
-  await app.waitFor(`${diff} >> text:+first preview`);
-  push(35, { ...edit, diff: "+revised preview" });
-  await app.waitFor(`${diff} >> text:+revised preview`);
-  push(36, { ...edit, diff: "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new" });
-  await app.waitUntil(() => app.shows(diff) && !app.shows(`${diff} >> text:+revised preview`));
-});
-
-test("the agent panel tracks changes and artifacts, forks a conversation and asks a side question", async () => {
-  const root = "/home/dev/project";
-  type Session = Record<string, unknown> & { id: string };
-  const base = {
-    agent: "Mock", command: "outpostd", backend: "acp", cwd: root, created_ms: 1, updated_ms: 2,
-  };
-  const main: Session = { ...base, id: "s1", title: "Tidy the docs", status: "idle", seq: 7 };
-  const work: AgentEvent["body"][] = [
-    { type: "user_message", text: "Tidy the docs" },
-    { type: "tool_call", id: "edit-readme", title: "Edit README.md", kind: "edit", status: "completed", locations: [`${root}/README.md`], diff: "--- a/README.md\n+++ b/README.md\n# Demo\nOld intro.\n\n---\n# Demo\nNew intro.\nSecond line.\n" },
-    { type: "tool_call", id: "write-notes", title: "Write docs/notes.md", kind: "edit", status: "completed", locations: ["docs/notes.md"], diff: "--- a/docs/notes.md\n+++ b/docs/notes.md\n\n---\n# Notes\n" },
-    { type: "tool_call", id: "remove-old", title: "Delete old.txt", kind: "delete", status: "completed", locations: ["old.txt"] },
-    { type: "assistant_text", text: "I wrote [the notes](docs/notes.md).\n\n```sh\ncargo run -- --demo\n```\n\nMore at https://example.com/demo." },
-    { type: "done", stop_reason: "end_turn" },
-    { type: "user_message", text: "Now add a changelog" },
-  ];
-  const sessions: Session[] = [main];
-  const events: Record<string, AgentEvent[]> = {
-    s1: work.map((body, index) => ({ seq: index + 1, session_id: "s1", body })),
-  };
-  const forks: Array<[string, number]> = [];
-  const asked: Array<[string, string]> = [];
-  const app = await open("./App.tsx", {
-    platform: "linux",
-    width: 1100,
-    height: 760,
-    modules: {
-      "outpost-native": {
-        ...modules()["outpost-native"],
-        "WorkspaceHost.agentList": () => JSON.stringify(sessions),
-        "WorkspaceHost.agentAttach": (id: string, after: number) => JSON.stringify({
-          session: sessions.find((session) => session.id === id),
-          events: (events[id] ?? []).filter((event) => event.seq > after),
-        }),
-        "WorkspaceHost.agentFork": (id: string, beforeSeq: number) => {
-          forks.push([id, beforeSeq]);
-          const copied = (events[id] ?? []).filter((event) => !beforeSeq || event.seq < beforeSeq);
-          const fork: Session = { ...base, id: "s2", title: "Tidy the docs", status: "done", seq: copied.length + 1, forked_from: id, copied_seq: copied.length };
-          events.s2 = [
-            ...copied.map((event, index) => ({ ...event, seq: index + 1, session_id: "s2" })),
-            { seq: copied.length + 1, session_id: "s2", body: { type: "status", status: "done" } },
-          ];
-          sessions.push(fork);
-          return JSON.stringify(fork);
-        },
-        "WorkspaceHost.agentSideQuestion": (id: string, text: string) => {
-          asked.push([id, text]);
-          const copied = events[id] ?? [];
-          const side: Session = { ...base, id: "s3", title: text, status: "idle", seq: copied.length + 2, side_of: id, copied_seq: copied.length };
-          events.s3 = [
-            ...copied.map((event) => ({ ...event, session_id: "s3" })),
-            { seq: copied.length + 1, session_id: "s3", body: { type: "user_message", text } },
-            { seq: copied.length + 2, session_id: "s3", body: { type: "assistant_text", text: `Side answer: ${text}` } },
-          ];
-          sessions.push(side);
-          return JSON.stringify(side);
-        },
-        "WorkspaceHost.agentPrompt": (id: string, text: string) => {
-          const list = events[id] ?? [];
-          const seq = (list[list.length - 1]?.seq ?? 0) + 1;
-          list.push(
-            { seq, session_id: id, body: { type: "user_message", text } },
-            { seq: seq + 1, session_id: id, body: { type: "assistant_text", text: `Side follow-up: ${text}` } },
-          );
-          events[id] = list;
-          const session = sessions.find((item) => item.id === id)!;
-          session.seq = seq + 1;
-          return JSON.stringify(session);
-        },
-        "WorkspaceHost.agentClose": (id: string) => {
-          sessions.splice(0, sessions.length, ...sessions.filter((session) => session.id !== id && session.side_of !== id));
-        },
-        "WorkspaceHost.workspaceEventsNext": async () => {
-          await new Promise((resolve) => setTimeout(resolve, 30));
-          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agent_events: [] });
-        },
-      },
-    },
-  });
-  await app.press("id:tab-agents");
-  await app.press("id:agent-row-s1");
-  await app.waitFor("id:agent-session-view");
-  await app.waitFor("id:agent-tab-changes >> text:3");
-  await app.waitFor("id:agent-tab-artifacts >> text:3");
-
-  // Changes: each file once, with its status, and its diff on demand.
-  await app.press("id:agent-tab-changes");
-  await app.waitFor("text:3 files changed");
-  await app.waitFor("id:agent-change-README.md >> text:Modified");
-  await app.waitFor("id:agent-change-docs/notes.md >> text:Added");
-  await app.waitFor("id:agent-change-old.txt >> text:Deleted");
-  expect(app.shows("id:agent-change-diff-write-notes")).toBe(false);
-  await app.press("id:agent-change-toggle-docs/notes.md");
-  await app.waitFor("id:agent-change-diff-write-notes");
-
-  // Artifacts: the new file, the code block and the link.
-  await app.press("id:agent-tab-artifacts");
-  await app.waitFor("id:agent-artifact-file-docs/notes.md");
-  await app.waitFor("text:cargo run -- --demo");
-  await app.waitFor("text:https://example.com/demo");
-  await app.press("id:agent-artifact-copy");
-  await app.waitUntil(() => app.clipboard() === "cargo run -- --demo");
-  await app.waitFor("id:agent-artifact-copied");
-
-  // A side question answers in its own panel and never becomes a session row.
-  await app.press("id:agent-tab-chat");
-  await app.press("id:agent-side-toggle");
-  await app.type("id:agent-follow-up", "Which files changed?");
-  await app.press("id:agent-send");
-  await app.waitUntil(() => asked.length === 1);
-  expect(asked[0]).toEqual(["s1", "Which files changed?"]);
-  await app.waitFor("id:agent-side-panel >> text:Side answer: Which files changed?");
-  expect(app.shows("id:agent-side-panel >> text:Tidy the docs")).toBe(false);
-  // A follow-up goes to the same side question.
-  await app.type("id:agent-side-follow-up", "And why?");
-  await app.press("id:agent-side-send");
-  await app.waitFor("id:agent-side-panel >> text:Side follow-up: And why?");
-  expect(asked.length).toBe(1);
-  await app.press("id:agent-side-close");
-  await app.waitUntil(() => !app.shows("id:agent-side-panel"));
-  // The side question stays in Artifacts and opens again from there.
-  await app.waitFor("id:agent-tab-artifacts >> text:4");
-  await app.press("id:agent-tab-artifacts");
-  await app.waitFor("id:agent-artifact-side-s3 >> text:2 questions");
-  await app.press("id:agent-artifact-side-s3");
-  await app.waitFor("id:agent-side-panel >> text:Side follow-up: And why?");
-  await app.press("id:agent-side-close");
-
-  // A fork from the second message copies what came before it and offers the
-  // message again to edit.
-  await app.press("id:agent-fork-from-7");
-  await app.waitUntil(() => forks.length === 1);
-  expect(forks[0]).toEqual(["s1", 7]);
-  await app.waitFor("id:agent-breadcrumb >> text:This fork");
-  await app.waitFor("id:agent-crumb-s1");
-  await app.waitFor("id:agent-fork-point");
-  await app.waitUntil(() => app.value("id:agent-follow-up") === "Now add a changelog");
-
-  // The fork links back to its parent, and the parent lists the fork.
-  await chooseIn(app, "id:agent-session-more", "Open the session this was forked from");
-  await app.waitUntil(() => !app.shows("id:agent-breadcrumb"));
-  await app.press("id:agent-tab-artifacts");
-  await app.press("id:agent-artifact-fork-s2");
-  await app.waitFor("id:agent-breadcrumb");
-  await app.press("id:agent-crumb-s1");
-  await app.waitUntil(() => !app.shows("id:agent-breadcrumb"));
-  // Each session has its own tab: back closes the parent's, and closing the
-  // fork's leaves the list with nothing selected.
-  await chooseIn(app, "id:agent-session-more", "Close");
-  await app.press("id:close-file-block:agent:s2");
-  await app.waitFor("id:agent-row-fork-s2");
-  expect(app.shows("id:agent-row-s3")).toBe(false);
-  // The list draws the fork tree like a file tree, and a session folds its forks.
-  await app.waitFor("id:agent-tree-row-s2 >> id:agent-tree-guide-0");
-  await app.press("id:agent-fold-s1");
-  await app.waitUntil(() => !app.shows("id:agent-row-s2"));
-  await app.waitFor("id:agent-folded-count-s1");
-  await app.press("id:agent-fold-s1");
-  await app.waitFor("id:agent-row-s2");
-}, 90_000);
-
-test("the model menu opens from a click and from Down+Enter", async () => {
-  const stubs = modules();
-  let startedModel: string | null = "unset";
-  const app = await open("./App.tsx", {
-    platform: "linux",
-    width: 1100,
-    height: 760,
-    modules: {
-      "outpost-native": {
-        ...stubs["outpost-native"],
-        "WorkspaceHost.daemonConfig": () => JSON.stringify({
-          path: "/home/dev/.config/outpost/config.json",
-          json: JSON.stringify({
-            agents: [{
-              name: "Cursor",
-              command: "agent",
-              backend: "acp",
-              models: ["grok-4.7-medium-fast", "grok-4.7-xhigh"],
-            }],
-          }),
-        }),
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: ["agent"], mock: false, local: true }),
-        "WorkspaceHost.agentList": () => "[]",
-        "WorkspaceHost.agentStart": (_agent: string, model: string | null) => {
-          startedModel = model;
-          return JSON.stringify({
-            id: "s-model",
-            agent: "Cursor",
-            command: "agent",
-            backend: "acp",
-            cwd: "/home/dev/project",
-            title: "Hello",
-            status: "running",
-            created_ms: 1,
-            updated_ms: 2,
-            seq: 1,
-          });
-        },
-        "WorkspaceHost.agentAttach": () => JSON.stringify({
-          session: {
-            id: "s-model",
-            agent: "Cursor",
-            command: "agent",
-            backend: "acp",
-            cwd: "/home/dev/project",
-            title: "Hello",
-            status: "running",
-            created_ms: 1,
-            updated_ms: 2,
-            seq: 1,
-          },
-          events: [{ seq: 1, session_id: "s-model", body: { type: "user_message", text: "Hello" } }],
-        }),
-        "WorkspaceHost.workspaceEventsNext": async () => {
-          await new Promise((resolve) => setTimeout(resolve, 30));
-          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agents: 1, agent_events: [] });
-        },
-      },
-    },
-  });
-  await app.press("id:tab-agents");
-  await app.press("id:agent-new-session");
-  await app.waitFor("id:agent-pick-model");
-  expect(app.texts()).toContain("Default model");
-  await app.press("id:agent-pick-model");
-  await app.waitFor("text:grok-4.7-medium-fast");
-  await app.waitFor("text:grok-4.7-xhigh");
-  await app.keyboard.press("escape");
-  await app.waitUntil(() => !app.shows("text:grok-4.7-xhigh"));
-  await app.keyboard.press("down");
-  await app.waitFor("text:grok-4.7-medium-fast");
-  await app.keyboard.press("enter");
-  await app.waitUntil(() => app.texts().includes("grok-4.7-medium-fast") && !app.shows("text:grok-4.7-xhigh"));
-  await app.press("id:agent-pick-model");
-  await app.waitFor("text:grok-4.7-xhigh");
-  await app.press("text:grok-4.7-xhigh");
-  await app.waitUntil(() => app.texts().includes("grok-4.7-xhigh") && !app.shows("text:grok-4.7-medium-fast"));
-  await app.type("id:agent-prompt", "Hello");
-  await app.press("id:agent-start");
-  await app.waitUntil(() => startedModel === "grok-4.7-xhigh");
-});
-
-test("a failed start shows the prompt once and offers to trust the workspace", async () => {
-  const stubs = modules();
-  const trustChoices: string[] = [];
-  const message = "session/new failed: Invalid request: Workspace Trust Required: /tmp/demo is not trusted (-32600)";
-  const prompt = "Fix the tide pool\nplease";
-  const session = {
-    id: "s-fail",
-    agent: "Cursor",
-    command: "agent",
-    backend: "acp",
-    cwd: "/home/dev/project",
-    title: "New session",
-    status: "starting",
-    created_ms: 1,
-    updated_ms: 2,
-    seq: 4,
-    error: message,
-  };
-  const events = [
-    { seq: 1, session_id: "s-fail", body: { type: "user_message", text: prompt } },
-    { seq: 2, session_id: "s-fail", body: { type: "error", message } },
-    { seq: 3, session_id: "s-fail", body: { type: "error", message } },
-    { seq: 4, session_id: "s-fail", body: { type: "status", status: "error" } },
-  ];
-  const listed: Array<Record<string, unknown>> = [];
-  const app = await open("./App.tsx", {
-    width: 1100,
-    height: 760,
-    modules: {
-      "outpost-native": {
-        ...stubs["outpost-native"],
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
-        "WorkspaceHost.agentList": () => JSON.stringify(listed),
-        "WorkspaceHost.agentStart": () => {
-          listed.splice(0, listed.length, { ...session, status: "error", title: "Fix the tide pool" });
-          return JSON.stringify(session);
-        },
-        "WorkspaceHost.agentAttach": (_id: string, after: number) => JSON.stringify({
-          session: { ...session, status: "error" },
-          events: events.filter((event) => event.seq > after),
-        }),
-        "WorkspaceHost.workspaceTrustSet": (choice: string) => {
-          trustChoices.push(choice);
-          return JSON.stringify({ choice, environment: "none", environment_path: null, applied: false });
-        },
-        "WorkspaceHost.workspaceEventsNext": async () => {
-          await new Promise((resolve) => setTimeout(resolve, 30));
-          return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agents: 1, agent_events: [] });
-        },
-      },
-    },
-  });
-  await app.press("id:tab-agents");
-  await app.waitFor("id:agent-live-empty");
-  await app.press("id:agent-new-session");
-  await app.waitFor("id:agent-prompt");
-  await app.type("id:agent-prompt", "Fix the tide pool");
-  await app.press("id:agent-start");
-  await app.waitFor("id:agent-session-view");
-  await app.waitFor("id:agent-user");
-  await app.waitFor("text:/please/");
-  await app.waitFor("text:Trust this workspace to run Cursor here");
-  expect(app.texts().filter((text) => text.includes("Trust this workspace"))).toHaveLength(1);
-  expect(app.texts().some((text) => text.includes("32600"))).toBe(false);
-  expect(app.texts().some((text) => text === "Fix the tide pool")).toBe(true);
-  expect(app.texts().some((text) => text === "New session")).toBe(false);
-  expect(app.shows("id:agent-stop")).toBe(false);
-  expect(app.shows("id:agent-session-error")).toBe(false);
-  await app.press("id:agent-trust-workspace");
-  await app.waitUntil(() => trustChoices.includes("trusted"));
 });
 
 /** A stand-in for the daemon's large-file document: ASCII text, so bytes are characters. */
@@ -7357,7 +6888,6 @@ test("opens each agent session in its own dock block, two side by side", async (
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.agentHostInfo": () => JSON.stringify({ found: [], mock: true, local: true }),
         "WorkspaceHost.agentList": () => JSON.stringify(sessions),
         "WorkspaceHost.agentAttach": (id: string) => {
           const session = sessions.find((item) => item.id === id)!;

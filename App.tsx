@@ -3004,6 +3004,7 @@ function App() {
     const available = structuredAgentsAvailable() && !switchingWorkspace();
     const screen = structuredAgents.screen();
     const id = structuredAgents.selectedId();
+    structuredAgents.openings();
     untracked(() => {
       if (available && screen === "new") editor.openBlock(AGENT_BLOCK, { title: t("agent.newSession"), icon: "bot" });
       else editor.closeBlock(AGENT_BLOCK);

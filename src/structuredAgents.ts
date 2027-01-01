@@ -126,6 +126,8 @@ export function createStructuredAgents(host: StructuredAgentHost) {
   const sideColumn = signal(true);
   const selectedId = signal<string | null>(null);
   const screen = signal<"list" | "new" | "session">("list");
+  /** Grows with each ask to open one, so that its tab comes to the front again. */
+  const openings = signal(0);
   const busy = signal(false);
   const now = signal(Date.now());
   /** The unsent message per session, so a fork can start with one ready to edit. */
@@ -493,10 +495,13 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     forksOf,
     ancestors,
     refresh,
+    openings,
     openNew() {
+      openings.set(openings() + 1);
       screen.set("new");
     },
     openSession(id: string) {
+      openings.set(openings() + 1);
       selectedId.set(id);
       screen.set("session");
     },

@@ -1,11 +1,9 @@
-4844 App.tsx
-2798 crates/outpost-protocol/src/lib.rs
+4764 App.tsx
+2634 crates/outpost-protocol/src/lib.rs
 1770 crates/outpost/src/devcontainer.rs
-2316 crates/outpostd/src/agent/mod.rs
 1835 crates/outpostd/src/lsp.rs
-1961 crates/outpostd/src/server.rs
-2242 ext/outpost-native/src/host.rs
-1837 src/AgentManager.tsx
-2506 src/FileEditor.tsx
-2299 src/LanguageTools.tsx
+1860 crates/outpostd/src/server.rs
+2170 ext/outpost-native/src/host.rs
+2490 src/FileEditor.tsx
+2284 src/LanguageTools.tsx
 1567 src/TerminalPane.tsx

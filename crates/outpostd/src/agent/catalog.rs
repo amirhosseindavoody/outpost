@@ -9,7 +9,7 @@
 #![allow(clippy::disallowed_methods, reason = "keeps choices in the state folder")]
 
 use super::{file_name, resolve_backend};
-use crate::lsp::agent_programs as programs;
+use crate::lsp::install::agent_programs as programs;
 use crate::shell::{AgentConfig, Config};
 use anyhow::{Context, Result, ensure};
 use outpost_protocol::{AgentEntry, AgentOptionRole, AgentState, LspInstallStage};

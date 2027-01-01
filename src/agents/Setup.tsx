@@ -65,7 +65,7 @@ export function SignInCard(props: { agent: string; signIn: AgentSignIn; busy: bo
   return (
     <StepCard testID="agent-sign-in" icon="log-in" color={colors.primary} working={Boolean(props.signIn.terminal)}
       title={props.signIn.terminal ? t("agent.setup.signingIn", { agent: props.agent }) : t("agent.setup.signIn", { agent: props.agent })}
-      detail={props.signIn.error ?? (methods().length === 1 ? methods()[0]?.description : undefined)}>
+      detail={props.signIn.error ?? (methods().length === 1 ? methods()[0]?.description?.replaceAll("`", "") : undefined)}>
       <View style={actions()}>
         <If when={props.signIn.terminal} else={
           <Each of={methods()} key={(method) => method.id}>

@@ -3,7 +3,7 @@
 mod actions;
 mod config;
 mod document;
-mod install;
+pub(crate) mod install;
 mod lifecycle;
 mod manifest;
 mod select;
@@ -13,7 +13,6 @@ pub(crate) use uri::{decode_file_uri, file_uri};
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 pub use install::WorkspaceInstalls;
-pub(crate) use install::agent_programs;
 use install::{InstallError, Launch, Source};
 use config::ServerConfig;
 pub use config::{Config, PackageServer};
