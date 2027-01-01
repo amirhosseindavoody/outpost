@@ -470,7 +470,7 @@ export const en: Catalog = {
   "agent.status.starting": "Starting",
   "agent.status.resuming": "Resuming",
   "agent.status.running": "Running",
-  "agent.status.waiting": "Waiting for approval",
+  "agent.status.waiting": "Waiting for you",
   "agent.status.idle": "Idle",
   "agent.status.done": "Stopped",
   "agent.stopped": "Agent stopped. Your next message restarts it.",

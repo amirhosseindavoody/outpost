@@ -1023,16 +1023,13 @@ fn method_not_found(process: &Process, id: &Value, method: &str) -> Result<()> {
     }))
 }
 
+/// What an agent says went wrong, without the protocol's own number.
 fn json_error(error: &Value) -> String {
-    let message = error
+    error
         .get("message")
         .and_then(|message| message.as_str())
-        .unwrap_or("agent request failed");
-    let code = error
-        .get("code")
-        .and_then(|code| code.as_i64())
-        .unwrap_or(-1);
-    format!("{message} ({code})")
+        .unwrap_or("agent request failed")
+        .to_owned()
 }
 
 fn id_string(id: &Value) -> String {

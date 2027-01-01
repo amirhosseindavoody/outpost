@@ -470,7 +470,7 @@ export const de: Catalog = {
   "agent.status.starting": "Startet",
   "agent.status.resuming": "Wird fortgesetzt",
   "agent.status.running": "Läuft",
-  "agent.status.waiting": "Wartet auf Freigabe",
+  "agent.status.waiting": "Wartet auf dich",
   "agent.status.idle": "Bereit",
   "agent.status.done": "Gestoppt",
   "agent.stopped": "Der Agent wurde gestoppt. Ihre nächste Nachricht startet ihn erneut.",

@@ -26,6 +26,8 @@ export function optionGroups(live: AgentLive | undefined): { mode: AgentOption[]
 export function OptionChip(props: { testID: string; options: AgentOption[]; disabled?: boolean; onChoose: (option: string, value: string) => void }) {
   const open = signal(false);
   const main = () => props.options[0];
+  /** A choice that stops the agent asking before it acts. */
+  const unguarded = () => props.options.some((option) => (option.role === "permissions" || option.role === "mode") && /allow.?all|bypass|yolo|danger|full.?access|autopilot/i.test(isSwitch(option) ? (option.value === "true" ? option.id : "") : option.value + choiceName(option)));
   // The effort reads with the model it belongs to.
   const beside = () => props.options.find((option) => option.role === "effort" && option !== main());
   return (
@@ -41,6 +43,7 @@ export function OptionChip(props: { testID: string; options: AgentOption[]; disa
           popupStyle={popoverStyle({ padding: space.snug, gap: 0, width: px(280), maxHeight: px(380) })}
           trigger={
             <Button testID={props.testID} disabled={props.disabled} accessibilityLabel={`${first().name}: ${choiceName(first())}`} tooltip={hint(first().name)} hoverStyle={{ backgroundColor: colors.accent }} style={chip()}>
+              <If when={unguarded()}><Icon testID="agent-unguarded" name="shield-alert" size={layout.iconXs} color={colors.warning} /></If>
               <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm, flexShrink: 1 }}>{choiceName(first())}</Text>
               <If when={beside()}>{(effort) => <Text style={{ color: colors.subtle, fontSize: fontSize.sm }}>{choiceName(effort())}</Text>}</If>
               <Icon name="chevron-down" size={px(10)} color={colors.subtle} />

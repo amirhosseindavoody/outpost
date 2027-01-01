@@ -44,6 +44,12 @@ export function WorkRow(props: StepProps & { steps: WorkStep[]; rowKey: string; 
   const running = () => (props.live ? runningStep(props.steps) : null);
   const shown = () => props.open.shown(props.rowKey);
   const failed = () => failedSteps(props.steps);
+  /** What most of the line is about: a change before a command, a command before a look. */
+  const mark = () => {
+    const kinds = tools().map((step) => step.toolKind);
+    const kind = (["edit", "delete", "move", "execute", "fetch", "search", "read", "other"] as const).find((one) => kinds.includes(one));
+    return kind ? TOOL_ICON[kind] ?? "command" : "sparkles";
+  };
   const title = () => {
     const step = running() ?? (tools().length === 1 ? tools()[0] : null);
     if (step) return stepTitle(step);
@@ -53,7 +59,11 @@ export function WorkRow(props: StepProps & { steps: WorkStep[]; rowKey: string; 
     <If when={only()} else={
       <View testID={"agent-work-" + props.rowKey}>
         <Button testID={"agent-work-toggle-" + props.rowKey} accessibilityState={{ expanded: shown() }} onPress={() => props.open.toggle(props.rowKey)} hoverStyle={{ backgroundColor: colors.accent }} style={line()}>
-          <If when={props.live}><StatusDot activity={running() && props.waiting(running()!.id) ? "blocked" : "working"} size={px(6)} /></If>
+          <View style={{ width: layout.iconXs, height: layout.iconXs, alignItems: "center", justifyContent: "center" }}>
+            <If when={props.live} else={<Icon name={mark()} size={layout.iconXs} color={colors.subtle} />}>
+              <StatusDot activity={running() && props.waiting(running()!.id) ? "blocked" : "working"} size={px(6)} />
+            </If>
+          </View>
           <StepTitle text={title()} code={(running() ?? tools()[0])?.toolKind === "execute" && Boolean(running() ?? tools().length === 1)} />
           <If when={running()}>{(step) => <Progress step={step()} now={props.now()} waiting={props.waiting(step().id)} />}</If>
           <If when={!running() && failed() > 0 ? failed() : 0}>

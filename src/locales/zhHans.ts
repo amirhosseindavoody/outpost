@@ -470,7 +470,7 @@ export const zhHans: Catalog = {
   "agent.status.starting": "正在启动",
   "agent.status.resuming": "正在恢复",
   "agent.status.running": "正在运行",
-  "agent.status.waiting": "等待批准",
+  "agent.status.waiting": "等待你的回应",
   "agent.status.idle": "空闲",
   "agent.status.done": "已停止",
   "agent.stopped": "智能体已停止。你的下一条消息会重新启动它。",

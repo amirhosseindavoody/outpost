@@ -36,7 +36,8 @@ export function SideColumn(props: {
   onOpenSession: (id: string) => void;
 }) {
   const usage = () => props.info.live?.usage;
-  const made = () => props.artifacts.flatMap((one) => (one.kind === "file" ? [one] : []));
+  // A created file that the changes list too would say the same twice.
+  const made = () => props.artifacts.flatMap((one) => (one.kind === "file" && !props.files.some((file) => file.path === one.path) ? [one] : []));
   const snippets = () => props.artifacts.flatMap((one) => (one.kind === "code" ? [one] : []));
   const links = () => props.artifacts.flatMap((one) => (one.kind === "link" ? [one] : []));
   const part = () => { const shown = usage(); return shown && shown.size > 0 ? Math.min(1, shown.used / shown.size) : 0; };

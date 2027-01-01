@@ -3,7 +3,7 @@
 import { List, Overlay, Text, View, computed, effect, keymap, signal, type InputRef, type ListRef } from "nsh";
 import { AlertDialog, Button, Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { agentTurnBusy, itemSeq, lastUserMessage, pendingRequests } from "../agentTranscript";
+import { agentTurnBusy, itemSeq, lastUserMessage, pendingRequests, type AgentPlanEntry } from "../agentTranscript";
 import { agentArtifacts, changedFiles } from "../agentWork";
 import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
@@ -94,7 +94,17 @@ export function SessionView(props: SessionHost & { store: StructuredAgents; view
 
   const pending = computed(() => (running() ? pendingRequests(props.view().transcript) : []));
   const plan = computed(() => openPlan(items(), running()));
-  const lastPlan = () => items().findLast((item) => item.kind === "plan");
+  /** The plan for the side column: a finished one goes when the next turn starts. */
+  const lastPlan = computed<AgentPlanEntry[]>(() => {
+    if (plan()) return [];
+    let later = false;
+    for (let index = items().length - 1; index >= 0; index--) {
+      const item = items()[index]!;
+      if (item.kind === "user") later = true;
+      if (item.kind === "plan") return later && item.entries.every((entry) => entry.status === "completed") ? [] : item.entries;
+    }
+    return [];
+  });
   const signIn = () => live()?.sign_in;
   const rows = computed<ChatRow[]>((before) => {
     const all = chatRows(items(), before ?? [], plan());
@@ -324,7 +334,7 @@ export function SessionView(props: SessionHost & { store: StructuredAgents; view
                 contentStyle={{ paddingHorizontal: space.group, paddingTop: space.cozy, paddingBottom: space.group, gap: space.section }}
                 footer={() => (
                   <View style={{ ...column(), height: running() ? px(26) : 0, justifyContent: "flex-end" }}>
-                    <If when={running() && pending().length === 0}><WorkingDots testID="agent-working" color={colors.subtle} /></If>
+                    <If when={running() && pending().length === 0 && rows()[rows().length - 1]?.kind !== "work"}><WorkingDots testID="agent-working" color={colors.subtle} /></If>
                   </View>
                 )}
               >
@@ -433,7 +443,7 @@ export function SessionView(props: SessionHost & { store: StructuredAgents; view
         <If when={showFacts()}>
           <View style={wide() ? undefined : { flex: 1, alignItems: "center" }}>
             <SideColumn info={info()} root={props.root} branch={props.branch} files={files()} artifacts={artifacts()} sides={sides()} forks={forks()} busy={store.busy()}
-              plan={(() => { const last = lastPlan(); return !plan() && last?.kind === "plan" ? last.entries : []; })()}
+              plan={lastPlan()}
               onReview={openReview} onOpenFile={props.onOpenFile}
               onOpenSide={(side) => { sideId.set(side); if (!wide()) page.set("chat"); }}
               onDeleteSide={(side) => { if (sideId() === side) sideId.set(null); void store.close(side); }}

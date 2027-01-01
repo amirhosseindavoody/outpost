@@ -469,7 +469,7 @@ export const fa: Catalog = {
   "agent.emptyBodyAll": "هیچ فضای کاری روی این میزبان نشست عامل ندارد.",
   "agent.status.starting": "در حال شروع",
   "agent.status.running": "در حال اجرا",
-  "agent.status.waiting": "منتظر تأیید",
+  "agent.status.waiting": "منتظر شما",
   "agent.status.idle": "آماده",
   "agent.status.resuming": "در حال ادامه",
   "agent.status.done": "متوقف شد",

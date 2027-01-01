@@ -9,14 +9,26 @@ import { px } from "../uiScale";
 const MAX_HEIGHT = 280;
 const rowHeight = () => Math.round(fontSize.sm * 1.7);
 
+/** The rows two texts take as a diff: what differs, three lines around it, and the line that says where. */
+export function changedRows(before: string, after: string): number {
+  const old = before.trimEnd().split("\n");
+  const now = after.trimEnd().split("\n");
+  const least = Math.min(old.length, now.length);
+  let start = 0;
+  while (start < least && old[start] === now[start]) start++;
+  let end = 0;
+  while (end < least - start && old[old.length - 1 - end] === now[now.length - 1 - end]) end++;
+  return 1 + Math.min(3, start) + (old.length - start - end) + (now.length - start - end) + Math.min(3, end);
+}
+
 export function AgentDiff(props: { testID: string; diff: string; maxHeight?: number; /** No frame of its own, for a diff inside a card. */ bare?: boolean }) {
   const most = () => px(props.maxHeight ?? MAX_HEIGHT);
   const diff = computed(() => {
     const shown = presentAgentDiff(props.diff);
     if (shown.mode === "lines") return { lines: shown.lines };
     const rows = shown.mode === "patch"
-      ? Math.max(1, shown.patch.trimEnd().split("\n").length)
-      : Math.max(shown.oldText.split("\n").length, shown.newText.split("\n").length, 1);
+      ? Math.max(1, shown.patch.trimEnd().split("\n").filter((text) => !/^(diff |index |--- |\+\+\+ )/.test(text)).length)
+      : changedRows(shown.oldText, shown.newText);
     return {
       editor: {
         rows,

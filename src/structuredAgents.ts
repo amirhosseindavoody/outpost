@@ -249,6 +249,15 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     return () => clearInterval(timer);
   });
 
+  // The daemon says when a connecting agent is ready. This asks as well, for
+  // a window whose event stream is down.
+  const connecting = computed(() => screen() === "new" && prepared()?.status === "starting");
+  effect(() => {
+    if (!connecting()) return;
+    const timer = setInterval(() => { if (wanted) void prepare(wanted.agent, wanted.cwd); }, 1500);
+    return () => clearInterval(timer);
+  });
+
   /** An agent runs only in a workspace that its user trusts. */
   const needsTrust = () => { const trust = host.workspaceTrust(); return trust === "restricted" || trust === "blocked"; };
 

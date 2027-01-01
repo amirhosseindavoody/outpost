@@ -24,7 +24,7 @@ export type ComposerContext = {
   problems: () => { count: number; text: string } | null;
 };
 
-type Suggestion = { key: string; icon: IconName; name: string; detail: string; insert: string; attach?: AgentAttachment };
+type Suggestion = { key: string; icon?: IconName; name: string; detail: string; insert: string; attach?: AgentAttachment };
 
 const MAX_PICTURE = 5 * 1024 * 1024;
 const ATTACHMENT_ICON: Record<AgentAttachment["kind"], IconName> = {
@@ -94,7 +94,7 @@ export function Composer(props: ComposerProps) {
     if (!at || tokenKey() === dismissed()) return [];
     if (at.sign === "/") {
       return matchingCommands(props.live?.commands ?? [], at.query).slice(0, 8).map((command) => ({
-        key: command.name, icon: "command", name: "/" + command.name, detail: command.description ?? "", insert: "/" + command.name,
+        key: command.name, name: "/" + command.name, detail: command.description ?? "", insert: "/" + command.name,
       }));
     }
     return (files()?.paths ?? []).map((path) => {
@@ -126,6 +126,12 @@ export function Composer(props: ComposerProps) {
       tab: () => choose(suggestions()[highlighted()]),
       escape: () => dismissed.set(tokenKey()),
     }, { when: "always", overFocused: true });
+  });
+
+  // Ctrl+Enter doesn't wait for the turn that runs.
+  effect(() => {
+    if (!focused() || !props.running) return;
+    return keymap.bind({ "mod+enter": () => send(true) }, { when: "always", overFocused: true });
   });
 
   const withAttached = (one: AgentAttachment) => {
@@ -196,7 +202,7 @@ export function Composer(props: ComposerProps) {
               {(one, index) => (
                 <Button testID={"agent-suggestion-" + one().key} focusable={false} onPress={() => choose(one())} hoverStyle={{ backgroundColor: colors.accent }}
                   style={{ flexDirection: "row", alignItems: "center", gap: space.base, height: px(26), paddingHorizontal: space.base, borderRadius: radius.md, backgroundColor: index() === highlighted() ? colors.selected : "transparent" }}>
-                  <Icon name={one().icon} size={layout.iconXs} color={colors.muted} />
+                  <If when={one().icon}>{(icon) => <Icon name={icon()} size={layout.iconXs} color={colors.muted} />}</If>
                   <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{one().name}</Text>
                   <Text class="truncate" style={{ flex: 1, color: colors.subtle, fontSize: fontSize.sm }}>{one().detail}</Text>
                 </Button>

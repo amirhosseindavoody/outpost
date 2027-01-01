@@ -163,7 +163,7 @@ function Field(props: { field: AgentField; value: unknown; alone: boolean; messa
     props.onChange(list.includes(value) ? list.filter((one) => one !== value) : [...list, value]);
   };
   // A single question is often asked twice, as the message and as its field.
-  const titled = () => field().kind !== "toggle" && !(props.alone && (props.message.includes(field().title) || field().title === field().id));
+  const titled = () => field().kind !== "toggle" && !(props.alone && (props.message.toLowerCase().includes(field().title.toLowerCase()) || field().title === field().id));
   const typed = () => field().kind === "text" || field().kind === "number" || field().kind === "integer";
   return (
     <View testID={"agent-field-" + field().id} style={{ gap: space.snug }}>

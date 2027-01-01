@@ -470,7 +470,7 @@ export const zhHant: Catalog = {
   "agent.status.starting": "正在啟動",
   "agent.status.resuming": "正在恢復",
   "agent.status.running": "正在執行",
-  "agent.status.waiting": "等待批准",
+  "agent.status.waiting": "等待你的回應",
   "agent.status.idle": "空閒",
   "agent.status.done": "已停止",
   "agent.stopped": "代理程式已停止。你的下一條訊息會重新啟動它。",
