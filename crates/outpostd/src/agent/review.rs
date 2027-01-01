@@ -539,6 +539,8 @@ mod tests {
             .unwrap();
         assert!(review.files(&root).is_empty() && review.is_empty());
         assert_eq!(now(&root, "a.txt"), Some(LINES.replace("2\n3", "two\n3")));
+        // Windows deletes no folder that is still open.
+        drop(workspace);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -559,6 +561,8 @@ mod tests {
         assert_eq!(now(&root, "new.txt"), None);
         assert_eq!(now(&root, "old.txt").as_deref(), Some("old\n"));
         assert!(review.is_empty());
+        // Windows deletes no folder that is still open.
+        drop(workspace);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -583,6 +587,8 @@ mod tests {
         assert_eq!(now(&root, "c.txt"), None);
         review.restore(&workspace, 1, false, free).unwrap();
         assert_eq!(now(&root, "a.txt").as_deref(), Some("a0\n"));
+        // Windows deletes no folder that is still open.
+        drop(workspace);
         std::fs::remove_dir_all(root).unwrap();
     }
 
