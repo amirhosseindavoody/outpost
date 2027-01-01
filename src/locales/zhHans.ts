@@ -614,7 +614,6 @@ export const zhHans: Catalog = {
   "agent.review.undoAll": "撤销所有更改",
   "agent.review.undoAllTitle": { one: "撤销 {count} 个文件中的更改？", other: "撤销 {count} 个文件中的更改？" },
   "agent.review.undoAllBody": "文件会恢复到代理更改之前的状态。",
-  "agent.review.settled": "没有待检查的内容",
   "agent.review.toReview": "尚未检查",
   "agent.box.toggle": "更改和信息",
   "agent.box.context": "上下文",

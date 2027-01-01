@@ -1128,16 +1128,18 @@ impl Session {
         let mut paths: Vec<String> = paths.iter().filter_map(|path| inside(path)).collect();
         paths.sort();
         paths.dedup();
+        // With several pieces there is no telling which are in yet.
+        let piece_of = |path: &String| {
+            let mut of_file = pieces
+                .iter()
+                .filter(|piece| inside(&piece.path).as_ref() == Some(path));
+            of_file.next().filter(|_| of_file.next().is_none())
+        };
         for path in &paths {
             if !review.knows(&tool.id, path)
                 && let review::Read::Text(now) = review::read(&self.root, path)
             {
-                let mut of_file = pieces
-                    .iter()
-                    .filter(|piece| inside(&piece.path).as_deref() == Some(path));
-                // With several pieces there is no telling which are in yet.
-                let piece = of_file.next().filter(|_| of_file.next().is_none());
-                review.begin(&tool.id, path, now, piece);
+                review.begin(&tool.id, path, now, piece_of(path));
             }
         }
         if tool.status != AgentToolStatus::Completed {
@@ -1147,7 +1149,7 @@ impl Session {
         let mut patches = String::new();
         for path in &paths {
             if let review::Read::Text(after) = review::read(&self.root, path)
-                && let Some(patch) = review.finish(&tool.id, turn, path, after)
+                && let Some(patch) = review.finish(&tool.id, turn, path, after, piece_of(path))
             {
                 patches.push_str(&patch);
             }

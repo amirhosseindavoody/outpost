@@ -5,7 +5,7 @@ The window is a TSX application rendered by [Native Shell](https://nsh.dev) 0.9:
 ```mermaid
 flowchart TB
   subgraph TSX["TSX app (App.tsx and src/)"]
-    UI["Panes and blocks<br/>FileEditor, TerminalPane,<br/>AgentManager, ExplorerBlock …"]
+    UI["Panes and blocks<br/>FileEditor, TerminalPane,<br/>SessionView, ExplorerBlock …"]
     State["src/state: commands, hosts,<br/>activity, prompts, ports …"]
     Events["workspaceEvents.ts<br/>(one shared event loop)"]
   end
@@ -52,9 +52,10 @@ A transport failure on either connection drops both and starts the reconnect des
 - `src/documents/` shows PDF, LaTeX, Word and Excel files, which the daemon reads.
 - `src/blocks/` is the client half of [blocks](../concepts/blocks.md): the block registry (`registry.ts`), the [opener registry](../concepts/openers.md) (`openers.ts`), the built-in viewers, package views, and calls to the daemon's block API (`daemon.ts`).
 - `src/state/` holds logic with no UI: the command table every palette entry comes from (`commands.ts`), hosts, ports, prompts, activity, agent touches, package installs.
+- `src/agents/` is the [Agent Manager](../ui/agent-manager.md): the session list, the new session, a session with its steps, requests, message box and side column. `activity.ts` and `mentions.ts` have no interface in them and are tested alone. `src/structuredAgents.ts` keeps the sessions the window knows.
 - `src/workspace/` holds the dock blocks drawn from that state: the explorer block, the activity list and the ports list.
 - `src/ui/` is the small design system: tokens (spacing, type, radii, motion), buttons, controls, panels and marks.
-- The remaining `src/*.tsx` files own their panes: `FileEditor.tsx` (the dock and editors), `TerminalPane.tsx`, `AgentManager.tsx`, `SourceControl.tsx`, `SettingsView.tsx` and so on.
+- The remaining `src/*.tsx` files own their panes: `FileEditor.tsx` (the dock and editors), `TerminalPane.tsx`, `SourceControl.tsx`, `SettingsView.tsx` and so on.
 
 Tests run with `nsh test` (headless) and live runs in `ci/live/` drive the real app on a debug runner. See [building](../building.md) and [debugging on live runners](../windows-debug.md).
 

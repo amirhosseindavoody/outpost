@@ -138,7 +138,8 @@ def settings(s):
 
 
 def agents(s):
-    s.do("""await command("Close all tabs"); await app.press("id:tab-agents");
+    # Without the list of workspaces there is room for a session's side column.
+    s.do("""await command("Close all tabs"); await app.press("id:toggle-second-sidebar"); await app.press("id:tab-agents");
         await app.waitFor("id:agent-new-session", { timeout: 20_000 }); await app.press("id:agent-new-session");
         await app.type("id:agent-prompt", "Cover highest() with tests"); await app.press("id:agent-start");
         await app.waitUntil(() => says("python3 -m unittest"), { timeout: 40_000 });""")
@@ -157,7 +158,7 @@ def agents(s):
     s.do("""await app.press("id:agent-permission-option-allow-once");
         await app.waitUntil(() => says("Both tests pass"), { timeout: 30_000 });""")
     s.shot("agent-fork-tree")
-    s.do('await refresh(); await app.waitFor("id:entry-test_tides.py");'
+    s.do('await app.press("id:toggle-second-sidebar"); await refresh(); await app.waitFor("id:entry-test_tides.py");'
          'await file("docs/notes.md"); await file("tides.py");')
     s.shot("explorer-agent-marks")
 

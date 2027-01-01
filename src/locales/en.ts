@@ -614,7 +614,6 @@ export const en: Catalog = {
   "agent.review.undoAll": "Undo all changes",
   "agent.review.undoAllTitle": { one: "Undo the changes in {count} file?", other: "Undo the changes in {count} files?" },
   "agent.review.undoAllBody": "The files go back to how they were before the agent changed them.",
-  "agent.review.settled": "Nothing left to review",
   "agent.review.toReview": "Not reviewed yet",
   "agent.box.toggle": "Changes and facts",
   "agent.box.context": "Context",

@@ -614,7 +614,6 @@ export const fa: Catalog = {
   "agent.review.undoAll": "لغو همه تغییرات",
   "agent.review.undoAllTitle": { one: "تغییرات {count} فایل لغو شود؟", other: "تغییرات {count} فایل لغو شود؟" },
   "agent.review.undoAllBody": "فایل‌ها به حالت پیش از تغییرات عامل برمی‌گردند.",
-  "agent.review.settled": "چیزی برای بازبینی نمانده",
   "agent.review.toReview": "هنوز بازبینی نشده",
   "agent.box.toggle": "تغییرات و مشخصات",
   "agent.box.context": "زمینه",

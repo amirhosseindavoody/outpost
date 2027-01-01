@@ -115,9 +115,23 @@ impl Review {
             .insert((call.to_owned(), path.to_owned()), before);
     }
 
-    /// Notes what the call did to the file and returns it as a patch.
-    pub(super) fn finish(&mut self, call: &str, seq: u64, path: &str, after: Text) -> Option<String> {
-        let before = self.open.remove(&(call.to_owned(), path.to_owned()))?;
+    /// Notes what the call did to the file and returns it as a patch. An agent
+    /// may tell of a call only once the file is written; then `piece` has what
+    /// was there before.
+    pub(super) fn finish(
+        &mut self,
+        call: &str,
+        seq: u64,
+        path: &str,
+        after: Text,
+        piece: Option<&Piece>,
+    ) -> Option<String> {
+        let mut before = self.open.remove(&(call.to_owned(), path.to_owned()))?;
+        if before == after
+            && let (Some(text), Some(piece)) = (&after, piece)
+        {
+            before = undone(text, piece).unwrap_or(before);
+        }
         if before == after {
             return None;
         }
@@ -299,6 +313,9 @@ fn before_piece(now: String, piece: &Piece) -> Text {
         // A file the call makes, or one that is there already.
         return (piece.new != now).then_some(now);
     };
+    if !old.is_empty() && now == piece.new {
+        return Some(old.to_owned());
+    }
     if old.is_empty() || piece.new.is_empty() || old == piece.new || now.contains(old) {
         return Some(now);
     }
@@ -306,6 +323,17 @@ fn before_piece(now: String, piece: &Piece) -> Text {
         return Some(now.replacen(&piece.new, old, 1));
     }
     Some(now)
+}
+
+/// The text before `piece`, which is in `after`. `None` when that can't be told.
+fn undone(after: &str, piece: &Piece) -> Option<Text> {
+    match piece.old.as_deref() {
+        old if after == piece.new && old != Some("") => Some(old.map(str::to_owned)),
+        Some(old) if !old.is_empty() && after.matches(piece.new.as_str()).count() == 1 => {
+            Some(Some(after.replacen(&piece.new, old, 1)))
+        }
+        _ => None,
+    }
 }
 
 fn put(workspace: &Workspace, path: &str, text: Option<&str>) -> Result<()> {
@@ -452,7 +480,30 @@ mod tests {
             Some(text) => std::fs::write(root.join(path), text).unwrap(),
             None => std::fs::remove_file(root.join(path)).unwrap(),
         }
-        review.finish(&call, seq, path, now(root, path));
+        review.finish(&call, seq, path, now(root, path), None);
+    }
+
+    #[test]
+    fn a_call_that_comes_after_its_change_says_what_was_there() {
+        let (root, _) = fixture("late");
+        let piece = |old: Option<&str>, new: &str| Piece {
+            path: "a.txt".into(),
+            old: old.map(str::to_owned),
+            new: new.into(),
+        };
+        let told = |text: &str, piece: &Piece| {
+            std::fs::write(root.join("a.txt"), text).unwrap();
+            let mut review = Review::default();
+            review.begin("c", "a.txt", now(&root, "a.txt"), None);
+            review.finish("c", 1, "a.txt", now(&root, "a.txt"), Some(piece));
+            review.base.get("a.txt").cloned()
+        };
+        assert_eq!(told("made\n", &piece(None, "made\n")), Some(None));
+        // The whole text, which has the old one in it, and a part of it.
+        assert_eq!(told("1\n2\n", &piece(Some("1\n"), "1\n2\n")), Some(Some("1\n".into())));
+        assert_eq!(told("1\ntwo\n", &piece(Some("2"), "two")), Some(Some("1\n2\n".into())));
+        assert_eq!(told("two two\n", &piece(Some("2"), "two")), None);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     const LINES: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n";

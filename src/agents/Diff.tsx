@@ -75,11 +75,11 @@ export function AgentDiff(props: { testID: string; diff: string; maxHeight?: num
   );
 }
 
-/** `+12 −3`, in the colors of a diff. */
+/** `+12 −3`, in the colors of a diff, and nothing for no lines. */
 export function LineCounts(props: { additions: number; deletions: number; testID?: string }) {
   return (
     <View testID={props.testID} style={{ flexDirection: "row", gap: space.snug }}>
-      <If when={props.additions > 0 || props.deletions === 0}>
+      <If when={props.additions > 0}>
         <Text style={{ color: colors.git.added, fontSize: fontSize.label, fontFamily: font.mono }}>+{props.additions}</Text>
       </If>
       <If when={props.deletions > 0}>

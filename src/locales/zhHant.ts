@@ -614,7 +614,6 @@ export const zhHant: Catalog = {
   "agent.review.undoAll": "復原所有變更",
   "agent.review.undoAllTitle": { one: "復原 {count} 個檔案中的變更？", other: "復原 {count} 個檔案中的變更？" },
   "agent.review.undoAllBody": "檔案會回到代理程式變更之前的狀態。",
-  "agent.review.settled": "沒有待檢查的內容",
   "agent.review.toReview": "尚未檢查",
   "agent.box.toggle": "變更和資訊",
   "agent.box.context": "上下文",

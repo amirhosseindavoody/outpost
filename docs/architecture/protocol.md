@@ -28,7 +28,7 @@ Requests fall into families, each with its section in the reference:
 | Git | `git_status`, `git_diff`, `git_graph`, `git_apply_hunk`, `git_worktree_add` |
 | Language servers | `lsp_request`, `lsp_rename`, `lsp_server_status` |
 | Terminals | `pty_list`, `pty_spawn`, `pty_exchange`, `listening_ports` |
-| Agents | `agent_list`, `agent_list_all`, `agent_permission`, `prompt_list`, `agent_touches`, `agent_setup` |
+| Agents | `agent_list`, `agent_list_all`, `agent_permission`, `prompt_list`, `agent_touches`, `agent_setup`, `agent` with an `op` |
 | Blocks and layout | `block_kinds`, `block_list`, `block_new`, `block_call`, `layout_get`, `layout_set`, `selection_set` |
 | Daemon, workspace and trust | `daemon_status`, `daemon_config_update`, `workspace_config`, `workspace_trust_set` |
 | Packages | `package_list`, `set_package_enabled`, `install_package`, `package_settings` |

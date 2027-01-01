@@ -17,7 +17,6 @@ export type FileChange = {
   status: ChangedFile["status"];
   additions: number;
   deletions: number;
-  running: boolean;
   pending?: AgentReviewFile;
   edits: ChangedFile["edits"];
 };
@@ -34,13 +33,12 @@ export function fileChanges(changed: readonly ChangedFile[], review: readonly Ag
       status: pending?.change ?? file.status,
       additions: pending?.additions ?? file.additions,
       deletions: pending?.deletions ?? file.deletions,
-      running: file.edits.some((edit) => edit.running),
       pending,
       edits: file.edits,
     };
   });
   for (const pending of left.values()) {
-    files.push({ label: pending.path, path: pending.path, status: pending.change, additions: pending.additions, deletions: pending.deletions, running: false, pending, edits: [] });
+    files.push({ label: pending.path, path: pending.path, status: pending.change, additions: pending.additions, deletions: pending.deletions, pending, edits: [] });
   }
   // What waits for the user comes first.
   return [...files.filter((file) => file.pending), ...files.filter((file) => !file.pending)];
@@ -127,11 +125,7 @@ export function ChangesPane(props: {
                     <LineCounts additions={file().additions} deletions={file().deletions} />
                   </Button>
                   <IconButton onRowHover testID={"agent-change-open-" + file().label} icon="file-text" label={t("agent.changes.open")} disabled={file().status === "deleted"} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenFile(file().path)} />
-                  <If when={file().pending} else={
-                    <View testID={"agent-change-settled-" + file().label} accessibilityLabel={t("agent.review.settled")} style={{ width: layout.controlXs, alignItems: "center" }}>
-                      <If when={!file().running}><Icon name="check" size={layout.iconXs} color={colors.subtle} /></If>
-                    </View>
-                  }>
+                  <If when={file().pending}>
                     <SettleButtons id={file().label} busy={props.busy} onSettle={(keep) => props.onSettle(keep, file().label)} />
                   </If>
                 </View>

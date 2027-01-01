@@ -614,7 +614,6 @@ export const de: Catalog = {
   "agent.review.undoAll": "Alle Änderungen rückgängig machen",
   "agent.review.undoAllTitle": { one: "Änderungen in {count} Datei rückgängig machen?", other: "Änderungen in {count} Dateien rückgängig machen?" },
   "agent.review.undoAllBody": "Die Dateien werden so, wie sie vor den Änderungen des Agenten waren.",
-  "agent.review.settled": "Nichts mehr zu prüfen",
   "agent.review.toReview": "Noch nicht geprüft",
   "agent.box.toggle": "Änderungen und Angaben",
   "agent.box.context": "Kontext",

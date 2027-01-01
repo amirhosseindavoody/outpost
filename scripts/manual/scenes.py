@@ -218,7 +218,9 @@ def terminal(c):
 
 def agents(c):
     c.do(HIDE_TERMINALS)
-    c.do("""await app.press("id:tab-agents");
+    # Without the list of workspaces there is room for a session's side column.
+    c.size(1200, 720)
+    c.do("""await app.press("id:toggle-second-sidebar"); await app.press("id:tab-agents");
         await app.waitFor("id:agent-new-session", { timeout: 20_000 }); await app.press("id:agent-new-session");
         await app.type("id:agent-prompt", "Cover highest() with tests"); await app.wait(600);""")
     c.shot("agent-new")
@@ -243,7 +245,8 @@ def agents(c):
     c.shot("agent-permission-bar", box=(0, 0, 1120, 180))
     c.do('await app.press("id:prompt-option-allow-once"); await app.press("id:tab-agents"); await app.wait(3000);')
     c.shot("agent-forks", box=(0, 0, 420, 260))
-    c.do('await app.press("id:tab-explorer"); await command("Close all tabs");')
+    c.do('await app.press("id:toggle-second-sidebar"); await app.press("id:tab-explorer"); await command("Close all tabs");')
+    c.size(1120, 720)
 
 
 def settings(c):

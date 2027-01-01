@@ -49,6 +49,12 @@ Every fixed size, count and timeout in outpost, in one place. The page each row 
 | Sessions per workspace | 8, forks included | [Agent behavior](agents.md) |
 | Side questions per session | 8; a ninth closes the oldest idle one | |
 | How long the explorer remembers agent reads and edits | 15 minutes | |
+| Messages that wait in a session | 20 | |
+| Attachments on a message | 32, a picture up to 5 MiB, uncommitted changes up to 200 KiB | |
+| Files in the change review | 1,000 of up to 1 MiB each; text kept for going back, 32 MiB | |
+| Events kept of a session | 4,000, pieces of one reply joined | |
+| An agent with nothing to do | stops after 45 minutes; the next message starts it again | |
+| A new session's agent without a first message | stops after 15 minutes | |
 
 ## Packages
 
