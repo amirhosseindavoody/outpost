@@ -1,22 +1,32 @@
 //! Agent Client Protocol client (JSON-RPC 2.0, one message per line).
 //!
-//! Speaks the protocol used by Gemini, Cursor, and GitHub Copilot:
-//! `initialize`, `session/new`, `session/prompt`, `session/update`,
-//! `session/request_permission`, and `session/cancel`. Cursor's `cursor/create_plan`
-//! and `cursor/ask_question` requests become permission prompts so the turn
-//! does not stall.
+//! Speaks the protocol used by Gemini, Cursor, GitHub Copilot and the bridges
+//! for Claude Code and Codex. One connection is one session: [`deliver`] sends
+//! a message and starts the agent first when it has to, and [`connect`] starts
+//! it with no message, so that its modes, models and commands are there to
+//! choose. Cursor's `cursor/create_plan` and `cursor/ask_question` requests
+//! become permission prompts so the turn does not stall.
+//!
+//! The protocol lets a client read files and run terminals for the agent.
+//! Outpost offers neither: the agent runs on the host that has the files.
 
+mod launch;
 mod title;
+mod updates;
 
+pub(crate) use launch::command_args;
 pub(super) use title::ToolTitle;
+use updates::{map_update, plan_entries, tool_patch};
 
-use super::{
-    Launch, PendingPermission, PermissionReply, Session, ToolPatch, clip, file_name,
-    kind_from_name, parse_tool_kind, parse_tool_status,
+use super::message::{self, Takes, wants_sign_in};
+use super::process::{Process, lock, read_line};
+use super::session::{Answer, Session, Turn};
+use super::{PendingPermission, PermissionReply, catalog, clip, file_name, options, questions};
+use anyhow::{Context, Result, bail, ensure};
+use outpost_protocol::{
+    AgentAnswer, AgentEventBody, AgentOptionRole, AgentPermissionOption, AgentPlanEntry,
+    AgentSignInMethod, AgentStatus,
 };
-use crate::agent::process::{Process, lock, read_line};
-use anyhow::{Context, Result, bail};
-use outpost_protocol::{AgentEventBody, AgentPermissionOption, AgentPlanEntry, AgentStatus};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -25,235 +35,141 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(20);
+/// Copilot's first start on a slow disk takes longer than a plain request.
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// A sign-in in the browser, which its user may take their time for.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long a stopped turn may take to end before the agent is restarted.
+const STOP_GRACE: Duration = Duration::from_secs(4);
 
 pub(crate) struct AcpState {
     pub process: Arc<Process>,
     pending: Mutex<HashMap<i64, Sender<std::result::Result<Value, String>>>>,
+    /// The session is there and can take a message.
+    ready: AtomicBool,
+    /// From the answer to `initialize`.
+    offers: Mutex<Offers>,
     next_id: AtomicI64,
     prompt_id: AtomicI64,
     replaying: AtomicBool,
     disconnected: AtomicBool,
 }
 
-pub(crate) fn command_args(launch: &Launch) -> Vec<String> {
-    let mut args = launch.args.clone();
-    if args.iter().any(|arg| arg == "--agent-mock") {
-        return args;
-    }
-    let name = file_name(&launch.program);
-    if name == "gemini" {
-        if !args
-            .iter()
-            .any(|arg| arg == "--acp" || arg == "--experimental-acp")
-        {
-            args.push(gemini_acp_flag(&launch.program).to_owned());
-        }
-        if let Some(model) = launch.model.as_deref() {
-            push_model_flag(&mut args, "-m", model);
-        }
-        // `--skip-trust` trusts this workspace for the process. `--yolo` also
-        // approves every tool, so a trusted outpost workspace does not pass it.
-        if launch.trust_workspace {
-            push_flag(&mut args, "--skip-trust");
-        }
-        return args;
-    }
-    if name == "claude-code-acp" {
-        return args;
-    }
-    if name == "copilot" {
-        push_flag(&mut args, "--acp");
-        if let Some(model) = launch.model.as_deref() {
-            push_model_flag(&mut args, "--model", model);
-        }
-        return args;
-    }
-    let cursor = name == "agent" || name == "cursor-agent";
-    if cursor && let Some(model) = launch.model.as_deref() {
-        // `--model` is a global option and has to precede the `acp` subcommand.
-        insert_model_before_acp(&mut args, model);
-    }
-    if cursor && launch.trust_workspace {
-        // `--trust` is global and has to precede the `acp` subcommand.
-        insert_flag_before_acp(&mut args, "--trust");
-    }
-    if !args
-        .iter()
-        .any(|arg| arg == "acp" || arg == "--acp" || arg == "--experimental-acp")
-    {
-        if cursor {
-            args.push("acp".into());
-        } else {
-            args.insert(0, "acp".into());
-        }
-    }
-    args
+#[derive(Clone, Default)]
+struct Offers {
+    takes: Takes,
+    sign_in: Vec<AgentSignInMethod>,
+    restores: bool,
 }
 
-/// Gemini renamed `--experimental-acp` to `--acp`. Older builds only accept the old flag.
-fn gemini_acp_flag(program: &str) -> &'static str {
-    gemini_help(program)
-        .as_deref()
-        .map(gemini_acp_flag_from_help)
-        .unwrap_or("--acp")
-}
-
-fn gemini_acp_flag_from_help(help: &str) -> &'static str {
-    if help_has_flag(help, "--experimental-acp") && !help_has_flag(help, "--acp") {
-        "--experimental-acp"
-    } else {
-        "--acp"
+impl AcpState {
+    /// The agent can open this conversation again after it was stopped.
+    pub(super) fn restores(&self) -> bool {
+        lock(&self.offers).restores
     }
 }
 
-fn help_has_flag(help: &str, flag: &str) -> bool {
-    help.match_indices(flag).any(|(index, _)| {
-        let before = help[..index].chars().next_back();
-        let after = help[index + flag.len()..].chars().next();
-        let before_ok =
-            before.is_none_or(|ch| ch.is_whitespace() || matches!(ch, '[' | ',' | '(' | '{'));
-        let after_ok = after.is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '-' && ch != '_');
-        before_ok && after_ok
-    })
-}
-
-fn gemini_help(program: &str) -> Option<String> {
-    use std::process::Stdio;
-
-    let mut child = crate::host::command(program)
-        .arg("--help")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let read_out = thread::spawn(move || read_pipe(stdout));
-    let read_err = thread::spawn(move || read_pipe(stderr));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let finished = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break true,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = crate::host::stop(&mut child);
-                let _ = child.wait();
-                break false;
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
-            Err(_) => {
-                let _ = crate::host::stop(&mut child);
-                let _ = child.wait();
-                break false;
-            }
-        }
+/// Sends the turn, or keeps it until the agent is ready. The caller holds
+/// `actions`.
+pub(super) fn deliver(session: &Arc<Session>, turn: Turn, again: bool) -> Result<()> {
+    let untrusted =
+        catalog::needs_trust(&session.launch.program) && !crate::trust::is_trusted(&session.root);
+    let live = session.acp_state().filter(|_| !untrusted);
+    let Some(acp) = live.filter(|acp| session.holds(&acp.process)) else {
+        return connect(session, Some(turn), again);
     };
-    let mut text = read_out.join().unwrap_or_default();
-    text.push_str(&read_err.join().unwrap_or_default());
-    if finished && !text.is_empty() {
-        Some(text)
-    } else {
-        None
+    if acp.ready.load(Ordering::SeqCst) && acp.prompt_id.load(Ordering::SeqCst) == -1 {
+        let Some(remote) = session.remote_id() else {
+            return connect(session, Some(turn), again);
+        };
+        session.prepare_turn(AgentStatus::Running);
+        if !again {
+            session.record_user(&turn.message);
+        }
+        if send_prompt(session, &acp, &remote, &turn.message, None).is_err() {
+            session.stop_process();
+            return connect(session, Some(turn), true);
+        }
+        return Ok(());
     }
-}
-
-fn read_pipe(pipe: Option<impl std::io::Read>) -> String {
-    use std::io::Read;
-    let Some(pipe) = pipe else {
-        return String::new();
-    };
-    let mut buf = Vec::new();
-    let _ = pipe.take(32 * 1024).read_to_end(&mut buf);
-    String::from_utf8_lossy(&buf).into_owned()
-}
-
-fn model_flag_present(args: &[String]) -> bool {
-    args.iter()
-        .any(|arg| arg == "--model" || arg == "-m" || arg.starts_with("--model="))
-}
-
-fn push_model_flag(args: &mut Vec<String>, flag: &str, model: &str) {
-    if model_flag_present(args) {
-        return;
+    // It still starts, or it has not ended the turn that was stopped.
+    let ending = acp.ready.load(Ordering::SeqCst);
+    session.prepare_turn(AgentStatus::Resuming);
+    if !again {
+        session.record_user(&turn.message);
     }
-    args.push(flag.to_owned());
-    args.push(model.to_owned());
-}
-
-fn insert_model_before_acp(args: &mut Vec<String>, model: &str) {
-    if model_flag_present(args) {
-        return;
+    lock(&session.state).waiting = Some(turn);
+    if ending {
+        let session = Arc::clone(session);
+        thread::Builder::new()
+            .name("outpost-agent-stop".into())
+            .spawn(move || {
+                thread::sleep(STOP_GRACE);
+                let _action = lock(&session.actions);
+                if !session.holds(&acp.process) {
+                    return;
+                }
+                let Some(turn) = lock(&session.state).waiting.take() else {
+                    return;
+                };
+                session.stop_process();
+                if let Err(error) = connect(&session, Some(turn), true) {
+                    session.fail(format!("{error:#}"));
+                }
+            })
+            .context("wait for the agent to stop")?;
     }
-    let at = args.iter().position(|arg| arg == "acp").unwrap_or(0);
-    args.insert(at, model.to_owned());
-    args.insert(at, "--model".into());
+    Ok(())
 }
 
-fn push_flag(args: &mut Vec<String>, flag: &str) {
-    if !flag_present(args, flag) {
-        args.push(flag.to_owned());
-    }
-}
-
-fn insert_flag_before_acp(args: &mut Vec<String>, flag: &str) {
-    if flag_present(args, flag) {
-        return;
-    }
-    let at = args
-        .iter()
-        .position(|arg| arg == "acp")
-        .unwrap_or(args.len());
-    args.insert(at, flag.to_owned());
-}
-
-fn flag_present(args: &[String], flag: &str) -> bool {
-    args.iter().any(|arg| {
-        arg == flag
-            || arg
-                .strip_prefix(flag)
-                .is_some_and(|rest| rest.starts_with('='))
-    })
-}
-
-pub(crate) fn start(
-    session: Arc<Session>,
-    prompt: String,
-    env: Vec<(String, String)>,
-    follow_up: bool,
-) -> Result<()> {
-    let mut env = env;
+/// Starts the agent and its session, then sends `turn` when there is one. The
+/// caller holds `actions`.
+pub(super) fn connect(session: &Arc<Session>, turn: Option<Turn>, again: bool) -> Result<()> {
+    let mut env = lock(&session.env).clone();
+    let program = catalog::program(&session.launch.program, &env, &session.launch.cwd);
     env.extend(crate::pty::outpost_environment(
         &format!("agent:{}", session.id),
         &session.root,
     ));
+    if catalog::is_own(&program) {
+        env.push(("COPILOT_AUTO_UPDATE".into(), "false".into()));
+    }
     let mut launch = session.launch.clone();
     launch.trust_workspace = crate::trust::is_trusted(&session.root);
+    launch.model = session.model();
     // Copilot loads repository instructions in ACP mode without a trust prompt.
     // Its --trust-folder flag works only in prompt mode and conflicts with --acp.
-    let child = if file_name(&launch.program) == "copilot" && !launch.trust_workspace {
+    let args = command_args(&launch);
+    let child = if catalog::needs_trust(&launch.program) && !launch.trust_workspace {
         None
     } else {
-        let args = command_args(&launch);
-        Some(Process::spawn(&launch.program, &args, &launch.cwd, &env)?)
+        Some(Process::spawn(&program, &args, &launch.cwd, &env)?)
     };
-    let replay = follow_up.then(|| session.prompt_with_replay(&prompt));
-    session.prepare_turn(if follow_up {
+    let known = session.resume_id().is_some() || turn.as_ref().is_some_and(|turn| turn.replay.is_some());
+    session.prepare_turn(if known {
         AgentStatus::Resuming
     } else {
         AgentStatus::Starting
     });
     // The prompt is part of the session even when `session/new` is rejected.
-    session.record_user(&prompt);
+    match &turn {
+        Some(turn) if !again => session.record_user(&turn.message),
+        Some(_) => {}
+        None => session.busy.store(false, Ordering::SeqCst),
+    }
     let Some((process, stdout)) = child else {
         session.fail("GitHub Copilot requires workspace trust.");
         return Ok(());
     };
+    lock(&session.state).waiting = turn;
     let acp = Arc::new(AcpState {
         process: Arc::clone(&process),
         pending: Mutex::new(HashMap::new()),
+        ready: AtomicBool::new(false),
+        offers: Mutex::default(),
         next_id: AtomicI64::new(1),
         prompt_id: AtomicI64::new(-1),
         replaying: AtomicBool::new(false),
@@ -261,7 +177,7 @@ pub(crate) fn start(
     });
     session.set_process(Arc::clone(&process));
     session.set_acp(Arc::clone(&acp));
-    let reader_session = Arc::clone(&session);
+    let reader_session = Arc::clone(session);
     let reader_acp = Arc::clone(&acp);
     if let Err(error) = thread::Builder::new()
         .name("outpost-agent".into())
@@ -273,16 +189,11 @@ pub(crate) fn start(
                 reader_acp.disconnected.store(true, Ordering::SeqCst);
                 pending.clear();
             }
-            if !reader_session.holds(&process)
-                || matches!(
-                    reader_session.status(),
-                    AgentStatus::Starting | AgentStatus::Resuming
-                )
-            {
+            if !reader_session.holds(&process) || !reader_acp.ready.load(Ordering::SeqCst) {
                 // An in-flight handshake reports its own failure.
                 return;
             }
-            if let Some(error) = read_error.filter(|_| reader_session.holds(&process)) {
+            if let Some(error) = read_error {
                 reader_session.fail(format!("{error:#}"));
             }
             reader_session.note_exit(&process, &process.stderr_tail());
@@ -291,22 +202,27 @@ pub(crate) fn start(
         session.fail(format!("start agent reader: {error}"));
         return Err(error).context("start agent reader");
     }
-    let handshake_session = Arc::clone(&session);
+    let handshake_session = Arc::clone(session);
     if let Err(error) = thread::Builder::new()
         .name("outpost-agent-rpc".into())
         .spawn(move || {
-            if let Err(error) = handshake(&handshake_session, &acp, &prompt, replay.as_deref()) {
-                let _action = lock(&handshake_session.actions);
-                if handshake_session.holds(&acp.process) {
-                    let stderr = acp.process.stderr_tail();
-                    let message = if stderr.is_empty() {
-                        format!("{error:#}")
-                    } else {
-                        format!("{error:#}: {stderr}")
-                    };
-                    handshake_session.fail(message);
-                }
+            let Err(error) = handshake(&handshake_session, &acp, &program, &args) else {
+                return;
+            };
+            let _action = lock(&handshake_session.actions);
+            if !handshake_session.holds(&acp.process) {
+                return;
             }
+            let stderr = acp.process.stderr_tail();
+            let message = if stderr.is_empty() {
+                format!("{error:#}")
+            } else {
+                format!("{error:#}: {stderr}")
+            };
+            if wants_sign_in(&message) && ask_to_sign_in(&handshake_session, &acp, None) {
+                return;
+            }
+            handshake_session.fail(message);
         })
     {
         session.fail(format!("start agent handshake: {error}"));
@@ -315,22 +231,109 @@ pub(crate) fn start(
     Ok(())
 }
 
-pub(crate) fn follow_up(session: &Session, text: &str) -> bool {
-    if file_name(&session.launch.program) == "copilot" && !crate::trust::is_trusted(&session.root) {
-        // The workspace trust choice can change between turns.
+/// Shows the ways to sign in. False when there are none to show.
+fn ask_to_sign_in(session: &Session, acp: &AcpState, error: Option<String>) -> bool {
+    let mut methods = lock(&acp.offers).sign_in.clone();
+    if methods.is_empty() {
+        let program = catalog::program(
+            &session.launch.program,
+            &lock(&session.env),
+            &session.launch.cwd,
+        );
+        methods = options::known_sign_in(&program);
+    }
+    if methods.is_empty() {
         return false;
     }
-    let (Some(acp), Some(remote)) = (session.acp_state(), session.remote_id()) else {
-        return false;
-    };
-    if acp.prompt_id.load(Ordering::SeqCst) != -1 || send_prompt(&acp, &remote, text).is_err() {
-        session.stop_process();
-        session.set_status(AgentStatus::Done);
-        return false;
-    }
-    session.prepare_turn(AgentStatus::Running);
-    session.record_user(text);
+    session.ask_to_sign_in(methods, error);
     true
+}
+
+/// Signs in with a method the agent runs by itself, then goes on with the
+/// message that waits. The caller holds `actions`.
+pub(super) fn sign_in(session: &Arc<Session>, method: String, turn: Option<Turn>) -> Result<()> {
+    lock(&session.state).authenticate = Some(method);
+    session.stop_process();
+    connect(session, turn, true)
+}
+
+pub(super) fn sign_out(session: &Arc<Session>) -> Result<()> {
+    let acp = session
+        .acp_state()
+        .filter(|acp| acp.ready.load(Ordering::SeqCst))
+        .context("the agent is not running; send it a message first")?;
+    ensure!(
+        !session.busy.load(Ordering::SeqCst),
+        "stop the running turn first"
+    );
+    let session = Arc::clone(session);
+    thread::Builder::new()
+        .name("outpost-agent-rpc".into())
+        .spawn(move || {
+            let result = rpc(&acp, "logout", json!({}), RPC_TIMEOUT);
+            let _action = lock(&session.actions);
+            if !session.holds(&acp.process) {
+                return;
+            }
+            match result {
+                Ok(_) => {
+                    ask_to_sign_in(&session, &acp, None);
+                }
+                Err(error) => session.append(AgentEventBody::Notice {
+                    text: format!("{error:#}"),
+                    warning: true,
+                }),
+            }
+        })
+        .context("sign out")?;
+    Ok(())
+}
+
+/// Sets one of the session's options. The window shows the new value at once;
+/// it goes back when the agent refuses it.
+pub(super) fn choose(session: &Arc<Session>, id: &str, value: &str, was: String) -> Result<()> {
+    let live = session
+        .acp_state()
+        .filter(|acp| acp.ready.load(Ordering::SeqCst));
+    let (Some(acp), Some(remote)) = (live, session.remote_id()) else {
+        // The next connection sets it.
+        return Ok(());
+    };
+    let (session, id, value) = (Arc::clone(session), id.to_owned(), value.to_owned());
+    thread::Builder::new()
+        .name("outpost-agent-rpc".into())
+        .spawn(move || {
+            if let Err(error) = set_option(&session, &acp, &remote, &id, &value) {
+                lock(&session.state).chosen.remove(&id);
+                session.set_option(&id, &was);
+                session.append(AgentEventBody::Notice {
+                    text: format!("{error:#}"),
+                    warning: true,
+                });
+            }
+        })
+        .context("set the option")?;
+    Ok(())
+}
+
+fn set_option(session: &Session, acp: &AcpState, remote: &str, id: &str, value: &str) -> Result<()> {
+    let (method, params) = {
+        let state = lock(&session.state);
+        let option = state
+            .info
+            .live
+            .options
+            .iter()
+            .find(|option| option.id == id)
+            .context("the agent has no such option now")?;
+        options::choose(remote, option, value, state.older_options)
+    };
+    let result = rpc(acp, method, params, RPC_TIMEOUT)?;
+    // Another mode can come with other models.
+    if let Some(options) = options::from_list(&result["configOptions"]) {
+        session.set_options(options, false);
+    }
+    Ok(())
 }
 
 pub(crate) fn notify_cancel(session: &Session) -> Result<()> {
@@ -350,7 +353,8 @@ pub(crate) fn notify_cancel(session: &Session) -> Result<()> {
 pub(crate) fn answer(
     session: &Session,
     pending: &PendingPermission,
-    option_id: Option<String>,
+    answer: Option<&Answer>,
+    content: Option<Value>,
 ) -> Result<()> {
     let acp = session
         .acp_state()
@@ -359,22 +363,42 @@ pub(crate) fn answer(
         .acp_id
         .clone()
         .context("permission request has no JSON-RPC id")?;
+    let result = match answer {
+        _ if pending.question.is_some() => {
+            let action = match answer {
+                Some(Answer::Question(action, _)) => *action,
+                _ => AgentAnswer::Cancel,
+            };
+            questions::reply(action, content)
+        }
+        Some(Answer::Option(id)) => permission_result(pending, Some(id.clone())),
+        _ => permission_result(pending, None),
+    };
     acp.process.write_json(&json!({
         "jsonrpc": "2.0",
         "id": id,
-        "result": permission_result(pending, option_id),
+        "result": result,
     }))
 }
 
-fn handshake(session: &Session, acp: &AcpState, prompt: &str, replay: Option<&str>) -> Result<()> {
-    let program = file_name(&session.launch.program);
-    let copilot = program == "copilot";
+fn handshake(
+    session: &Arc<Session>,
+    acp: &AcpState,
+    program: &str,
+    args: &[String],
+) -> Result<()> {
+    let name = file_name(program);
+    let copilot = name == "copilot";
     let mut capabilities = json!({
         "fs": {"readTextFile": false, "writeTextFile": false},
-        "terminal": false
+        "terminal": false,
+        "auth": {"terminal": true},
+        "elicitation": {"form": {}, "url": {}},
+        "session": {"notices": {}},
+        "_meta": {"terminal-auth": true}
     });
     if copilot {
-        capabilities["_meta"] = json!({"github.com/copilot": {"interactive": true}});
+        capabilities["_meta"]["github.com/copilot"] = json!({"interactive": true});
     }
     let initialized = rpc(
         acp,
@@ -384,37 +408,56 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str, replay: Option<&st
             "clientCapabilities": capabilities,
             "clientInfo": {
                 "name": "outpost",
+                "title": "Outpost",
                 "version": env!("CARGO_PKG_VERSION")
             }
         }),
+        START_TIMEOUT,
     )?;
+    let caps = &initialized["agentCapabilities"];
+    let can = |pointer: &str| caps.pointer(pointer).is_some_and(|value| *value != false && !value.is_null());
+    let offers = Offers {
+        takes: Takes {
+            images: can("/promptCapabilities/image"),
+            embedded: can("/promptCapabilities/embeddedContext"),
+        },
+        sign_in: options::sign_in(&initialized, program, args),
+        restores: can("/loadSession") || can("/sessionCapabilities/resume"),
+    };
+    let images = offers.takes.images;
+    *lock(&acp.offers) = offers;
+    let authenticate = lock(&session.state).authenticate.take();
+    if let Some(method) = authenticate {
+        let params = json!({"methodId": method});
+        if let Err(error) = rpc(acp, "authenticate", params, SIGN_IN_TIMEOUT) {
+            let _action = lock(&session.actions);
+            if session.holds(&acp.process) {
+                ask_to_sign_in(session, acp, Some(format!("{error:#}")));
+            }
+            return Ok(());
+        }
+    }
     let cwd = session
         .launch
         .cwd
         .to_str()
         .context("working folder must be UTF-8")?;
-    let restored = if let Some(id) = replay.and_then(|_| session.resume_id()) {
-        restore(acp, &initialized, cwd, &id).map(|result| (id, result))
-    } else {
-        None
-    };
-    let (remote, settings, prompt) = if let Some((id, settings)) = restored {
-        (id, settings, prompt)
-    } else {
-        let created =
-            rpc(acp, "session/new", json!({"cwd": cwd, "mcpServers": []})).map_err(|error| {
-                if copilot && error.to_string().contains("Authentication required") {
-                    error.context("Run `copilot login` on the workspace host")
-                } else {
-                    error
-                }
-            })?;
-        let id = created
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .context("agent did not return a session id")?
-            .to_owned();
-        (id, created, replay.unwrap_or(prompt))
+    let restored = session
+        .resume_id()
+        .and_then(|id| restore(acp, &initialized, cwd, &id).map(|result| (id, result)));
+    let remembers = restored.is_some();
+    let (remote, settings) = match restored {
+        Some(restored) => restored,
+        None => {
+            let params = json!({"cwd": cwd, "mcpServers": []});
+            let created = rpc(acp, "session/new", params, START_TIMEOUT)?;
+            let id = created
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .context("agent did not return a session id")?
+                .to_owned();
+            (id, created)
+        }
     };
     {
         let _action = lock(&session.actions);
@@ -422,26 +465,81 @@ fn handshake(session: &Session, acp: &AcpState, prompt: &str, replay: Option<&st
             return Ok(());
         }
         session.set_remote_id(&remote);
-        session.set_available_models(available_models(&settings, copilot));
+        {
+            let mut state = lock(&session.state);
+            state.info.live.images = images;
+            state.info.live.sign_out = can("/auth/logout");
+        }
+        session.signed_in();
+        let (options, older) = options::from_session(&settings);
+        session.set_options(options, older);
     }
-    if let Some(model) = session.launch.model.as_deref()
-        && program != "gemini"
-        && !copilot
-    {
-        // Best effort. Agents that have no `session/set_model` keep their default.
-        let _ = rpc(
-            acp,
-            "session/set_model",
-            json!({"sessionId": remote, "modelId": model}),
-        );
-    }
+    set_choices(session, acp, &remote, &name);
     let _action = lock(&session.actions);
     if !session.holds(&acp.process) {
         return Ok(());
     }
+    acp.ready.store(true, Ordering::SeqCst);
+    let waiting = lock(&session.state).waiting.take();
+    let Some(turn) = waiting else {
+        session.busy.store(false, Ordering::SeqCst);
+        session.set_status(AgentStatus::Idle);
+        return Ok(());
+    };
     session.set_status(AgentStatus::Running);
-    send_prompt(acp, &remote, prompt)?;
-    Ok(())
+    let replay = turn.replay.as_deref().filter(|_| !remembers);
+    send_prompt(session, acp, &remote, &turn.message, replay)
+}
+
+/// Gives a new connection what its user chose before: in this session, or for
+/// the model and effort in the agent's last one. Best effort, as an agent may
+/// offer other things by now.
+fn set_choices(session: &Session, acp: &AcpState, remote: &str, program: &str) {
+    let (mut options, chosen, agent) = {
+        let state = lock(&session.state);
+        (
+            state.info.live.options.clone(),
+            state.chosen.clone(),
+            state.info.agent.clone(),
+        )
+    };
+    // A mode or a model can bring other options, so these come first.
+    options.sort_by_key(|option| match option.role {
+        AgentOptionRole::Model => 0,
+        AgentOptionRole::Mode => 1,
+        _ => 2,
+    });
+    let asked = session.launch.model.as_deref();
+    let mut has_model = false;
+    for option in &options {
+        let model = option.role == AgentOptionRole::Model;
+        has_model |= model;
+        let wanted = chosen
+            .get(&option.id)
+            .cloned()
+            .or_else(|| asked.filter(|_| model).map(str::to_owned))
+            .or_else(|| {
+                let dir = session.dir.parent()?;
+                catalog::remembered(dir, &agent, option.role)
+            });
+        let Some(choice) = wanted.and_then(|wanted| options::find(option, &wanted)) else {
+            continue;
+        };
+        if choice.value != option.value
+            && set_option(session, acp, remote, &option.id, &choice.value).is_ok()
+        {
+            session.set_option(&option.id, &choice.value);
+        }
+    }
+    if !has_model
+        && let Some(model) = asked
+        && program != "gemini"
+        && program != "copilot"
+    {
+        // Agents that have no `session/set_model` keep their default.
+        let params = json!({"sessionId": remote, "modelId": model});
+        let _ = rpc(acp, "session/set_model", params, RPC_TIMEOUT);
+    }
 }
 
 fn restore(acp: &AcpState, initialized: &Value, cwd: &str, id: &str) -> Option<Value> {
@@ -450,35 +548,40 @@ fn restore(acp: &AcpState, initialized: &Value, cwd: &str, id: &str) -> Option<V
     if caps
         .pointer("/sessionCapabilities/resume")
         .is_some_and(Value::is_object)
-        && let Ok(result) = rpc(acp, "session/resume", params.clone())
+        && let Ok(result) = rpc(acp, "session/resume", params.clone(), START_TIMEOUT)
     {
         return Some(result);
     }
     if caps.get("loadSession").and_then(Value::as_bool) == Some(true) {
         // Outpost already has this history. ACP sends it again during load.
         acp.replaying.store(true, Ordering::SeqCst);
-        let result = rpc(acp, "session/load", params).ok();
+        let result = rpc(acp, "session/load", params, START_TIMEOUT).ok();
         acp.replaying.store(false, Ordering::SeqCst);
         return result;
     }
     None
 }
 
-fn send_prompt(acp: &AcpState, remote: &str, text: &str) -> Result<()> {
+fn send_prompt(
+    session: &Session,
+    acp: &AcpState,
+    remote: &str,
+    message: &outpost_protocol::AgentMessage,
+    replay: Option<&str>,
+) -> Result<()> {
+    let text = replay.unwrap_or(&message.text);
+    let blocks = message::blocks(&session.root, message, text, lock(&acp.offers).takes);
     let id = acp.next_id.fetch_add(1, Ordering::Relaxed);
     acp.prompt_id.store(id, Ordering::SeqCst);
     acp.process.write_json(&json!({
         "jsonrpc": "2.0",
         "id": id,
         "method": "session/prompt",
-        "params": {
-            "sessionId": remote,
-            "prompt": [{"type": "text", "text": text}]
-        }
+        "params": {"sessionId": remote, "prompt": blocks}
     }))
 }
 
-fn rpc(acp: &AcpState, method: &str, params: Value) -> Result<Value> {
+fn rpc(acp: &AcpState, method: &str, params: Value, timeout: Duration) -> Result<Value> {
     let id = acp.next_id.fetch_add(1, Ordering::Relaxed);
     let (sender, receiver) = mpsc::channel();
     {
@@ -498,7 +601,7 @@ fn rpc(acp: &AcpState, method: &str, params: Value) -> Result<Value> {
         lock(&acp.pending).remove(&id);
         return Err(error);
     }
-    match receiver.recv_timeout(RPC_TIMEOUT) {
+    match receiver.recv_timeout(timeout) {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => bail!("{method} failed: {error}"),
         Err(mpsc::RecvTimeoutError::Disconnected) => bail!("{method}: agent process exited"),
@@ -538,8 +641,8 @@ fn dispatch(session: &Session, acp: &AcpState, value: &Value) {
     let params = value.get("params").cloned().unwrap_or(Value::Null);
     match (method, id) {
         (Some(method), Some(id)) => handle_request(session, acp, method, id, &params),
-        (Some(method), None) if !acp.replaying.load(Ordering::SeqCst) => {
-            handle_notification(session, method, &params);
+        (Some(method), None) => {
+            handle_notification(session, acp, method, &params);
         }
         (None, Some(id)) => handle_response(session, acp, id, value),
         _ => {}
@@ -566,8 +669,24 @@ fn handle_response(session: &Session, acp: &AcpState, id: &Value, value: &Value)
     {
         return;
     }
+    // The next message waited for the stopped turn to end.
+    let waiting = lock(&session.state).waiting.take();
+    if let Some(turn) = waiting {
+        session.set_status(AgentStatus::Running);
+        let sent = session
+            .remote_id()
+            .context("the agent has no session")
+            .and_then(|remote| send_prompt(session, acp, &remote, &turn.message, None));
+        if let Err(error) = sent {
+            session.fail(format!("{error:#}"));
+        }
+        return;
+    }
     if let Some(error) = value.get("error") {
-        session.fail(json_error(error));
+        let message = json_error(error);
+        if !(wants_sign_in(&message) && ask_to_sign_in(session, acp, None)) {
+            session.fail_turn(message);
+        }
         return;
     }
     let stop = value
@@ -577,21 +696,84 @@ fn handle_response(session: &Session, acp: &AcpState, id: &Value, value: &Value)
     session.finish_turn(stop);
 }
 
-fn handle_notification(session: &Session, method: &str, params: &Value) {
+fn handle_notification(session: &Session, acp: &AcpState, method: &str, params: &Value) {
+    let replaying = acp.replaying.load(Ordering::SeqCst);
     match method {
         "session/update" => {
             let update = params.get("update").unwrap_or(params);
-            apply_update(session, update);
+            if !about_session(session, update) && !replaying {
+                apply_update(session, update);
+            }
         }
-        "cursor/update_todos" => {
+        "cursor/update_todos" if !replaying => {
             if let Some(entries) =
                 plan_entries(params.get("todos").or_else(|| params.get("entries")))
             {
                 session.append(AgentEventBody::Plan { entries });
             }
         }
+        // The page that a question opened did its work.
+        "elicitation/complete" => {
+            let id = &params["elicitationId"];
+            let done = session.withdraw(|pending| {
+                pending.elicitation.as_ref() == Some(id) && !id.is_null()
+            });
+            for pending in done {
+                let answer = Answer::Question(AgentAnswer::Accept, Vec::new());
+                let _ = answer_request(session, &pending, &answer);
+                session.resolve(&pending, Some(answer));
+            }
+        }
+        "$/cancel_request" => {
+            let id = params.get("requestId").or_else(|| params.get("id"));
+            for pending in session.withdraw(|pending| id.is_some() && pending.acp_id.as_ref() == id) {
+                session.resolve(&pending, None);
+            }
+        }
         _ => {}
     }
+}
+
+fn answer_request(session: &Session, pending: &PendingPermission, given: &Answer) -> Result<()> {
+    answer(session, pending, Some(given), None)
+}
+
+/// Updates about the session and not its conversation. False for the others.
+fn about_session(session: &Session, update: &Value) -> bool {
+    match update["sessionUpdate"].as_str().unwrap_or("") {
+        "config_option_update" => {
+            if let Some(options) = options::from_list(&update["configOptions"]) {
+                session.set_options(options, false);
+            }
+        }
+        "current_mode_update" => {
+            let mode = lock(&session.state)
+                .info
+                .live
+                .options
+                .iter()
+                .find(|option| option.role == AgentOptionRole::Mode)
+                .map(|option| option.id.clone());
+            if let (Some(id), Some(mode)) = (mode, update["currentModeId"].as_str()) {
+                session.set_option(&id, mode);
+            }
+        }
+        "available_commands_update" => {
+            session.set_commands(options::commands(&update["availableCommands"]));
+        }
+        "usage_update" => {
+            if let Some(usage) = options::usage(update) {
+                session.set_usage(usage);
+            }
+        }
+        "session_info_update" => {
+            if let Some(title) = update["title"].as_str() {
+                session.set_agent_title(title);
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn handle_request(session: &Session, acp: &AcpState, method: &str, id: &Value, params: &Value) {
@@ -633,10 +815,28 @@ fn handle_request(session: &Session, acp: &AcpState, method: &str, id: &Value, p
                 tool_call_id: None,
                 acp_id: Some(id.clone()),
                 reply: PermissionReply::CursorPlan,
-                question_id: None,
-                claude_input: None,
+                ..Default::default()
             });
         }
+        "elicitation/create" => match questions::read(params) {
+            Ok(question) => session.begin_permission(PendingPermission {
+                request_id: id_string(id),
+                title: question.message.clone(),
+                options: questions::as_options(&question),
+                tool_call_id: params["toolCallId"].as_str().map(str::to_owned),
+                acp_id: Some(id.clone()),
+                elicitation: params.get("elicitationId").cloned(),
+                question: Some(question),
+                ..Default::default()
+            }),
+            Err(error) => {
+                let _ = acp.process.write_json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {"code": -32602, "message": format!("{error:#}")}
+                }));
+            }
+        },
         "cursor/ask_question" => session.begin_permission(question_permission(id, params)),
         _ => {
             let _ = method_not_found(&acp.process, id, method);
@@ -645,7 +845,34 @@ fn handle_request(session: &Session, acp: &AcpState, method: &str, id: &Value, p
 }
 
 fn apply_update(session: &Session, update: &Value) {
-    let mapped = map_update(update);
+    let mut mapped = map_update(update);
+    // Copilot logs the files it makes as messages that belong to no reply.
+    if update["messageId"].is_null()
+        && let Some(path) = mapped.assistant.first().and_then(|text| text.strip_prefix("Info: "))
+        && std::path::Path::new(path.trim()).is_absolute()
+    {
+        return;
+    }
+    if let Some(text) = mapped.assistant.first_mut() {
+        // Two messages in a row are two paragraphs.
+        let id = update["messageId"].as_str();
+        let mut state = lock(&session.state);
+        let another = id.is_some() && state.message_id.is_some() && state.message_id.as_deref() != id;
+        if another
+            && matches!(
+                state.events.last().map(|event| &event.body),
+                Some(AgentEventBody::AssistantText { .. })
+            )
+        {
+            text.insert_str(0, "\n\n");
+        }
+        if id.is_some() {
+            state.message_id = id.map(str::to_owned);
+        }
+    }
+    if let Some((text, warning)) = mapped.notice {
+        session.append(AgentEventBody::Notice { text, warning });
+    }
     for text in mapped.assistant {
         if !text.is_empty() {
             session.append(AgentEventBody::AssistantText { text });
@@ -664,152 +891,6 @@ fn apply_update(session: &Session, update: &Value) {
             entries: mapped.plan,
         });
     }
-}
-
-pub(crate) struct Mapped {
-    pub assistant: Vec<String>,
-    pub thought: Vec<String>,
-    pub tools: Vec<ToolPatch>,
-    pub plan: Vec<AgentPlanEntry>,
-}
-
-pub(crate) fn map_update(update: &Value) -> Mapped {
-    let mut mapped = Mapped {
-        assistant: Vec::new(),
-        thought: Vec::new(),
-        tools: Vec::new(),
-        plan: Vec::new(),
-    };
-    match update.get("sessionUpdate").and_then(|kind| kind.as_str()) {
-        Some("agent_message_chunk" | "agent_message") => {
-            let text = content_text(update.get("content").unwrap_or(&Value::Null));
-            if !text.is_empty() {
-                mapped.assistant.push(clip(&text, super::MAX_TEXT));
-            }
-        }
-        Some("agent_thought_chunk" | "agent_thought") => {
-            let text = content_text(update.get("content").unwrap_or(&Value::Null));
-            if !text.is_empty() {
-                mapped.thought.push(clip(&text, super::MAX_TEXT));
-            }
-        }
-        Some("tool_call" | "tool_call_update") => {
-            if let Some(tool) = tool_patch(update) {
-                mapped.tools.push(tool);
-            }
-        }
-        Some("plan") => {
-            if let Some(entries) = plan_entries(update.get("entries")) {
-                mapped.plan = entries;
-            }
-        }
-        _ => {}
-    }
-    mapped
-}
-
-fn tool_patch(update: &Value) -> Option<ToolPatch> {
-    let id = update.get("toolCallId").and_then(|id| id.as_str())?;
-    let mut patch = ToolPatch {
-        id: id.to_owned(),
-        title: update
-            .get("title")
-            .and_then(|title| title.as_str())
-            .map(str::to_owned),
-        kind: update
-            .get("kind")
-            .and_then(|kind| kind.as_str())
-            .map(parse_tool_kind),
-        status: update
-            .get("status")
-            .and_then(|status| status.as_str())
-            .map(parse_tool_status),
-        command: None,
-        diff: None,
-        locations: None,
-        output: None,
-        raw_input: None,
-    };
-    if let Some(raw) = update.get("rawInput").filter(|raw| !raw.is_null()) {
-        patch.command = raw
-            .get("command")
-            .and_then(|command| command.as_str())
-            .map(str::to_owned);
-        patch.raw_input = Some(clip(&raw.to_string(), 8_000));
-    }
-    if let Some(name) = update.get("name").and_then(|name| name.as_str())
-        && patch.kind.is_none()
-    {
-        patch.kind = Some(kind_from_name(name));
-    }
-    let mut output_parts = Vec::new();
-    if let Some(content) = update.get("content").and_then(|content| content.as_array()) {
-        let mut locations = Vec::new();
-        for item in content {
-            match item.get("type").and_then(|kind| kind.as_str()) {
-                Some("diff") => {
-                    let path = item
-                        .get("path")
-                        .and_then(|path| path.as_str())
-                        .unwrap_or("");
-                    let old = item
-                        .get("oldText")
-                        .and_then(|text| text.as_str())
-                        .unwrap_or("");
-                    let new = item
-                        .get("newText")
-                        .and_then(|text| text.as_str())
-                        .unwrap_or("");
-                    patch.diff = Some(clip(
-                        &format!("--- a/{path}\n+++ b/{path}\n{old}\n---\n{new}"),
-                        super::MAX_TEXT,
-                    ));
-                    if !path.is_empty() {
-                        locations.push(path.to_owned());
-                    }
-                }
-                Some("content") => {
-                    let text = content_text(item.get("content").unwrap_or(item));
-                    if !text.is_empty() {
-                        output_parts.push(text);
-                    }
-                }
-                _ => {
-                    let text = content_text(item);
-                    if !text.is_empty() {
-                        output_parts.push(text);
-                    }
-                }
-            }
-        }
-        if !locations.is_empty() {
-            patch.locations = Some(locations);
-        }
-    } else if let Some(content) = update.get("content") {
-        let text = content_text(content);
-        if !text.is_empty() {
-            output_parts.push(text);
-        }
-    }
-    if !output_parts.is_empty() {
-        // A later update replaces the previous output. It does not append.
-        patch.output = Some(clip(&output_parts.join("\n"), super::MAX_TEXT));
-    }
-    apply_raw_output(&mut patch, update);
-    if let Some(locations) = update
-        .get("locations")
-        .and_then(|locations| locations.as_array())
-    {
-        let paths: Vec<_> = locations
-            .iter()
-            .filter_map(|location| location.get("path").and_then(|path| path.as_str()))
-            .map(str::to_owned)
-            .collect();
-        if !paths.is_empty() {
-            patch.locations = Some(paths);
-        }
-    }
-    Some(patch)
 }
 
 fn acp_permission(id: &Value, params: &Value) -> PendingPermission {
@@ -860,9 +941,7 @@ fn acp_permission(id: &Value, params: &Value) -> PendingPermission {
         options,
         tool_call_id,
         acp_id: Some(id.clone()),
-        reply: PermissionReply::Acp,
-        question_id: None,
-        claude_input: None,
+        ..Default::default()
     }
 }
 
@@ -909,7 +988,7 @@ fn question_permission(id: &Value, params: &Value) -> PendingPermission {
         acp_id: Some(id.clone()),
         reply: PermissionReply::CursorQuestion,
         question_id: Some(question_id),
-        claude_input: None,
+        ..Default::default()
     }
 }
 
@@ -934,163 +1013,6 @@ fn permission_result(pending: &PendingPermission, option_id: Option<String>) -> 
         }
         PermissionReply::Claude => Value::Null,
     }
-}
-
-fn plan_entries(value: Option<&Value>) -> Option<Vec<AgentPlanEntry>> {
-    let entries = value?.as_array()?;
-    let entries: Vec<_> = entries
-        .iter()
-        .filter_map(|entry| {
-            let content = entry
-                .get("content")
-                .or_else(|| entry.get("text"))
-                .and_then(|content| content.as_str())?;
-            let status = entry
-                .get("status")
-                .and_then(|status| status.as_str())
-                .unwrap_or("pending");
-            Some(AgentPlanEntry {
-                content: clip(content, 2_000),
-                status: status.to_owned(),
-                priority: entry
-                    .get("priority")
-                    .and_then(|priority| priority.as_str())
-                    .map(str::to_owned),
-            })
-        })
-        .collect();
-    if entries.is_empty() {
-        None
-    } else {
-        Some(entries)
-    }
-}
-
-/// Cursor often finishes a command with `rawOutput` (`stdout`, `stderr`,
-/// `exitCode`) and leaves the earlier content, such as "Not in allowlist",
-/// unchanged. That result replaces the previous output.
-fn apply_raw_output(patch: &mut ToolPatch, update: &Value) {
-    let raw = update
-        .get("rawOutput")
-        .filter(|value| !value.is_null())
-        .or_else(|| update.get("output").filter(|value| !value.is_null()));
-    let Some(raw) = raw else {
-        return;
-    };
-    let Some((text, exit)) = raw_tool_output(raw) else {
-        return;
-    };
-    patch.output = Some(clip(&text, super::MAX_TEXT));
-    if exit.is_some_and(|code| code != 0)
-        && matches!(
-            patch.status,
-            None | Some(outpost_protocol::AgentToolStatus::Completed)
-        )
-    {
-        patch.status = Some(outpost_protocol::AgentToolStatus::Failed);
-    }
-}
-
-fn raw_tool_output(value: &Value) -> Option<(String, Option<i64>)> {
-    if let Some(text) = value.as_str() {
-        let text = text.trim();
-        if text.is_empty() {
-            return None;
-        }
-        return Some((text.to_owned(), None));
-    }
-    let obj = value.as_object()?;
-    if let Some(error) = obj.get("error").and_then(|error| error.as_str()) {
-        let error = error.trim();
-        if !error.is_empty() {
-            return Some((error.to_owned(), None));
-        }
-    }
-    let exit = obj
-        .get("exitCode")
-        .or_else(|| obj.get("exit_code"))
-        .and_then(|code| code.as_i64());
-    let stdout = obj.get("stdout").and_then(|text| text.as_str());
-    let stderr = obj.get("stderr").and_then(|text| text.as_str());
-    if exit.is_some() || stdout.is_some() || stderr.is_some() {
-        let mut parts = Vec::new();
-        if let Some(code) = exit {
-            parts.push(format!("Exit code: {code}"));
-        }
-        if let Some(text) = stdout.map(str::trim_end).filter(|text| !text.is_empty()) {
-            parts.push(text.to_owned());
-        }
-        if let Some(text) = stderr.map(str::trim_end).filter(|text| !text.is_empty()) {
-            parts.push(text.to_owned());
-        }
-        if parts.is_empty() {
-            return None;
-        }
-        return Some((parts.join("\n\n"), exit));
-    }
-    for key in ["content", "output"] {
-        if let Some(text) = obj
-            .get(key)
-            .and_then(|text| text.as_str())
-            .map(str::trim_end)
-            .filter(|text| !text.is_empty())
-        {
-            return Some((text.to_owned(), None));
-        }
-    }
-    None
-}
-
-fn content_text(content: &Value) -> String {
-    if let Some(text) = content.get("text").and_then(|text| text.as_str())
-        && content
-            .get("type")
-            .and_then(|kind| kind.as_str())
-            .unwrap_or("text")
-            == "text"
-    {
-        return text.to_owned();
-    }
-    if let Some(blocks) = content.as_array() {
-        return blocks
-            .iter()
-            .filter_map(|block| {
-                let kind = block
-                    .get("type")
-                    .and_then(|kind| kind.as_str())
-                    .unwrap_or("text");
-                if kind == "text" {
-                    block.get("text").and_then(|text| text.as_str())
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("");
-    }
-    if let Some(inner) = content.get("content") {
-        return content_text(inner);
-    }
-    String::new()
-}
-
-fn available_models(created: &Value, use_ids: bool) -> Vec<String> {
-    let Some(models) = created
-        .pointer("/models/availableModels")
-        .and_then(|models| models.as_array())
-    else {
-        return Vec::new();
-    };
-    let fields = if use_ids {
-        ["modelId", "name"]
-    } else {
-        ["name", "modelId"]
-    };
-    models
-        .iter()
-        .filter_map(|model| fields.iter().find_map(|field| model[*field].as_str()))
-        .map(str::to_owned)
-        .collect()
 }
 
 fn method_not_found(process: &Process, id: &Value, method: &str) -> Result<()> {
@@ -1136,238 +1058,3 @@ pub(crate) fn allow_reject() -> Vec<AgentPermissionOption> {
     ]
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cursor_and_gemini_commands_enter_acp_mode() {
-        let cursor = Launch {
-            program: "agent".into(),
-            args: Vec::new(),
-            cwd: "/work".into(),
-            model: Some("composer".into()),
-            backend: outpost_protocol::AgentBackend::Acp,
-            trust_workspace: false,
-        };
-        assert_eq!(
-            command_args(&cursor),
-            vec!["--model".to_owned(), "composer".into(), "acp".into()]
-        );
-        let mut trusted = cursor.clone();
-        trusted.trust_workspace = true;
-        assert_eq!(
-            command_args(&trusted),
-            vec![
-                "--model".to_owned(),
-                "composer".into(),
-                "--trust".into(),
-                "acp".into()
-            ]
-        );
-        let cursor_agent = Launch {
-            program: "/usr/local/bin/cursor-agent".into(),
-            args: vec!["acp".into()],
-            cwd: "/work".into(),
-            model: Some("composer".into()),
-            backend: outpost_protocol::AgentBackend::Acp,
-            trust_workspace: true,
-        };
-        assert_eq!(
-            command_args(&cursor_agent),
-            vec![
-                "--model".to_owned(),
-                "composer".into(),
-                "--trust".into(),
-                "acp".into()
-            ]
-        );
-        let pinned = Launch {
-            program: "agent".into(),
-            args: vec![
-                "--trust".into(),
-                "--model".into(),
-                "fixed".into(),
-                "acp".into(),
-            ],
-            cwd: "/work".into(),
-            model: Some("composer".into()),
-            backend: outpost_protocol::AgentBackend::Acp,
-            trust_workspace: true,
-        };
-        assert_eq!(
-            command_args(&pinned),
-            vec![
-                "--trust".to_owned(),
-                "--model".into(),
-                "fixed".into(),
-                "acp".into()
-            ]
-        );
-        let gemini = Launch {
-            program: "/no/such/gemini".into(),
-            args: Vec::new(),
-            cwd: "/work".into(),
-            model: Some("gemini-2.5".into()),
-            backend: outpost_protocol::AgentBackend::Acp,
-            trust_workspace: false,
-        };
-        let gemini_args = command_args(&gemini);
-        assert!(
-            gemini_args
-                .iter()
-                .any(|arg| arg == "--acp" || arg == "--experimental-acp"),
-            "{gemini_args:?}"
-        );
-        assert!(
-            gemini_args
-                .windows(2)
-                .any(|pair| pair[0] == "-m" && pair[1] == "gemini-2.5")
-        );
-        assert!(
-            !gemini_args
-                .iter()
-                .any(|arg| arg == "--skip-trust" || arg == "--yolo")
-        );
-        let mut trusted_gemini = gemini.clone();
-        trusted_gemini.trust_workspace = true;
-        let trusted_gemini_args = command_args(&trusted_gemini);
-        assert!(
-            trusted_gemini_args.iter().any(|arg| arg == "--skip-trust"),
-            "{trusted_gemini_args:?}"
-        );
-        assert!(
-            !trusted_gemini_args.iter().any(|arg| arg == "--yolo"),
-            "{trusted_gemini_args:?}"
-        );
-        let mock = Launch {
-            program: "outpostd".into(),
-            args: vec!["--agent-mock".into(), "acp".into()],
-            cwd: "/work".into(),
-            model: None,
-            backend: outpost_protocol::AgentBackend::Acp,
-            trust_workspace: true,
-        };
-        assert_eq!(command_args(&mock), mock.args);
-    }
-
-    #[test]
-    fn gemini_help_picks_the_flag_that_version_advertises() {
-        assert_eq!(
-            gemini_acp_flag_from_help("  --experimental-acp   start ACP"),
-            "--experimental-acp"
-        );
-        assert_eq!(
-            gemini_acp_flag_from_help(
-                "--acp  Starts ACP\n--experimental-acp  deprecated, use --acp"
-            ),
-            "--acp"
-        );
-        assert_eq!(gemini_acp_flag_from_help("no flags here"), "--acp");
-    }
-
-    #[test]
-    fn maps_message_chunks_tools_and_plans() {
-        let message = json!({
-            "sessionUpdate": "agent_message_chunk",
-            "content": {"type": "text", "text": "Hello"}
-        });
-        assert_eq!(map_update(&message).assistant, vec!["Hello".to_owned()]);
-        let tool = json!({
-            "sessionUpdate": "tool_call",
-            "toolCallId": "call-1",
-            "title": "Run echo",
-            "kind": "execute",
-            "status": "pending",
-            "rawInput": {"command": "echo hi"}
-        });
-        let mapped = map_update(&tool);
-        assert_eq!(mapped.tools.len(), 1);
-        assert_eq!(mapped.tools[0].command.as_deref(), Some("echo hi"));
-        assert_eq!(
-            mapped.tools[0].kind,
-            Some(outpost_protocol::AgentToolKind::Execute)
-        );
-    }
-
-    #[test]
-    fn tool_call_update_replaces_allowlist_output() {
-        use outpost_protocol::AgentToolStatus;
-
-        let started = json!({
-            "sessionUpdate": "tool_call",
-            "toolCallId": "call-1",
-            "title": "Run `python3 -m pytest`",
-            "kind": "execute",
-            "status": "pending",
-            "content": [{
-                "type": "content",
-                "content": {"type": "text", "text": "Not in allowlist: python3"}
-            }]
-        });
-        let finished = json!({
-            "sessionUpdate": "tool_call_update",
-            "toolCallId": "call-1",
-            "status": "completed",
-            "content": [{
-                "type": "content",
-                "content": {"type": "text", "text": "Not in allowlist: python3"}
-            }],
-            "rawOutput": {
-                "exitCode": 1,
-                "stdout": "No module named pytest\n",
-                "stderr": ""
-            }
-        });
-        let mut tool = super::super::ToolSnap::new("call-1");
-        tool.merge(map_update(&started).tools.remove(0));
-        tool.merge(map_update(&finished).tools.remove(0));
-        match tool.event() {
-            AgentEventBody::ToolCall { output, status, .. } => {
-                let output = output.unwrap_or_default();
-                assert!(output.contains("Exit code: 1"), "{output}");
-                assert!(output.contains("No module named pytest"), "{output}");
-                assert!(!output.contains("allowlist"), "{output}");
-                assert_eq!(status, AgentToolStatus::Failed);
-            }
-            other => panic!("expected a tool call, got {other:?}"),
-        }
-
-        let content_only = json!({
-            "sessionUpdate": "tool_call_update",
-            "toolCallId": "call-1",
-            "status": "completed",
-            "content": [{
-                "type": "content",
-                "content": {"type": "text", "text": "No module named pytest"}
-            }]
-        });
-        let mut again = super::super::ToolSnap::new("call-1");
-        again.merge(map_update(&started).tools.remove(0));
-        again.merge(map_update(&content_only).tools.remove(0));
-        match again.event() {
-            AgentEventBody::ToolCall { output, .. } => {
-                assert_eq!(output.as_deref(), Some("No module named pytest"));
-            }
-            other => panic!("expected a tool call, got {other:?}"),
-        }
-
-        // Cursor can omit content from the final update and send rawOutput alone.
-        let actual_shape = json!({
-            "sessionUpdate": "tool_call_update",
-            "toolCallId": "call-1",
-            "status": "completed",
-            "rawOutput": { "exitCode": 0, "stdout": "12345\n", "stderr": "" }
-        });
-        let mut actual = super::super::ToolSnap::new("call-1");
-        actual.merge(map_update(&started).tools.remove(0));
-        actual.merge(map_update(&actual_shape).tools.remove(0));
-        match actual.event() {
-            AgentEventBody::ToolCall { output, status, .. } => {
-                assert_eq!(output.as_deref(), Some("Exit code: 0\n\n12345"));
-                assert_eq!(status, AgentToolStatus::Completed);
-            }
-            other => panic!("expected a tool call, got {other:?}"),
-        }
-    }
-}

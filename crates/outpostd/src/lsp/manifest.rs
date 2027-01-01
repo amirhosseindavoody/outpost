@@ -104,8 +104,12 @@ macro_rules! astral {
     }};
 }
 
+/// Agents, which live in a folder of their own beside the language servers.
+pub(super) const AGENTS: [&str; 1] = ["copilot"];
+
 pub(super) fn lookup(name: &str, target: Target) -> Option<Release> {
     Some(match name {
+        "copilot" => copilot(target),
         "ty" => astral!(
             "ty",
             "1.4.0",
@@ -246,6 +250,59 @@ fn clangd(target: Target) -> Release {
         asset,
         executable,
         script: None,
+    }
+}
+
+/// GitHub publishes each computer's program as an npm package of its own, which
+/// needs no Node. The digests are of the registry's files, checked against the
+/// SHA-512 that the registry lists.
+fn copilot(target: Target) -> Release {
+    macro_rules! package {
+        ($platform:literal, $program:literal, $sha:literal) => {
+            Release {
+                version: "1.0.129",
+                asset: Asset {
+                    url: concat!(
+                        "https://registry.npmjs.org/@github/copilot-",
+                        $platform,
+                        "/-/copilot-",
+                        $platform,
+                        "-1.0.129.tgz"
+                    ),
+                    archive: Archive::TarGz,
+                    sha256: $sha,
+                },
+                executable: $program,
+                script: None,
+            }
+        };
+    }
+    match target {
+        Target::LinuxX64 => package!(
+            "linux-x64",
+            "package/copilot",
+            "5ba0ebcdd6c60e35137f17396b1dd7eaf9d1c00cd86e0b9b98295c2e1ddf903a"
+        ),
+        Target::LinuxArm64 => package!(
+            "linux-arm64",
+            "package/copilot",
+            "1bc81a192e5f7088b878f95cd77d26c937cad449d034f970d8ee8a1ba36eb4a4"
+        ),
+        Target::MacX64 => package!(
+            "darwin-x64",
+            "package/copilot",
+            "234e512739fba36c3c13c59a67427e0f41f38bc879a12ef6a369a59ed0b74748"
+        ),
+        Target::MacArm64 => package!(
+            "darwin-arm64",
+            "package/copilot",
+            "46fadf38f617932319e431219628286cef58d66be912ce45e7bc7e0becbc7b16"
+        ),
+        Target::WindowsX64 => package!(
+            "win32-x64",
+            "package/copilot.exe",
+            "4398ba6d3be99b9f89f189dbf779dd8da9d8f0677e4a2d8a734e590ad069e0d6"
+        ),
     }
 }
 

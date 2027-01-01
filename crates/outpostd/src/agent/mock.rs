@@ -3,8 +3,15 @@
 //!
 //! Prompts containing `slow` wait until cancelled. Prompts containing
 //! `skip-permission` finish without asking.
+//!
+//! `--studio` adds what a complete agent offers: modes, models, commands,
+//! usage, questions and edits that change files (see `mock/studio.rs`).
+//! `--locked FILE` refuses a session until FILE is there, which either way to
+//! sign in makes.
 
 #![allow(clippy::disallowed_methods, reason = "writes what the pretend agent is told to write")]
+
+mod studio;
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -19,6 +26,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         Some("acp") => acp(&args[1..]),
         Some("cursor") => cursor(&args[1..]),
+        Some("login") => studio::login(&args[1..]),
         Some(other) => bail!("unknown mock agent {other}"),
         None => bail!("usage: outpostd --agent-mock acp|cursor"),
     }
@@ -36,6 +44,9 @@ struct Mock {
     cancelled: AtomicBool,
     permission: Mutex<Option<(i64, Sender<Perm>)>>,
     next_permission: AtomicI64,
+    /// The answer to a question, as it came.
+    answer: Mutex<Option<(i64, Sender<Value>)>>,
+    chosen: Mutex<studio::Chosen>,
 }
 
 impl Mock {
@@ -61,6 +72,28 @@ impl Mock {
         self.write(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
 
+    fn ask(&self, call: Value, options: Value) -> Perm {
+        let id = self.next_permission.fetch_add(1, Ordering::Relaxed);
+        let (sender, receiver) = mpsc::channel();
+        let mut pending = self
+            .permission
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Perm::Cancel;
+        }
+        *pending = Some((id, sender));
+        self.write(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/request_permission",
+            "params": {"sessionId": "mock-session", "toolCall": call, "options": options}
+        }));
+        drop(pending);
+        // The input loop wakes this wait on an answer, Stop, or EOF.
+        receiver.recv().unwrap_or(Perm::Cancel)
+    }
+
     fn error(&self, id: &Value, message: &str) {
         self.write(&json!({
             "jsonrpc": "2.0",
@@ -76,7 +109,15 @@ fn acp(args: &[String]) -> Result<()> {
         cancelled: AtomicBool::new(false),
         permission: Mutex::new(None),
         next_permission: AtomicI64::new(50_000),
+        answer: Mutex::new(None),
+        chosen: Mutex::default(),
     });
+    let studio = args.iter().any(|arg| arg == "--studio");
+    let locked = args
+        .iter()
+        .position(|arg| arg == "--locked")
+        .and_then(|at| args.get(at + 1))
+        .map(std::path::PathBuf::from);
     let mut turn: Option<JoinHandle<()>> = None;
     let load = args.iter().any(|arg| arg == "--load");
     let resume = args.iter().any(|arg| arg == "--resume");
@@ -89,7 +130,7 @@ fn acp(args: &[String]) -> Result<()> {
         let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
             continue;
         };
-        if deliver_permission(&mock, &value) {
+        if deliver_permission(&mock, &value) || studio::deliver_answer(&mock, &value) {
             continue;
         }
         let method = value.get("method").and_then(|method| method.as_str());
@@ -103,16 +144,42 @@ fn acp(args: &[String]) -> Result<()> {
                             "protocolVersion": 1,
                             "agentCapabilities": {
                                 "loadSession": load,
+                                "promptCapabilities": {"image": studio, "embeddedContext": studio},
+                                "auth": if locked.is_some() { json!({"logout": {}}) } else { json!({}) },
                                 "sessionCapabilities": if resume { json!({"resume": {}}) } else { json!({}) }
                             },
-                            "authMethods": []
+                            "authMethods": studio::sign_in_methods(locked.as_deref())
                         }),
                     );
                 }
             }
             Some("session/new") => {
-                if let Some(id) = id {
+                let Some(id) = id else { continue };
+                if locked.as_ref().is_some_and(|file| !file.exists()) {
+                    mock.error(&id, "Authentication required");
+                } else if studio {
+                    studio::open(&mock, &id);
+                } else {
                     mock.result(&id, json!({"sessionId": "mock-session"}));
+                }
+            }
+            Some("authenticate") => {
+                let Some(id) = id else { continue };
+                if let Some(file) = &locked {
+                    std::fs::write(file, "")?;
+                }
+                mock.result(&id, json!({}));
+            }
+            Some("logout") => {
+                let Some(id) = id else { continue };
+                if let Some(file) = &locked {
+                    std::fs::remove_file(file)?;
+                }
+                mock.result(&id, json!({}));
+            }
+            Some("session/set_config_option") => {
+                if let Some(id) = id {
+                    studio::choose(&mock, &id, &value["params"]);
                 }
             }
             Some("session/load" | "session/resume") => {
@@ -158,7 +225,13 @@ fn acp(args: &[String]) -> Result<()> {
                 mock.cancelled.store(false, Ordering::SeqCst);
                 let mock = Arc::clone(&mock);
                 let restored = restored.take();
-                turn = Some(thread::spawn(move || run_turn(&mock, id, text, restored)));
+                turn = Some(thread::spawn(move || {
+                    if studio {
+                        studio::run_turn(&mock, &id, &value["params"]);
+                    } else {
+                        run_turn(&mock, id, text, restored);
+                    }
+                }));
             }
             Some("session/cancel") => {
                 mock.cancelled.store(true, Ordering::SeqCst);
@@ -170,6 +243,7 @@ fn acp(args: &[String]) -> Result<()> {
                 {
                     let _ = sender.send(Perm::Cancel);
                 }
+                studio::drop_question(&mock);
             }
             Some(_) => {
                 if let Some(id) = id {
@@ -188,6 +262,7 @@ fn acp(args: &[String]) -> Result<()> {
     {
         let _ = sender.send(Perm::Cancel);
     }
+    studio::drop_question(&mock);
     if let Some(handle) = turn {
         let _ = handle.join();
     }
@@ -292,41 +367,18 @@ fn run_turn(mock: &Mock, id: Value, text: String, restored: Option<&str>) {
         "status": "pending",
         "rawInput": {"command": "echo hi"}
     }));
-    let permission_id = mock.next_permission.fetch_add(1, Ordering::Relaxed);
-    let (sender, receiver) = mpsc::channel();
-    let request = json!({
-        "jsonrpc": "2.0",
-        "id": permission_id,
-        "method": "session/request_permission",
-        "params": {
-            "sessionId": "mock-session",
-            "toolCall": {
-                "toolCallId": "call-1",
-                "title": "Run echo",
-                "kind": "execute",
-                "status": "pending"
-            },
-            "options": [
-                {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
-                {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}
-            ]
-        }
-    });
-    let answer = {
-        let mut pending = mock
-            .permission
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if mock.cancelled.load(Ordering::SeqCst) {
-            Perm::Cancel
-        } else {
-            *pending = Some((permission_id, sender));
-            mock.write(&request);
-            drop(pending);
-            // The input loop wakes this wait on an answer, Stop, or EOF.
-            receiver.recv().unwrap_or(Perm::Cancel)
-        }
-    };
+    let answer = mock.ask(
+        json!({
+            "toolCallId": "call-1",
+            "title": "Run echo",
+            "kind": "execute",
+            "status": "pending"
+        }),
+        json!([
+            {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}
+        ]),
+    );
     if mock.cancelled.load(Ordering::SeqCst) || matches!(answer, Perm::Cancel) {
         mock.notify(json!({
             "sessionUpdate": "tool_call_update",

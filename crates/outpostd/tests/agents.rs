@@ -124,7 +124,7 @@ fn user_text(events: &[AgentEvent]) -> Vec<String> {
     events
         .iter()
         .filter_map(|event| match &event.body {
-            AgentEventBody::UserMessage { text } => Some(text.clone()),
+            AgentEventBody::UserMessage { text, .. } => Some(text.clone()),
             _ => None,
         })
         .collect()
@@ -243,10 +243,11 @@ for line in sys.stdin:
     let (failed, _) = wait_until(&mut client, &signed_out_session.id, |session, _| {
         session.status == AgentStatus::Error
     });
-    let error = failed.error.unwrap();
-    assert!(
-        error.contains("copilot login") && error.contains("Authentication required"),
-        "{error}"
+    assert_eq!(failed.error.unwrap(), "Sign in to GitHub Copilot to go on.");
+    let sign_in = failed.live.sign_in.unwrap();
+    assert_eq!(
+        sign_in.methods[0].command,
+        [program.to_str().unwrap(), "login"]
     );
     fs::remove_file(signed_out).unwrap();
 
