@@ -42,8 +42,11 @@ function breaksParagraph(line: string): boolean {
   return false;
 }
 
+/** How a line begins that can be more than a paragraph's: with a mark, a digit or an indent. This runs over a whole file at every key. */
+const MARKED = /^(?: {0,3}[#=\-~`*_+>|\d]| {4}|\t)/;
+
 export function markdownHeadings(source: string): MarkdownHeading[] {
-  const lines = source.split(/\r?\n/);
+  const lines = (source.includes("\r\n") ? source.replaceAll("\r\n", "\n") : source).split("\n");
   const headings: MarkdownHeading[] = [];
   let fence: { marker: "`" | "~"; count: number } | null = null;
   let paragraphStart: number | null = null;
@@ -63,6 +66,18 @@ export function markdownHeadings(source: string): MarkdownHeading[] {
     if (fence) {
       if (fenceClose(line, fence)) fence = null;
       endParagraph();
+      continue;
+    }
+    if (!MARKED.test(line)) {
+      const text = line.trim();
+      if (text === "") {
+        endParagraph();
+      } else if (paragraphStart === null) {
+        paragraphStart = lineNo;
+        paragraphText = text;
+      } else {
+        paragraphText = `${paragraphText} ${text}`;
+      }
       continue;
     }
     const opened = fenceOpen(line);
