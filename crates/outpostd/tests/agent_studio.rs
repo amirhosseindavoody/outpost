@@ -1,6 +1,8 @@
 //! Sessions with an agent that offers all that ACP has: options, commands,
 //! questions, a queue, a sign-in and changes to keep or undo.
 
+#![cfg(unix)]
+
 mod support;
 
 use outpost_protocol::{
