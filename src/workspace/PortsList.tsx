@@ -7,6 +7,7 @@ import { IconButton } from "../Icon";
 import { t } from "../i18n";
 import { colors, fontSize, layout, radius, space } from "../ui";
 import { listensEverywhere, type ListeningPort } from "../state/ports";
+import { px } from "../uiScale";
 
 export function PortsList(props: {
   ports: ListeningPort[];
@@ -27,7 +28,7 @@ export function PortsList(props: {
               const tunnel = () => props.tunnels.get(item().port);
               return (
                 <View class="group" testID={`port-${item().port}`} hoverStyle={{ backgroundColor: colors.accent }} style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.base, paddingVertical: space.cozy, borderRadius: radius.md }}>
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <View style={{ flex: 1, minWidth: 0, gap: px(2) }}>
                     <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600 }}>{`${item().port}  ·  ${item().command || "program"}`}</Text>
                     <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>
                       {`${listensEverywhere(item().address) ? "every address" : item().address} · ${props.terminalTitle(item().pty)}${tunnel() ? ` · tunnel to localhost:${tunnel()}` : ""}`}

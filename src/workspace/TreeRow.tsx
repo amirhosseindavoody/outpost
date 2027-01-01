@@ -9,6 +9,7 @@ import { Icon } from "../Icon";
 import { colors, fontSize, layout, space } from "../theme";
 import { opacityTransition } from "../ui/tokens";
 import { StatusDot } from "../ui/marks";
+import { px } from "../uiScale";
 
 export const TREE_INDENT = 12;
 export const TREE_CHEVRON = 12;
@@ -36,10 +37,10 @@ export function TreeRowContent(props: {
     <>
       <Each of={Array.from({ length: props.row.depth }, (_, level) => level)} key={(level) => String(level)}>
         {(level) => (
-          <View style={{ position: "absolute", top: 0, bottom: 0, left: space.snug + level() * TREE_INDENT + TREE_CHEVRON / 2, width: 1, backgroundColor: colors.border }} />
+          <View style={{ position: "absolute", top: 0, bottom: 0, left: space.snug + level() * px(TREE_INDENT) + px(TREE_CHEVRON) / 2, width: 1, backgroundColor: colors.border }} />
         )}
       </Each>
-      <View style={{ width: TREE_CHEVRON, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: px(TREE_CHEVRON), alignItems: "center", justifyContent: "center" }}>
         <If when={isFolder()}>
           <Icon name={props.row.open ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.subtle} />
         </If>
@@ -59,19 +60,19 @@ export function TreeRowContent(props: {
         <View
           testID={props.testID ? "entry-agent-badge-" + props.testID : undefined}
           accessibilityLabel={props.badge === "blocked" ? "An agent session here waits for approval" : "An agent session is working here"}
-          style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 4, height: 14, borderRadius: 7, backgroundColor: props.badge === "blocked" ? colors.warningBg : colors.primaryBg }}
+          style={{ flexDirection: "row", alignItems: "center", gap: px(3), paddingHorizontal: px(4), height: px(14), borderRadius: px(7), backgroundColor: props.badge === "blocked" ? colors.warningBg : colors.primaryBg }}
         >
-          <Icon name="bot" size={10} color={props.badge === "blocked" ? colors.warning : colors.primary} />
-          <StatusDot activity={props.badge === "blocked" ? "blocked" : "working"} size={5} />
+          <Icon name="bot" size={px(10)} color={props.badge === "blocked" ? colors.warning : colors.primary} />
+          <StatusDot activity={props.badge === "blocked" ? "blocked" : "working"} size={px(5)} />
         </View>
       </If>
       <If when={props.git !== null}>
         <If when={isFolder()} else={
-          <Text testID={props.testID ? "entry-git-" + props.testID : undefined} style={{ color: props.nameColor, fontSize: fontSize.label, fontFamily: "Geist Mono", fontWeight: 600, minWidth: 12, textAlign: "center" }}>
+          <Text testID={props.testID ? "entry-git-" + props.testID : undefined} style={{ color: props.nameColor, fontSize: fontSize.label, fontFamily: "Geist Mono", fontWeight: 600, minWidth: px(12), textAlign: "center" }}>
             {gitBadge(props.git ?? "")}
           </Text>
         }>
-          <View testID={props.testID ? "entry-git-" + props.testID : undefined} style={{ width: 6, height: 6, marginHorizontal: 3, borderRadius: 3, backgroundColor: props.nameColor }} />
+          <View testID={props.testID ? "entry-git-" + props.testID : undefined} style={{ width: px(6), height: px(6), marginHorizontal: px(3), borderRadius: px(3), backgroundColor: props.nameColor }} />
         </If>
       </If>
     </>

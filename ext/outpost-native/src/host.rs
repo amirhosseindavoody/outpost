@@ -844,6 +844,18 @@ impl WorkspaceHost {
         read_client_theme_at(client_config_path().as_deref())
     }
 
+    /// Saved `appearance.uiZoom` in percent, for a window that opens at its
+    /// size instead of growing once its settings are read.
+    pub fn client_ui_zoom() -> f64 {
+        read_client_ui_zoom_at(client_config_path().as_deref())
+    }
+
+    /// Whether the plus key of the number pad is down without Shift. Windows
+    /// reports that key to shortcuts as Shift and the other plus key.
+    pub fn number_pad_plus() -> bool {
+        crate::keys::number_pad_plus()
+    }
+
     /// Saved `locale` from the client config. Missing values are `auto`.
     pub fn client_locale() -> String {
         read_client_locale_at(client_config_path().as_deref())

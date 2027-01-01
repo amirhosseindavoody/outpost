@@ -5,6 +5,7 @@ import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
 import { KeyScroll } from "../vim/places";
 import { WorkingDots, colors, font, fontSize, layout, space } from "../ui";
+import { px } from "../uiScale";
 
 export function errorText(failure: unknown): string {
   return failure instanceof Error ? failure.message : String(failure);
@@ -26,7 +27,7 @@ export function ViewerBar(props: {
     <View
       testID={props.testID}
       style={{
-        height: 28,
+        height: px(28),
         flexDirection: "row",
         alignItems: "center",
         gap: space.snug,
@@ -67,15 +68,15 @@ export function Loading(props: { testID: string }) {
 
 /** Rows and columns with a header and row numbers. `first` is the first row's number. */
 export function Grid(props: { testID: string; columns: string[]; rows: string[][]; first: number }) {
-  const cell = { width: 160, paddingHorizontal: space.base, paddingVertical: space.snug, borderRightWidth: 1, borderColor: colors.border };
+  const cell = () => ({ width: px(160), paddingHorizontal: space.base, paddingVertical: space.snug, borderRightWidth: 1, borderColor: colors.border });
   return (
     <Scroll horizontal style={{ flex: 1, minHeight: 0 }}>
       <View style={{ flexDirection: "column", minHeight: 0 }}>
         <View testID={props.testID + "-header"} style={{ flexDirection: "row", backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
-          <Text style={{ ...cell, width: 56, color: colors.subtle, fontSize: fontSize.label, textAlign: "right" }}>#</Text>
+          <Text style={{ ...cell(), width: px(56), color: colors.subtle, fontSize: fontSize.label, textAlign: "right" }}>#</Text>
           <Each of={Array.from({ length: props.columns.length }, (_, i) => i)} key={(i) => String(i)}>
             {(i) => (
-              <Text class="truncate" style={{ ...cell, color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>
+              <Text class="truncate" style={{ ...cell(), color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>
                 {props.columns[i()] ?? ""}
               </Text>
             )}
@@ -85,10 +86,10 @@ export function Grid(props: { testID: string; columns: string[]; rows: string[][
           <Each of={props.rows.map((row, index) => ({ row, index }))} key={(item) => String(props.first + item.index)}>
             {(item) => (
               <View testID={props.testID + "-row-" + (props.first + item().index)} style={{ flexDirection: "row", borderBottomWidth: 1, borderColor: colors.border }}>
-                <Text style={{ ...cell, width: 56, color: colors.subtle, fontSize: fontSize.label, textAlign: "right" }}>{String(props.first + item().index)}</Text>
+                <Text style={{ ...cell(), width: px(56), color: colors.subtle, fontSize: fontSize.label, textAlign: "right" }}>{String(props.first + item().index)}</Text>
                 <Each of={Array.from({ length: props.columns.length }, (_, i) => i)} key={(i) => String(i)}>
                   {(i) => (
-                    <Text class="truncate" style={{ ...cell, color: colors.codeText, fontFamily: font.mono, fontSize: fontSize.sm }}>
+                    <Text class="truncate" style={{ ...cell(), color: colors.codeText, fontFamily: font.mono, fontSize: fontSize.sm }}>
                       {item().row[i()] ?? ""}
                     </Text>
                   )}

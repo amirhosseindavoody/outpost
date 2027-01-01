@@ -3,6 +3,7 @@ import { Button, Input } from "nsh/base";
 import { askContextExcerptLabel, askContextFileLabel, type AskContext } from "./askContext";
 import { Icon, IconButton } from "./Icon";
 import { colors, fontSize, layout, radius, space } from "./theme";
+import { px } from "./uiScale";
 
 export function AskOverlay(props: {
   context: AskContext;
@@ -40,7 +41,7 @@ export function AskOverlay(props: {
         top: 0,
         bottom: 0,
         alignItems: "center",
-        paddingTop: 68,
+        paddingTop: px(68),
         paddingHorizontal: space.group,
       }}
     >
@@ -73,7 +74,7 @@ export function AskOverlay(props: {
         <View style={{
           flexDirection: "row",
           alignItems: "center",
-          height: 44,
+          height: px(44),
           paddingHorizontal: space.section,
           gap: space.base,
           borderBottomWidth: 1,
@@ -166,7 +167,7 @@ export function AskOverlay(props: {
           <If when={props.hasSession}>
             <Text testID="ask-status" style={{ color: colors.muted, fontSize: fontSize.sm }}>{props.status}</Text>
             <If when={props.answer !== ""}>
-              <Scroll style={{ maxHeight: 180 }}>
+              <Scroll style={{ maxHeight: px(180) }}>
                 <Text testID="ask-answer" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{props.answer}</Text>
               </Scroll>
             </If>

@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { Icon, IconButton } from "../Icon";
 import { colors, fontSize, layout, radius, space } from "../theme";
 import { isUntitledPath, pathBreadcrumbSegments } from "./labels";
+import { px } from "../uiScale";
 
 export function Breadcrumbs(props: {
   path: string;
@@ -21,7 +22,7 @@ export function Breadcrumbs(props: {
     <View
       testID={props.selected ? "file-breadcrumbs" : "file-breadcrumbs-" + props.path}
       style={{
-        height: 24,
+        height: px(24),
         flexDirection: "row",
         alignItems: "center",
         gap: space.base,
@@ -52,7 +53,7 @@ export function Breadcrumbs(props: {
                   accessibilityLabel={"Reveal folder " + seg().folderPath!}
                   onPress={() => props.onRevealFolder(seg().folderPath!)}
                   hoverStyle={{ backgroundColor: colors.accent }}
-                  style={{ height: 20, paddingHorizontal: space.snug, borderRadius: radius.sm, justifyContent: "center" }}
+                  style={{ height: px(20), paddingHorizontal: space.snug, borderRadius: radius.sm, justifyContent: "center" }}
                 >
                   <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.sm }}>{seg().label}</Text>
                 </Button>

@@ -7,12 +7,13 @@ import { t } from "../i18n";
 import { formatWorkspaceTarget, workspaceHostLabel, type NamedWorkspace } from "../session";
 import { colors, fontSize, layout, radius, space } from "../theme";
 import { PanelHeader } from "../ui";
+import { px } from "../uiScale";
 
 const ROW = 26;
 
 /** The height that shows `count` workspaces and no more, up to a third of a usual window. */
 export function workspaceListHeight(count: number): number {
-  return layout.sidebarHeaderHeight + Math.min(Math.max(count, 1), 9) * (ROW + 1) + space.cozy;
+  return layout.sidebarHeaderHeight + Math.min(Math.max(count, 1), 9) * (px(ROW) + 1) + space.cozy;
 }
 
 export function WorkspaceList(props: {
@@ -46,7 +47,7 @@ export function WorkspaceList(props: {
                     tooltip={formatWorkspaceTarget(item().target)}
                     onPress={() => props.onOpen(item())}
                     hoverStyle={{ backgroundColor: active() ? colors.selected : colors.accent }}
-                    style={{ flex: 1, minWidth: 0, height: ROW, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.cozy, borderRadius: radius.base }}>
+                    style={{ flex: 1, minWidth: 0, height: px(ROW), flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.cozy, borderRadius: radius.base }}>
                     <Icon name={host() ? "server" : "laptop"} size={layout.iconSm} color={active() ? colors.primary : colors.muted} />
                     <Text class="truncate" style={{ flexShrink: 1, color: colors.foreground, fontSize: fontSize.sm, fontWeight: active() ? 600 : 400 }}>{item().name}</Text>
                     <Text class="truncate" style={{ flex: 1, minWidth: 0, color: colors.subtle, fontSize: fontSize.label }}>{host()}</Text>

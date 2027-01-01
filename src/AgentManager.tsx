@@ -32,6 +32,7 @@ import {
 } from "./agentTranscript";
 import { agentForkAvailable, allWorkspaceAgentsAvailable, type AgentScope, type AgentView, type StructuredAgents } from "./structuredAgents";
 import { agentArtifacts, changedFiles, sessionTree, workspaceGroups, type AgentArtifact, type ChangedFile, type ChangeStatus, type TreeRow } from "./agentWork";
+import { px } from "./uiScale";
 
 const STATUS_COLOR: Record<AgentStatus, string> = {
   starting: colors.info,
@@ -86,13 +87,13 @@ export function sessionTitle(view: AgentView): string {
   return sessionTitleText(view.info.title, view.transcript.items) || t("agent.untitled");
 }
 
-const headerButton = {
+const headerButton = () => ({
   paddingHorizontal: space.cozy,
   height: layout.controlXs,
   borderRadius: radius.base,
   alignItems: "center" as const,
   justifyContent: "center" as const,
-};
+});
 
 export function AgentSidebar(props: {
   store: StructuredAgents;
@@ -192,7 +193,7 @@ export function AgentSidebar(props: {
         <If when={hasRows()} else={
           <View testID="agent-live-empty" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space.page, gap: space.comfy }}>
             <View style={{
-              width: 40, height: 40, borderRadius: radius.lg, backgroundColor: colors.elevated,
+              width: px(40), height: px(40), borderRadius: radius.lg, backgroundColor: colors.elevated,
               borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center",
             }}>
               <Icon name="bot" size={layout.activityIcon} color={colors.muted} />
@@ -202,12 +203,12 @@ export function AgentSidebar(props: {
               <Text style={{ color: colors.muted, fontSize: fontSize.sm, textAlign: "center" }}>{showAll() ? t("agent.emptyBodyAll") : t("agent.emptyBody")}</Text>
             </View>
             <If when={props.store.picker().length > 0} else={
-              <Button testID="agent-empty-settings" onPress={props.onSettings} style={emptyAction}>
+              <Button testID="agent-empty-settings" onPress={props.onSettings} style={emptyAction()}>
                 <Icon name="sliders-horizontal" size={layout.iconXs} color={colors.foreground} />
                 <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 500 }}>{t("agent.configure")}</Text>
               </Button>
             }>
-              <Button testID="agent-empty-new" disabled={!props.connected} onPress={openNew} style={emptyAction}>
+              <Button testID="agent-empty-new" disabled={!props.connected} onPress={openNew} style={emptyAction()}>
                 <Icon name="plus" size={layout.iconXs} color={colors.foreground} />
                 <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 500 }}>{t("agent.new")}</Text>
               </Button>
@@ -297,10 +298,10 @@ function SessionRow(props: {
       backgroundColor: waiting() ? colors.warningBg : props.selected ? colors.selected : "transparent",
     }}>
       <TreeGuides depth={props.row.depth} lines={props.row.lines} last={props.row.last} />
-      <View style={{ width: TREE_STEP, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: px(TREE_STEP), alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}>
         <If when={props.row.forks > 0} else={
           <If when={props.row.depth > 0}>
-            <View style={{ alignSelf: "flex-start", width: TREE_STEP / 2, height: 1, backgroundColor: TREE_LINE }} />
+            <View style={{ alignSelf: "flex-start", width: px(TREE_STEP) / 2, height: 1, backgroundColor: TREE_LINE }} />
           </If>
         }>
           <View style={{ flex: 1 }} />
@@ -309,7 +310,7 @@ function SessionRow(props: {
             icon={props.row.folded ? "chevron-right" : "chevron-down"}
             label={props.row.folded ? t("agent.unfold", { count: props.row.forks }) : t("agent.fold")}
             tooltip={props.row.folded ? t("agent.unfold", { count: props.row.forks }) : t("agent.fold")}
-            size={TREE_STEP}
+            size={px(TREE_STEP)}
             iconSize={layout.iconXs}
             onPress={props.onFold}
           />
@@ -325,7 +326,7 @@ function SessionRow(props: {
         hoverStyle={{ backgroundColor: props.selected ? colors.selected : colors.accent }}
         style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.base, paddingLeft: space.snug, paddingRight: space.base, paddingVertical: space.cozy, borderRadius: radius.base }}
       >
-        <View testID={"agent-live-status-" + info().id} accessibilityLabel={agentStatusLabel(info().status)} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: STATUS_COLOR[info().status] }} />
+        <View testID={"agent-live-status-" + info().id} accessibilityLabel={agentStatusLabel(info().status)} style={{ width: px(7), height: px(7), borderRadius: px(4), backgroundColor: STATUS_COLOR[info().status] }} />
         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, minWidth: 0 }}>
             <If when={info().forked_from}>
@@ -389,18 +390,18 @@ function TreeGuides(props: { depth: number; lines: boolean[]; last: boolean }) {
             const own = () => level() === props.depth - 1;
             const top = () => own() || props.lines[level()] === true;
             const bottom = () => own() ? !props.last : props.lines[level()] === true;
-            const line = (shown: boolean) => ({ marginLeft: TREE_STEP / 2, width: 1, flex: 1, backgroundColor: shown ? TREE_LINE : "transparent" });
+            const line = (shown: boolean) => ({ marginLeft: px(TREE_STEP) / 2, width: 1, flex: 1, backgroundColor: shown ? TREE_LINE : "transparent" });
             return (
-              <View testID={"agent-tree-guide-" + level()} style={{ width: TREE_STEP, alignSelf: "stretch" }}>
+              <View testID={"agent-tree-guide-" + level()} style={{ width: px(TREE_STEP), alignSelf: "stretch" }}>
                 <If when={own()} else={<View style={line(top())} />}>
                   {/* The elbow to the row bends on a rounded corner. */}
                   <View testID={"agent-tree-elbow-" + level()} style={{
                     flex: 1,
-                    marginLeft: TREE_STEP / 2,
+                    marginLeft: px(TREE_STEP) / 2,
                     borderLeftWidth: 1,
                     borderBottomWidth: 1,
                     borderColor: TREE_LINE,
-                    borderBottomLeftRadius: TREE_CORNER,
+                    borderBottomLeftRadius: px(TREE_CORNER),
                   }} />
                 </If>
                 <View style={line(bottom())} />
@@ -413,7 +414,7 @@ function TreeGuides(props: { depth: number; lines: boolean[]; last: boolean }) {
   );
 }
 
-const emptyAction = {
+const emptyAction = () => ({
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: space.cozy,
@@ -423,7 +424,7 @@ const emptyAction = {
   backgroundColor: colors.accent,
   borderWidth: 1,
   borderColor: colors.border,
-};
+});
 
 export function AgentChat(props: {
   store: StructuredAgents;
@@ -550,20 +551,20 @@ function AgentComposer(props: {
 
   return (
     <View testID="agent-new-form" style={{ flex: 1, minHeight: 0 }}>
-      <View style={chatHeader}>
+      <View style={chatHeader()}>
         <IconButton testID="agent-form-back" icon="chevron-left" label={t("agent.back")} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => props.store.closeView()} />
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 600, flex: 1 }}>{t("agent.new")}</Text>
       </View>
-      <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: space.group, gap: space.section, maxWidth: 720 }}>
+      <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: space.group, gap: space.section, maxWidth: px(720) }}>
         <If when={props.store.picker().length > 0} else={
           <View style={{ gap: space.comfy }}>
             <Text testID="agent-no-agents" style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("agent.form.noAgents")}</Text>
-            <Button testID="agent-form-settings" onPress={props.onSettings} style={emptyAction}>
+            <Button testID="agent-form-settings" onPress={props.onSettings} style={emptyAction()}>
               <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{t("agent.configure")}</Text>
             </Button>
           </View>
         }>
-          <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface, padding: space.cozy, gap: space.tight }}>
+          <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: px(12), backgroundColor: colors.surface, padding: space.cozy, gap: space.tight }}>
             <Input
               testID="agent-prompt"
               multiline
@@ -572,7 +573,7 @@ function AgentComposer(props: {
               autoCorrect={false}
               submitBehavior="newline"
               onChange={({ value }) => prompt.set(value)}
-              style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: "transparent", paddingHorizontal: space.cozy, paddingVertical: space.snug, minHeight: 72, maxHeight: 320 }}
+              style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: "transparent", paddingHorizontal: space.cozy, paddingVertical: space.snug, minHeight: px(72), maxHeight: px(320) }}
             />
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>
               <Popover
@@ -580,10 +581,10 @@ function AgentComposer(props: {
                 onOpenChange={({ open }) => agentMenu.set(open)}
                 placement="bottom"
                 align="start"
-                offset={4}
-                popupStyle={popoverStyle({ padding: space.tight, gap: 0, width: 280 })}
+                offset={px(4)}
+                popupStyle={popoverStyle({ padding: space.tight, gap: 0, width: px(280) })}
                 trigger={
-                  <Button testID="agent-pick-agent" accessibilityLabel={t("agent.form.agent") + ": " + (chosen()?.name ?? "")} hoverStyle={{ backgroundColor: colors.accent }} style={chipButton}>
+                  <Button testID="agent-pick-agent" accessibilityLabel={t("agent.form.agent") + ": " + (chosen()?.name ?? "")} hoverStyle={{ backgroundColor: colors.accent }} style={chipButton()}>
                     <Icon name="bot" size={layout.iconXs} color={colors.muted} />
                     <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{chosen()?.name || t("agent.form.agent")}</Text>
                     <Icon name="chevron-down" size={layout.iconXs} color={colors.subtle} />
@@ -613,7 +614,7 @@ function AgentComposer(props: {
                     placeholder={t("agent.form.modelPlaceholder")}
                     autoCorrect={false}
                     onChange={({ value }) => model.set(value)}
-                    style={chipInput}
+                    style={chipInput()}
                   />
                 }>
                   <View
@@ -630,7 +631,7 @@ function AgentComposer(props: {
                     }}
                     onFocus={() => modelArmed.set(true)}
                     hoverStyle={{ backgroundColor: colors.accent }}
-                    style={{ ...chipButton, pointerEvents: "box-only" }}
+                    style={{ ...chipButton(), pointerEvents: "box-only" }}
                   >
                     <Text class="truncate" style={{ color: model() ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{model() || t("agent.form.modelPlaceholder")}</Text>
                     <Icon name="chevron-down" size={layout.iconXs} color={colors.subtle} />
@@ -645,12 +646,12 @@ function AgentComposer(props: {
                 placeholder={props.root.split("/").filter(Boolean).pop() || t("agent.form.folderPlaceholder")}
                 autoCorrect={false}
                 onChange={({ value }) => folder.set(value)}
-                style={{ ...chipInput, flex: 1, width: undefined }}
+                style={{ ...chipInput(), flex: 1, width: undefined }}
               />
               <IconButton testID="agent-start" icon="arrow-up" label={t("agent.form.start")} disabled={!canStart()} color="#ffffff"
                 size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void start(); }}
                 hoverStyle={{ backgroundColor: colors.primary, opacity: 0.9 }}
-                style={{ borderRadius: 12, backgroundColor: colors.primary }} />
+                style={{ borderRadius: px(12), backgroundColor: colors.primary }} />
             </View>
           </View>
           <If when={modelOpen() && models().length > 0}>
@@ -799,7 +800,7 @@ function AgentTranscript(props: {
 
   return (
     <View testID="agent-session-view" style={{ flex: 1, minHeight: 0 }}>
-      <View testID="agent-tabs" style={{ flexDirection: "row", alignItems: "center", gap: space.tight, height: 34, paddingHorizontal: space.base }}>
+      <View testID="agent-tabs" style={{ flexDirection: "row", alignItems: "center", gap: space.tight, height: px(34), paddingHorizontal: space.base }}>
         <TabButton testID="agent-tab-chat" icon="bot" label={t("agent.tab.chat")} selected={tab() === "chat"} onPress={() => tab.set("chat")} />
         <TabButton testID="agent-tab-changes" icon="file-diff" label={t("agent.tab.changes")} count={files().length} selected={tab() === "changes"} onPress={() => tab.set("changes")} />
         <TabButton testID="agent-tab-artifacts" icon="package" label={t("agent.tab.artifacts")} count={artifacts().length + sides().length + forks().length} selected={tab() === "artifacts"} onPress={() => tab.set("artifacts")} />
@@ -817,7 +818,7 @@ function AgentTranscript(props: {
           }>
             <Each of={path()} key={(view) => view.info.id}>
               {(view) => (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, maxWidth: 220 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.snug, maxWidth: px(220) }}>
                   <Button
                     testID={"agent-crumb-" + view().info.id}
                     onPress={() => props.store.openSession(view().info.id)}
@@ -858,7 +859,7 @@ function AgentTranscript(props: {
           keyExtractor={(item) => item.key}
           initialScrollAtEnd
           maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 64 }}
-          estimatedItemSize={72}
+          estimatedItemSize={px(72)}
           style={{ flex: 1, minHeight: 0 }}
           contentStyle={{ padding: space.section, gap: space.comfy }}
         >
@@ -909,7 +910,7 @@ function AgentTranscript(props: {
         )}
       </If>
       <View style={{ paddingHorizontal: space.section, paddingBottom: space.section }}>
-        <View style={{ borderWidth: 1, borderColor: aside() ? colors.info : colors.border, borderRadius: 12, backgroundColor: colors.surface, padding: space.cozy, gap: space.tight }}>
+        <View style={{ borderWidth: 1, borderColor: aside() ? colors.info : colors.border, borderRadius: px(12), backgroundColor: colors.surface, padding: space.cozy, gap: space.tight }}>
           <Input
             testID="agent-follow-up"
             multiline
@@ -920,7 +921,7 @@ function AgentTranscript(props: {
             autoCorrect={false}
             onChange={({ value }) => setDraft(value)}
             onSubmit={() => { void send(); }}
-            style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: "transparent", paddingHorizontal: space.cozy, paddingVertical: space.snug, minHeight: 28, maxHeight: 140 }}
+            style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: "transparent", paddingHorizontal: space.cozy, paddingVertical: space.snug, minHeight: px(28), maxHeight: px(140) }}
           />
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.cozy }}>
             <If when={agentForkAvailable()}>
@@ -934,12 +935,12 @@ function AgentTranscript(props: {
               <IconButton testID="agent-send" icon="arrow-up" label={aside() ? t("agent.side.ask") : t("agent.send")} disabled={!canSend()} color="#ffffff"
                 size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void send(); }}
                 hoverStyle={{ backgroundColor: aside() ? colors.info : colors.primary, opacity: 0.9 }}
-                style={{ borderRadius: 12, backgroundColor: aside() ? colors.info : colors.primary }} />
+                style={{ borderRadius: px(12), backgroundColor: aside() ? colors.info : colors.primary }} />
             }>
               <IconButton testID="agent-stop" icon="square" label={t("agent.stop")} color={colors.background}
-                size={layout.controlSm} iconSize={10} onPress={() => { void props.store.cancel(info().id); }}
+                size={layout.controlSm} iconSize={px(10)} onPress={() => { void props.store.cancel(info().id); }}
                 hoverStyle={{ backgroundColor: colors.foreground, opacity: 0.85 }}
-                style={{ borderRadius: 12, backgroundColor: colors.foreground }} />
+                style={{ borderRadius: px(12), backgroundColor: colors.foreground }} />
             </If>
           </View>
         </View>
@@ -957,7 +958,7 @@ function TabButton(props: { testID: string; icon: IconName; label: string; count
       selected={props.selected}
       onPress={props.onPress}
       hoverStyle={{ backgroundColor: colors.accent }}
-      style={{ ...headerButton, height: layout.controlSm, flexDirection: "row", gap: space.snug, backgroundColor: props.selected ? colors.selected : "transparent" }}
+      style={{ ...headerButton(), height: layout.controlSm, flexDirection: "row", gap: space.snug, backgroundColor: props.selected ? colors.selected : "transparent" }}
     >
       <Icon name={props.icon} size={layout.iconXs} color={props.selected ? colors.foreground : colors.muted} />
       <If when={props.selected}>
@@ -999,15 +1000,15 @@ function ChangesView(props: { files: ChangedFile[]; onOpenFile: (path: string) =
           {(file) => {
             const shown = () => open()[file().label] === true;
             return (
-              <View testID={"agent-change-" + file().label} style={card}>
-                <View style={{ ...cardHeader, paddingRight: space.tight }}>
+              <View testID={"agent-change-" + file().label} style={card()}>
+                <View style={{ ...cardHeader(), paddingRight: space.tight }}>
                   <Button
                     testID={"agent-change-toggle-" + file().label}
                     onPress={() => open.set({ ...open(), [file().label]: !shown() })}
                     style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.cozy }}
                   >
                     <Icon name={shown() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
-                    <Text style={{ color: CHANGE_COLOR[file().status], fontSize: fontSize.label, fontWeight: 700, minWidth: 64 }}>
+                    <Text style={{ color: CHANGE_COLOR[file().status], fontSize: fontSize.label, fontWeight: 700, minWidth: px(64) }}>
                       {t(`agent.changes.${file().status}`)}
                     </Text>
                     <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontFamily: font.mono, flex: 1 }}>{file().label}</Text>
@@ -1082,7 +1083,7 @@ function ArtifactsView(props: {
             <SectionLabel text={t("agent.artifacts.sides")} />
             <Each of={props.sides} key={(view) => view.info.id}>
               {(view) => (
-                <View style={{ ...card, flexDirection: "row", alignItems: "center", paddingRight: space.tight }}>
+                <View style={{ ...card(), flexDirection: "row", alignItems: "center", paddingRight: space.tight }}>
                   <Button
                     testID={"agent-artifact-side-" + view().info.id}
                     onPress={() => props.onOpenSide(view().info.id)}
@@ -1121,7 +1122,7 @@ function ArtifactsView(props: {
                   testID={"agent-artifact-fork-" + view().info.id}
                   onPress={() => props.onOpenSession(view().info.id)}
                   hoverStyle={{ backgroundColor: colors.accent }}
-                  style={{ ...card, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}
+                  style={{ ...card(), flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}
                 >
                   <Icon name="git-fork" size={layout.iconXs} color={colors.primary} />
                   <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -1145,7 +1146,7 @@ function ArtifactsView(props: {
                   testID={"agent-artifact-file-" + file().label}
                   onPress={() => props.onOpenFile(file().path)}
                   hoverStyle={{ backgroundColor: colors.accent }}
-                  style={{ ...card, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}
+                  style={{ ...card(), flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}
                 >
                   <Icon name="file-plus" size={layout.iconXs} color={colors.git.added} />
                   <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontFamily: font.mono, flex: 1 }}>{file().label}</Text>
@@ -1160,8 +1161,8 @@ function ArtifactsView(props: {
             <SectionLabel text={t("agent.artifacts.code")} />
             <Each of={codeOf()} key={(block) => block.key}>
               {(block) => (
-                <View testID="agent-artifact-code" style={card}>
-                  <View style={{ ...cardHeader, paddingRight: space.tight }}>
+                <View testID="agent-artifact-code" style={card()}>
+                  <View style={{ ...cardHeader(), paddingRight: space.tight }}>
                     <Icon name="code" size={layout.iconXs} color={colors.primary} />
                     <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{block().language || t("agent.artifacts.snippet")}</Text>
                     <Text style={{ color: colors.muted, fontSize: fontSize.label, flex: 1 }}>{t("agent.artifacts.lines", { count: block().lines })}</Text>
@@ -1177,7 +1178,7 @@ function ArtifactsView(props: {
                       onPress={() => copy(block().key, block().code)}
                     />
                   </View>
-                  <Scroll style={{ maxHeight: 220, backgroundColor: colors.surface }}>
+                  <Scroll style={{ maxHeight: px(220), backgroundColor: colors.surface }}>
                     <View style={{ padding: space.cozy }}>
                       <Text style={{ fontFamily: font.mono, fontSize: fontSize.sm, color: colors.codeText }}>{block().code}</Text>
                     </View>
@@ -1196,7 +1197,7 @@ function ArtifactsView(props: {
                   testID="agent-artifact-link"
                   onPress={() => { void openUrl(link().url); }}
                   hoverStyle={{ backgroundColor: colors.accent }}
-                  style={{ ...card, flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}
+                  style={{ ...card(), flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}
                 >
                   <Icon name="link" size={layout.iconXs} color={colors.primary} />
                   <View style={{ flex: 1, minWidth: 0 }}>
@@ -1239,8 +1240,8 @@ function SidePanel(props: {
     if (!await props.onSend(text)) draft.set(text);
   }
   return (
-    <View testID="agent-side-panel" style={{ ...card, borderColor: colors.info, marginHorizontal: space.section, marginBottom: space.cozy, maxHeight: 340 }}>
-      <View style={{ ...cardHeader, paddingRight: space.tight, borderBottomWidth: 1, borderColor: colors.border }}>
+    <View testID="agent-side-panel" style={{ ...card(), borderColor: colors.info, marginHorizontal: space.section, marginBottom: space.cozy, maxHeight: px(340) }}>
+      <View style={{ ...cardHeader(), paddingRight: space.tight, borderBottomWidth: 1, borderColor: colors.border }}>
         <Icon name="message-circle-question-mark" size={layout.iconXs} color={colors.info} />
         <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.side.title")}</Text>
         <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label, flex: 1 }}>
@@ -1279,12 +1280,12 @@ function SidePanel(props: {
           autoCorrect={false}
           onChange={({ value }) => draft.set(value)}
           onSubmit={() => { void send(); }}
-          style={{ ...sideInput, flex: 1, minHeight: 36, maxHeight: 96 }}
+          style={{ ...sideInput(), flex: 1, minHeight: px(36), maxHeight: px(96) }}
         />
         <IconButton testID="agent-side-send" icon="arrow-up" label={t("agent.side.ask")} disabled={!canSend()} color="#ffffff"
           size={layout.controlSm} iconSize={layout.iconSm} onPress={() => { void send(); }}
           hoverStyle={{ backgroundColor: colors.info, opacity: 0.9 }}
-          style={{ borderRadius: 12, backgroundColor: colors.info, marginBottom: 6 }} />
+          style={{ borderRadius: px(12), backgroundColor: colors.info, marginBottom: px(6) }} />
       </View>
     </View>
   );
@@ -1385,7 +1386,7 @@ function TranscriptRow(props: {
     <View>
       <If when={item().kind === "user"}>
         {() => (
-          <View class="group" style={{ alignItems: "flex-end", gap: 2 }}>
+          <View class="group" style={{ alignItems: "flex-end", gap: px(2) }}>
             <View testID="agent-user" style={{ maxWidth: "85%", backgroundColor: colors.primaryBg, borderRadius: radius.lg, paddingHorizontal: space.comfy, paddingVertical: space.cozy }}>
               <Text style={{ color: colors.foreground, fontSize: fontSize.base }}>{liveText(item())}</Text>
             </View>
@@ -1485,8 +1486,8 @@ function TranscriptRow(props: {
 
 function ThoughtRow(props: { text: () => string; rowKey: () => string; open: () => boolean; onToggle: () => void }) {
   return (
-    <View testID={"agent-thought-" + props.rowKey()} style={step}>
-      <Button onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
+    <View testID={"agent-thought-" + props.rowKey()} style={step()}>
+      <Button onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader()}>
         <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
         <Icon name="sparkles" size={layout.iconXs} color={colors.muted} />
         <Text style={{ color: colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.thought")}</Text>
@@ -1508,8 +1509,8 @@ function ToolCard(props: {
   return (
     <If when={props.item()}>
       {(tool) => (
-        <View testID={"agent-tool-" + tool().id} style={step}>
-          <Button testID={"agent-tool-toggle-" + tool().id} onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
+        <View testID={"agent-tool-" + tool().id} style={step()}>
+          <Button testID={"agent-tool-toggle-" + tool().id} onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader()}>
             <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
             <Icon name={TOOL_ICON[tool().toolKind] ?? "command"} size={layout.iconXs} color={colors.primary} />
             <InlineTitle text={tool().title} />
@@ -1534,7 +1535,7 @@ function ToolCard(props: {
                 <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{tool().locations.join("  ")}</Text>
               </If>
               <If when={tool().output}>
-                <Scroll style={{ maxHeight: 160, backgroundColor: colors.surface, borderRadius: radius.base }}>
+                <Scroll style={{ maxHeight: px(160), backgroundColor: colors.surface, borderRadius: radius.base }}>
                   <View style={{ padding: space.cozy }}>
                     <Text style={{ fontFamily: font.mono, fontSize: fontSize.sm, color: colors.foreground }}>{tool().output}</Text>
                   </View>
@@ -1569,7 +1570,7 @@ function AgentDiff(props: { testID: string; diff: string }) {
     <View>
       <If when={diff().editor}>
         {(editor) => (
-          <View style={{ height: editor().height, maxHeight: AGENT_DIFF_MAX_HEIGHT, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, overflow: "hidden" }}>
+          <View style={{ height: editor().height, maxHeight: px(AGENT_DIFF_MAX_HEIGHT), borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, overflow: "hidden" }}>
             <DiffView
               testID={props.testID}
               oldValue={editor().oldValue}
@@ -1602,14 +1603,14 @@ function AgentDiff(props: { testID: string; diff: string }) {
   );
 }
 
-const AGENT_DIFF_ROW = Math.round(fontSize.sm * 1.7);
+const AGENT_DIFF_ROW = () => Math.round(fontSize.sm * 1.7);
 const AGENT_DIFF_MAX_HEIGHT = 280;
 
 function agentDiffHeight(shown: { mode: "texts"; oldText: string; newText: string } | { mode: "patch"; patch: string }): number {
   const lines = shown.mode === "patch"
     ? Math.max(1, shown.patch.split("\n").length)
     : Math.max(shown.oldText.split("\n").length, shown.newText.split("\n").length, 1);
-  return Math.min(AGENT_DIFF_MAX_HEIGHT, lines * AGENT_DIFF_ROW + 4);
+  return Math.min(px(AGENT_DIFF_MAX_HEIGHT), lines * AGENT_DIFF_ROW() + 4);
 }
 
 function InlineTitle(props: { text: string }) {
@@ -1640,8 +1641,8 @@ function PlanCard(props: {
   onToggle: () => void;
 }) {
   return (
-    <View testID="agent-plan" style={step}>
-      <Button onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader}>
+    <View testID="agent-plan" style={step()}>
+      <Button onPress={props.onToggle} hoverStyle={{ backgroundColor: colors.accent }} style={stepHeader()}>
         <Icon name={props.open() ? "chevron-down" : "chevron-right"} size={layout.iconXs} color={colors.muted} />
         <Icon name="list-checks" size={layout.iconXs} color={colors.primary} />
         <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600 }}>{t("agent.plan")}</Text>
@@ -1654,13 +1655,13 @@ function PlanCard(props: {
               return (
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.cozy }}>
                   <View style={{
-                    width: 14, height: 14, marginTop: 2, borderRadius: radius.sm, borderWidth: 1,
+                    width: px(14), height: px(14), marginTop: px(2), borderRadius: radius.sm, borderWidth: 1,
                     borderColor: done() ? colors.success : colors.border,
                     backgroundColor: done() ? colors.success : "transparent",
                     alignItems: "center", justifyContent: "center",
                   }}>
                     <If when={done()}>
-                      <Icon name="check" size={10} color={colors.background} />
+                      <Icon name="check" size={px(10)} color={colors.background} />
                     </If>
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
@@ -1689,8 +1690,8 @@ function PermissionCard(props: {
         const chosen = () => request().options.find((option) => option.id === request().optionId);
         const showDeny = () => !request().options.some((option) => permissionDenies(option.id, request().options));
         return (
-          <View testID={"agent-permission-" + request().requestId} style={{ ...card, borderColor: request().resolved ? colors.border : colors.warning }}>
-            <View style={cardHeader}>
+          <View testID={"agent-permission-" + request().requestId} style={{ ...card(), borderColor: request().resolved ? colors.border : colors.warning }}>
+            <View style={cardHeader()}>
               <Icon name="shield-alert" size={layout.iconXs} color={colors.warning} />
               <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600, flex: 1 }}>{request().title}</Text>
             </View>
@@ -1752,7 +1753,7 @@ function AgentMarkdown(props: { markdown: string; onOpenFile: (path: string) => 
         if (target.kind === "workspace") props.onOpenFile(target.location?.path ?? target.path);
       }}
       styles={{
-        root: { color: colors.foreground, fontSize: fontSize.base, lineHeight: 20, gap: space.cozy },
+        root: { color: colors.foreground, fontSize: fontSize.base, lineHeight: px(20), gap: space.cozy },
         heading: { color: colors.foreground, fontWeight: 700 },
         link: { color: colors.primary },
         code: { fontFamily: font.mono, fontSize: fontSize.sm, backgroundColor: colors.accent, color: colors.codeText },
@@ -1764,7 +1765,7 @@ function AgentMarkdown(props: { markdown: string; onOpenFile: (path: string) => 
   );
 }
 
-const chatHeader = {
+const chatHeader = () => ({
   minHeight: layout.tabBarHeight,
   paddingHorizontal: space.section,
   paddingVertical: space.cozy,
@@ -1773,9 +1774,9 @@ const chatHeader = {
   gap: space.cozy,
   borderBottomWidth: 1,
   borderColor: colors.border,
-};
+});
 
-const chipButton = {
+const chipButton = () => ({
   flexDirection: "row" as const,
   alignItems: "center" as const,
   flexShrink: 1,
@@ -1784,54 +1785,54 @@ const chipButton = {
   height: layout.controlSm,
   paddingHorizontal: space.cozy,
   borderRadius: radius.base,
-};
+});
 
-const chipInput = {
-  width: 130,
-  minWidth: 60,
+const chipInput = () => ({
+  width: px(130),
+  minWidth: px(60),
   color: colors.foreground,
   fontSize: fontSize.sm,
   backgroundColor: "transparent",
   paddingHorizontal: space.snug,
   height: layout.controlSm,
-};
+});
 
-const sideInput = {
+const sideInput = () => ({
   color: colors.foreground,
   fontSize: fontSize.base,
   backgroundColor: colors.surface,
   borderWidth: 1,
   borderColor: colors.border,
-  borderRadius: 12,
+  borderRadius: px(12),
   paddingHorizontal: space.comfy,
   paddingVertical: space.cozy,
-};
+});
 
-const card = {
+const card = () => ({
   borderWidth: 1,
   borderColor: colors.border,
   borderRadius: radius.md,
   backgroundColor: colors.elevated,
   overflow: "hidden" as const,
-};
+});
 
 /** What the agent did on the way, as a plain line rather than a card. */
-const step = { borderRadius: radius.md, overflow: "hidden" as const };
+const step = () => ({ borderRadius: radius.md, overflow: "hidden" as const });
 
-const stepHeader = {
+const stepHeader = () => ({
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: space.cozy,
-  height: 26,
+  height: px(26),
   marginLeft: -space.cozy,
   paddingHorizontal: space.cozy,
   borderRadius: radius.base,
-};
+});
 
-const cardHeader = {
+const cardHeader = () => ({
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: space.cozy,
   paddingHorizontal: space.comfy,
   paddingVertical: space.cozy,
-};
+});

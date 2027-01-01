@@ -7,6 +7,7 @@ import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, fontSize, layout, radius, space } from "./theme";
 import { Appear, PanelHeader, popoverStyle } from "./ui";
+import { px } from "./uiScale";
 
 export function configuredAgents(json: string): string[] {
   return parseConfiguredAgents(json).map((agent) => agent.name);
@@ -49,8 +50,8 @@ export function AgentsPanel(props: {
             onOpenChange={({ open }) => pickerOpen.set(open)}
             placement="bottom"
             align="end"
-            offset={4}
-            popupStyle={popoverStyle({ width: 200 })}
+            offset={px(4)}
+            popupStyle={popoverStyle({ width: px(200) })}
             trigger={
               <IconButton
                 testID="new-agent"
@@ -124,8 +125,8 @@ export function AgentsPanel(props: {
         >
           <View
             style={{
-              width: 40,
-              height: 40,
+              width: px(40),
+              height: px(40),
               borderRadius: radius.lg,
               backgroundColor: colors.elevated,
               borderWidth: 1,
@@ -226,9 +227,9 @@ export function AgentsPanel(props: {
                       <View
                         testID={"agent-status-" + session().id}
                         style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: 4,
+                          width: px(7),
+                          height: px(7),
+                          borderRadius: px(4),
                           backgroundColor: session().status === "exited" ? colors.muted : colors.success,
                         }}
                       />

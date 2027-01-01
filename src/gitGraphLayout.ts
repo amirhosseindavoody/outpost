@@ -1,5 +1,6 @@
 import type { GitGraphRow } from "./gitReview";
 import { colors } from "./theme";
+import { px } from "./uiScale";
 
 export const GRAPH_ROW_HEIGHT = 24;
 export const GRAPH_LANE_WIDTH = 12;
@@ -41,18 +42,18 @@ export function graphWidth(rows: readonly GitGraphRow[]): number {
     for (const lane of row.lanes) maxColumn = Math.max(maxColumn, lane.column);
   }
   if (maxColumn < 0) return 0;
-  return Math.min(MAX_LANES, maxColumn + 1) * GRAPH_LANE_WIDTH;
+  return Math.min(MAX_LANES, maxColumn + 1) * px(GRAPH_LANE_WIDTH);
 }
 
 function laneCenter(column: number): number {
-  return column * GRAPH_LANE_WIDTH + GRAPH_LANE_WIDTH / 2;
+  return column * px(GRAPH_LANE_WIDTH) + px(GRAPH_LANE_WIDTH) / 2;
 }
 
 function verticalLine(column: number, y: number, height: number, color: string): GraphSegment {
   return {
-    x: laneCenter(column) - LINE / 2,
+    x: laneCenter(column) - px(LINE) / 2,
     y,
-    width: LINE,
+    width: px(LINE),
     height,
     color,
     kind: "line",
@@ -70,14 +71,14 @@ function lineArrivesFromAbove(previous: GitGraphRow | null | undefined, column: 
 }
 
 export function graphSegments(row: GitGraphRow, previous?: GitGraphRow | null): GraphSegment[] {
-  const midY = GRAPH_ROW_HEIGHT / 2;
+  const midY = px(GRAPH_ROW_HEIGHT) / 2;
   const segments: GraphSegment[] = [];
   const dotX = laneCenter(row.lane);
   const bridged = new Set<number>();
   for (const lane of row.lanes) {
     const color = graphColor(lane.color);
     if (lane.kind === "pass") {
-      segments.push(verticalLine(lane.column, 0, GRAPH_ROW_HEIGHT, color));
+      segments.push(verticalLine(lane.column, 0, px(GRAPH_ROW_HEIGHT), color));
     } else if (lane.kind === "start") {
       const fromAbove = lineArrivesFromAbove(previous, lane.column);
       const topCovered = row.lanes.some((other) => other.column === lane.column && (other.kind === "pass" || other.kind === "end" || other.kind === "merge_in"));
@@ -96,9 +97,9 @@ export function graphSegments(row: GitGraphRow, previous?: GitGraphRow | null): 
       if (width > 0) {
         segments.push({
           x: Math.min(from, dotX),
-          y: midY - LINE / 2,
+          y: midY - px(LINE) / 2,
           width,
-          height: LINE,
+          height: px(LINE),
           color,
           kind: "line",
         });
@@ -107,10 +108,10 @@ export function graphSegments(row: GitGraphRow, previous?: GitGraphRow | null): 
   }
   const dotLane = row.lanes.find((lane) => lane.column === row.lane);
   segments.push({
-    x: dotX - GRAPH_DOT_SIZE / 2,
-    y: midY - GRAPH_DOT_SIZE / 2,
-    width: GRAPH_DOT_SIZE,
-    height: GRAPH_DOT_SIZE,
+    x: dotX - px(GRAPH_DOT_SIZE) / 2,
+    y: midY - px(GRAPH_DOT_SIZE) / 2,
+    width: px(GRAPH_DOT_SIZE),
+    height: px(GRAPH_DOT_SIZE),
     color: graphColor(dotLane ? dotLane.color : 0),
     kind: "dot",
   });

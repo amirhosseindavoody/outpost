@@ -6,6 +6,7 @@ import { SshQuestions } from "outpost-native";
 import { rtlLabel, t } from "../i18n";
 import { colors, font, fontSize, space, styles } from "../theme";
 import { Button, ButtonRow, PanelFrame, Scrim } from "../ui";
+import { px } from "../uiScale";
 
 export type SshQuestion = {
   id: number;
@@ -76,7 +77,7 @@ export function SshQuestionDialog(props: { question: SshQuestion; onAnswer: (tex
   return (
     <Overlay onCancel={cancel} style={{ left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: space.group }}>
       <Scrim testID="ssh-question-backdrop" />
-      <PanelFrame testID="ssh-question" width={460} maxWidth="100%" elevation="dialog" padding={space.section}>
+      <PanelFrame testID="ssh-question" width={px(460)} maxWidth="100%" elevation="dialog" padding={space.section}>
         <View style={{ gap: space.comfy }}>
           <Text testID="ssh-question-title" style={{ color: colors.foreground, fontSize: fontSize.lg, fontWeight: 600, ...rtlLabel }}>{title()}</Text>
           <If when={asked.kind === "host"} else={

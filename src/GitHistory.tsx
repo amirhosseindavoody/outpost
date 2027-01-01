@@ -5,6 +5,7 @@ import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import { takeKeys, type Place } from "./vim/places";
+import { px } from "./uiScale";
 
 export function GitHistory(props: {
   title: string;
@@ -61,7 +62,7 @@ export function GitHistory(props: {
         <IconButton testID="git-history-close" icon="x" label="Close history" size={layout.controlSm} iconSize={layout.iconSm} onPress={props.onClose} />
       </View>
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
-        <Scroll testID="git-history-list" style={{ width: 320, borderRightWidth: 1, borderColor: colors.border }}>
+        <Scroll testID="git-history-list" style={{ width: px(320), borderRightWidth: 1, borderColor: colors.border }}>
           <View style={{ padding: space.cozy, gap: space.tight }}>
             <If when={props.entries.length > 0} else={
               <Text testID="git-history-empty" style={{ color: colors.muted, fontSize: fontSize.sm, padding: space.base }}>
@@ -81,7 +82,7 @@ export function GitHistory(props: {
                       hoverStyle={{ backgroundColor: colors.accent }}
                       style={{
                         alignItems: "flex-start",
-                        gap: 2,
+                        gap: px(2),
                         paddingHorizontal: space.base,
                         paddingVertical: space.cozy,
                         borderRadius: radius.base,
@@ -134,7 +135,7 @@ export function GitHistory(props: {
                       borderRadius: radius.base,
                     }}
                   >
-                    <Text style={{ width: 16, color: colors.git.modified, fontFamily: font.mono, fontSize: fontSize.sm, fontWeight: 700 }}>{file().status}</Text>
+                    <Text style={{ width: px(16), color: colors.git.modified, fontFamily: font.mono, fontSize: fontSize.sm, fontWeight: 700 }}>{file().status}</Text>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{file().path}</Text>
                       <If when={file().original_path}>

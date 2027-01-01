@@ -5,7 +5,7 @@ import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "../Icon";
 import { rtlLabel } from "../i18n";
-import { colorTransition, colors, fontSize, radius, size, space } from "./tokens";
+import { colorTransition, colors, fontSize, layout, radius, size, space } from "./tokens";
 
 export type ButtonVariant =
   /** A filled accent button: the one action a view wants (Save, Open). */
@@ -82,7 +82,7 @@ export function Button(props: {
       selectedStyle={{ backgroundColor: colors.selected }}
       disabledStyle={{ opacity: 0.45 }}
     >
-      {props.icon ? <Icon name={props.icon} size={props.size === "sm" ? 12 : 14} color={f().text} /> : null}
+      {props.icon ? <Icon name={props.icon} size={props.size === "sm" ? layout.iconXs : layout.iconSm} color={f().text} /> : null}
       <Text style={{ color: f().text, fontSize: props.size === "sm" ? fontSize.sm : fontSize.base, fontWeight: props.variant === "primary" ? 600 : 500, ...rtlLabel }}>
         {props.label}
       </Text>

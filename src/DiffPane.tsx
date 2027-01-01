@@ -12,6 +12,7 @@ import {
 import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
+import { px } from "./uiScale";
 
 function hunkCounterLabel(total: number, current: number | null): string {
   if (total === 0) return "0 hunks";
@@ -201,7 +202,7 @@ export function DiffPane(props: {
         <If when={canSwitchMode()} else={<Text class="truncate" style={{ flexShrink: 1, minWidth: 0, color: colors.muted, fontSize: fontSize.label, marginLeft: space.cozy }}>{statusSummary()}</Text>}>
           <Button testID="diff-mode" accessibilityLabel={t("diff.mode")} hasPopup onPress={openModeMenu}
             hoverStyle={{ backgroundColor: colors.accent }}
-            style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 1, minWidth: 0, paddingHorizontal: space.cozy, height: layout.controlXs, borderRadius: radius.base }}>
+            style={{ flexDirection: "row", alignItems: "center", gap: px(2), flexShrink: 1, minWidth: 0, paddingHorizontal: space.cozy, height: layout.controlXs, borderRadius: radius.base }}>
             <Text class="truncate" style={{ color: colors.muted, fontSize: fontSize.label }}>{statusSummary()}</Text>
             <Icon name="chevron-down" size={layout.iconXs} color={colors.subtle} />
           </Button>

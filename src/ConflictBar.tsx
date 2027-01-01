@@ -79,17 +79,17 @@ export function ConflictBar(props: {
       </If>
       <IconButton testID="merge-conflict-prev" icon="arrow-up" label="Previous conflict" disabled={conflicts().length === 0} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => step(-1)} />
       <IconButton testID="merge-conflict-next" icon="arrow-down" label="Next conflict" disabled={conflicts().length === 0} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => step(1)} />
-      <Button testID="merge-accept-current" disabled={!active()} onPress={() => choose("current")} hoverStyle={choiceHover} style={choiceStyle}>
-        <Text style={choiceText}>Current</Text>
+      <Button testID="merge-accept-current" disabled={!active()} onPress={() => choose("current")} hoverStyle={choiceHover} style={choiceStyle()}>
+        <Text style={choiceText()}>Current</Text>
       </Button>
-      <Button testID="merge-accept-incoming" disabled={!active()} onPress={() => choose("incoming")} hoverStyle={choiceHover} style={choiceStyle}>
-        <Text style={choiceText}>Incoming</Text>
+      <Button testID="merge-accept-incoming" disabled={!active()} onPress={() => choose("incoming")} hoverStyle={choiceHover} style={choiceStyle()}>
+        <Text style={choiceText()}>Incoming</Text>
       </Button>
-      <Button testID="merge-accept-both" disabled={!active()} onPress={() => choose("both")} hoverStyle={choiceHover} style={choiceStyle}>
-        <Text style={choiceText}>Both</Text>
+      <Button testID="merge-accept-both" disabled={!active()} onPress={() => choose("both")} hoverStyle={choiceHover} style={choiceStyle()}>
+        <Text style={choiceText()}>Both</Text>
       </Button>
-      <Button testID="merge-accept-base" disabled={!baseEnabled()} onPress={() => choose("base")} hoverStyle={choiceHover} style={choiceStyle}>
-        <Text style={choiceText}>Base</Text>
+      <Button testID="merge-accept-base" disabled={!baseEnabled()} onPress={() => choose("base")} hoverStyle={choiceHover} style={choiceStyle()}>
+        <Text style={choiceText()}>Base</Text>
       </Button>
       <If when={conflicts().length === 0}>
         <Text style={{ color: colors.muted, fontSize: fontSize.label }}>Save the file, then stage it.</Text>
@@ -98,12 +98,12 @@ export function ConflictBar(props: {
   );
 }
 
-const choiceStyle = {
+const choiceStyle = () => ({
   height: layout.controlXs,
   justifyContent: "center" as const,
   paddingHorizontal: space.cozy,
   borderRadius: radius.base,
-};
+});
 const choiceHover = { backgroundColor: colors.accent };
 
-const choiceText = { color: colors.primary, fontSize: fontSize.sm };
+const choiceText = () => ({ color: colors.primary, fontSize: fontSize.sm });

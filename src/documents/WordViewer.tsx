@@ -25,7 +25,7 @@ export function WordViewer(props: { path: string; stat: FileStat; onOpenWith?: (
             </Text>
           </If>
           <View style={{ flex: 1, minHeight: 0 }}>
-            <MarkdownPreview path={props.path} markdown={document()!.markdown} onEdit={() => {}} onOpenFile={props.onOpenFile} onError={props.onError} />
+            <MarkdownPreview sized path={props.path} markdown={document()!.markdown} onEdit={() => {}} onOpenFile={props.onOpenFile} onError={props.onError} />
           </View>
         </If>
       </If>

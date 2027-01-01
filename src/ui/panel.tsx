@@ -6,6 +6,7 @@
 import { createMotion, motions, Text, View, type DimensionValue, type JSX, type LengthValue } from "nsh";
 import { Button } from "nsh/base";
 import { colorTransition, colors, duration, font, fontSize, motion, radius, scrim, shadow, space } from "./tokens";
+import { px } from "../uiScale";
 
 export type Enter = "zoomIn" | "fadeIn" | "fadeInDown" | "fadeInUp" | "none";
 
@@ -89,7 +90,7 @@ export function PanelRow(props: {
         gap: space.base,
         paddingHorizontal: space.base,
         paddingVertical: space.cozy,
-        minHeight: props.minHeight ?? 34,
+        minHeight: props.minHeight ?? px(34),
         borderRadius: radius.md,
         backgroundColor: props.selected ? colors.selected : "transparent",
         ...colorTransition(),
@@ -109,7 +110,7 @@ export function Kbd(props: { keys: string; highlighted?: boolean; testID?: strin
       testID={props.testID}
       style={{
         paddingHorizontal: space.cozy,
-        paddingVertical: 2,
+        paddingVertical: px(2),
         borderRadius: radius.base,
         backgroundColor: props.highlighted ? colors.accent : colors.surface,
         borderWidth: 1,
@@ -157,7 +158,7 @@ export function DropHighlight(props: { side: string | null; testID?: string }) {
       testID={props.testID ?? "dock-drop-" + (props.side ?? "center")}
       style={{
         flex: 1,
-        margin: 4,
+        margin: px(4),
         borderRadius: radius.lg,
         backgroundColor: colors.primaryBg,
         borderWidth: 2,

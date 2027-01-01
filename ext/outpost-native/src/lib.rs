@@ -12,6 +12,7 @@
 //! - `notices`: desktop notifications shared by this computer's windows,
 //! - `paste`: images pasted into a file, saved beside it,
 //! - `questions`: what SSH asks the user on the way to a host,
+//! - `keys`: what a shortcut can't say about the key that was pressed,
 //! - `peers`: other hosts open in the same window, and copies between hosts.
 
 mod agents;
@@ -22,6 +23,7 @@ mod devcontainer;
 mod edits;
 mod forward;
 mod host;
+mod keys;
 mod mermaid;
 mod notices;
 mod paste;

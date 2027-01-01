@@ -1,6 +1,8 @@
 import { sanitizeRulers } from "./editorView";
 import { modulesFrom, type Modules } from "./modules";
 import { parseAnimationStyle, parsePaneStyle, type AnimationStyle, type PaneStyle } from "./ui/tokens";
+import { savedPageWidth } from "./markdown/pageWidth";
+import { DEFAULT_ZOOM, validZoom } from "./uiScale";
 import { parseOpenerOverrides, type OpenerOverrides } from "./blocks/openers";
 
 export type ConfigPayload = {
@@ -80,6 +82,8 @@ export type EffectiveSettings = {
   keybindings: KeybindingRule[];
   uiZoom: number;
   contentZoom: number;
+  /** `appearance.previewWidth`: the width of a Markdown page's text, or null to fill the pane. */
+  previewWidth: number | null;
   /** Settings > Interface > Animation: `appearance.animation` in client.json. */
   animation: AnimationStyle;
   /** `appearance.smoothScrolling`: the notches of the mouse wheel run together in one glide, off unless turned on. */
@@ -108,9 +112,6 @@ export type EffectiveSettings = {
 export const WORKSPACE_SETTINGS_FILE = ".outpost/settings.json";
 
 export const DEFAULT_FONT_SIZE = 13;
-export const DEFAULT_ZOOM = 100;
-export const MIN_ZOOM = 80;
-export const MAX_ZOOM = 200;
 export const DEFAULT_HIDDEN_PATTERNS = [".git"];
 
 export const DEFAULT_LSP_SERVERS: Record<BuiltInLspName, LspServerConfig> = {
@@ -190,17 +191,6 @@ export function tryParseJsonObject(json: string): Record<string, unknown> {
 
 export function formatJsonObject(obj: Record<string, unknown>): string {
   return JSON.stringify(obj, null, 2) + "\n";
-}
-
-export function validZoom(value: unknown): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-  const rounded = Math.round(value);
-  if (rounded < MIN_ZOOM || rounded > MAX_ZOOM) return undefined;
-  return rounded;
-}
-
-export function clampZoom(value: number): number {
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value)));
 }
 
 export function zoomedFontSize(base: number, zoom: number): number {
@@ -304,9 +294,10 @@ export function resolveEffectiveSettings(
   const contentZoom = validZoom(appearance.contentZoom) ?? DEFAULT_ZOOM;
 
   return {
-    editorFontSize: zoomedFontSize(editorFontSize, contentZoom),
+    // The window's zoom takes what is in it along.
+    editorFontSize: zoomedFontSize(editorFontSize, contentZoom * uiZoom / 100),
     terminalTheme: clientTerminal.theme === "light" || clientTerminal.theme === "dark" ? clientTerminal.theme : undefined,
-    terminalFontSize: zoomedFontSize(terminalFontSize, contentZoom),
+    terminalFontSize: zoomedFontSize(terminalFontSize, contentZoom * uiZoom / 100),
     wordWrap,
     formatOnSave,
     autoSave,
@@ -325,6 +316,7 @@ export function resolveEffectiveSettings(
     uiZoom,
     contentZoom,
     animation: parseAnimationStyle(appearance.animation),
+    previewWidth: savedPageWidth(appearance.previewWidth),
     smoothScrolling: appearance.smoothScrolling === true,
     panes: parsePaneStyle(appearance.panes),
     openers: parseOpenerOverrides(client, workspace),

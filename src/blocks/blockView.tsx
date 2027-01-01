@@ -26,6 +26,7 @@ import { watchWorkspaceEvents } from "../workspaceEvents";
 import { callBlock, daemonBlocks } from "./daemon";
 import { fsStat, type FileStat } from "./fs";
 import { ImageViewer } from "./viewers";
+import { px } from "../uiScale";
 
 export type Action = { method: string; args: Record<string, unknown> };
 export type ListEntry = { label: string; detail?: string; action?: Action };
@@ -183,7 +184,7 @@ function ImageItem(props: { path: string }) {
     fsStat(props.path).then((value) => stat.set(value), (error) => failure.set(errorText(error)));
   });
   return (
-    <View style={{ height: 240, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" }}>
+    <View style={{ height: px(240), borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" }}>
       <If when={stat()} else={<Text style={{ padding: space.base, color: colors.muted, fontSize: fontSize.sm }}>{failure() || props.path}</Text>}>
         <ImageViewer path={props.path} stat={stat()!} />
       </If>
@@ -200,7 +201,7 @@ function TreeRows(props: { nodes: TreeNode[]; depth: number; testID: string; dis
             testID={`${props.testID}-${index()}`}
             disabled={props.disabled || !node().action}
             onPress={() => { const act = node().action; if (act) props.onAction(act); }}
-            style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: 24, paddingLeft: space.base + props.depth * 14, borderRadius: radius.base }}
+            style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: px(24), paddingLeft: space.base + props.depth * px(14), borderRadius: radius.base }}
           >
             {node().icon && node().icon! in ICONS
               ? <Icon name={node().icon as IconName} size={layout.iconSm} color={colors.muted} />
@@ -219,13 +220,13 @@ function TreeRows(props: { nodes: TreeNode[]; depth: number; testID: string; dis
   );
 }
 
-const markdownStyles = {
+const markdownStyles = () => ({
   root: { color: colors.foreground, fontSize: fontSize.base, gap: space.cozy },
   link: { color: colors.primary },
   code: { fontFamily: font.mono, backgroundColor: colors.accent },
   codeBlock: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md },
   codeBlockCode: { fontFamily: font.mono, padding: space.comfy },
-};
+});
 
 /** Draws a view's items. */
 export function ViewItems(props: {
@@ -266,19 +267,19 @@ export function ViewItems(props: {
               </Text>
             );
           case "markdown":
-            return <TextView testID={key()} markdown={current.text} selectable styles={markdownStyles} />;
+            return <TextView testID={key()} markdown={current.text} selectable styles={markdownStyles()} />;
           case "code":
-            return <TextView testID={key()} markdown={"```" + current.language + "\n" + current.text.replace(/```/g, "``\u200b`") + "\n```"} selectable styles={markdownStyles} />;
+            return <TextView testID={key()} markdown={"```" + current.language + "\n" + current.text.replace(/```/g, "``\u200b`") + "\n```"} selectable styles={markdownStyles()} />;
           case "list":
             return (
-              <View testID={key()} style={{ gap: 2 }}>
+              <View testID={key()} style={{ gap: px(2) }}>
                 <Each of={current.items}>
                   {(entry, row) => (
                     <Pressable
                       testID={`${key()}-${row()}`}
                       disabled={props.busy || !entry().action}
                       onPress={() => { const act = entry().action; if (act) props.onAction(act); }}
-                      style={{ flexDirection: "row", gap: space.base, paddingVertical: 3, borderBottomWidth: 1, borderColor: colors.border }}
+                      style={{ flexDirection: "row", gap: space.base, paddingVertical: px(3), borderBottomWidth: 1, borderColor: colors.border }}
                     >
                       <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.base }}>{entry().label}</Text>
                       <If when={entry().detail}>
@@ -290,19 +291,19 @@ export function ViewItems(props: {
               </View>
             );
           case "table": {
-            const cell = { flex: 1, minWidth: 80, paddingHorizontal: space.base, paddingVertical: 3 };
+            const cell = () => ({ flex: 1, minWidth: px(80), paddingHorizontal: space.base, paddingVertical: px(3) });
             return (
               <View testID={key()} style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: "hidden" }}>
                 <View style={{ flexDirection: "row", backgroundColor: colors.surface }}>
                   <Each of={current.columns}>
-                    {(column) => <Text class="truncate" style={{ ...cell, color: colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>{column()}</Text>}
+                    {(column) => <Text class="truncate" style={{ ...cell(), color: colors.muted, fontSize: fontSize.sm, fontWeight: 600 }}>{column()}</Text>}
                   </Each>
                 </View>
                 <Each of={current.rows}>
                   {(row) => (
                     <View style={{ flexDirection: "row", borderTopWidth: 1, borderColor: colors.border }}>
                       <Each of={row()}>
-                        {(value) => <Text class="truncate" style={{ ...cell, color: colors.foreground, fontSize: fontSize.sm, fontFamily: font.mono }}>{value()}</Text>}
+                        {(value) => <Text class="truncate" style={{ ...cell(), color: colors.foreground, fontSize: fontSize.sm, fontFamily: font.mono }}>{value()}</Text>}
                       </Each>
                     </View>
                   )}
@@ -330,7 +331,7 @@ export function ViewItems(props: {
                   autoCorrect={false}
                   autoCapitalize="none"
                   onChange={({ value }) => props.onInput(name, value)}
-                  style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.base, paddingVertical: 4 }}
+                  style={{ color: colors.foreground, fontSize: fontSize.base, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.base, paddingVertical: px(4) }}
                 />
               </View>
             );
@@ -445,7 +446,7 @@ export function PackageBlockView(props: { blockId: string; title: string; testID
   if (props.compact) {
     // In the sidebar: no header of its own, and a height of its own.
     return (
-      <Scroll testID={props.testID} style={{ maxHeight: 360 }} contentStyle={{ paddingHorizontal: space.base, paddingBottom: space.cozy, gap: space.cozy }}>
+      <Scroll testID={props.testID} style={{ maxHeight: px(360) }} contentStyle={{ paddingHorizontal: space.base, paddingBottom: space.cozy, gap: space.cozy }}>
         {body()}
       </Scroll>
     );
@@ -453,7 +454,7 @@ export function PackageBlockView(props: { blockId: string; title: string; testID
 
   return (
     <View testID={props.testID} style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, height: 30, paddingHorizontal: space.comfy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, height: px(30), paddingHorizontal: space.comfy, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
         <Icon name="package" size={layout.iconSm} color={colors.muted} />
         <Text testID={props.testID + "-title"} class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm }}>
           {view()?.title ?? title()}

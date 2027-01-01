@@ -7,6 +7,7 @@ import { WorkspaceHost } from "outpost-native";
 import { IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
+import { px } from "./uiScale";
 
 /** How much one slide reads. */
 export const LARGE_CHUNK = 256 * 1024;
@@ -493,10 +494,10 @@ export function createLargeFile(path: string, onError: (error: unknown) => void)
   };
 }
 
-const bar = { flexDirection: "row" as const, alignItems: "center" as const, gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.cozy };
-const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
-const accent = { color: colors.primary, fontSize: fontSize.sm };
-const field = { width: 140, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: 2, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, backgroundColor: colors.background, color: colors.foreground };
+const bar = () => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: space.base, paddingHorizontal: space.comfy, paddingVertical: space.cozy });
+const button = () => ({ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base });
+const accent = () => ({ color: colors.primary, fontSize: fontSize.sm });
+const field = () => ({ width: px(140), fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: px(2), borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, backgroundColor: colors.background, color: colors.foreground });
 
 export function LargeFileView(props: {
   file: LargeFile;
@@ -516,7 +517,7 @@ export function LargeFileView(props: {
   const blocked = () => Boolean(file.info().recoverable || file.info().stale_journal);
   return (
     <View testID="large-file" style={{ flex: 1, minHeight: 0 }}>
-      <View style={{ ...bar, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+      <View style={{ ...bar(), backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
         <Text testID="large-file-position" style={{ color: colors.muted, fontSize: fontSize.sm, flex: 1 }}>
           {`${file.position()}${file.info().dirty ? " · unsaved" : ""}`}
         </Text>
@@ -531,7 +532,7 @@ export function LargeFileView(props: {
             const line = Number(lineQuery());
             if (line > 0) perform(file.goToLine(line));
           }}
-          style={field}
+          style={field()}
         />
         <Input
           testID="large-file-find"
@@ -543,7 +544,7 @@ export function LargeFileView(props: {
             file.resetSearch();
           }}
           onSubmit={() => perform(file.find(findQuery()))}
-          style={field}
+          style={field()}
         />
         <IconButton testID="large-file-find-previous" icon="chevron-up" label={t("ui.previousMatch")} size={layout.controlSm} iconSize={layout.iconSm} disabled={!findQuery()} onPress={() => perform(file.find(findQuery(), true))} />
         <IconButton testID="large-file-find-next" icon="chevron-down" label={t("ui.nextMatch")} size={layout.controlSm} iconSize={layout.iconSm} disabled={!findQuery()} onPress={() => perform(file.find(findQuery()))} />
@@ -553,22 +554,22 @@ export function LargeFileView(props: {
         <IconButton testID="large-file-save" icon="save" label={t("menu.save")} color={file.info().dirty && !blocked() ? colors.primary : undefined} disabled={!file.info().dirty || blocked()} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(file.save())} />
       </View>
       <If when={file.info().recoverable}>
-        <View testID="large-file-recovery" style={{ ...bar, backgroundColor: colors.warningBg }}>
+        <View testID="large-file-recovery" style={{ ...bar(), backgroundColor: colors.warningBg }}>
           <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>
             {`This file has ${file.info().recoverable} unsaved ${file.info().recoverable === 1 ? "edit" : "edits"} from an earlier session.`}
           </Text>
-          <Button testID="large-file-recover" accessibilityLabel="Recover edits" onPress={() => perform(file.recover())} style={button}><Text style={accent}>Recover</Text></Button>
-          <Button testID="large-file-discard" accessibilityLabel="Discard edits" onPress={() => perform(file.discard())} style={button}><Text style={accent}>Discard</Text></Button>
+          <Button testID="large-file-recover" accessibilityLabel="Recover edits" onPress={() => perform(file.recover())} style={button()}><Text style={accent()}>Recover</Text></Button>
+          <Button testID="large-file-discard" accessibilityLabel="Discard edits" onPress={() => perform(file.discard())} style={button()}><Text style={accent()}>Discard</Text></Button>
         </View>
       </If>
       <If when={file.info().stale_journal}>
-        <View testID="large-file-stale" style={{ ...bar, backgroundColor: colors.warningBg }}>
+        <View testID="large-file-stale" style={{ ...bar(), backgroundColor: colors.warningBg }}>
           <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>Unsaved edits from an earlier session no longer fit this file, which changed since.</Text>
-          <Button testID="large-file-discard" accessibilityLabel="Discard edits" onPress={() => perform(file.discard())} style={button}><Text style={accent}>Discard</Text></Button>
+          <Button testID="large-file-discard" accessibilityLabel="Discard edits" onPress={() => perform(file.discard())} style={button()}><Text style={accent()}>Discard</Text></Button>
         </View>
       </If>
       <If when={file.lossy() || file.info().read_only}>
-        <View testID="large-file-readonly" style={{ ...bar, backgroundColor: colors.warningBg }}>
+        <View testID="large-file-readonly" style={{ ...bar(), backgroundColor: colors.warningBg }}>
           <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>
             {file.lossy() ? "This part of the file is not UTF-8, so it is shown read-only." : "This file is read-only."}
           </Text>

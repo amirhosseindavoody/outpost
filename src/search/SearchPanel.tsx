@@ -8,6 +8,7 @@ import { colors, font, fontSize, layout, radius, space, styles } from "../theme"
 import { PanelHeader } from "../ui";
 import { searchRows, type SearchRow } from "./matches";
 import type { SearchState } from "./state";
+import { px } from "../uiScale";
 
 /** The search box, its choices and the results, in the sidebar or the dialog. */
 export function SearchPanel(props: {
@@ -34,7 +35,7 @@ export function SearchPanel(props: {
   const option = (testID: string, mark: string, label: string, on: { (): boolean; set(next: boolean): void }) => (
     <Button testID={testID} accessibilityLabel={label} tooltip={label} accessibilityState={{ selected: on() }} onPress={() => on.set(!on())}
       hoverStyle={{ backgroundColor: on() ? colors.primaryBg : colors.accent }}
-      style={{ height: 20, minWidth: 20, paddingHorizontal: 3, borderRadius: radius.base, alignItems: "center", justifyContent: "center", backgroundColor: on() ? colors.primaryBg : "transparent" }}>
+      style={{ height: px(20), minWidth: px(20), paddingHorizontal: px(3), borderRadius: radius.base, alignItems: "center", justifyContent: "center", backgroundColor: on() ? colors.primaryBg : "transparent" }}>
       <Text style={{ color: on() ? colors.primary : colors.muted, fontSize: fontSize.label, fontFamily: font.mono }}>{mark}</Text>
     </Button>
   );
@@ -72,7 +73,7 @@ export function SearchPanel(props: {
             iconSize={layout.iconXs}
             onPress={() => replaceOpen.set(!replaceOpen())}
           />
-          <View style={{ flex: 1, minWidth: 0, height: 28, flexDirection: "row", alignItems: "center", gap: 1, paddingRight: 3, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }}>
+          <View style={{ flex: 1, minWidth: 0, height: px(28), flexDirection: "row", alignItems: "center", gap: 1, paddingRight: px(3), backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }}>
             <Input
               testID="ws-search-query"
               ref={(ref) => { queryInputRef = ref; }}
@@ -100,13 +101,13 @@ export function SearchPanel(props: {
               autoCapitalize="none"
               onChange={({ value }) => replacement.set(value)}
               onSubmit={() => { void props.search.previewReplace(); }}
-              style={[styles.compactInput, { flex: 1, minWidth: 0, height: 26 }]}
+              style={[styles.compactInput, { flex: 1, minWidth: 0, height: px(26) }]}
             />
             <Button
               testID="ws-replace-preview-btn"
               disabled={!query() || previewing()}
               onPress={() => { void props.search.previewReplace(); }}
-              style={{ height: 26, paddingHorizontal: space.base, borderRadius: radius.base, backgroundColor: colors.selected, justifyContent: "center" }}
+              style={{ height: px(26), paddingHorizontal: space.base, borderRadius: radius.base, backgroundColor: colors.selected, justifyContent: "center" }}
             >
               <Text style={{ color: colors.foreground, fontSize: fontSize.label, fontWeight: 500 }}>
                 {previewing() ? "…" : "Preview"}
@@ -132,7 +133,7 @@ export function SearchPanel(props: {
               autoCorrect={false}
               autoCapitalize="none"
               onChange={({ value }) => includeText.set(value)}
-              style={[styles.compactInput, { height: 24 }]}
+              style={[styles.compactInput, { height: px(24) }]}
             />
             <Input
               testID="ws-search-exclude"
@@ -141,7 +142,7 @@ export function SearchPanel(props: {
               autoCorrect={false}
               autoCapitalize="none"
               onChange={({ value }) => excludeText.set(value)}
-              style={[styles.compactInput, { height: 24 }]}
+              style={[styles.compactInput, { height: px(24) }]}
             />
           </View>
         </If>
@@ -166,7 +167,7 @@ export function SearchPanel(props: {
       </View>
 
       <Scroll testID="ws-search-results" style={{ flex: 1, minHeight: 0 }}>
-        <View style={{ padding: space.cozy, gap: 2 }}>
+        <View style={{ padding: space.cozy, gap: px(2) }}>
           <Each of={rows()} key={(row) => `${row.kind}:${row.id}`}>
             {(row) => {
               const now = row();
@@ -177,7 +178,7 @@ export function SearchPanel(props: {
                     testID={`ws-search-match-${now.id}`}
                     onPress={() => { void props.onOpenMatch({ path: match().path, line: match().line, column: match().column }); }}
                     hoverStyle={{ backgroundColor: colors.accent }}
-                    style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingLeft: space.wide + (now.depth - 1) * space.section, paddingRight: space.snug, paddingVertical: 3, borderRadius: radius.base }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingLeft: space.wide + (now.depth - 1) * space.section, paddingRight: space.snug, paddingVertical: px(3), borderRadius: radius.base }}
                   >
                     <Text style={{ color: colors.subtle, fontFamily: font.mono, fontSize: fontSize.label }}>{match().line}:{match().column}</Text>
                     <Text class="truncate" style={{ flex: 1, color: colors.muted, fontFamily: font.mono, fontSize: fontSize.label }}>{match().snippet.trim()}</Text>

@@ -69,12 +69,10 @@ import { gitEntryStatus, type GitStatusSnapshot } from "./src/gitTree";
 import { languageChoices } from "./src/languages";
 import {
   WORKSPACE_SETTINGS_FILE,
-  clampZoom,
   isHiddenEntry,
   isPlainObject,
   resolveEffectiveSettings,
   tryParseJsonObject,
-  validZoom,
   type ConfigPayload,
   type KeybindingContext,
 } from "./src/settings";
@@ -178,6 +176,7 @@ import { emacsBindings, extrasStatus } from "./src/editorExtras";
 import { isMarkdownFile } from "./src/MarkdownPreview";
 import { isLatexFile, LatexPreview } from "./src/documents/LatexPreview";
 import { PreviewBlock, previewBlockId, previewTarget } from "./src/blocks/PreviewBlock";
+import { keepPageWidth, pageWidth } from "./src/markdown/pageWidth";
 import { MarkdownContents } from "./src/markdown/Contents";
 import { containerIdFromHost } from "./src/devcontainer";
 import { createDevcontainers } from "./src/state/devcontainers";
@@ -195,6 +194,8 @@ import {
   clampSize,
   readResizeSize,
 } from "./src/panelSize";
+import { px, textPx, unscaled } from "./src/uiScale";
+import { createZooms } from "./src/state/zoom";
 
 type Entry = ExplorerEntry;
 const EXPLORER_FILTER_DELAY_MS = 150;
@@ -469,7 +470,7 @@ function App() {
   });
   const welcome = signal(typeof WorkspaceHost.firstLaunch === "function" && WorkspaceHost.firstLaunch() === true);
   effect(() => {
-    setAnimationStyle(effective().animation); smoothScrolling.set(effective().smoothScrolling);
+    setAnimationStyle(effective().animation); smoothScrolling.set(effective().smoothScrolling); pageWidth.set(effective().previewWidth);
   });
   effect(() => {
     editor.setOpenerOverrides(effective().openers);
@@ -861,19 +862,6 @@ function App() {
         }
       });
     }
-  }
-
-  async function bumpZoom(kind: "uiZoom" | "contentZoom", delta: number) {
-    const current = tryParseJsonObject(clientConfig().json);
-    const appearance = isPlainObject(current.appearance) ? { ...current.appearance } : {};
-    const next = clampZoom((validZoom(appearance[kind]) ?? 100) + delta);
-    if (next === 100) delete appearance[kind];
-    else appearance[kind] = next;
-    const document: Record<string, unknown> = { ...current };
-    if (Object.keys(appearance).length === 0) delete document.appearance;
-    else document.appearance = appearance;
-    const payload: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document)));
-    clientConfig.set(payload);
   }
 
   async function refreshWorkspaceTrust() {
@@ -2445,6 +2433,7 @@ function App() {
     clientConfig.set(JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document))));
   }
 
+  keepPageWidth((width) => { void saveSetting("appearance", "previewWidth", width).catch(reportError); });
   const themes = createThemes({
     packages,
     clientConfig,
@@ -2515,11 +2504,7 @@ function App() {
       if (path && isPreviewable(path)) void openMarkdownPreview(path, true).catch(reportError);
     },
     "markdown-contents": () => { markdownContents.set(!markdownContents()); switchSidebar("explorer"); },
-    "zoom-content-in": () => { void bumpZoom("contentZoom", 10).catch(reportError); },
-    "zoom-content-out": () => { void bumpZoom("contentZoom", -10).catch(reportError); },
-    "zoom-ui-in": () => { void bumpZoom("uiZoom", 10).catch(reportError); },
-    "zoom-ui-out": () => { void bumpZoom("uiZoom", -10).catch(reportError); },
-    "zoom-reset": () => { void bumpZoom("contentZoom", 100 - effective().contentZoom).then(() => bumpZoom("uiZoom", 100 - effective().uiZoom)).catch(reportError); },
+    ...createZooms({ config: clientConfig, zooms: effective, reportError }),
     "select-theme": () => { palette.set("themes"); },
     "select-display-language": () => { palette.set("displayLanguages"); },
     "change-language-mode": () => { palette.set("languages"); },
@@ -3501,7 +3486,7 @@ function App() {
       const key = parsed.key;
       return (
         <View testID={"block-terminal-" + key} style={{ flex: 1, minHeight: 0 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, height: 30, paddingHorizontal: space.base, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.base, height: px(30), paddingHorizontal: space.base, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
             <Icon name="terminal" size={layout.iconSm} color={colors.muted} />
             <Text class="truncate" style={{ flex: 1, color: colors.foreground, fontSize: fontSize.sm }}>{terminalBlocks()[key]?.title ?? key}</Text>
             <If when={terminalActivity()[key]}>
@@ -3727,7 +3712,7 @@ function App() {
                     value={explorerFilter()} placeholder="Filter files" autoCorrect={false} autoCapitalize="none"
                     onChange={({ value }) => setExplorerFilter(value)}
                     onKeyDown={(event) => { if (event.key === "Escape") { setExplorerFilter(""); explorerFilterOpen.set(false); } }}
-                    style={[styles.compactInput, { flex: 1, height: 26 }]} />
+                    style={[styles.compactInput, { flex: 1, height: px(26) }]} />
                   <IconButton testID="clear-explorer-filter" icon="x" label={t("explorer.closeFilter")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { setExplorerFilter(""); explorerFilterOpen.set(false); }} />
                 </View>
               </If>
@@ -3749,7 +3734,7 @@ function App() {
                 </View>
               </If>
               <If when={renaming()}>
-                <View style={{ width: 232, maxWidth: "100%", padding: space.cozy, gap: space.snug }}>
+                <View style={{ width: px(232), maxWidth: "100%", padding: space.cozy, gap: space.snug }}>
                   <Input testID="explorer-rename-input" value={renameName()} autoCorrect={false} autoCapitalize="none" onChange={({ value }) => renameName.set(value)} onSubmit={() => { void renameExplorerEntry(); }} onKeyDown={(event) => { if (event.key === "Escape") cancelRenaming(); }} style={{ width: "100%", minWidth: 0, color: colors.foreground, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
                   <View style={{ flexDirection: "row", gap: space.cozy }}>
                     <Button testID="explorer-rename-save" onPress={() => { void renameExplorerEntry(); }} style={{ alignSelf: "flex-start", padding: space.snug }}><Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{t("menu.save")}</Text></Button>
@@ -3771,7 +3756,7 @@ function App() {
                       autoCapitalize="none"
                       onChange={({ value }) => createName.set(value)}
                       onSubmit={() => { void createExplorerEntry(); }}
-                      style={[styles.compactInput, { flex: 1, height: 26 }]}
+                      style={[styles.compactInput, { flex: 1, height: px(26) }]}
                     />
                     <IconButton testID="explorer-create-save" icon="check" label="Create" disabled={!createName().trim() || busy()} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => { void createExplorerEntry(); }} />
                     <IconButton testID="explorer-create-cancel" icon="x" label="Cancel" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => creating.set(null)} />
@@ -3813,12 +3798,12 @@ function App() {
                                 else toggleExplorerSelection(path());
                               }}
                               hoverStyle={{ backgroundColor: colors.accent }}
-                              style={{ width: 20, height: layout.treeRowHeight, alignItems: "center", justifyContent: "center", borderRadius: radius.sm }}
+                              style={{ width: px(20), height: layout.treeRowHeight, alignItems: "center", justifyContent: "center", borderRadius: radius.sm }}
                             >
                               <View style={{
-                                width: 14,
-                                height: 14,
-                                borderRadius: 3,
+                                width: px(14),
+                                height: px(14),
+                                borderRadius: px(3),
                                 borderWidth: 1,
                                 borderColor: isEntrySelected() ? colors.primary : colors.subtle,
                                 backgroundColor: isEntrySelected() ? colors.primary : "transparent",
@@ -3826,7 +3811,7 @@ function App() {
                                 justifyContent: "center",
                               }}>
                                 <If when={isEntrySelected()}>
-                                  <Icon name="check" size={10} color={colors.foreground} />
+                                  <Icon name="check" size={px(10)} color={colors.foreground} />
                                 </If>
                               </View>
                             </View>
@@ -3866,7 +3851,7 @@ function App() {
                                 void openFile(path(), undefined, !double);
                               }
                             }}
-                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + depth() * TREE_INDENT, paddingRight: space.snug, borderRadius: radius.base, ...(dropFolder() !== null && dropFolder() === path() ? { backgroundColor: colors.selected, borderWidth: 1, borderColor: colors.primary } : {}) }}
+                            style={{ flex: 1, minWidth: 0, height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + depth() * px(TREE_INDENT), paddingRight: space.snug, borderRadius: radius.base, ...(dropFolder() !== null && dropFolder() === path() ? { backgroundColor: colors.selected, borderWidth: 1, borderColor: colors.primary } : {}) }}
                             hoverStyle={{ backgroundColor: colors.accent }}
                             selectedStyle={{ backgroundColor: colors.selected }}
                           >
@@ -3908,12 +3893,12 @@ function App() {
                 onGraphBranch={(name) => { graphBranch.set(name); void loadGraph(100).catch(reportError); }}
                 onCompare={(sha) => { void changes.show(`against:${sha}`); }}
                 graphRows={graphRows()} graphHasMore={graphHasMore()} graphLoading={graphLoading()}
-                graphSelected={graphSelected()} graphCollapsed={graphCollapsed()} graphHeight={graphHeight()}
+                graphSelected={graphSelected()} graphCollapsed={graphCollapsed()} graphHeight={px(graphHeight())}
                 onGraphToggle={() => graphCollapsed.set(!graphCollapsed())}
                 onGraphSelect={(sha) => { void selectGraphCommit(sha).catch(reportError); }}
                 onGraphLoadMore={() => { void loadGraph(Math.min(500, graphLimit() + 100)).catch(reportError); }}
                 onGraphRefresh={() => { void loadGraph(graphLimit()).catch(reportError); }}
-                onGraphResize={(height) => graphHeight.set(clampSize(height, GRAPH_MIN, GRAPH_MAX))} />
+                onGraphResize={(height) => graphHeight.set(clampSize(unscaled(height), GRAPH_MIN, GRAPH_MAX))} />
             </View>
       );
       case "agents": return (
@@ -4007,8 +3992,8 @@ function App() {
               onOpenChange={({ open }) => projectMenuOpen.set(open)}
               placement="bottom"
               align="start"
-              offset={4}
-              popupStyle={popoverStyle({ width: 320, maxHeight: 640 })}
+              offset={px(4)}
+              popupStyle={popoverStyle({ width: px(320), maxHeight: px(640) })}
               trigger={
                 <Button
                   testID="project-switcher"
@@ -4025,7 +4010,7 @@ function App() {
                     gap: space.cozy,
                     paddingHorizontal: space.cozy,
                     borderRadius: radius.base,
-                    maxWidth: 240,
+                    maxWidth: px(240),
                   }}
                 >
                   <Icon name={workspace()?.host ? "server" : "laptop"} size={layout.iconXs} color={colors.muted} />
@@ -4036,7 +4021,7 @@ function App() {
                 </Button>
               }
             >
-              <Appear testID="workspace-rail" style={{ minHeight: 0, maxHeight: 600 }}>
+              <Appear testID="workspace-rail" style={{ minHeight: 0, maxHeight: px(600) }}>
                 <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.snug, paddingBottom: space.cozy, borderBottomWidth: 1, borderColor: colors.border }}>
                   <Text style={{ color: colors.muted, flex: 1, fontSize: fontSize.label, fontWeight: 600 }}>{t("workspaces.title")}</Text>
                   <IconButton
@@ -4048,7 +4033,7 @@ function App() {
                     onPress={() => editWorkspace(null)}
                   />
                 </View>
-                <Scroll style={{ maxHeight: 168, minHeight: 0 }}>
+                <Scroll style={{ maxHeight: px(168), minHeight: 0 }}>
                   <View style={{ paddingVertical: space.snug, gap: space.tight }}>
                     <Each of={workspaces()} key={(item) => item.target}>
                       {(item) => {
@@ -4117,7 +4102,7 @@ function App() {
                     <Text style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.cozy }}>No worktrees</Text>
                   </If>
                   <If when={gitWorktrees().length > 0}>
-                    <Scroll style={{ maxHeight: 168, minHeight: 0 }}>
+                    <Scroll style={{ maxHeight: px(168), minHeight: 0 }}>
                       <View style={{ gap: space.tight }}>
                         <Each of={gitWorktrees()} key={(item) => item.path}>
                           {(item) => {
@@ -4146,16 +4131,16 @@ function App() {
                                       <View
                                         testID={"worktree-dirty-" + name()}
                                         style={{
-                                          minWidth: 14,
-                                          height: 14,
-                                          paddingHorizontal: 3,
-                                          borderRadius: 7,
+                                          minWidth: px(14),
+                                          height: px(14),
+                                          paddingHorizontal: px(3),
+                                          borderRadius: px(7),
                                           backgroundColor: colors.primary,
                                           alignItems: "center",
                                           justifyContent: "center",
                                         }}
                                       >
-                                        <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 700 }}>{item().dirty > 99 ? "99+" : String(item().dirty)}</Text>
+                                        <Text style={{ color: "#ffffff", fontSize: textPx(9), fontWeight: 700 }}>{item().dirty > 99 ? "99+" : String(item().dirty)}</Text>
                                       </View>
                                     </If>
                                     <If when={item().ahead > 0}>
@@ -4204,19 +4189,19 @@ function App() {
                           checked={worktreeCreateBranch()}
                           onChange={({ checked }) => worktreeCreateBranch.set(checked)}
                           trackStyle={{
-                            width: 36,
-                            height: 20,
-                            borderRadius: 10,
-                            padding: 2,
+                            width: px(36),
+                            height: px(20),
+                            borderRadius: px(10),
+                            padding: px(2),
                             justifyContent: "center",
                             backgroundColor: worktreeCreateBranch() ? colors.primary : colors.selected,
                             borderWidth: 1,
                             borderColor: worktreeCreateBranch() ? colors.primary : colors.border,
                           }}
                           thumbStyle={{
-                            width: 14,
-                            height: 14,
-                            borderRadius: 7,
+                            width: px(14),
+                            height: px(14),
+                            borderRadius: px(7),
                             backgroundColor: colors.foreground,
                             transform: [{ translateX: worktreeCreateBranch() ? 16 : 0 }],
                           }}
@@ -4258,14 +4243,14 @@ function App() {
               accessibilityLabel={t("command.searchOrRun")}
               onPress={() => showPalette("commands")}
               tooltip={
-                <Tooltip placement="bottom" offset={4} style={styles.tooltip}>
+                <Tooltip placement="bottom" offset={px(4)} style={styles.tooltip}>
                   <Text style={styles.tooltipText}>Command Palette ({shortcut("commands") || "Ctrl+Shift+P"})</Text>
                 </Tooltip>
               }
               hoverStyle={{ backgroundColor: colors.accent }}
               style={{
                 flexShrink: 1,
-                width: 340,
+                width: px(340),
                 height: layout.controlSm,
                 flexDirection: "row",
                 alignItems: "center",
@@ -4444,14 +4429,14 @@ function App() {
             style={{ flex: 1, minWidth: 0, minHeight: 0 }}
           >
             <ResizablePanel
-              size={sidebarWidth()}
-              minSize={SIDEBAR_MIN}
-              maxSize={SIDEBAR_MAX}
+              size={px(sidebarWidth())}
+              minSize={px(SIDEBAR_MIN)}
+              maxSize={px(SIDEBAR_MAX)}
               fixed
               visible={sidebarVisible() && leftStack().length > 0}
               onResize={(event) => {
                 const size = readResizeSize(event);
-                if (size !== null) sidebarWidth.set(clampSize(size, SIDEBAR_MIN, SIDEBAR_MAX));
+                if (size !== null) sidebarWidth.set(clampSize(unscaled(size), SIDEBAR_MIN, SIDEBAR_MAX));
               }}
             >
           <View testID="sidebar-panel" style={{
@@ -4554,14 +4539,14 @@ function App() {
                 </ResizablePanel>
                 <ResizablePanel
                   visible={!panelHidden() && modules().terminal}
-                  size={terminalOpen() ? terminalHeight() : TERMINAL_COLLAPSED}
-                  minSize={terminalOpen() ? TERMINAL_MIN : TERMINAL_COLLAPSED}
-                  maxSize={terminalOpen() ? TERMINAL_MAX : TERMINAL_COLLAPSED}
+                  size={px(terminalOpen() ? terminalHeight() : TERMINAL_COLLAPSED)}
+                  minSize={px(terminalOpen() ? TERMINAL_MIN : TERMINAL_COLLAPSED)}
+                  maxSize={px(terminalOpen() ? TERMINAL_MAX : TERMINAL_COLLAPSED)}
                   fixed
                   onResize={(event) => {
                     if (!terminalOpen()) return;
                     const size = readResizeSize(event);
-                    if (size !== null) terminalHeight.set(clampSize(size, TERMINAL_MIN, TERMINAL_MAX));
+                    if (size !== null) terminalHeight.set(clampSize(unscaled(size), TERMINAL_MIN, TERMINAL_MAX));
                   }}
                 >
             <Each of={[workspaceGeneration()]} key={(generation) => generation}>
@@ -4590,14 +4575,14 @@ function App() {
               </ResizablePanelGroup>
             </ResizablePanel>
             <ResizablePanel
-              size={viewLayout().width}
-              minSize={SIDEBAR_MIN}
-              maxSize={SIDEBAR_MAX}
+              size={px(viewLayout().width)}
+              minSize={px(SIDEBAR_MIN)}
+              maxSize={px(SIDEBAR_MAX)}
               fixed
               visible={secondSidebarShown()}
               onResize={(event) => {
                 const size = readResizeSize(event);
-                if (size !== null) setSecondSidebar({ width: clampSize(size, SIDEBAR_MIN, SIDEBAR_MAX) });
+                if (size !== null) setSecondSidebar({ width: clampSize(unscaled(size), SIDEBAR_MIN, SIDEBAR_MAX) });
               }}
             >
               <View testID="second-sidebar" style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: colors.surface, borderLeftWidth: 1, borderColor: colors.border }}>
@@ -4607,7 +4592,7 @@ function App() {
             </ResizablePanel>
           </ResizablePanelGroup>
           <If when={draggingViews() && !secondSidebarShown()}>
-            <View focusable={false} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: viewLayout().width, opacity: dropPlace()?.kind === "second" ? 1 : 0.3 }}>
+            <View focusable={false} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: px(viewLayout().width), opacity: dropPlace()?.kind === "second" ? 1 : 0.3 }}>
               <DropHighlight side={null} testID="view-drop-second" />
             </View>
           </If>
@@ -4716,8 +4701,8 @@ function App() {
                 onOpenChange={({ open }) => goToLineOpen.set(open)}
                 placement="top"
                 align="end"
-                offset={4}
-                popupStyle={popoverStyle({ width: 180 })}
+                offset={px(4)}
+                popupStyle={popoverStyle({ width: px(180) })}
                 trigger={<StatusItem testID="status-cursor" label={t("status.goToLine")} text={cursorLabel()} onPress={() => { /* keeps it enabled: the popover hears the press itself */ }} />}
               >
                 <Input testID="go-to-line" autoFocus value={goToLineText()} placeholder={t("status.goToLineHint")}

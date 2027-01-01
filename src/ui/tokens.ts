@@ -10,6 +10,7 @@
 
 import { reduceMotion, signal } from "nsh";
 import { colors, font, fontSize, layout, radius, space, styles } from "../theme";
+import { px, scaled } from "../uiScale";
 
 export { colors, font, fontSize, layout, radius, space, styles };
 
@@ -121,7 +122,7 @@ export function paneCard(style: PaneStyle) {
   return style === "compact"
     ? {}
     : {
-        margin: 4,
+        margin: px(4),
         borderRadius: radius.lg,
         borderWidth: 1,
         borderColor: colors.border,
@@ -135,9 +136,7 @@ export const scrim = "rgba(40, 42, 48, 0.28)";
 
 /** Sizes the `ui` controls share. */
 export const size = {
-  button: { sm: 22, md: 26, lg: 30 },
-  row: 32,
-  panelPadding: 6,
-  switch: { w: 36, h: 20, knob: 14 },
-  segmented: 26,
-} as const;
+  button: scaled({ sm: 22, md: 26, lg: 30 }),
+  switch: scaled({ w: 36, h: 20, knob: 14 }),
+  get segmented() { return px(26); },
+};

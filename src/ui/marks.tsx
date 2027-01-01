@@ -4,6 +4,7 @@
 import { View } from "nsh";
 import type { Activity } from "../state/activity";
 import { animationStyle, colors, duration, motion } from "./tokens";
+import { px } from "../uiScale";
 
 export type { Activity };
 
@@ -46,14 +47,14 @@ export function StatusDot(props: { activity: Activity; size?: number; testID?: s
 export function WorkingDots(props: { testID?: string; color?: string }) {
   const still = () => animationStyle() === "off";
   return (
-    <View testID={props.testID} style={{ flexDirection: "row", gap: 4, alignItems: "center", height: 10 }}>
+    <View testID={props.testID} style={{ flexDirection: "row", gap: px(4), alignItems: "center", height: px(10) }}>
       <Each of={[0, 1, 2]} key={(i) => String(i)}>
         {(i) => (
           <View
             style={{
-              width: 5,
-              height: 5,
-              borderRadius: 2.5,
+              width: px(5),
+              height: px(5),
+              borderRadius: px(2.5),
               backgroundColor: props.color ?? colors.muted,
               animationName: still() ? undefined : "bounce",
               animationDuration: 1000,

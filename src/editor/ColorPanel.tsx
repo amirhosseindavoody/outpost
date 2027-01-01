@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { colors, fontSize, radius, space } from "../theme";
 import { PanelFrame, Scrim } from "../ui";
 import { SWATCH, findColors, hexOf, parseColor, swatches, writeLike, type ColorText } from "./colors";
+import { px } from "../uiScale";
 
 type Chosen = { path: string; color: ColorText; anchor: EditorBounds["pageBounds"] };
 
@@ -56,7 +57,7 @@ export function createColorTools(host: { editor: FileEditorState; enabled: () =>
       for (const color of found.filter((item) => item.range.start.line === line)) {
         const box = (await ref.rangeBounds(color.range))[0]?.bounds;
         // The square is the first part of the color's box.
-        if (box && point.x >= box.origin.x && point.x < box.origin.x + SWATCH) return show(path, color);
+        if (box && point.x >= box.origin.x && point.x < box.origin.x + px(SWATCH)) return show(path, color);
       }
     },
     /** Writes the picked color over the one in the text, in its notation. */
@@ -87,7 +88,7 @@ export function ColorPanel(props: { tools: ColorTools }) {
     <Overlay onCancel={close} style={{ left: 0, right: 0, top: 0, bottom: 0 }}>
       <Scrim testID="color-backdrop" clear onPress={close} />
       <View style={{ position: "absolute", left: Math.max(space.base, chosen.anchor.origin.x), top: chosen.anchor.origin.y + chosen.anchor.size.height + space.snug }}>
-        <PanelFrame testID="color-panel" width={232} padding={space.base}>
+        <PanelFrame testID="color-panel" width={px(232)} padding={space.base}>
           <ColorPicker testID="color-picker" value={value()} onChange={(event) => value.set(event.value)} onChangeEnd={(event) => { value.set(event.value); props.tools.change(event.formatted); }}
             style={{ gap: space.base }}>
             <ColorArea testID="color-area" class="h-32" panelClass="flex-1 rounded-md" thumbClass={thumb} fillThumb />
@@ -96,7 +97,7 @@ export function ColorPanel(props: { tools: ColorTools }) {
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
               <ColorSwatch class="size-6 rounded" checkerboardColor={colors.border} />
               <ColorField testID="color-field" accessibilityLabel={t("color.value")} class={`text-[${colors.foreground}] text-[${fontSize.sm}px]`}
-                style={{ flex: 1, height: 24, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.snug }} />
+                style={{ flex: 1, height: px(24), borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.snug }} />
             </View>
           </ColorPicker>
         </PanelFrame>

@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { MarkdownPreview } from "../MarkdownPreview";
 import { colors, fontSize, space } from "../theme";
 import { Button, ButtonRow, PanelFrame, Scrim } from "../ui";
+import { px, textPx } from "../uiScale";
 
 export type Release = {
   current: string;
@@ -102,11 +103,11 @@ export function UpdatePanel(props: { updates: Updates; shown: Shown; onError: (f
   return (
     <Overlay onCancel={updates.close} style={{ left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: space.group }}>
       <Scrim testID="update-backdrop" />
-      <PanelFrame testID="update" width={560} maxWidth="100%" elevation="dialog" padding={space.wide}>
-        <Text testID="update-title" style={{ color: colors.foreground, fontSize: 18, fontWeight: 600 }}>
+      <PanelFrame testID="update" width={px(560)} maxWidth="100%" elevation="dialog" padding={space.wide}>
+        <Text testID="update-title" style={{ color: colors.foreground, fontSize: textPx(18), fontWeight: 600 }}>
           {t(props.shown.about === "update" ? "updates.available" : "updates.new", { version: release().version })}
         </Text>
-        <View style={{ height: 320, marginVertical: space.comfy }}>
+        <View style={{ height: px(320), marginVertical: space.comfy }}>
           <If when={release().notes} else={<Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("updates.noNotes")}</Text>}>
             <MarkdownPreview testID="update-notes" path="" markdown={release().notes} onEdit={() => {}} onOpenFile={async () => {}} onError={props.onError} />
           </If>

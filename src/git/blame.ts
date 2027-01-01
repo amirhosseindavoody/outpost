@@ -6,6 +6,7 @@ import type { FileEditorState } from "../FileEditor";
 import { t } from "../i18n";
 import { colors, fontSize } from "../theme";
 import { git, type Blame, type BlameCommit } from "./client";
+import { px } from "../uiScale";
 
 /** How long after a keystroke the file is blamed again. */
 const TYPING_PAUSE = 600;
@@ -62,7 +63,7 @@ export function blameDecorations(blame: Blame): EditorDecoration[] {
         label: line === run.start ? blameLabel(commit) : " ",
         // The box takes its text's color and size from classes only.
         labelClass: `text-[${colors.subtle}] text-[${fontSize.label}px]`,
-        labelStyle: { width: COLUMN_WIDTH, marginRight: 12 },
+        labelStyle: { width: px(COLUMN_WIDTH), marginRight: px(12) },
       });
     }
   }

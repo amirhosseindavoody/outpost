@@ -14,19 +14,19 @@ import { colors, fontSize, layout, space } from "./tokens";
 export function PanelHeader(props: { title: string; testID?: string; /** The view of the sidebar that this is the header of. */ view?: SidebarView; children?: JSX.Element }) {
   const title = () => <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 600, ...rtlLabel }}>{props.title}</Text>;
   const symbols = () => <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight }}>{props.children}</View>;
-  const bar = {
+  const bar = () => ({
     height: layout.sidebarHeaderHeight,
     paddingLeft: space.section,
     paddingRight: space.base,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-  } as const;
+  } as const);
   const view = props.view;
-  if (!view) return <View testID={props.testID} style={bar}>{title()}{symbols()}</View>;
+  if (!view) return <View testID={props.testID} style={bar()}>{title()}{symbols()}</View>;
   return (
     <View testID={props.testID ?? "view-header-" + view} dragValue={{ views: [view] }} dragPreview={<ViewChip views={[view]} />}
-      {...holdMenu((at) => openViewMenu([view], at))} style={{ ...bar, paddingLeft: 0 }}>
+      {...holdMenu((at) => openViewMenu([view], at))} style={{ ...bar(), paddingLeft: 0 }}>
       <If when={isStacked(view)} else={<View style={{ flex: 1, minWidth: 0, paddingLeft: space.section }}>{title()}</View>}>
         <View testID={"view-fold-" + view} role="button" focusable
           accessibilityLabel={t(isFolded(view) ? "view.unfold" : "view.fold", { name: props.title })}

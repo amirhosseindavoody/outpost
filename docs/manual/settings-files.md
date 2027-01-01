@@ -64,8 +64,9 @@ The column **Workspace** tells you if you can also use the setting in `.outpost/
 | `appearance.animation` | `snappy` | `natural` or `off` | No |
 | `appearance.panes` | `comfortable` | `compact` removes the space around the groups | No |
 | `appearance.smoothScrolling` | `false` | The content moves smoothly when you turn the mouse wheel. On Linux, it moves smoothly without this | No |
-| `appearance.uiZoom` | `100` | Size of the text in the status bar, from 80 to 200 | No |
-| `appearance.contentZoom` | `100` | Size of the text in the editor and the terminals, from 80 to 200 | No |
+| `appearance.uiZoom` | `100` | Size of the full window in percent, from 80 to 200 | No |
+| `appearance.contentZoom` | `100` | Size of the content in percent: the editor, the Markdown page and the terminals, from 80 to 200 | No |
+| `appearance.previewWidth` | | Width of a Markdown page, 240 or more. Without this, the page fills its tab | No |
 | `theme` | `light` | Name of the theme | No |
 | `locale` | `auto` | Language of the window: `en`, `de`, `fa`, `zh-Hans` or `zh-Hant` | No |
 | `notifications.agents` | `true` | Shows a notification when an agent asks for permission | No |
