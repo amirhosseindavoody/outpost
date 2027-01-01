@@ -6,4 +6,5 @@ export { Appear, DropHighlight, Kbd, PanelFrame, PanelRow, popoverStyle, Scrim, 
 export { Segmented, Switch, Tick, type SegmentOption } from "./controls";
 export { activityColor, StatusDot, WorkingDots, type Activity } from "./marks";
 export { PanelHeader } from "./header";
+export { hint } from "./hint";
 export { StatusItem } from "./status";

@@ -1762,7 +1762,7 @@ export function FileEditor(props: {
     renameSymbol: () => Promise<void>;
     showCodeActions: () => Promise<void>;
     organizeImports: () => Promise<string | undefined>;
-    problemLines: (path: string) => number[];
+    problems: (path: string) => ReturnType<ReturnType<typeof createLanguageTools>["items"]>;
     showHover: () => Promise<void>;
   }) => void;
   onWorkspaceFilesMutated?: (paths: string[]) => void;
@@ -1808,7 +1808,7 @@ export function FileEditor(props: {
     renameSymbol: () => tools.startRename(),
     showCodeActions: () => tools.triggerCodeActions(),
     organizeImports: () => tools.organizeImports(),
-    problemLines: (path) => tools.items(path).map((item) => item.range.start.line),
+    problems: (path) => tools.items(path),
     showHover: () => hoverAtCaret(editor, tools),
   });
   const form = signal<"new" | "save-as" | null>(null);

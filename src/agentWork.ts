@@ -127,6 +127,29 @@ export function diffStats(diff: string): { additions: number; deletions: number 
   return { additions, deletions };
 }
 
+type Touched = { path: string; label: string; status: ChangeStatus; diff?: string; additions: number; deletions: number };
+const touched = new WeakMap<TranscriptItem, { root: string; files: Touched[] }>();
+
+/** The files one call changed. A row that didn't change is read once. */
+function touchedFiles(item: Extract<TranscriptItem, { kind: "tool" }>, root: string): Touched[] {
+  const known = touched.get(item);
+  if (known?.root === root) return known.files;
+  const files: Touched[] = [];
+  const paths = item.locations.length > 0 ? item.locations : item.diff ? diffPaths(item.diff) : [];
+  for (const path of paths) {
+    const label = workspaceRelative(path, root);
+    if (!label) continue;
+    const diff = item.diff ? diffForPath(item.diff, path, paths, label) : undefined;
+    let status: ChangeStatus;
+    if (item.toolKind === "delete" || (diff && diffDeletesFile(diff))) status = "deleted";
+    else if (item.toolKind === "move") status = "moved";
+    else status = diff && diffCreatesFile(diff) ? "added" : "modified";
+    files.push({ path, label, status, diff, ...(diff ? diffStats(diff) : { additions: 0, deletions: 0 }) });
+  }
+  touched.set(item, { root, files });
+  return files;
+}
+
 /**
  * Files the agent changed, in the order it first touched them. Failed and
  * still pending (not yet approved) tool calls are left out; a running one
@@ -137,18 +160,9 @@ export function changedFiles(items: readonly TranscriptItem[], root: string): Ch
   for (const item of items) {
     if (item.kind !== "tool" || !FILE_KINDS.has(item.toolKind)) continue;
     if (item.status === "failed" || item.status === "pending") continue;
-    const paths = item.locations.length > 0 ? item.locations : item.diff ? diffPaths(item.diff) : [];
-    for (const path of paths) {
-      const label = workspaceRelative(path, root);
-      if (!label) continue;
-      const diff = item.diff ? diffForPath(item.diff, path, paths, label) : undefined;
-      let status: ChangeStatus;
-      if (item.toolKind === "delete" || (diff && diffDeletesFile(diff))) status = "deleted";
-      else if (item.toolKind === "move") status = "moved";
-      else status = diff && diffCreatesFile(diff) ? "added" : "modified";
+    for (const { path, label, status, diff, ...stats } of touchedFiles(item, root)) {
       const entry = files.get(label);
       const edit: FileEdit = { toolId: item.id, title: item.title, diff, running: item.status === "in_progress" };
-      const stats = diff ? diffStats(diff) : { additions: 0, deletions: 0 };
       if (!entry) {
         files.set(label, { path, label, status, additions: stats.additions, deletions: stats.deletions, edits: [edit] });
         continue;
@@ -195,6 +209,15 @@ export function webLinks(markdown: string): { url: string; label: string }[] {
   return links;
 }
 
+const replies = new WeakMap<TranscriptItem, { blocks: ReturnType<typeof codeBlocks>; links: ReturnType<typeof webLinks> }>();
+
+/** A reply's code and links. A row that didn't change is read once. */
+function replyParts(item: Extract<TranscriptItem, { kind: "assistant" }>) {
+  let parts = replies.get(item);
+  if (!parts) replies.set(item, parts = { blocks: codeBlocks(item.text), links: webLinks(item.text) });
+  return parts;
+}
+
 /**
  * What the agent produced: files it created and still exist, code blocks and
  * web links from its replies. Changed files that already existed belong to
@@ -209,7 +232,7 @@ export function agentArtifacts(items: readonly TranscriptItem[], root: string): 
   const links = new Set<string>();
   for (const item of items) {
     if (item.kind !== "assistant") continue;
-    for (const block of codeBlocks(item.text)) {
+    for (const block of replyParts(item).blocks) {
       if (code.has(block.code)) continue;
       code.add(block.code);
       artifacts.push({
@@ -220,7 +243,7 @@ export function agentArtifacts(items: readonly TranscriptItem[], root: string): 
         lines: block.code.split("\n").length,
       });
     }
-    for (const link of webLinks(item.text)) {
+    for (const link of replyParts(item).links) {
       if (links.has(link.url)) continue;
       links.add(link.url);
       artifacts.push({ kind: "link", key: `link:${link.url}`, url: link.url, label: link.label });

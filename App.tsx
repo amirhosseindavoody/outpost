@@ -9,7 +9,8 @@ import { WorkspaceHost } from "outpost-native";
 import type { FileLocation } from "./src/terminal/locations";
 import { TerminalPane, TerminalSession, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
-import { AgentChat, AgentSidebar, agentStatusLabel, sessionTitle } from "./src/AgentManager";
+import { AgentChat, AgentSidebar, agentStatusLabel, sessionTitle } from "./src/agents";
+import { editorContext } from "./src/agents/context";
 import { createStructuredAgents, structuredAgentsAvailable } from "./src/structuredAgents";
 import { AskOverlay } from "./src/AskOverlay";
 import { askAnswer, askMessage, editorAskContext, insertAnswer } from "./src/askContext";
@@ -437,7 +438,7 @@ function App() {
     open: (path) => { void openFile(path).catch(reportError); },
     run: (command, path) => {
       void Promise.resolve(runWindowCommand(command, path, {
-        editor, palette: runCommandById, problems: (file) => editorToolActions?.problemLines(file) ?? [], hover: () => { void editorToolActions?.showHover().catch(reportError); },
+        editor, palette: runCommandById, problems: (file) => (editorToolActions?.problems(file) ?? []).map((item) => item.range.start.line), hover: () => { void editorToolActions?.showHover().catch(reportError); },
       })).catch(reportError);
     },
   });
@@ -1427,7 +1428,14 @@ function App() {
     workspacePath: () => workspace()?.root ?? "",
     workspaceTrust: () => workspaceTrust()?.choice,
     configJson: () => daemonConfig().json,
+    showTerminal,
     reportError,
+  });
+  const agentContext = editorContext({
+    file: () => editor.lastFile(),
+    text: (path) => editor.files().find((item) => item.path === path)?.value ?? "",
+    selection: (path) => editor.selections(path).at(-1) ?? null,
+    problems: (path) => editorToolActions?.problems(path) ?? [],
   });
   const askView = () => structuredAgents.views()[askSessionId() ?? ""];
   const structuredAskNames = () => structuredAgents.picker().map((agent) => agent.name);
@@ -1472,7 +1480,7 @@ function App() {
   async function askAgent(name: string, question: string) {
     if (!structuredAgentsAvailable()) return askTerminalAgent(name, question);
     askSessionId.set(null);
-    const id = await structuredAgents.start({ agent: name, prompt: askMessage(currentAskContext(), question) }, false);
+    const id = await structuredAgents.start({ agent: name, message: { text: askMessage(currentAskContext(), question) } }, false);
     if (id) askSessionId.set(id);
   }
 
@@ -2685,7 +2693,7 @@ function App() {
         label: session.label,
         onSelect: () => {
           const id = session.id;
-          structuredAgents.setDraft(id, mentionText(structuredAgents.drafts()[id] ?? "", targets));
+          structuredAgents.setDraft(id, mentionText(structuredAgents.draftOf(id).text, targets));
           void showDaemonBlock(`agent:${id}`, null).catch(reportError);
         },
       })),
@@ -2727,6 +2735,10 @@ function App() {
     if (besideDock && besideDock !== dockId && editor.openBlocks().includes(besideDock)) editor.split("right", dockId);
     else if (editor.openBlocks().includes(dockId)) editor.select(dockId);
     return "shown";
+  }
+
+  function showTerminal(id: string) {
+    void showDaemonBlock(`terminal:${id}`, null).catch(reportError);
   }
 
   function offerUrl(url: string): Promise<string> {
@@ -3424,7 +3436,12 @@ function App() {
                   onBack={parsed.key ? () => editor.closeBlock(id) : undefined}
                   store={structuredAgents}
                   root={workspace()?.root ?? ""}
+                  host={workspace()?.host ? hostName(workspace()!.host!) : ""}
+                  branch={gitStatus()?.branch ?? ""}
+                  context={agentContext}
                   connected={connectionState() === "connected"}
+                  onShowTerminal={showTerminal}
+                  onError={reportError}
                   onOpenTerminal={(name) => { void agents.start(name); }}
                   onOpenFile={(path) => { void openFile(path); }}
                   onSettings={() => openSettings("daemon", "agents")}
