@@ -1421,6 +1421,7 @@ function App() {
     connected: () => connectionState() === "connected",
     listVisible: () => viewShown("agents") || askOpen(),
     backgroundSessionId: () => askOpen() ? askSessionId() : null,
+    tabSessionIds: () => editor.openBlocks().map(parseBlockId).flatMap((block) => (block?.kind === "agent" && block.key ? [block.key] : [])),
     workspaceRoot: () => {
       const current = workspace();
       return current ? workspaceTargetString(current.root, current.host) : "";
@@ -1439,14 +1440,6 @@ function App() {
   });
   const askView = () => structuredAgents.views()[askSessionId() ?? ""];
   const structuredAskNames = () => structuredAgents.picker().map((agent) => agent.name);
-  const agentChatOpen = () => structuredAgentsAvailable()
-    && viewShown("agents")
-    && structuredAgents.screen() !== "list"
-    && !settingsOpen()
-    && !historyOpen()
-    && !diffs.active()
-    && !searchReplacePreview()
-    && !switchingWorkspace();
 
   function currentAskContext() {
     const path = editor.selected();
