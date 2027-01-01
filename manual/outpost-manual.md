@@ -1,12 +1,12 @@
 # Outpost user manual
 
-Version 0.14.0. https://amirhosseindavoody.github.io/outpost/manual/
+Version 0.14.1. https://amirhosseindavoody.github.io/outpost/manual/
 
 ## Where to start
 
 How to use outpost, from the first start to a full list of shortcuts, commands and settings.
 
-This manual tells you how to use outpost 0.14.0 on Linux, Windows and macOS. Each chapter is about one part of the work.
+This manual tells you how to use outpost 0.14.1 on Linux, Windows and macOS. Each chapter is about one part of the work.
 
 New to outpost? Do these four steps:
 
@@ -366,14 +366,22 @@ To open the dashboard at any time, select **Dashboard: Open** in the command pal
 
 ### Change the size of the text
 
-Use these commands in the command palette:
+You can change the size of the content only, or the size of the full window. The content is the text in the editor, the Markdown page and the terminals.
 
-| Command | What it does |
-| --- | --- |
-| **Increase content zoom** | Makes the text in the editor and in the terminals larger |
-| **Decrease content zoom** | Makes the text in the editor and in the terminals smaller |
-| **Increase UI zoom** | Makes the text in the status bar larger |
-| **Reset zoom** | Sets the size to 100% |
+| Press | On macOS | What it does |
+| --- | --- | --- |
+| <kbd>Ctrl+=</kbd> | <kbd>Cmd+=</kbd> | Makes the content larger |
+| <kbd>Ctrl+-</kbd> | <kbd>Cmd+-</kbd> | Makes the content smaller |
+| <kbd>Ctrl+Shift+=</kbd> | <kbd>Cmd+Shift+=</kbd> | Makes the full window larger |
+| <kbd>Ctrl+Shift+-</kbd> | <kbd>Cmd+Shift+-</kbd> | Makes the full window smaller |
+| <kbd>Ctrl+0</kbd> | <kbd>Cmd+0</kbd> | Sets the two sizes to 100% |
+
+On most keyboards, the key with the equals sign is also the plus key. On Windows, you can also use the plus on the number pad.
+
+Each press changes the size by 10%, from 80% to 200%. The status bar shows a size that is not 100%. Click it there to go back to 100%. outpost keeps the sizes when you close the window.
+
+> [!NOTE]
+> The size of the system menus does not change.
 
 To set an accurate size for the text, see [Settings](#change-a-setting).
 
@@ -749,6 +757,22 @@ Press <kbd>Ctrl+Shift+M</kbd> to go from the text to the page and back.
 The page shows tables, lists with boxes, pictures, code with colors, math and Mermaid diagrams. Click a box in a list to set it. Click a link to open the file.
 
 **Contents** in the explorer shows the headings of the file. Click a heading to go there.
+
+#### Change the width of the page
+
+Drag the left or the right edge of the page. A small mark shows where each edge is. The page stays in the center of the tab, and each Markdown page uses the same width.
+
+To fill the full tab again, drag the edge to the side of the tab. You can also double-click the edge.
+
+#### Look at a picture in the page
+
+Click a picture or a diagram to make it larger. It opens above the window.
+
+- To zoom, press <kbd>Ctrl+=</kbd> or <kbd>Ctrl+-</kbd>. You can also hold <kbd>Ctrl</kbd> and turn the mouse wheel, or use **−** and **+** at the top.
+- To move the picture, drag it.
+- To close it, press <kbd>Escape</kbd> or click next to it.
+
+A click on a picture that is a link opens the link. If the link goes to a picture, the picture becomes larger.
 
 #### Write in the page
 
@@ -1997,6 +2021,11 @@ You can change each shortcut. See [Change a shortcut](#change-a-shortcut).
 | Toggle second sidebar | <kbd>Ctrl+Alt+B</kbd> | <kbd>Cmd+Option+B</kbd> | All parts | `toggleSecondSidebar` |
 | Workspace: Next | <kbd>Ctrl+Alt+Page Down</kbd> | <kbd>Ctrl+Option+Page Down</kbd> | All parts | `workspaceNext` |
 | Workspace: Previous | <kbd>Ctrl+Alt+Page Up</kbd> | <kbd>Ctrl+Option+Page Up</kbd> | All parts | `workspacePrevious` |
+| Zoom in: editor and preview | <kbd>Ctrl+=</kbd> | <kbd>Cmd+=</kbd> | All parts | `zoomIn` |
+| Zoom out: editor and preview | <kbd>Ctrl+-</kbd> | <kbd>Cmd+-</kbd> | All parts | `zoomOut` |
+| Zoom in: whole window | <kbd>Ctrl+Shift+=</kbd> | <kbd>Cmd+Shift+=</kbd> | All parts | `zoomWindowIn` |
+| Zoom out: whole window | <kbd>Ctrl+Shift+-</kbd> | <kbd>Cmd+Shift+-</kbd> | All parts | `zoomWindowOut` |
+| Reset zoom | <kbd>Ctrl+0</kbd> | <kbd>Cmd+0</kbd> | All parts | `zoomReset` |
 
 ### Terminal
 
@@ -2056,11 +2085,11 @@ The palette also shows your [saved commands](#save-a-command), the commands of [
 
 | Command | Shortcut | ID |
 | --- | --- | --- |
-| Increase content zoom | | `zoom-content-in` |
-| Decrease content zoom | | `zoom-content-out` |
-| Increase UI zoom | | `zoom-ui-in` |
-| Decrease UI zoom | | `zoom-ui-out` |
-| Reset zoom | | `zoom-reset` |
+| Increase content zoom | <kbd>Ctrl+=</kbd> | `zoom-content-in` |
+| Decrease content zoom | <kbd>Ctrl+-</kbd> | `zoom-content-out` |
+| Increase UI zoom | <kbd>Ctrl+Shift+=</kbd> | `zoom-ui-in` |
+| Decrease UI zoom | <kbd>Ctrl+Shift+-</kbd> | `zoom-ui-out` |
+| Reset zoom | <kbd>Ctrl+0</kbd> | `zoom-reset` |
 | Select Theme | | `select-theme` |
 | Select Display Language | | `select-display-language` |
 
@@ -2360,8 +2389,9 @@ The column **Workspace** tells you if you can also use the setting in `.outpost/
 | `appearance.animation` | `snappy` | `natural` or `off` | No |
 | `appearance.panes` | `comfortable` | `compact` removes the space around the groups | No |
 | `appearance.smoothScrolling` | `false` | The content moves smoothly when you turn the mouse wheel. On Linux, it moves smoothly without this | No |
-| `appearance.uiZoom` | `100` | Size of the text in the status bar, from 80 to 200 | No |
-| `appearance.contentZoom` | `100` | Size of the text in the editor and the terminals, from 80 to 200 | No |
+| `appearance.uiZoom` | `100` | Size of the full window in percent, from 80 to 200 | No |
+| `appearance.contentZoom` | `100` | Size of the content in percent: the editor, the Markdown page and the terminals, from 80 to 200 | No |
+| `appearance.previewWidth` | | Width of a Markdown page, 240 or more. Without this, the page fills its tab | No |
 | `theme` | `light` | Name of the theme | No |
 | `locale` | `auto` | Language of the window: `en`, `de`, `fa`, `zh-Hans` or `zh-Hant` | No |
 | `notifications.agents` | `true` | Shows a notification when an agent asks for permission | No |
