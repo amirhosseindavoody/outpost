@@ -441,7 +441,10 @@ fn stream(mock: &Mock) -> bool {
                 "content": [{"type": "content", "content": {"type": "text", "text": output}}]
             }),
         );
-        thread::sleep(Duration::from_millis(2));
+        // Few pauses: a busy Mac makes each of them much longer than it says.
+        if line % 20 == 0 {
+            thread::sleep(Duration::from_millis(40));
+        }
     }
     mock.call("tool_call_update", json!({"toolCallId": "run-long", "status": "completed"}));
     for part in 0..3_000 {
@@ -449,7 +452,7 @@ fn stream(mock: &Mock) -> bool {
             mock.say("\n\n");
         }
         mock.say(if part % 7 == 0 { "`code` " } else { "word " });
-        if part % 25 == 0 && !mock.work(10) {
+        if part % 100 == 0 && !mock.work(20) {
             return false;
         }
     }

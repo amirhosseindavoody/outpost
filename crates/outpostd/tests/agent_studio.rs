@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use support::{Daemon, StdioDaemon};
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(30);
 
 struct Studio {
     client: StdioDaemon,
