@@ -58,7 +58,11 @@ Choose **Side question** in the `+` menu. The answer shows in a panel above the 
 
 ![A permission request above the message box, with Allow once and Reject](../images/agent-permission.png)
 
-When the agent asks before a step, a card above the message box shows the command or the diff with the agent's options. A question of the agent is a card too, with its answers to choose or fields to fill. A permission request also shows in a bar at the top of every window of the workspace, so you can answer it from anywhere:
+When the agent asks before a step, a card above the message box shows the command or the diff with the agent's options. A question of the agent is a card too, with its answers to choose or fields to fill:
+
+![An agent's question with a text field, choices and a switch](../images/agent-question.png)
+
+A permission request also shows in a bar at the top of every window of the workspace, so you can answer it from anywhere:
 
 ![The permission bar at the top of the window while a file is open](../images/prompt-bar.png)
 
