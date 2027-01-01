@@ -8,6 +8,7 @@ import { dragLeft, dragOver, draggedViews, draggingViews, drop, dropPlace, isFol
 import { SECTION_MIN, type View as SidebarView } from "../state/views";
 import { DropHighlight } from "../ui/panel";
 import { layout } from "../ui/tokens";
+import { px } from "../uiScale";
 
 export function ViewStack(props: {
   testID: string;
@@ -47,7 +48,7 @@ export function ViewStack(props: {
           <ResizablePanel
             visible={props.shown(view())}
             size={height(view())}
-            minSize={visible().length < 2 ? 0 : isFolded(view()) ? layout.sidebarHeaderHeight : SECTION_MIN}
+            minSize={visible().length < 2 ? 0 : isFolded(view()) ? layout.sidebarHeaderHeight : px(SECTION_MIN)}
             maxSize={visible().length > 1 && isFolded(view()) ? layout.sidebarHeaderHeight : null}
             fixed={visible().length > 1 && isFolded(view())}
           >

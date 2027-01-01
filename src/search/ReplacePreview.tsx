@@ -4,6 +4,7 @@ import { WorkspaceHost } from "outpost-native";
 import type { BufferRevision, WorkspaceEditBufferUpdate } from "../FileEditor";
 import { Icon } from "../Icon";
 import { colors, fontSize, layout, radius, space } from "../theme";
+import { px } from "../uiScale";
 
 export type WorkspaceReplaceFilePreview = {
   kind: "edit" | "create" | "rename" | "delete";
@@ -142,7 +143,7 @@ export function WorkspaceReplacePreviewView(props: {
         </View>
       }>
         <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
-          <Scroll style={{ width: 240, borderRightWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+          <Scroll style={{ width: px(240), borderRightWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
             <Each of={files()} key={(item) => item.path}>
               {(item, index) => {
                 const isSelected = () => index() === preview().selectedIndex;
@@ -154,8 +155,8 @@ export function WorkspaceReplacePreviewView(props: {
                       accessibilityLabel={"Include " + item().path}
                       onPress={() => controller.toggleFileSelected(item().path)}
                       style={{
-                        width: 16,
-                        height: 16,
+                        width: px(16),
+                        height: px(16),
                         borderRadius: radius.sm,
                         borderWidth: 1,
                         borderColor: isChecked() ? colors.primary : colors.border,
@@ -165,13 +166,13 @@ export function WorkspaceReplacePreviewView(props: {
                       }}
                     >
                       <If when={isChecked()}>
-                        <Icon name="check" size={10} color={colors.foreground} />
+                        <Icon name="check" size={px(10)} color={colors.foreground} />
                       </If>
                     </Button>
                     <Button
                       testID={"ws-replace-file-" + index()}
                       onPress={() => props.onUpdate({ ...preview(), selectedIndex: index() })}
-                      style={{ flex: 1, minWidth: 0, paddingHorizontal: space.base, paddingVertical: space.cozy, gap: 2 }}
+                      style={{ flex: 1, minWidth: 0, paddingHorizontal: space.base, paddingVertical: space.cozy, gap: px(2) }}
                       hoverStyle={{ backgroundColor: colors.accent }}
                     >
                       <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>{item().path}</Text>

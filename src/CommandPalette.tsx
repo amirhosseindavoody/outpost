@@ -7,6 +7,7 @@ import { Icon, IconButton, type IconName } from "./Icon";
 import { rtlLabel, t } from "./i18n";
 import { colors, fontSize, layout, space } from "./theme";
 import { Kbd, PanelFrame, PanelRow, Scrim } from "./ui";
+import { px } from "./uiScale";
 
 export type PaletteMode = "commands" | "themes" | "languages" | "displayLanguages" | "branches" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
 export type Command = {
@@ -256,17 +257,17 @@ export function CommandPalette(props: {
         top: 0,
         bottom: 0,
         alignItems: "center",
-        paddingTop: 68,
+        paddingTop: px(68),
         paddingHorizontal: space.group,
       }}
     >
       <Scrim testID="command-palette-backdrop" onPress={props.close} />
-      <PanelFrame testID="command-palette" width={layout.paletteWidth} maxWidth="100%" maxHeight={440}>
+      <PanelFrame testID="command-palette" width={layout.paletteWidth} maxWidth="100%" maxHeight={px(440)}>
         <View
           style={{
             flexDirection: "row",
             alignItems: "center",
-            height: 44,
+            height: px(44),
             paddingHorizontal: space.section,
             gap: space.base,
             borderBottomWidth: 1,
@@ -304,8 +305,8 @@ export function CommandPalette(props: {
             </Text>
           </View>
         }>
-          <Scroll style={{ maxHeight: 332, minHeight: 0 }}>
-            <View style={{ padding: space.cozy, gap: 2 }}>
+          <Scroll style={{ maxHeight: px(332), minHeight: 0 }}>
+            <View style={{ padding: space.cozy, gap: px(2) }}>
               <Each of={results()} key={(row) => row.key}>
                 {(row, index) => {
                   const isSelected = () => selected() === index();
@@ -343,7 +344,7 @@ export function CommandPalette(props: {
         </If>
         <View
           style={{
-            height: 28,
+            height: px(28),
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",

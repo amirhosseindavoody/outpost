@@ -26,6 +26,8 @@ pub(crate) struct ClientConfig {
     /// Missing, null, or blank means `auto` (the process locale).
     #[serde(default)]
     pub(crate) locale: Option<String>,
+    #[serde(default)]
+    pub(crate) appearance: serde_json::Value,
 }
 
 #[derive(Serialize)]
@@ -596,6 +598,15 @@ pub(crate) fn read_client_theme_at(path: Option<&Path>) -> String {
         .unwrap_or_default()
 }
 
+/// `appearance.uiZoom` in percent, or 100 without one.
+pub(crate) fn read_client_ui_zoom_at(path: Option<&Path>) -> f64 {
+    read_client_config_at(path)
+        .ok()
+        .and_then(|payload| serde_json::from_str::<ClientConfig>(&payload.json).ok())
+        .and_then(|config| config.appearance.get("uiZoom")?.as_f64())
+        .unwrap_or(100.0)
+}
+
 pub(crate) fn read_theme_file(path: &Path) -> Option<String> {
     let meta = fs::symlink_metadata(path).ok()?;
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > CONFIG_LIMIT as u64 {
@@ -682,7 +693,7 @@ pub(crate) fn write_theme_file_at(
 mod tests {
     use super::{
         locale_from_vars, read_client_config_at, read_client_locale_at, read_client_state_at,
-        read_client_theme_at, read_last_target_at, read_theme_files_at, save_last_target_at,
+        read_client_theme_at, read_client_ui_zoom_at, read_last_target_at, read_theme_files_at, save_last_target_at,
         validate_client_config, write_client_config_at, write_client_state_at,
     };
     use outpost::Target;
@@ -757,6 +768,11 @@ mod tests {
         assert_eq!(read_client_theme_at(Some(&path)), "Ocean");
         write_client_config_at(Some(&path), r#"{"editor":{"fontSize":14}}"#.into()).unwrap();
         assert_eq!(read_client_theme_at(Some(&path)), "");
+
+        assert_eq!(read_client_ui_zoom_at(Some(&path)), 100.0);
+        let zoomed = r#"{"theme":"Ocean","appearance":{"uiZoom":130}}"#;
+        write_client_config_at(Some(&path), zoomed.into()).unwrap();
+        assert_eq!(read_client_ui_zoom_at(Some(&path)), 130.0);
 
         let themes = dir.join("themes");
         fs::create_dir_all(&themes).unwrap();

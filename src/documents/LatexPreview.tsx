@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import { colors, fontSize, layout, space, WorkingDots } from "../ui";
 import { typesetDocument, type Typeset } from "./ask";
 import { PdfPages } from "./PdfPages";
+import { px } from "../uiScale";
 
 const SHOWN = 5;
 
@@ -79,7 +80,7 @@ export function LatexPreview(props: {
           <Each of={messages().slice(0, SHOWN)}>
             {(message) => (
               <Button disabled={!message().line} onPress={() => { if (message().line) props.onOpenLine(message().line!); }} accessibilityLabel={message().text}
-                style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: 2 }}>
+                style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.comfy, paddingVertical: px(2) }}>
                 <Icon name={message().error ? "circle-x" : "triangle-alert"} size={layout.iconXs} color={message().error ? colors.destructive : colors.warning} />
                 <Text class="truncate" style={{ flex: 1, minWidth: 0, color: colors.muted, fontSize: fontSize.sm }}>
                   {message().line ? `${message().line}: ${message().text}` : message().text}

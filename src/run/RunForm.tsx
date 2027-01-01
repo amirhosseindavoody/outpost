@@ -5,6 +5,7 @@ import { colors, fontSize, layout, space, styles } from "../theme";
 import { Button, ButtonRow, PanelFrame, Scrim } from "../ui";
 import { parseEnvLines } from "./commands";
 import type { RunDraft } from "./runs";
+import { px } from "../uiScale";
 
 /** The form for a run configuration: its name, command, folder and variables. */
 export function RunForm(props: { draft: RunDraft; onSave: (draft: RunDraft) => Promise<void>; onClose: () => void }) {
@@ -46,7 +47,7 @@ export function RunForm(props: { draft: RunDraft; onSave: (draft: RunDraft) => P
   );
 
   return (
-    <Overlay onCancel={props.onClose} style={{ left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", paddingTop: 68, paddingHorizontal: space.group }}>
+    <Overlay onCancel={props.onClose} style={{ left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", paddingTop: px(68), paddingHorizontal: space.group }}>
       <Scrim testID="run-form-backdrop" onPress={props.onClose} />
       <PanelFrame testID="run-form" width={layout.paletteWidth - 120} maxWidth="100%" elevation="dialog" padding={space.section}>
         <View style={{ gap: space.comfy }}>
@@ -54,7 +55,7 @@ export function RunForm(props: { draft: RunDraft; onSave: (draft: RunDraft) => P
           {field(t("run.name"), <Input testID="run-title" autoFocus value={title()} placeholder={t("run.nameHint")} onChange={({ value }) => title.set(value)} onSubmit={() => { void save(); }} style={styles.compactInput} />)}
           {field(t("run.command"), <Input testID="run-command" value={command()} placeholder="npm run dev" autoCorrect={false} autoCapitalize="none" onChange={({ value }) => command.set(value)} onSubmit={() => { void save(); }} style={styles.compactInput} />)}
           {field(t("run.folder"), <Input testID="run-cwd" value={cwd()} placeholder={t("run.folderHint")} autoCorrect={false} autoCapitalize="none" onChange={({ value }) => cwd.set(value)} onSubmit={() => { void save(); }} style={styles.compactInput} />)}
-          {field(t("run.variables"), <Input testID="run-env" multiline value={env()} placeholder={"PORT=8080\nDEBUG=1"} autoCorrect={false} autoCapitalize="none" onChange={({ value }) => env.set(value)} style={{ ...styles.compactInput, height: 64 }} />)}
+          {field(t("run.variables"), <Input testID="run-env" multiline value={env()} placeholder={"PORT=8080\nDEBUG=1"} autoCorrect={false} autoCapitalize="none" onChange={({ value }) => env.set(value)} style={{ ...styles.compactInput, height: px(64) }} />)}
           <If when={failure()}>
             <Text testID="run-failure" style={{ color: colors.destructive, fontSize: fontSize.sm }}>{failure()}</Text>
           </If>

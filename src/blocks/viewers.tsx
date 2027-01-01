@@ -21,6 +21,7 @@ import { ExplorerBlock } from "../workspace/ExplorerBlock";
 import { Menu } from "nsh/desktop";
 import { parseAnsi, type AnsiLine, type AnsiStyle } from "./ansi";
 import { decodeBase64 } from "../terminalOsc";
+import { px } from "../uiScale";
 
 const HEX_PAGE = 4096;
 const TABLE_PAGE = 200;
@@ -100,7 +101,7 @@ export function HexViewer(props: { path: string; stat: FileStat; onOpenWith?: ()
     if (!Number.isFinite(value) || value < 0) return;
     offset.set(Math.floor(Math.min(value, Math.max(0, size() - 1)) / HEX_PAGE) * HEX_PAGE);
   };
-  const mono = { fontFamily: font.mono, fontSize: fontSize.sm, lineHeight: 19 };
+  const mono = () => ({ fontFamily: font.mono, fontSize: fontSize.sm, lineHeight: px(19) });
   return (
     <View testID="hex-viewer" style={{ flex: 1, minHeight: 0 }}>
       <ViewerBar
@@ -121,7 +122,7 @@ export function HexViewer(props: { path: string; stat: FileStat; onOpenWith?: ()
           autoCapitalize="none"
           onChange={({ value }) => jump.set(value)}
           onSubmit={goTo}
-          style={{ width: 120, color: colors.foreground, fontSize: fontSize.sm, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.cozy, paddingVertical: 2 }}
+          style={{ width: px(120), color: colors.foreground, fontSize: fontSize.sm, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.cozy, paddingVertical: px(2) }}
         />
       </ViewerBar>
       <If when={!failure()} else={<Failure testID="hex-viewer-error" text={failure()} />}>
@@ -130,9 +131,9 @@ export function HexViewer(props: { path: string; stat: FileStat; onOpenWith?: ()
             <Each of={page()!.lines} key={(line) => String(line.offset)}>
               {(line) => (
                 <View testID={"hex-line-" + line().offset} style={{ flexDirection: "row", gap: space.group }}>
-                  <Text style={{ ...mono, color: colors.subtle }}>{hexOffset(line().offset)}</Text>
-                  <Text style={{ ...mono, color: colors.codeText, width: 400 }}>{line().hex}</Text>
-                  <Text style={{ ...mono, color: colors.muted }}>{line().ascii}</Text>
+                  <Text style={{ ...mono(), color: colors.subtle }}>{hexOffset(line().offset)}</Text>
+                  <Text style={{ ...mono(), color: colors.codeText, width: px(400) }}>{line().hex}</Text>
+                  <Text style={{ ...mono(), color: colors.muted }}>{line().ascii}</Text>
                 </View>
               )}
             </Each>
@@ -279,7 +280,7 @@ export function AnsiViewer(props: { path: string; stat: FileStat; onOpenWith?: (
           <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingVertical: space.cozy, paddingHorizontal: space.comfy }}>
             <Each of={page()!.lines}>
               {(line, index) => (
-                <Text testID={`ansi-line-${index()}`} style={{ fontFamily: font.mono, fontSize: fontSize.sm, color: colors.foreground, minHeight: 18 }}>
+                <Text testID={`ansi-line-${index()}`} style={{ fontFamily: font.mono, fontSize: fontSize.sm, color: colors.foreground, minHeight: px(18) }}>
                   <Each of={line()}>
                     {(span) => {
                       const s = span();

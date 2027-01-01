@@ -59,7 +59,7 @@ Says when the boats can go out.
 # A short prompt, so that the terminal shows the command and not the runner's path.
 SHELL = 'PS1="\\[\\e[1;34m\\]\\W\\[\\e[0m\\] \\$ "\n'
 
-SETTINGS = {"appearance": {"uiZoom": 125, "contentZoom": 135}}
+SETTINGS = {"appearance": {"contentZoom": 135}}
 
 
 def make(work):

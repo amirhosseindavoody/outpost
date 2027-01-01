@@ -4,6 +4,7 @@ import type { ModuleName, Modules } from "../modules";
 import { ModuleSwitches } from "../settings/ModuleSwitches";
 import { colors, fontSize, radius, space } from "../theme";
 import { Button, ButtonRow, PanelFrame, Scrim } from "../ui";
+import { px, textPx } from "../uiScale";
 
 export type Choice = { id: string; label: string; chosen: boolean; choose: () => void };
 
@@ -36,10 +37,10 @@ export function Welcome(props: {
   return (
     <Overlay onCancel={props.onClose} style={{ left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: space.group }}>
       <Scrim testID="welcome-backdrop" />
-      <PanelFrame testID="welcome" width={520} maxWidth="100%" elevation="dialog" padding={space.wide}>
-        <Scroll style={{ maxHeight: 620 }} contentStyle={{ gap: space.wide }}>
+      <PanelFrame testID="welcome" width={px(520)} maxWidth="100%" elevation="dialog" padding={space.wide}>
+        <Scroll style={{ maxHeight: px(620) }} contentStyle={{ gap: space.wide }}>
           <View style={{ gap: space.snug }}>
-            <Text style={{ color: colors.foreground, fontSize: 18, fontWeight: 600, ...rtlLabel }}>{t("welcome.title")}</Text>
+            <Text style={{ color: colors.foreground, fontSize: textPx(18), fontWeight: 600, ...rtlLabel }}>{t("welcome.title")}</Text>
             <Text style={{ color: colors.muted, fontSize: fontSize.sm, ...rtlLabel }}>{t("welcome.about")}</Text>
           </View>
           {section(t("welcome.theme"), chips("welcome-theme", props.themes))}

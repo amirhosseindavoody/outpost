@@ -11,9 +11,10 @@ import { listThemes } from "../themes";
 import { colors, fontSize, radius, space } from "../theme";
 import { Segmented, Switch } from "../ui";
 import { message, OfferRow, PackageAddCard, PackageRowTools } from "./PackageManager";
+import { px } from "../uiScale";
 
-const note = { color: colors.muted, fontSize: fontSize.sm };
-const card = { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" as const };
+const note = () => ({ color: colors.muted, fontSize: fontSize.sm });
+const card = () => ({ backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" as const });
 
 const themeNames = (entry: PackageEntry) => listThemes(entry.themes, colors).filter((theme) => theme.file).map((theme) => theme.name).join(", ");
 
@@ -103,9 +104,9 @@ export function PackagesPage(props: {
             onPress={() => { props.onReload(); offers.set(null); void look(); if (view() === "browse") void browse(); }} />
         </If>
       </View>
-      <Text testID="packages-trust-note" style={{ ...note, ...rtlLabel }}>{t("packages.about")}</Text>
+      <Text testID="packages-trust-note" style={{ ...note(), ...rtlLabel }}>{t("packages.about")}</Text>
       <If when={!props.hasWorkspace}>
-        <Text style={{ ...note, ...rtlLabel }}>{t("packages.noWorkspace")}</Text>
+        <Text style={{ ...note(), ...rtlLabel }}>{t("packages.noWorkspace")}</Text>
       </If>
       <If when={props.hasWorkspace && adding()}>
         <PackageAddCard host={props.host} disabled={props.busy} onInstalled={(entries) => { props.onChanged(entries); view.set("installed"); }} />
@@ -116,15 +117,15 @@ export function PackagesPage(props: {
 
       <If when={view() === "browse" && props.hasWorkspace}>
         <If when={!offers() && !failure()}>
-          <Text style={{ ...note, ...rtlLabel }}>{t("packages.loading")}</Text>
+          <Text style={{ ...note(), ...rtlLabel }}>{t("packages.loading")}</Text>
         </If>
         <If when={(offers() ?? []).length > 0}>
-          <View testID="packages-official" style={card}>
+          <View testID="packages-official" style={card()}>
             <Each of={offers() ?? []} key={(offer) => offer.id}>
               {(offer, index) => (
                 <OfferRow offer={offer()} first={index() === 0}>
                   <If when={installed(offer().id)}>
-                    <Text testID={"offer-installed-" + offer().id} style={{ ...note, ...rtlLabel }}>{t("packages.installed")}</Text>
+                    <Text testID={"offer-installed-" + offer().id} style={{ ...note(), ...rtlLabel }}>{t("packages.installed")}</Text>
                   </If>
                   <If when={!installed(offer().id)}>
                     <IconButton testID={"offer-install-" + offer().id} icon="download" label={t("packages.install")}
@@ -138,10 +139,10 @@ export function PackagesPage(props: {
       </If>
 
       <If when={view() === "installed" && props.hasWorkspace && props.packages.length === 0}>
-        <Text testID="packages-empty" style={{ ...note, ...rtlLabel }}>{t("packages.none")}</Text>
+        <Text testID="packages-empty" style={{ ...note(), ...rtlLabel }}>{t("packages.none")}</Text>
       </If>
       <If when={view() === "installed" && props.packages.length > 0}>
-        <View style={card}>
+        <View style={card()}>
           <Each of={props.packages} key={(item) => `${item.source}:${item.id}`}>
             {(item, index) => {
               const problems = () => compileHighlighters(
@@ -165,9 +166,9 @@ export function PackagesPage(props: {
                     borderColor: colors.border,
                   }}
                 >
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <View style={{ flex: 1, minWidth: 0, gap: px(2) }}>
                     <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500 }}>{item().name}</Text>
-                    <Text style={note}>{`${item().id} · ${item().version} · ${item().source}`}</Text>
+                    <Text style={note()}>{`${item().id} · ${item().version} · ${item().source}`}</Text>
                     <If when={item().description}>
                       <Text style={{ color: colors.subtle, fontSize: fontSize.sm }}>{item().description}</Text>
                     </If>

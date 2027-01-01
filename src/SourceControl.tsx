@@ -12,6 +12,7 @@ import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { GRAPH_MAX, GRAPH_MIN, clampSize, readResizeSize } from "./panelSize";
 import { colors, fontSize, gitStatusColor, layout, radius, space } from "./theme";
+import { px } from "./uiScale";
 
 const GRAPH_HANDLE = 5;
 const GRAPH_LIST_MIN = 80;
@@ -89,16 +90,16 @@ export function SourceControl(props: {
   }
 
   const graphMax = () => {
-    if (graphSpace() < 1) return GRAPH_MAX;
-    const room = graphSpace() - GRAPH_HANDLE - GRAPH_LIST_MIN - layout.treeRowHeight;
-    return Math.max(GRAPH_MIN, Math.min(GRAPH_MAX, Math.round(room)));
+    if (graphSpace() < 1) return px(GRAPH_MAX);
+    const room = graphSpace() - px(GRAPH_HANDLE) - px(GRAPH_LIST_MIN) - layout.treeRowHeight;
+    return Math.max(px(GRAPH_MIN), Math.min(px(GRAPH_MAX), Math.round(room)));
   };
-  const graphShown = () => clampSize(props.graphHeight, GRAPH_MIN, graphMax());
+  const graphShown = () => clampSize(props.graphHeight, px(GRAPH_MIN), graphMax());
 
   function resizeGraph(event: unknown) {
     const size = readResizeSize(event);
     if (size === null) return;
-    const next = clampSize(size - layout.treeRowHeight, GRAPH_MIN, graphMax());
+    const next = clampSize(size - layout.treeRowHeight, px(GRAPH_MIN), graphMax());
     if (next !== props.graphHeight) props.onGraphResize(next);
   }
 
@@ -194,7 +195,7 @@ export function SourceControl(props: {
                   onPress={() => props.onRevert(fileNode().entry)} />
               </View>
             </If>
-            <Text style={{ width: 14, textAlign: "center", color: rowColor(), fontSize: fontSize.label, fontWeight: 600 }}>
+            <Text style={{ width: px(14), textAlign: "center", color: rowColor(), fontSize: fontSize.label, fontWeight: 600 }}>
               {fileNode().untracked ? "U" : fileNode().status}
             </Text>
           </View>
@@ -230,7 +231,7 @@ export function SourceControl(props: {
         <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.label, fontWeight: 600 }}>{title}</Text>
         <IconButton onRowHover testID={"sc-open-changes-" + section} icon="file-diff" label={t("sc.openChanges")} disabled={props.loading}
           size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onOpenChanges(section)} />
-        <Text style={{ minWidth: 14, textAlign: "center", color: colors.subtle, fontSize: fontSize.label }}>{count()}</Text>
+        <Text style={{ minWidth: px(14), textAlign: "center", color: colors.subtle, fontSize: fontSize.label }}>{count()}</Text>
       </Button>
     );
   }
@@ -334,20 +335,20 @@ export function SourceControl(props: {
             <ResizablePanelGroup
               axis="vertical"
               handleAccessibilityLabel="Resize git graph"
-              handleStyle={{ height: GRAPH_HANDLE, cursor: "row-resize" }}
+              handleStyle={{ height: px(GRAPH_HANDLE), cursor: "row-resize" }}
               renderHandle={() => (
-                <View testID="git-graph-resize" style={{ height: GRAPH_HANDLE, alignSelf: "stretch", borderTopWidth: 1, borderColor: colors.border, cursor: "row-resize" }} />
+                <View testID="git-graph-resize" style={{ height: px(GRAPH_HANDLE), alignSelf: "stretch", borderTopWidth: 1, borderColor: colors.border, cursor: "row-resize" }} />
               )}
               style={{ flex: 1, minHeight: 0 }}
             >
-              <ResizablePanel minSize={GRAPH_LIST_MIN}>
+              <ResizablePanel minSize={px(GRAPH_LIST_MIN)}>
                 <Scroll style={{ flex: 1, minHeight: 0 }}>
                   {changeList()}
                 </Scroll>
               </ResizablePanel>
               <ResizablePanel
                 size={graphShown() + layout.treeRowHeight}
-                minSize={GRAPH_MIN + layout.treeRowHeight}
+                minSize={px(GRAPH_MIN) + layout.treeRowHeight}
                 maxSize={graphMax() + layout.treeRowHeight}
                 fixed
                 onResize={resizeGraph}

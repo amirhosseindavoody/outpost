@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import type { CodeTour } from "./tours/files";
 import { colors, fontSize, layout, radius, space } from "./theme";
 import type { WorkspaceCommand } from "./run/commands";
+import { px } from "./uiScale";
 
 export type DashboardGit = {
   branch: string | null;
@@ -39,20 +40,20 @@ export function Dashboard(props: {
   onShortcut: (action: DashboardShortcut) => void;
   onClose: () => void;
 }) {
-  const card = {
+  const card = () => ({
     flexGrow: 1,
-    flexBasis: 280,
-    minWidth: 240,
+    flexBasis: px(280),
+    minWidth: px(240),
     paddingVertical: space.base,
     gap: space.tight,
-  };
-  const sectionLabel = {
+  });
+  const sectionLabel = () => ({
     color: colors.muted,
     fontSize: fontSize.sm,
     fontWeight: 500,
     marginBottom: space.tight,
-  };
-  const row = {
+  });
+  const row = () => ({
     flexDirection: "row" as const,
     alignItems: "center" as const,
     gap: space.base,
@@ -61,20 +62,20 @@ export function Dashboard(props: {
     marginHorizontal: -space.base,
     borderRadius: radius.base,
     backgroundColor: "transparent",
-  };
+  });
   const rowHover = { backgroundColor: colors.accent };
-  const kbd = {
+  const kbd = () => ({
     color: colors.muted,
     fontSize: fontSize.label,
     fontFamily: "Geist Mono",
     paddingHorizontal: space.cozy,
     paddingVertical: space.hair,
     borderRadius: radius.sm,
-  };
+  });
   return (
     <View testID="dashboard" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
     <Scroll style={{ flex: 1, minHeight: 0 }}>
-      <View style={{ padding: space.wide, gap: space.section, maxWidth: 920 }}>
+      <View style={{ padding: space.wide, gap: space.section, maxWidth: px(920) }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.base }}>
           <Text style={{ color: colors.foreground, fontSize: fontSize.title, fontWeight: 600, letterSpacing: -0.2, flex: 1 }}>{props.name}</Text>
           <If when={props.closable}>
@@ -82,8 +83,8 @@ export function Dashboard(props: {
           </If>
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.section }}>
-          <View testID="dashboard-recent" style={card}>
-            <Text style={sectionLabel}>{t("dashboard.recentFiles")}</Text>
+          <View testID="dashboard-recent" style={card()}>
+            <Text style={sectionLabel()}>{t("dashboard.recentFiles")}</Text>
             <If when={props.recent.length > 0} else={
               <Text testID="dashboard-recent-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No recent files</Text>
             }>
@@ -93,7 +94,7 @@ export function Dashboard(props: {
                     testID={"dashboard-recent-" + index()}
                     accessibilityLabel={"Open " + path()}
                     onPress={() => props.onOpenFile(path())}
-                    style={row}
+                    style={row()}
                     hoverStyle={rowHover}
                   >
                     <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{fileLabel(path())}</Text>
@@ -104,8 +105,8 @@ export function Dashboard(props: {
             </If>
           </View>
           <If when={props.commands.length > 0}>
-          <View testID="dashboard-commands" style={card}>
-            <Text style={sectionLabel}>{t("dashboard.commands")}</Text>
+          <View testID="dashboard-commands" style={card()}>
+            <Text style={sectionLabel()}>{t("dashboard.commands")}</Text>
             <If when={props.commands.length > 0} else={
               <Text testID="dashboard-commands-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No commands in .outpost/commands.json</Text>
             }>
@@ -134,8 +135,8 @@ export function Dashboard(props: {
           </View>
           </If>
           <If when={props.tours.length > 0}>
-          <View testID="dashboard-tours" style={card}>
-            <Text style={sectionLabel}>{t("dashboard.tours")}</Text>
+          <View testID="dashboard-tours" style={card()}>
+            <Text style={sectionLabel()}>{t("dashboard.tours")}</Text>
             <If when={props.tours.length > 0} else={
               <Text testID="dashboard-tours-empty" style={{ color: colors.muted, fontSize: fontSize.sm }}>No tours in .tours or .outpost/tours</Text>
             }>
@@ -162,19 +163,19 @@ export function Dashboard(props: {
             </If>
           </View>
           </If>
-          <View testID="dashboard-shortcuts" style={card}>
-            <Text style={sectionLabel}>{t("dashboard.shortcuts")}</Text>
+          <View testID="dashboard-shortcuts" style={card()}>
+            <Text style={sectionLabel()}>{t("dashboard.shortcuts")}</Text>
             <Each of={SHORTCUTS} key={(item) => item.id}>
               {(item) => (
                 <Button
                   testID={"dashboard-shortcut-" + item().id}
                   accessibilityLabel={item().label}
                   onPress={() => props.onShortcut(item().action)}
-                  style={row}
+                  style={row()}
                   hoverStyle={rowHover}
                 >
                   <Text style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{item().label}</Text>
-                  <Text style={kbd}>{item().keys}</Text>
+                  <Text style={kbd()}>{item().keys}</Text>
                 </Button>
               )}
             </Each>

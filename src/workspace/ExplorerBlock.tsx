@@ -11,6 +11,7 @@ import { colors, fontSize, gitStatusColor, layout, radius, space } from "../them
 import { TREE_INDENT, TreeRowContent } from "./TreeRow";
 import { dropFolder } from "../state/hosts";
 import type { FileMark, FolderBadge } from "../state/agentTouches";
+import { px } from "../uiScale";
 
 export interface ExplorerBlockProps {
   /** For test ids: `files-<key>-…`. */
@@ -62,23 +63,23 @@ export function ExplorerBlock(props: ExplorerBlockProps) {
       onMouseLeave={() => hovered.set(null)}
       onFileDrop={(event) => { if (event.uris.length) props.onFilesDropped?.(event.uris, dropHere()); }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight, paddingHorizontal: space.base, height: 32, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.tight, paddingHorizontal: space.base, height: px(32), borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
         <If when={props.host}>
-          <View testID={`${prefix}-host`} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: space.snug, paddingVertical: 1, borderRadius: radius.sm, backgroundColor: colors.accent }}>
+          <View testID={`${prefix}-host`} style={{ flexDirection: "row", alignItems: "center", gap: px(4), paddingHorizontal: space.snug, paddingVertical: 1, borderRadius: radius.sm, backgroundColor: colors.accent }}>
             <Icon name="server" size={layout.iconXs} color={colors.muted} />
-            <Text class="truncate" style={{ maxWidth: 120, color: colors.muted, fontSize: fontSize.sm }}>{props.host}</Text>
+            <Text class="truncate" style={{ maxWidth: px(120), color: colors.muted, fontSize: fontSize.sm }}>{props.host}</Text>
           </View>
         </If>
         <IconButton testID={`${prefix}-up`} icon="chevron-up" label="Parent folder" disabled={props.tree.root() === ""} size={layout.controlXs} iconSize={layout.iconSm} onPress={() => act(props.tree.up())} />
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 2, overflow: "hidden" }}>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: px(2), overflow: "hidden" }}>
           <Each of={segments()} key={(segment) => segment.path}>
             {(segment) => (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: segment().path === props.tree.root() ? 0 : 1, minWidth: 0 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: px(2), flexShrink: segment().path === props.tree.root() ? 0 : 1, minWidth: 0 }}>
                 <If when={segment().path !== ""}>
                   <Icon name="chevron-right" size={layout.iconXs} color={colors.subtle} />
                 </If>
                 <Button testID={`${prefix}-crumb-${segment().path || "."}`} onPress={() => act(props.tree.navigate(segment().path))}
-                  hoverStyle={{ backgroundColor: colors.accent }} style={{ paddingHorizontal: space.snug, paddingVertical: 2, borderRadius: radius.sm, minWidth: 0 }}>
+                  hoverStyle={{ backgroundColor: colors.accent }} style={{ paddingHorizontal: space.snug, paddingVertical: px(2), borderRadius: radius.sm, minWidth: 0 }}>
                   <Text class="truncate" style={{ color: segment().path === props.tree.root() ? colors.foreground : colors.muted, fontSize: fontSize.sm, fontWeight: segment().path === props.tree.root() ? 600 : 400 }}>{segment().name}</Text>
                 </Button>
               </View>
@@ -125,7 +126,7 @@ export function ExplorerBlock(props: ExplorerBlockProps) {
                   }}
                   hoverStyle={{ backgroundColor: colors.accent }}
                   selectedStyle={{ backgroundColor: colors.selected }}
-                  style={{ height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + row().depth * TREE_INDENT, paddingRight: space.snug, borderRadius: radius.base }}
+                  style={{ height: layout.treeRowHeight, flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.snug + row().depth * px(TREE_INDENT), paddingRight: space.snug, borderRadius: radius.base }}
                 >
                   <TreeRowContent row={row()} nameColor={nameColor()} git={git()?.code ?? null}
                     agent={isFolder() ? null : props.agentMark?.(row().path) ?? null}

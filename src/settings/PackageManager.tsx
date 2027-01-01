@@ -9,9 +9,10 @@ import { IconButton } from "../Icon";
 import { rtlLabel, t } from "../i18n";
 import { colors, fontSize, layout, radius, space } from "../theme";
 import { Button as TextButton, Switch as UiSwitch, Tick } from "../ui";
+import { px } from "../uiScale";
 
-const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
-const inputStyle = {
+const button = () => ({ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base });
+const inputStyle = () => ({
   color: colors.foreground,
   fontSize: fontSize.sm,
   paddingHorizontal: space.base,
@@ -20,7 +21,7 @@ const inputStyle = {
   borderRadius: radius.base,
   borderWidth: 1,
   borderColor: colors.border,
-};
+});
 
 export function message(failure: unknown): string {
   return failure instanceof Error ? failure.message : String(failure);
@@ -30,7 +31,7 @@ export function message(failure: unknown): string {
 export function OfferRow(props: { offer: PackageOffer; first: boolean; children: JSX.Element }) {
   return (
     <View testID={"offer-" + props.offer.id} style={{ flexDirection: "row", alignItems: "center", gap: space.base, paddingHorizontal: space.section, paddingVertical: space.comfy, borderTopWidth: props.first ? 0 : 1, borderColor: colors.border }}>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: px(2) }}>
         <Text style={{ color: colors.foreground, fontSize: fontSize.base, fontWeight: 500 }}>{props.offer.name}</Text>
         <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{`${props.offer.id} · ${props.offer.version}`}</Text>
         <If when={props.offer.description}>
@@ -122,10 +123,10 @@ export function PackageAddCard(props: {
     <View testID="pkg-install-card" style={{ gap: space.base, padding: space.section, backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.snug, alignItems: "center" }}>
         <Input testID="pkg-install-url" value={source()} placeholder={t("packages.source", { host: props.host })} autoCorrect={false} autoCapitalize="none"
-          onChange={({ value }) => change(value)} style={{ ...inputStyle, flexGrow: 1, minWidth: 220 }} />
+          onChange={({ value }) => change(value)} style={{ ...inputStyle(), flexGrow: 1, minWidth: px(220) }} />
         <If when={!isPath()}>
           <Input testID="pkg-install-ref" value={gitRef()} placeholder={t("packages.ref")} autoCorrect={false} autoCapitalize="none"
-            onChange={({ value }) => gitRef.set(value)} style={{ ...inputStyle, width: 170 }} />
+            onChange={({ value }) => gitRef.set(value)} style={{ ...inputStyle(), width: px(170) }} />
         </If>
         <TextButton testID="pkg-install" variant="primary" size="sm" label={t("packages.install")} onPress={() => { void install(); }}
           disabled={props.disabled || busy() || !source().trim() || (offers().length > 0 && wanted().length === 0)} />
@@ -260,7 +261,7 @@ export function PackageRowTools(props: {
               const isSet = () => secretsSet().includes(key()) && !cleared().includes(key());
               return (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.cozy }}>
-                  <View style={{ flexGrow: 1, flexBasis: 160, minWidth: 0, gap: 2 }}>
+                  <View style={{ flexGrow: 1, flexBasis: px(160), minWidth: 0, gap: px(2) }}>
                     <Text style={{ color: colors.foreground, fontSize: fontSize.sm, fontWeight: 500 }}>{setting().title}</Text>
                     <If when={setting().description}>
                       <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{setting().description}</Text>
@@ -272,14 +273,14 @@ export function PackageRowTools(props: {
                   </If>
                   <If when={setting().kind === "text"}>
                     <Input testID={`pkg-setting-${id()}-${key()}`} value={typeof value() === "string" ? value() as string : ""}
-                      autoCorrect={false} autoCapitalize="none" onChange={({ value: next }) => setValue(next)} style={{ ...inputStyle, width: 220 }} />
+                      autoCorrect={false} autoCapitalize="none" onChange={({ value: next }) => setValue(next)} style={{ ...inputStyle(), width: px(220) }} />
                   </If>
                   <If when={setting().kind === "secret"}>
                     <Input testID={`pkg-setting-${id()}-${key()}`} masked value={typeof value() === "string" ? value() as string : ""}
                       placeholder={isSet() ? "Saved; type to replace" : "Not set"} autoCorrect={false} autoCapitalize="none"
-                      onChange={({ value: next }) => setValue(next)} style={{ ...inputStyle, width: 180 }} />
+                      onChange={({ value: next }) => setValue(next)} style={{ ...inputStyle(), width: px(180) }} />
                     <If when={isSet()}>
-                      <Button testID={`pkg-setting-clear-${id()}-${key()}`} onPress={() => cleared.set([...cleared(), key()])} style={button}>
+                      <Button testID={`pkg-setting-clear-${id()}-${key()}`} onPress={() => cleared.set([...cleared(), key()])} style={button()}>
                         <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>Clear</Text>
                       </Button>
                     </If>
@@ -289,7 +290,7 @@ export function PackageRowTools(props: {
             }}
           </Each>
           <View style={{ flexDirection: "row" }}>
-            <Button testID={"pkg-settings-save-" + id()} onPress={() => { void save(); }} style={{ ...button, backgroundColor: colors.primary }}>
+            <Button testID={"pkg-settings-save-" + id()} onPress={() => { void save(); }} style={{ ...button(), backgroundColor: colors.primary }}>
               <Text style={{ color: "#ffffff", fontSize: fontSize.sm, fontWeight: 500 }}>Save settings</Text>
             </Button>
           </View>

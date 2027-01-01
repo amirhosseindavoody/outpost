@@ -25,6 +25,7 @@ import { MAX_GROUPS, groupOf, inNewGroup, moveTab, withoutTab, type TerminalGrou
 import { colors, font as themeFont, fontSize, layout, radius, space, styles, terminalColorsFor, type TerminalTheme } from "./theme";
 import { parseTerminalLocation, terminalLocationAt, type FileLocation } from "./terminal/locations";
 import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, mouseModifierBits, terminalMouseReports, withoutMouseModes, type TerminalMouseStep } from "./terminal/mouse";
+import { px } from "./uiScale";
 
 
 export type PtySession = {
@@ -57,12 +58,12 @@ const defaultFontSize = 13;
 const scrollbackLines = 4000;
 const syncTimeoutMs = 150;
 const maxSyncBufferChars = 256 * 1024;
-const buttonStyle = { paddingHorizontal: space.base, paddingVertical: space.cozy, borderRadius: radius.base };
+const buttonStyle = () => ({ paddingHorizontal: space.base, paddingVertical: space.cozy, borderRadius: radius.base });
 /** Space between the panel edge and the first terminal cell, so column 1 is not clipped. Mouse positions subtract it. */
-const terminalInset = { x: space.base, y: space.snug };
+const terminalInset = () => ({ x: space.base, y: space.snug });
 /** Windows terminals paste with Ctrl+V; elsewhere Ctrl+V stays the shell's literal-next key. */
 const pasteKeys = platform.os === "windows" ? ["ctrl+shift+v", "ctrl+v"] : ["ctrl+shift+v"];
-const buttonText = { color: colors.primary, fontSize: fontSize.sm };
+const buttonText = () => ({ color: colors.primary, fontSize: fontSize.sm });
 /** How long a primary release waits for drag motion that shows the button is still down. */
 const PRIMARY_RELEASE_DELAY_MS = 80;
 
@@ -663,7 +664,7 @@ export function TerminalPane(props: {
   return (
     <View testID="terminal-dock" style={{ flex: 1, minHeight: 0, backgroundColor: colors.background, borderTopWidth: 1, borderColor: colors.border }}>
       <If when={!open() || props.agent}>
-        <View style={{ height: 32, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, paddingLeft: space.section, gap: space.snug }}>
+        <View style={{ height: px(32), flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, paddingLeft: space.section, gap: space.snug }}>
           <Text style={{ flex: 1, color: colors.muted, fontSize: fontSize.sm }}>{t("terminal.title")}</Text>
         <If when={props.agent}>
           <Button
@@ -671,14 +672,14 @@ export function TerminalPane(props: {
             accessibilityLabel="Insert answer"
             disabled={!props.agentAnswer?.trim()}
             onPress={() => props.onInsertAnswer?.()}
-            style={buttonStyle}
+            style={buttonStyle()}
           >
-            <Text style={buttonText}>Insert answer</Text>
+            <Text style={buttonText()}>Insert answer</Text>
           </Button>
           <Button testID="hide-agent-terminal" accessibilityLabel="Hide agent terminal" onPress={props.onHideAgent}
             hoverStyle={{ backgroundColor: colors.accent }}
             style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, paddingHorizontal: space.base, height: layout.controlXs, borderRadius: radius.base, backgroundColor: colors.selected }}>
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.success }} />
+            <View style={{ width: px(6), height: px(6), borderRadius: px(3), backgroundColor: colors.success }} />
             <Icon name="bot" size={layout.iconXs} color={colors.foreground} />
             <Text style={{ color: colors.foreground, fontSize: fontSize.label, fontWeight: 500 }}>{props.agent?.agent}</Text>
             <Text style={{ color: colors.muted, fontSize: fontSize.label }}>{props.agent?.command}</Text>
@@ -700,14 +701,14 @@ export function TerminalPane(props: {
               borderColor: colors.border,
             }}>
               <If when={pane().tabs.length > 0}>
-                <View style={{ height: 32, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface }}>
-                  <Scroll horizontal style={{ flex: 1, height: 32, minWidth: 0 }}>
-                    <View style={{ flexDirection: "row", gap: space.tight, alignItems: "center", height: 32, paddingHorizontal: space.cozy }}>
+                <View style={{ height: px(32), flexDirection: "row", alignItems: "center", backgroundColor: colors.surface }}>
+                  <Scroll horizontal style={{ flex: 1, height: px(32), minWidth: 0 }}>
+                    <View style={{ flexDirection: "row", gap: space.tight, alignItems: "center", height: px(32), paddingHorizontal: space.cozy }}>
                       <Each of={pane().tabs} key={(tab) => tab.id}>
                         {(tab) => (
-                          <View class="group" style={{ flexDirection: "row", alignItems: "center", height: 24, paddingRight: space.tight, borderRadius: radius.base, backgroundColor: pane().active === tab().id ? colors.selected : "transparent" }}>
+                          <View class="group" style={{ flexDirection: "row", alignItems: "center", height: px(24), paddingRight: space.tight, borderRadius: radius.base, backgroundColor: pane().active === tab().id ? colors.selected : "transparent" }}>
                             <Button testID={"terminal-tab-" + tab().id} selected={focused() === tab().id} onPress={() => activate(tab().id)} tooltip={tabLabel(tab())} {...holdMenu((at) => openTabMenu(tab().id, at))}
-                              style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: 24, paddingLeft: space.base, paddingRight: space.snug }}>
+                              style={{ flexDirection: "row", alignItems: "center", gap: space.cozy, height: px(24), paddingLeft: space.base, paddingRight: space.snug }}>
                               <Icon name="terminal" size={layout.iconXs} color={colors.muted} />
                               <Text testID={"terminal-tab-label-" + tab().id} style={{ color: pane().active === tab().id ? colors.foreground : colors.muted, fontSize: fontSize.sm }}>{shortLabel(tab())}</Text>
                             </Button>
@@ -1246,8 +1247,8 @@ export function TerminalSession(props: {
 
   /** The cell under a point, or, with `clamp`, the nearest one: a drag past the edge reports the edge, as xterm does. */
   function cellAt(x: number, y: number, clamp = false): { col: number; row: number } | undefined {
-    x -= terminalInset.x;
-    y -= terminalInset.y;
+    x -= terminalInset().x;
+    y -= terminalInset().y;
     if (frame.height <= 0 || size.rows <= 0) return;
     if (!clamp && (x < 0 || y < 0 || y >= frame.height)) return;
     const { rowHeight, cellWidth } = cellMetrics();
@@ -1343,7 +1344,7 @@ export function TerminalSession(props: {
   return (
     <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, flexDirection: "column", display: props.visible ? "flex" : "none" }}>
       <If when={props.resumeOffer?.()}>
-        <View testID={"terminal-resume-" + props.id} style={{ minHeight: 32, paddingHorizontal: space.base, paddingVertical: space.tight, flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
+        <View testID={"terminal-resume-" + props.id} style={{ minHeight: px(32), paddingHorizontal: space.base, paddingVertical: space.tight, flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border }}>
           <Icon name="refresh-cw" size={layout.iconXs} color={colors.muted} />
           <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>The previous shell ran</Text>
           <Text testID={"terminal-resume-command-" + props.id} style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: fontSize.sm, fontFamily: font }}>{props.resumeOffer?.()?.command ?? ""}</Text>
@@ -1352,7 +1353,7 @@ export function TerminalSession(props: {
             if (!offer) return;
             send(resumeLine(offer));
             props.onResumeAnswer?.(true);
-          }}><Text style={buttonText}>{t("terminal.resume")}</Text></Button>
+          }}><Text style={buttonText()}>{t("terminal.resume")}</Text></Button>
           <IconButton testID={"terminal-resume-dismiss-" + props.id} icon="x" label={t("bar.dismiss")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onResumeAnswer?.(false)} />
         </View>
       </If>
@@ -1402,7 +1403,7 @@ export function TerminalSession(props: {
               void openAt(event.position.x, event.position.y).catch(props.onError);
             }
           }}
-          style={{ flex: 1, minHeight: 0, paddingLeft: terminalInset.x, paddingTop: terminalInset.y, backgroundColor: palette().background }}>
+          style={{ flex: 1, minHeight: 0, paddingLeft: terminalInset().x, paddingTop: terminalInset().y, backgroundColor: palette().background }}>
           <Terminal
             testID={"terminal-surface-" + props.id}
             ref={(ref) => {
@@ -1520,21 +1521,21 @@ export function TerminalSession(props: {
           onPress={() => {}}
           onPanStart={() => {}}
           onWheel={handleWheelOverlay}
-          style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: TERMINAL_SCROLLBAR_GUARD }}
+          style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: px(TERMINAL_SCROLLBAR_GUARD) }}
         />
         </If>
       </View>
       <If when={findOpen()}>
-        <View testID={"terminal-find-" + props.id} style={{ height: 28, paddingHorizontal: space.base, flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border }}>
+        <View testID={"terminal-find-" + props.id} style={{ height: px(28), paddingHorizontal: space.base, flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border }}>
           <Input
             testID={"terminal-find-query-" + props.id}
             value={findQuery()}
             placeholder="Find in scrollback"
             autoCorrect={false} autoCapitalize="none"
             onChange={({ value }) => { findQuery.set(value); matchIndex.set(0); }}
-            style={{ flex: 1, height: 22, color: colors.foreground, fontSize: fontSize.sm, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.snug }}
+            style={{ flex: 1, height: px(22), color: colors.foreground, fontSize: fontSize.sm, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base, paddingHorizontal: space.snug }}
           />
-          <Text testID={"terminal-find-status-" + props.id} style={{ color: colors.muted, fontSize: fontSize.label, maxWidth: 280 }}>{matchLabel(findQuery(), matches(), matchIndex())}</Text>
+          <Text testID={"terminal-find-status-" + props.id} style={{ color: colors.muted, fontSize: fontSize.label, maxWidth: px(280) }}>{matchLabel(findQuery(), matches(), matchIndex())}</Text>
           <IconButton testID={"terminal-find-prev-" + props.id} icon="chevron-up" label={t("ui.previousMatch")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => matchIndex.set(stepMatch(matchIndex(), matches().length, -1))} />
           <IconButton testID={"terminal-find-next-" + props.id} icon="chevron-down" label={t("ui.nextMatch")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => matchIndex.set(stepMatch(matchIndex(), matches().length, 1))} />
           <IconButton testID={"terminal-find-close-" + props.id} icon="x" label={t("ui.closeFind")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => findOpen.set(false)} />
@@ -1543,8 +1544,8 @@ export function TerminalSession(props: {
       {/* Only when there is something to say or do: a note in the corner, over the terminal. */}
       <If when={status() || policy() === "hold" || canRestart() || selectedPlace()}>
         <View testID={"terminal-note-" + props.id} style={{
-          position: "absolute", right: space.section, bottom: findOpen() ? 36 : space.base, maxWidth: 420,
-          flexDirection: "row", alignItems: "center", gap: space.snug, minHeight: 26, paddingHorizontal: space.base,
+          position: "absolute", right: space.section, bottom: findOpen() ? px(36) : space.base, maxWidth: px(420),
+          flexDirection: "row", alignItems: "center", gap: space.snug, minHeight: px(26), paddingHorizontal: space.base,
           borderRadius: radius.md, backgroundColor: colors.elevated, borderWidth: 1, borderColor: colors.border, boxShadow: styles.popover.boxShadow,
         }}>
           <If when={status()}>

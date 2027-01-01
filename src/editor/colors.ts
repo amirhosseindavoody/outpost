@@ -1,5 +1,6 @@
 import type { EditorDecoration, EditorRange } from "nsh/base";
 import { colors as theme } from "../theme";
+import { px } from "../uiScale";
 
 export type Rgba = { r: number; g: number; b: number; a: number };
 /** A color written in the text of a file. */
@@ -132,7 +133,7 @@ export function swatches(found: readonly ColorText[]): EditorDecoration[] {
     range: { start: range.start, end: range.start },
     label: " ",
     labelStyle: {
-      width: SWATCH - 4, height: SWATCH - 4, marginRight: 4, borderRadius: 2, borderWidth: 1, borderColor: theme.border,
+      width: px(SWATCH) - 4, height: px(SWATCH) - 4, marginRight: px(4), borderRadius: px(2), borderWidth: 1, borderColor: theme.border,
       backgroundColor: `rgba(${color.r}, ${color.g}, ${color.b}, ${color.a})`,
     },
   }));

@@ -6,6 +6,7 @@ import { Icon, IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import { takeKeys, type Place } from "./vim/places";
+import { px, textPx } from "./uiScale";
 
 const AUTHOR_MIN_WIDTH = 360;
 
@@ -26,7 +27,7 @@ export function GitGraph(props: {
 }) {
   const paneWidth = signal(0);
   const laneWidth = () => graphWidth(props.rows);
-  const showAuthor = () => paneWidth() >= AUTHOR_MIN_WIDTH;
+  const showAuthor = () => paneWidth() >= px(AUTHOR_MIN_WIDTH);
 
   // The row Vim's keys are on; Enter or `o` opens it.
   const cursor = signal<string | null>(null);
@@ -34,12 +35,12 @@ export function GitGraph(props: {
   const goTo = (index: number) => {
     const at = Math.max(0, Math.min(props.rows.length - 1, index));
     cursor.set(props.rows[at]?.sha ?? null);
-    list?.scrollTo({ y: Math.max(0, at * GRAPH_ROW_HEIGHT - props.height / 2), animated: false });
+    list?.scrollTo({ y: Math.max(0, at * px(GRAPH_ROW_HEIGHT) - props.height / 2), animated: false });
   };
   const at = () => props.rows.findIndex((row) => row.sha === (cursor() ?? props.selected));
   const place: Place = {
     move: (steps) => goTo(at() < 0 ? 0 : at() + steps),
-    half: (direction) => goTo(at() + direction * Math.round(props.height / GRAPH_ROW_HEIGHT / 2)),
+    half: (direction) => goTo(at() + direction * Math.round(props.height / px(GRAPH_ROW_HEIGHT) / 2)),
     edge: (end) => goTo(end ? props.rows.length - 1 : 0),
     open: () => { const sha = cursor(); if (sha) props.onSelect(sha); },
   };
@@ -111,14 +112,14 @@ export function GitGraph(props: {
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
-                      height: GRAPH_ROW_HEIGHT,
+                      height: px(GRAPH_ROW_HEIGHT),
                       gap: space.snug,
                       paddingRight: space.cozy,
                       borderRadius: radius.base,
                       backgroundColor: active() ? colors.selected : cursor() === row().sha ? colors.accent : "transparent",
                     }}
                   >
-                    <View style={{ width: laneWidth(), height: GRAPH_ROW_HEIGHT, position: "relative", flexShrink: 0, overflow: "hidden" }}>
+                    <View style={{ width: laneWidth(), height: px(GRAPH_ROW_HEIGHT), position: "relative", flexShrink: 0, overflow: "hidden" }}>
                       <Each of={graphSegments(row(), previous())} key="index">
                         {(segment) => (
                           <View style={{
@@ -128,7 +129,7 @@ export function GitGraph(props: {
                             width: segment().width,
                             height: segment().height,
                             backgroundColor: segment().color,
-                            borderRadius: segment().kind === "dot" ? GRAPH_DOT_SIZE / 2 : 0,
+                            borderRadius: segment().kind === "dot" ? px(GRAPH_DOT_SIZE) / 2 : 0,
                           }} />
                         )}
                       </Each>
@@ -139,8 +140,8 @@ export function GitGraph(props: {
                         return (
                           <Text style={{
                             flexShrink: 0,
-                            fontSize: 10,
-                            lineHeight: 14,
+                            fontSize: textPx(10),
+                            lineHeight: px(14),
                             color: tag() ? colors.warning : colors.primary,
                             backgroundColor: tag() ? colors.warningBg : colors.primaryBg,
                             paddingHorizontal: space.snug,

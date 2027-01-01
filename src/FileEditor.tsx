@@ -90,6 +90,7 @@ import { hoverAtCaret } from "./vim/windowCommands";
 import { Breadcrumbs } from "./editor/Breadcrumbs";
 import type { ColorTools } from "./editor/ColorPanel";
 import { isUntitledPath, bufferLabel, tabLabel, type TextEncoding, type LineEnding } from "./editor/labels";
+import { px } from "./uiScale";
 
 type Snapshot = {
   path: string;
@@ -149,9 +150,9 @@ export type WorkspaceEditBufferUpdate = {
 type CloseAction = "save" | "discard" | "keep";
 type LspPosition = { line: number; character: number };
 type FormatEdit = { range?: { start?: LspPosition; end?: LspPosition }; newText: string };
-const button = { paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base };
-const accent = { color: colors.primary, fontSize: fontSize.sm };
-const muted = { color: colors.muted, fontSize: fontSize.sm };
+const button = () => ({ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base });
+const accent = () => ({ color: colors.primary, fontSize: fontSize.sm });
+const muted = () => ({ color: colors.muted, fontSize: fontSize.sm });
 
 function dirty(file: FileBuffer) {
   if (notBuffer(file.path)) return false;
@@ -2065,25 +2066,25 @@ export function FileEditor(props: {
           <Input testID="new-file-path" autoFocus value={pathText()} onChange={({ value }) => pathText.set(value)} placeholder="Workspace-relative file path"
             autoCorrect={false} autoCapitalize="none"
             onSubmit={() => perform(submitPath())} style={{ flex: 1, color: colors.foreground, padding: space.cozy, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
-          <Button testID="submit-file-path" onPress={() => perform(submitPath())} style={button}><Text style={accent}>{form() === "new" ? "Open" : "Save copy"}</Text></Button>
-          <Button onPress={() => form.set(null)} style={button}><Text style={muted}>Cancel</Text></Button>
+          <Button testID="submit-file-path" onPress={() => perform(submitPath())} style={button()}><Text style={accent()}>{form() === "new" ? "Open" : "Save copy"}</Text></Button>
+          <Button onPress={() => form.set(null)} style={button()}><Text style={muted()}>Cancel</Text></Button>
         </View>
       </If>
       <If when={drafts() !== null}>
-        <Scroll style={{ maxHeight: 120, backgroundColor: colors.elevated, borderBottomWidth: 1, borderColor: colors.border }}>
-          <If when={!drafts()?.length}><Text style={{ ...muted, padding: space.base }}>No recoverable drafts</Text></If>
+        <Scroll style={{ maxHeight: px(120), backgroundColor: colors.elevated, borderBottomWidth: 1, borderColor: colors.border }}>
+          <If when={!drafts()?.length}><Text style={{ ...muted(), padding: space.base }}>No recoverable drafts</Text></If>
           <Each of={drafts() ?? []} key={(path) => path}>
-            {(path) => <Button onPress={() => perform(editor.open(path()).then(() => drafts.set(null)))} style={button}><Text style={accent}>{bufferLabel(path())}</Text></Button>}
+            {(path) => <Button onPress={() => perform(editor.open(path()).then(() => drafts.set(null)))} style={button()}><Text style={accent()}>{bufferLabel(path())}</Text></Button>}
           </Each>
         </Scroll>
       </If>
       <If when={editor.closing()}>
         <View style={{ flexDirection: "row", alignItems: "center", padding: space.base, backgroundColor: colors.elevated, borderBottomWidth: 1, borderColor: colors.border }}>
-          <Text style={{ ...muted, flex: 1 }}>Close {editor.closing() ? bufferLabel(editor.closing()!) : ""}?</Text>
-          <Button testID="close-save" onPress={() => perform(editor.closeDraft("save"))} style={button}><Text style={accent}>Save</Text></Button>
-          <Button testID="close-keep" onPress={() => perform(editor.closeDraft("keep"))} style={button}><Text style={accent}>Keep draft</Text></Button>
-          <Button testID="close-discard" onPress={() => perform(editor.closeDraft("discard"))} style={button}><Text style={accent}>Discard draft</Text></Button>
-          <Button testID="close-cancel" onPress={editor.cancelClose} style={button}><Text style={muted}>Cancel</Text></Button>
+          <Text style={{ ...muted(), flex: 1 }}>Close {editor.closing() ? bufferLabel(editor.closing()!) : ""}?</Text>
+          <Button testID="close-save" onPress={() => perform(editor.closeDraft("save"))} style={button()}><Text style={accent()}>Save</Text></Button>
+          <Button testID="close-keep" onPress={() => perform(editor.closeDraft("keep"))} style={button()}><Text style={accent()}>Keep draft</Text></Button>
+          <Button testID="close-discard" onPress={() => perform(editor.closeDraft("discard"))} style={button()}><Text style={accent()}>Discard draft</Text></Button>
+          <Button testID="close-cancel" onPress={editor.cancelClose} style={button()}><Text style={muted()}>Cancel</Text></Button>
         </View>
       </If>
       <If when={editor.findOpen() && editor.active()}>
@@ -2131,7 +2132,7 @@ export function FileEditor(props: {
                   onBlur={() => findBarFocused.set(false)}
                   onChange={({ value }) => editor.updateFindQuery(value)}
                   onSubmit={() => editor.findNext()}
-                  style={[styles.compactInput, { flex: 1, minWidth: 120, height: layout.controlSm }]}
+                  style={[styles.compactInput, { flex: 1, minWidth: px(120), height: layout.controlSm }]}
                 />
                 <Button testID="find-case" accessibilityLabel="Match case" accessibilityState={{ selected: opts().caseSensitive }}
                   onPress={() => editor.toggleFindOption("caseSensitive")} style={chipStyle(opts().caseSensitive)}>
@@ -2148,7 +2149,7 @@ export function FileEditor(props: {
                 <IconButton testID="find-in-selection" icon="text-select" label={t("find.inSelection")} selected={opts().inSelection}
                   size={layout.controlXs} iconSize={layout.iconSm} onPress={() => editor.toggleFindOption("inSelection")} />
                 <If when={status().text}>
-                  <Text testID={status().isError ? "find-error" : "find-status"} style={{ color: status().isError ? colors.destructive : colors.muted, fontSize: fontSize.label, minWidth: 64 }}>
+                  <Text testID={status().isError ? "find-error" : "find-status"} style={{ color: status().isError ? colors.destructive : colors.muted, fontSize: fontSize.label, minWidth: px(64) }}>
                     {status().text}
                   </Text>
                 </If>
@@ -2171,7 +2172,7 @@ export function FileEditor(props: {
                       editor.replaceText.set(value);
                     }}
                     onSubmit={() => perform(editor.replaceCurrent())}
-                    style={[styles.compactInput, { flex: 1, minWidth: 120, height: layout.controlSm }]}
+                    style={[styles.compactInput, { flex: 1, minWidth: px(120), height: layout.controlSm }]}
                   />
                   <IconButton testID="find-replace-one" icon="replace" label={t("find.replace")} disabled={!editor.findQuery() || Boolean(editor.findResult().error)}
                     size={layout.controlXs} iconSize={layout.iconSm} onPress={() => perform(editor.replaceCurrent())} />
@@ -2190,16 +2191,16 @@ export function FileEditor(props: {
                         ? `${editor.findResult().count} matches — press Accept or Next to review`
                         : "No matches to review"}
                   </Text>
-                  <Button testID="query-replace-accept" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => perform(editor.replaceCurrent())} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.primary }}>
+                  <Button testID="query-replace-accept" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => perform(editor.replaceCurrent())} style={{ paddingHorizontal: space.cozy, paddingVertical: px(2), borderRadius: radius.sm, backgroundColor: colors.primary }}>
                     <Text style={{ color: colors.background, fontSize: fontSize.label, fontWeight: 600 }}>Accept</Text>
                   </Button>
-                  <Button testID="query-replace-skip" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => editor.skipMatch()} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.selected }}>
+                  <Button testID="query-replace-skip" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => editor.skipMatch()} style={{ paddingHorizontal: space.cozy, paddingVertical: px(2), borderRadius: radius.sm, backgroundColor: colors.selected }}>
                     <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Skip</Text>
                   </Button>
-                  <Button testID="query-replace-all" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => perform(editor.replaceAllMatches())} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.selected }}>
+                  <Button testID="query-replace-all" disabled={!editor.findQuery() || Boolean(editor.findResult().error) || editor.findResult().count === 0} onPress={() => perform(editor.replaceAllMatches())} style={{ paddingHorizontal: space.cozy, paddingVertical: px(2), borderRadius: radius.sm, backgroundColor: colors.selected }}>
                     <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>Replace All</Text>
                   </Button>
-                  <Button testID="query-replace-cancel" onPress={() => editor.closeFind()} style={{ paddingHorizontal: space.cozy, paddingVertical: 2, borderRadius: radius.sm }}>
+                  <Button testID="query-replace-cancel" onPress={() => editor.closeFind()} style={{ paddingHorizontal: space.cozy, paddingVertical: px(2), borderRadius: radius.sm }}>
                     <Text style={{ color: colors.muted, fontSize: fontSize.label }}>Cancel</Text>
                   </Button>
                 </View>
@@ -2222,8 +2223,8 @@ export function FileEditor(props: {
           <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.comfy, paddingVertical: space.cozy, gap: space.snug, backgroundColor: colors.destructiveBg }}>
             <Text testID="file-conflict" style={{ color: colors.destructive, fontSize: fontSize.sm, flex: 1 }}>{editor.active()?.stale ? "The daemon has a newer version" : "The file changed on disk"}</Text>
             <IconButton testID="compare-conflict" icon="arrow-left-right" label={activeCompare() ? "Hide compare" : "Compare"} size={layout.controlSm} iconSize={layout.iconSm} onPress={() => perform(toggleCompare())} />
-            <Button testID="reload-file" onPress={() => perform(editor.resolve("reload").then(() => comparing.set(null)))} style={button}><Text style={accent}>{editor.active()?.stale ? "Use daemon version" : "Reload disk"}</Text></Button>
-            <Button testID="keep-file" onPress={() => perform(editor.resolve("keep").then(() => comparing.set(null)))} style={button}><Text style={accent}>Keep my edits</Text></Button>
+            <Button testID="reload-file" onPress={() => perform(editor.resolve("reload").then(() => comparing.set(null)))} style={button()}><Text style={accent()}>{editor.active()?.stale ? "Use daemon version" : "Reload disk"}</Text></Button>
+            <Button testID="keep-file" onPress={() => perform(editor.resolve("keep").then(() => comparing.set(null)))} style={button()}><Text style={accent()}>Keep my edits</Text></Button>
           </View>
         </If>
         <If when={editor.active()?.lossy}>
@@ -2272,7 +2273,7 @@ export function FileEditor(props: {
               <Button testID="conflict-compare-layout" accessibilityLabel="Toggle compare layout" onPress={() => {
                 const cmp = activeCompare();
                 if (cmp) comparing.set({ ...cmp, layout: cmp.layout === "split" ? "unified" : "split" });
-              }} style={{ ...button, flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.selected }}>
+              }} style={{ ...button(), flexDirection: "row", alignItems: "center", gap: space.snug, backgroundColor: colors.selected }}>
                 <Icon name={activeCompare()!.layout === "split" ? "columns-2" : "rows-2"} size={layout.iconXs} color={colors.foreground} />
                 <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{activeCompare()!.layout === "split" ? "Split" : "Unified"}</Text>
               </Button>
@@ -2302,7 +2303,7 @@ export function FileEditor(props: {
           style={{ flex: 1, minHeight: 0, padding: (props.paneStyle?.() ?? "comfortable") === "compact" ? 0 : 4, backgroundColor: (props.paneStyle?.() ?? "comfortable") === "compact" ? colors.background : colors.surface }}
           groupStyle={paneCard(props.paneStyle?.() ?? "comfortable")}
           renderDropIndicator={(drop) => <DropHighlight side={drop.side ?? null} />}
-          tabBarStyle={{ flexDirection: "row", alignItems: "center", height: 32, flexShrink: 0, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: 2 }}
+          tabBarStyle={{ flexDirection: "row", alignItems: "center", height: px(32), flexShrink: 0, backgroundColor: colors.surface, borderBottomWidth: 1, borderColor: colors.border, paddingHorizontal: space.snug, gap: px(2) }}
           handleStyle={{ backgroundColor: colors.border }}
           handleAccessibilityLabel="Resize editor group"
           renderTab={(tab) => {
@@ -2319,8 +2320,8 @@ export function FileEditor(props: {
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
-                  height: 28,
-                  maxWidth: 200,
+                  height: px(28),
+                  maxWidth: px(200),
                   gap: space.cozy,
                   backgroundColor: isActiveTab() ? colors.background : "transparent",
                   borderRadius: radius.base,
@@ -2333,11 +2334,11 @@ export function FileEditor(props: {
                 <If when={pinActive()}>
                   <Icon testID={"editor-tab-pin-" + tab.panel} name="pin" size={layout.iconXs} color={colors.primary} />
                 </If>
-                <Text class="truncate" testID={editor.isPreview(tab.panel) ? "editor-preview-" + tab.panel : undefined} style={{ color: isActiveTab() ? colors.foreground : colors.muted, fontSize: fontSize.sm, maxWidth: 132, fontStyle: editor.isPreview(tab.panel) ? "italic" : "normal" }}>
+                <Text class="truncate" testID={editor.isPreview(tab.panel) ? "editor-preview-" + tab.panel : undefined} style={{ color: isActiveTab() ? colors.foreground : colors.muted, fontSize: fontSize.sm, maxWidth: px(132), fontStyle: editor.isPreview(tab.panel) ? "italic" : "normal" }}>
                   {editor.blockInfo(tab.panel)?.title ?? tabLabel(tab.panel)}
                 </Text>
                 <If when={tabFile() && (dirty(tabFile()!) || editor.large.dirty(tab.panel))}>
-                  <View testID={"editor-tab-dirty-" + tab.panel} accessibilityLabel={t("editor.unsaved")} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary }} />
+                  <View testID={"editor-tab-dirty-" + tab.panel} accessibilityLabel={t("editor.unsaved")} style={{ width: px(8), height: px(8), borderRadius: px(4), backgroundColor: colors.primary }} />
                 </If>
                 <IconButton testID={"close-file-" + tab.panel} onRowHover={!isActiveTab()} icon="x" label={t("ui.closeFile")} size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.close(tab.panel)} />
               </View>
@@ -2347,13 +2348,13 @@ export function FileEditor(props: {
             const isSelected = () => editor.selected() === tab.panel;
             if (isBlockPath(tab.panel)) {
               return (
-                <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
+                <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: px(2) }}>
                   <IconButton testID={"editor-split-right-" + tab.panel} icon="columns-2" label="Split right" tooltip="Split right" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.split("right", tab.panel)} />
                 </View>
               );
             }
             return (
-              <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
+              <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: px(2) }}>
                 <If when={editor.canSplit(tab.panel)}>
                   <IconButton testID={"editor-split-right-" + tab.panel} icon="columns-2" label="Split editor right" tooltip="Split editor right" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => editor.split("right", tab.panel)} />
                 </If>

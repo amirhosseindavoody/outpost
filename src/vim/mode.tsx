@@ -8,6 +8,7 @@ import type { FileEditorState } from "../FileEditor";
 import { colors, font, fontSize, space } from "../theme";
 import { createShared, createVim, difference, type Mode, type Vim, type VimAction, type WindowCommand } from "./engine";
 import { lineOf } from "./text";
+import { px } from "../uiScale";
 
 const NAMES: Record<Mode, string> = { normal: "NORMAL", insert: "INSERT", replace: "REPLACE", visual: "VISUAL", visualLine: "V-LINE", visualBlock: "V-BLOCK" };
 /** Matches of the last search that are marked. */
@@ -289,7 +290,7 @@ export function createVimMode(options: {
     /** What is typed after `:` or `/`, or what the last command said. */
     line: (path: string) => (
       <If when={path === editor.selected() && (current()?.prompt || current()?.message)}>
-        <View testID="vim-line" style={{ height: 24, justifyContent: "center", paddingHorizontal: space.comfy, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.background }}>
+        <View testID="vim-line" style={{ height: px(24), justifyContent: "center", paddingHorizontal: space.comfy, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.background }}>
           <Text class="truncate" style={{ color: current()?.prompt ? colors.foreground : colors.muted, fontFamily: font.mono, fontSize: fontSize.sm }}>
             {current()?.prompt ? `${current()!.prompt!.kind}${current()!.prompt!.text}▏` : current()?.message ?? ""}
           </Text>

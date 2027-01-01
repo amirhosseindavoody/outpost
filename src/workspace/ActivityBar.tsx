@@ -8,6 +8,7 @@ import type { View as SidebarView } from "../state/views";
 import { colorTransition, colors, layout, space } from "../ui/tokens";
 import { endsHold, holdMenu } from "../ui/holdMenu";
 import { VIEW_ICONS, ViewChip, openViewMenu } from "./viewDrag";
+import { px, textPx } from "../uiScale";
 
 const TEST_IDS: Partial<Record<SidebarView, string>> = { git: "tab-source-control", search: "activity-search" };
 
@@ -90,19 +91,19 @@ export function ActivityBar(props: {
                 >
                   <If when={count() > 0}>
                     <View style={{
-                      position: "absolute", right: 3, top: 3, minWidth: 14, height: 14, paddingHorizontal: 3,
-                      borderRadius: 7, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center",
+                      position: "absolute", right: px(3), top: px(3), minWidth: px(14), height: px(14), paddingHorizontal: px(3),
+                      borderRadius: px(7), backgroundColor: colors.primary, alignItems: "center", justifyContent: "center",
                     }}>
-                      <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 700 }}>{count() > 99 ? "99+" : String(count())}</Text>
+                      <Text style={{ color: "#ffffff", fontSize: textPx(9), fontWeight: 700 }}>{count() > 99 ? "99+" : String(count())}</Text>
                     </View>
                   </If>
                   <If when={signs().some((sign) => sign.waiting)}>
-                    <View testID="agent-waiting-badge" style={{ position: "absolute", right: 6, top: count() > 0 ? 20 : 6, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.warning }} />
+                    <View testID="agent-waiting-badge" style={{ position: "absolute", right: px(6), top: count() > 0 ? 20 : 6, width: px(8), height: px(8), borderRadius: px(4), backgroundColor: colors.warning }} />
                   </If>
                 </IconButton>
                 <If when={line(view(), false) || line(view(), true)}>
                   <View testID="view-drop-icon" focusable={false} style={{
-                    position: "absolute", left: 2, right: 2, height: 2, borderRadius: 1, backgroundColor: colors.primary,
+                    position: "absolute", left: px(2), right: px(2), height: px(2), borderRadius: 1, backgroundColor: colors.primary,
                     ...(line(view(), true) ? { bottom: -1 } : { top: -1 }),
                   }} />
                 </If>

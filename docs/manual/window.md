@@ -111,14 +111,22 @@ To open the dashboard at any time, select **Dashboard: Open** in the command pal
 
 ## Change the size of the text
 
-Use these commands in the command palette:
+You can change the size of the content only, or the size of the full window. The content is the text in the editor, the Markdown page and the terminals.
 
-| Command | What it does |
-| --- | --- |
-| **Increase content zoom** | Makes the text in the editor and in the terminals larger |
-| **Decrease content zoom** | Makes the text in the editor and in the terminals smaller |
-| **Increase UI zoom** | Makes the text in the status bar larger |
-| **Reset zoom** | Sets the size to 100% |
+| Press | On macOS | What it does |
+| --- | --- | --- |
+| <kbd>Ctrl+=</kbd> | <kbd>Cmd+=</kbd> | Makes the content larger |
+| <kbd>Ctrl+-</kbd> | <kbd>Cmd+-</kbd> | Makes the content smaller |
+| <kbd>Ctrl+Shift+=</kbd> | <kbd>Cmd+Shift+=</kbd> | Makes the full window larger |
+| <kbd>Ctrl+Shift+-</kbd> | <kbd>Cmd+Shift+-</kbd> | Makes the full window smaller |
+| <kbd>Ctrl+0</kbd> | <kbd>Cmd+0</kbd> | Sets the two sizes to 100% |
+
+On most keyboards, the key with the equals sign is also the plus key. On Windows, you can also use the plus on the number pad.
+
+Each press changes the size by 10%, from 80% to 200%. The status bar shows a size that is not 100%. Click it there to go back to 100%. outpost keeps the sizes when you close the window.
+
+> [!NOTE]
+> The size of the system menus does not change.
 
 To set an accurate size for the text, see [Settings](settings.md#change-a-setting).
 

@@ -9,6 +9,7 @@ import { WorkspaceHost } from "outpost-native";
 import { IconButton } from "../Icon";
 import { t } from "../i18n";
 import { LiveEditor } from "../markdown/LiveEditor";
+import { SizedPage } from "../markdown/pageWidth";
 import { MarkdownPreview } from "../MarkdownPreview";
 import type { FileLocation } from "../terminal/locations";
 import { colors, fontSize, layout, space } from "../theme";
@@ -66,9 +67,15 @@ export function PreviewBlock(props: {
       ) : (
         <>
           <If when={editing()} else={
-            <MarkdownPreview path={props.path} markdown={text() ?? ""} fontSize={props.fontSize} shown={props.shown()} onEdit={props.onEdit} onOpenFile={props.onOpenFile} onError={props.onError} />
+            <MarkdownPreview sized path={props.path} markdown={text() ?? ""} fontSize={props.fontSize} shown={props.shown()} onEdit={props.onEdit} onOpenFile={props.onOpenFile} onError={props.onError} />
           }>
-            <LiveEditor path={props.path} text={text() ?? ""} fontSize={props.fontSize} onEdit={props.onEdit} />
+            <SizedPage>
+              {(margin) => (
+                <View style={{ flex: 1, minHeight: 0, paddingHorizontal: margin(), backgroundColor: colors.background }}>
+                  <LiveEditor path={props.path} text={text() ?? ""} fontSize={props.fontSize} onEdit={props.onEdit} />
+                </View>
+              )}
+            </SizedPage>
           </If>
           <View style={{ position: "absolute", top: space.base, right: space.comfy }}>
             <IconButton testID="preview-edit" icon={editing() ? "eye" : "pencil"} label={t(editing() ? "preview.read" : "preview.edit")} tooltip={t(editing() ? "preview.read" : "preview.edit")}

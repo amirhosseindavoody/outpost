@@ -83,6 +83,7 @@ import play from "../assets/icons/play.svg";
 import replace from "../assets/icons/replace.svg";
 import replaceAll from "../assets/icons/replace-all.svg";
 import textSelect from "../assets/icons/text-select.svg";
+import { px } from "./uiScale";
 
 export const ICONS = {
   "arrow-down": arrowDown,
@@ -238,7 +239,7 @@ export function IconButton(props: {
       hitSlop={props.hitSlop}
       onPress={props.onPress}
       tooltip={props.tooltip === "" ? undefined :
-        <Tooltip placement={props.tooltipPlacement ?? "bottom"} offset={4} style={styles.tooltip}>
+        <Tooltip placement={props.tooltipPlacement ?? "bottom"} offset={px(4)} style={styles.tooltip}>
           <Text style={{ ...styles.tooltipText, ...rtlLabel }}>{props.tooltip ?? props.label}</Text>
         </Tooltip>
       }

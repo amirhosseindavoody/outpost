@@ -22,11 +22,11 @@ The palette also shows your [saved commands](terminal.md#save-a-command), the co
 
 | Command | Shortcut | ID |
 | --- | --- | --- |
-| Increase content zoom | | `zoom-content-in` |
-| Decrease content zoom | | `zoom-content-out` |
-| Increase UI zoom | | `zoom-ui-in` |
-| Decrease UI zoom | | `zoom-ui-out` |
-| Reset zoom | | `zoom-reset` |
+| Increase content zoom | <kbd>Ctrl+=</kbd> | `zoom-content-in` |
+| Decrease content zoom | <kbd>Ctrl+-</kbd> | `zoom-content-out` |
+| Increase UI zoom | <kbd>Ctrl+Shift+=</kbd> | `zoom-ui-in` |
+| Decrease UI zoom | <kbd>Ctrl+Shift+-</kbd> | `zoom-ui-out` |
+| Reset zoom | <kbd>Ctrl+0</kbd> | `zoom-reset` |
 | Select Theme | | `select-theme` |
 | Select Display Language | | `select-display-language` |
 

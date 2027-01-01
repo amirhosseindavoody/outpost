@@ -4,6 +4,9 @@ import { TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/b
 import type { FileLocation } from "./terminal/locations";
 import { fsImage, fsStat, type FileStat } from "./blocks/fs";
 import { IconButton } from "./Icon";
+import { contentScale, px, textPx, uiScale } from "./uiScale";
+import { PictureOverlay, type Picture } from "./markdown/PictureOverlay";
+import { SizedPage } from "./markdown/pageWidth";
 import { t } from "./i18n";
 import { KeyScroll } from "./vim/places";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
@@ -169,7 +172,10 @@ function drawMermaid(source: string): Promise<MermaidDiagram> {
   return drawn;
 }
 
-function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code: string) => void }) {
+/** How much larger than its own size a page draws a figure: what its text grows by. */
+const figureScale = () => contentScale() * uiScale();
+
+function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code: string) => void; onPicture: (picture: Picture) => void }) {
   const drawn = signal<MermaidDiagram | null>(null);
   const failure = signal<string | null>(null);
   const showSource = signal(false);
@@ -178,7 +184,8 @@ function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code:
   const fitted = () => {
     const diagram = drawn()!;
     const room = cardWidth() - 2 * space.comfy - 2;
-    const scale = room > 0 ? Math.max(MERMAID_MIN_SCALE, Math.min(1, room / diagram.width)) : 1;
+    const own = figureScale();
+    const scale = room > 0 ? Math.max(Math.min(MERMAID_MIN_SCALE, own), Math.min(own, room / diagram.width)) : own;
     return { width: Math.round(diagram.width * scale), height: Math.round(diagram.height * scale) };
   };
   drawMermaid(props.diagram).then(
@@ -232,13 +239,16 @@ function MermaidBlock(props: { diagram: string; monoSize: number; onCopy: (code:
           </View>
         </Scroll>
       ) : (
-        <Scroll horizontal contentStyle={{ padding: space.comfy }}>
-          <Image
-            testID="mermaid-diagram"
-            src={drawn()!.uri}
-            accessibilityLabel="Mermaid diagram"
-            style={fitted()}
-          />
+        <Scroll horizontal contentStyle={{ padding: space.comfy, flexDirection: "row", minWidth: Math.max(0, cardWidth() - 2 - 2 * space.comfy), justifyContent: "center" }}>
+          <View testID="mermaid-open" role="imagebutton" accessibilityLabel={t("preview.enlarge")} style={{ cursor: "zoom-in" }}
+            onPress={() => props.onPicture({ ...drawn()!, name: "Mermaid" })}>
+            <Image
+              testID="mermaid-diagram"
+              src={drawn()!.uri}
+              accessibilityLabel="Mermaid diagram"
+              style={fitted()}
+            />
+          </View>
         </Scroll>
       )}
     </View>
@@ -290,17 +300,23 @@ async function loadWebImage(uri: string): Promise<LoadedImage> {
 /** What the text says of an image: `<img width height>` give points or a share of the text's width. */
 type MarkdownImageNode = { src: string; alt?: string; width?: number | string; height?: number | string };
 
-/** The size an image is shown at: what the text asks for, else its own. The height follows the width. */
+/** Whether a link leads to a picture, as around one that is shown small: it opens like the picture itself. */
+export function linksToPicture(url: string): boolean {
+  return /\.(png|jpe?g|gif|webp|svg|avif|bmp)([?#].*)?$/i.test(url.trim());
+}
+
+/** The size an image is shown at: what the text asks for, else its own, times `scale`. The height follows the width. */
 export function markdownImageSize(
   node: Pick<MarkdownImageNode, "width" | "height">,
   natural: { width: number; height: number },
+  scale = 1,
 ): { width: number | `${number}%`; aspectRatio: number } {
   const points = (length: number | string | undefined) => typeof length === "number" && length > 0 ? length : undefined;
   const [width, height] = [points(node.width), points(node.height)];
   const own = natural.width > 0 && natural.height > 0 ? natural.width / natural.height : 1;
   const aspectRatio = width && height ? width / height : own;
   if (typeof node.width === "string" && /^\d+(\.\d+)?%$/.test(node.width)) return { width: node.width as `${number}%`, aspectRatio };
-  return { width: width ?? (height ? height * aspectRatio : natural.width), aspectRatio };
+  return { width: Math.round((width ?? (height ? height * aspectRatio : natural.width)) * scale), aspectRatio };
 }
 
 function MarkdownImage(props: {
@@ -310,6 +326,8 @@ function MarkdownImage(props: {
   images: ReturnType<typeof workspaceImages>;
   /** Each change looks at the file again. */
   shown: boolean;
+  /** Shows it large. Left out for one in a link to somewhere else, which the press follows. */
+  onPicture?: (picture: Picture) => void;
 }) {
   const target = () => resolveMarkdownTarget(props.path, props.image.src);
   const start = target();
@@ -323,17 +341,27 @@ function MarkdownImage(props: {
     const loading = to.kind === "workspace" ? props.images.load(to.path) : loadWebImage(props.image.src.trim());
     loading.then(show, () => show(null));
   });
-  const size = () => markdownImageSize(props.image, loaded()!);
+  const size = () => markdownImageSize(props.image, loaded()!, figureScale());
+  const name = () => props.image.alt || props.image.src.split("/").at(-1) || "";
   return (
-    <View testID="markdown-image" style={{ maxWidth: "100%" }}>
+    // One that stands alone gets the whole width here, so this puts it in the middle.
+    <View testID="markdown-image" style={{ maxWidth: "100%", alignItems: "center" }}>
       {loaded() ? (
-        <Image
-          testID="markdown-image-shown"
-          src={loaded()!.uri}
-          accessibilityLabel={props.image.alt ?? ""}
-          onError={() => loaded.set(null)}
-          style={{ width: size().width, maxWidth: "100%", aspectRatio: size().aspectRatio, objectFit: "contain", borderRadius: radius.base }}
-        />
+        <View
+          testID={props.onPicture ? "markdown-image-open" : "markdown-image-box"}
+          role={props.onPicture ? "imagebutton" : undefined}
+          accessibilityLabel={props.onPicture ? `${t("preview.enlarge")}: ${name()}` : undefined}
+          onPress={props.onPicture && (() => props.onPicture!({ ...loaded()!, name: name() }))}
+          style={{ width: size().width, maxWidth: "100%", cursor: props.onPicture ? "zoom-in" : undefined }}
+        >
+          <Image
+            testID="markdown-image-shown"
+            src={loaded()!.uri}
+            accessibilityLabel={props.image.alt ?? ""}
+            onError={() => loaded.set(null)}
+            style={{ width: "100%", aspectRatio: size().aspectRatio, objectFit: "contain", borderRadius: radius.base }}
+          />
+        </View>
       ) : (
         <Text testID="markdown-image-alt" style={{ color: colors.muted }}>{props.image.alt || props.image.src}</Text>
       )}
@@ -341,9 +369,9 @@ function MarkdownImage(props: {
   );
 }
 
-function renderCustomNode(node: TextViewCustomNode, monoSize: number, onCopyMermaid: (code: string) => void) {
+function renderCustomNode(node: TextViewCustomNode, monoSize: number, onCopyMermaid: (code: string) => void, onPicture: (picture: Picture) => void) {
   if (node.name === "mermaid") {
-    return <MermaidBlock diagram={node.text ?? ""} monoSize={monoSize} onCopy={onCopyMermaid} />;
+    return <MermaidBlock diagram={node.text ?? ""} monoSize={monoSize} onCopy={onCopyMermaid} onPicture={onPicture} />;
   }
 
   if (node.children?.length) {
@@ -370,11 +398,14 @@ export function MarkdownPreview(props: {
   fontSize?: number;
   /** Whether its tab is the one shown. Coming back to it looks at the images' files again. */
   shown?: boolean;
+  /** Whether the width of its text can be dragged. */
+  sized?: boolean;
   onEdit: (next: string) => void;
   onOpenFile: (path: string, location?: FileLocation) => Promise<void>;
   onError: (failure: unknown) => void;
 }) {
   const notice = signal("");
+  const large = signal<Picture | null>(null);
   const images = workspaceImages();
   let noticeTimer: number | undefined;
   let disposed = false;
@@ -419,12 +450,12 @@ export function MarkdownPreview(props: {
       .catch(props.onError);
   }
 
-  const baseSize = () => Math.max(12, Math.min(26, (props.fontSize ?? 13) + 1));
-  const monoSize = () => Math.max(11, Math.min(24, props.fontSize ?? 13));
+  const own = () => props.fontSize ?? textPx(13) * contentScale();
+  const baseSize = () => Math.max(9, own() + 1);
+  const monoSize = () => Math.max(8, own());
 
-  return (
-    <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
-      <KeyScroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ padding: space.group, gap: space.comfy }}>
+  const page = (margin: () => number) => (
+      <KeyScroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingVertical: space.group, paddingHorizontal: margin(), gap: space.comfy }}>
         {notice() ? (
           <View testID="markdown-notice" style={{
             paddingHorizontal: space.comfy,
@@ -444,8 +475,9 @@ export function MarkdownPreview(props: {
           links="report"
           extensions={MARKDOWN_EXTENSIONS}
           codeBlockActions={[{ id: "copy", label: "Copy code" }]}
-          renderCustom={(node) => renderCustomNode(node, monoSize(), copyMermaid)}
-          renderImage={(image) => <MarkdownImage path={props.path} image={image} images={images} shown={props.shown ?? true} />}
+          renderCustom={(node) => renderCustomNode(node, monoSize(), copyMermaid, large.set)}
+          renderImage={(image, { link }) => <MarkdownImage path={props.path} image={image} images={images} shown={props.shown ?? true}
+            onPicture={!link || linksToPicture(link.url) ? large.set : undefined} />}
           onLinkPress={({ url }) => handleLinkPress(url)}
           onTaskPress={({ index, checked }) => props.onEdit(toggleMarkdownTask(props.markdown, index, checked))}
           styles={{
@@ -467,6 +499,14 @@ export function MarkdownPreview(props: {
           }}
         />
       </KeyScroll>
+  );
+
+  return (
+    <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.background }}>
+      {props.sized ? <SizedPage>{page}</SizedPage> : page(() => space.group)}
+      <If when={large()}>
+        <PictureOverlay picture={large()!} onClose={() => large.set(null)} />
+      </If>
     </View>
   );
 }

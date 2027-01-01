@@ -55,6 +55,11 @@ You can change each shortcut. See [Change a shortcut](settings.md#change-a-short
 | Toggle second sidebar | <kbd>Ctrl+Alt+B</kbd> | <kbd>Cmd+Option+B</kbd> | All parts | `toggleSecondSidebar` |
 | Workspace: Next | <kbd>Ctrl+Alt+Page Down</kbd> | <kbd>Ctrl+Option+Page Down</kbd> | All parts | `workspaceNext` |
 | Workspace: Previous | <kbd>Ctrl+Alt+Page Up</kbd> | <kbd>Ctrl+Option+Page Up</kbd> | All parts | `workspacePrevious` |
+| Zoom in: editor and preview | <kbd>Ctrl+=</kbd> | <kbd>Cmd+=</kbd> | All parts | `zoomIn` |
+| Zoom out: editor and preview | <kbd>Ctrl+-</kbd> | <kbd>Cmd+-</kbd> | All parts | `zoomOut` |
+| Zoom in: whole window | <kbd>Ctrl+Shift+=</kbd> | <kbd>Cmd+Shift+=</kbd> | All parts | `zoomWindowIn` |
+| Zoom out: whole window | <kbd>Ctrl+Shift+-</kbd> | <kbd>Cmd+Shift+-</kbd> | All parts | `zoomWindowOut` |
+| Reset zoom | <kbd>Ctrl+0</kbd> | <kbd>Cmd+0</kbd> | All parts | `zoomReset` |
 
 ## Terminal
 

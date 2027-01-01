@@ -4,6 +4,7 @@ import { Button } from "nsh/base";
 import { WorkspaceHost } from "outpost-native";
 import { t } from "../i18n";
 import { colors, fontSize, radius, space } from "../theme";
+import { px } from "../uiScale";
 
 /** The distribution a target such as `wsl:Ubuntu:~/project` names. */
 export function distributionOf(target: string): string | null {
@@ -20,7 +21,7 @@ export function WslChoices(props: { onPick: (target: string) => void }) {
           {(name) => (
             <Button testID={"wsl-" + name()} accessibilityLabel={t("workspace.openInWsl", { name: name() })} tooltip={<Text>{t("workspace.openInWsl", { name: name() })}</Text>}
               onPress={() => props.onPick(`wsl:${name()}:~`)}
-              style={{ paddingHorizontal: space.base, paddingVertical: 2, borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}>
+              style={{ paddingHorizontal: space.base, paddingVertical: px(2), borderRadius: radius.base, borderWidth: 1, borderColor: colors.border }}>
               <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>{name()}</Text>
             </Button>
           )}

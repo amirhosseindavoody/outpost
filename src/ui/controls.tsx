@@ -6,6 +6,7 @@ import { Button, Checkbox, Switch as BaseSwitch } from "nsh/base";
 import { Icon } from "../Icon";
 import { rtlLabel } from "../i18n";
 import { colorTransition, colors, fontSize, radius, shadow, size, slideTransition, space } from "./tokens";
+import { px } from "../uiScale";
 
 export function Switch(props: {
   checked: boolean;
@@ -26,7 +27,7 @@ export function Switch(props: {
         width: s.w,
         height: s.h,
         borderRadius: s.h / 2,
-        padding: 2,
+        padding: px(2),
         justifyContent: "center",
         backgroundColor: props.checked ? colors.primary : colors.selected,
         borderWidth: 1,
@@ -40,7 +41,7 @@ export function Switch(props: {
         borderRadius: s.knob / 2,
         backgroundColor: props.checked ? "#ffffff" : colors.foreground,
         boxShadow: shadow.knob,
-        transform: [{ translateX: props.checked ? s.w - s.knob - 6 : 0 }],
+        transform: [{ translateX: props.checked ? s.w - s.knob - 2 * px(2) - 2 : 0 }],
         ...slideTransition(),
       }}
     />
@@ -66,8 +67,8 @@ export function Segmented<T extends string>(props: {
         flexDirection: "row",
         alignItems: "center",
         height: size.segmented,
-        padding: 2,
-        gap: 2,
+        padding: px(2),
+        gap: px(2),
         borderRadius: radius.md,
         backgroundColor: colors.accent,
         borderWidth: 1,
@@ -85,7 +86,7 @@ export function Segmented<T extends string>(props: {
               accessibilityLabel={option().label}
               onPress={() => props.onChange(option().value)}
               style={{
-                height: size.segmented - 6,
+                height: size.segmented - px(6),
                 paddingHorizontal: space.comfy,
                 borderRadius: radius.base,
                 justifyContent: "center",
@@ -117,8 +118,8 @@ export function Tick(props: { testID: string; label: string; checked: boolean; d
       hitSlop={4}
       onChange={({ checked }) => props.onChange(checked)}
       indicatorStyle={{
-        width: 14,
-        height: 14,
+        width: px(14),
+        height: px(14),
         borderRadius: radius.sm,
         borderWidth: 1,
         alignItems: "center",
@@ -126,7 +127,7 @@ export function Tick(props: { testID: string; label: string; checked: boolean; d
         borderColor: props.checked ? colors.primary : colors.muted,
         backgroundColor: props.checked ? colors.primary : "transparent",
       }}
-      indicator={props.checked ? <Icon name="check" size={10} color={colors.background} /> : undefined}
+      indicator={props.checked ? <Icon name="check" size={px(10)} color={colors.background} /> : undefined}
     />
   );
 }

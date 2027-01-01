@@ -42,7 +42,12 @@ export type KeyAction =
   | "refreshExplorer"
   | "gitRefresh"
   | "workspaceNext"
-  | "workspacePrevious";
+  | "workspacePrevious"
+  | "zoomIn"
+  | "zoomOut"
+  | "zoomWindowIn"
+  | "zoomWindowOut"
+  | "zoomReset";
 
 export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "quickOpen", label: "Quick open" },
@@ -86,6 +91,11 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "gitRefresh", label: "Refresh Source Control" },
   { id: "workspaceNext", label: "Workspace: Next" },
   { id: "workspacePrevious", label: "Workspace: Previous" },
+  { id: "zoomIn", label: "Zoom in: editor and preview" },
+  { id: "zoomOut", label: "Zoom out: editor and preview" },
+  { id: "zoomWindowIn", label: "Zoom in: whole window" },
+  { id: "zoomWindowOut", label: "Zoom out: whole window" },
+  { id: "zoomReset", label: "Reset zoom" },
 ];
 
 export const ACTION_LABELS: Record<string, string> = Object.fromEntries(
@@ -123,6 +133,12 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "ctrl+shift+t", action: "newTerminal", context: "terminal" },
   { key: "ctrl+alt+pagedown", action: "workspaceNext", context: "global" },
   { key: "ctrl+alt+pageup", action: "workspacePrevious", context: "global" },
+  // The plus key is the one with `=`, so Shift tells the two zooms apart.
+  { key: "mod+=", action: "zoomIn", context: "global" },
+  { key: "mod+-", action: "zoomOut", context: "global" },
+  { key: "mod+shift+=", action: "zoomWindowIn", context: "global" },
+  { key: "mod+shift+-", action: "zoomWindowOut", context: "global" },
+  { key: "mod+0", action: "zoomReset", context: "global" },
 ];
 
 const MODIFIER_ORDER = ["mod", "cmd", "ctrl", "alt", "shift"];

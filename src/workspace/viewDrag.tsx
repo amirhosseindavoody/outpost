@@ -7,6 +7,7 @@ import { rtlLabel, t } from "../i18n";
 import { offered, placeViews, resetViews, viewLayout } from "../state/viewPlaces";
 import { VIEWS, type View as SidebarView } from "../state/views";
 import { colors, fontSize, layout, radius, shadow, space } from "../ui/tokens";
+import { px } from "../uiScale";
 
 export const VIEW_ICONS: Record<SidebarView, IconName> = {
   explorer: "files", git: "git-branch", agents: "bot", search: "search", tours: "map", workspaces: "layers",
@@ -26,7 +27,7 @@ export function viewTitle(view: SidebarView): string {
 export function ViewChip(props: { views: SidebarView[] }) {
   return (
     <View testID="view-chip" style={{
-      flexDirection: "row", alignItems: "center", gap: space.cozy, height: 30, paddingHorizontal: space.base,
+      flexDirection: "row", alignItems: "center", gap: space.cozy, height: px(30), paddingHorizontal: space.base,
       borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated, boxShadow: shadow.popover,
     }}>
       <Icon name={VIEW_ICONS[props.views[0]!]} size={layout.icon} color={colors.foreground} />

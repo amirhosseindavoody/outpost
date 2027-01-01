@@ -4,6 +4,7 @@ import { Button } from "nsh/base";
 import { t } from "../i18n";
 import { activeHeadingIndex, markdownHeadings, type MarkdownHeading } from "../markdownOutline";
 import { colors, fontSize, layout, radius, space } from "../theme";
+import { px } from "../uiScale";
 
 type Row = MarkdownHeading & { key: string };
 
@@ -38,9 +39,9 @@ export function MarkdownContents(props: {
   const rows = computed(() => rowsOf(markdownHeadings(text())), { equals: sameRows });
   const active = computed(() => activeHeadingIndex(rows(), props.line));
   return (
-    <View testID="markdown-contents" style={{ maxHeight: 180, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+    <View testID="markdown-contents" style={{ maxHeight: px(180), borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
       <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: space.cozy }}>{t("explorer.contents")}</Text>
-      <Scroll style={{ maxHeight: 152 }}>
+      <Scroll style={{ maxHeight: px(152) }}>
         <View style={{ paddingHorizontal: space.cozy, paddingBottom: space.cozy, gap: 1 }}>
           <If when={rows().length === 0}>
             <Text testID="markdown-contents-empty" style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>No headings</Text>

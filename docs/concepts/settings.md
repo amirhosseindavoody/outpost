@@ -67,6 +67,9 @@ Some defaults (`mod` is Ctrl on Linux and Windows):
 | `mod+s` / `mod+shift+s` | Save / Save all |
 | `mod+b` / `mod+shift+g` | Explorer / Source Control |
 | `mod+shift+m` | Go from a Markdown file to its preview and back |
+| `mod+=` / `mod+-` | Zoom the content in / out |
+| `mod+shift+=` / `mod+shift+-` | Zoom the whole window in / out |
+| `mod+0` | Reset both zooms |
 | `alt+shift+f` | Format document |
 | `f2` | Rename symbol |
 | `shift+f12` / `mod+f12` | References / Implementations |
@@ -79,7 +82,11 @@ The Keybindings category in Settings records a keystroke and adds a rule for it 
 
 ## Zoom
 
-**Content zoom** (palette: Increase or Decrease content zoom) changes the editor and terminal font sizes. **UI zoom** is saved in the client settings and scales the status bar text; Native Shell 0.9 doesn't scale the rest of the window chrome. **Reset zoom** returns both to 100%.
+**Content zoom** (`mod+=`, `mod+-`) scales the text of the editor, the Markdown preview with its pictures, and the terminals. **UI zoom** (`mod+shift+=`, `mod+shift+-`) scales the whole window: its bars, lists, dialogs and icons, and the content too, so an editor at a content zoom of 120% in a window at 150% is drawn at 180%. `mod+0` returns both to 100%. They go from 80% to 200% in steps of 10 and are kept as `appearance.contentZoom` and `appearance.uiZoom` in `client.json`. While a picture of a Markdown preview is open large, `mod+=`, `mod+-` and `mod+0` zoom the picture.
+
+Menus that the operating system draws keep its size. Two things depend on the keyboard, because Native Shell names a key by what it types: the number pad's plus zooms the content on Windows and does nothing on Linux and macOS, and on a keyboard with a plus key of its own (German, for one) that key with Ctrl zooms the whole window on Linux and does nothing on macOS. A rule in Settings ▸ Keybindings can give the zooms other keys.
+
+A component takes its sizes from `px(n)` in `src/uiScale.ts`, or from the theme's `space`, `fontSize` and `layout`, and never as a bare number, or it stays the same size when the window is scaled.
 
 ## Themes and display language
 

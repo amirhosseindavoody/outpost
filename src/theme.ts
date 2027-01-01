@@ -1,5 +1,6 @@
 import { setColorScheme, setTheme } from "nsh";
 import { WorkspaceHost } from "outpost-native";
+import { DEFAULT_ZOOM, scaled, setUiScale, textPx, validZoom } from "./uiScale";
 import { designTokens, readThemeSources, resolveTheme, terminalPalette, type ResolvedTheme } from "./themes";
 import geistFamily from "../assets/fonts/Geist-Regular.ttf";
 import "../assets/fonts/Geist-Medium.ttf";
@@ -122,6 +123,13 @@ function loadTheme(): ResolvedTheme<typeof lightColors> {
 
 const active = loadTheme();
 
+// Before the first picture, so that the window doesn't grow as it opens.
+try {
+  setUiScale((validZoom(WorkspaceHost.clientUiZoom()) ?? DEFAULT_ZOOM) / 100);
+} catch {
+  // A test, or a window without its native module's answer: 100%.
+}
+
 /** The active palette, resolved once at startup. Light is the default. */
 export const colors: typeof lightColors = active.colors;
 
@@ -145,7 +153,7 @@ export function gitStatusColor(status: string, staged = false): string {
   return colors.git.added;
 }
 
-export const space = {
+export const space = scaled({
   0: 0,
   hair: 1,
   tight: 2,
@@ -158,14 +166,14 @@ export const space = {
   page: 20,
   wide: 24,
   broad: 32,
-} as const;
+});
 
-export const radius = {
+export const radius = scaled({
   sm: 2,
   base: 4,
   md: 6,
   lg: 8,
-} as const;
+});
 
 export const font = {
   ui: `${geistFamily}, Inter, sans-serif`,
@@ -200,15 +208,15 @@ function applyTheme({ colors, base, dark }: ResolvedTheme<typeof lightColors>) {
 }
 applyTheme(active);
 
-export const fontSize = {
+export const fontSize = scaled({
   label: 11,
   sm: 12,
   base: 13,
   lg: 15,
   title: 18,
-} as const;
+}, textPx);
 
-export const layout = {
+export const layout = scaled({
   iconXs: 12,
   iconSm: 14,
   icon: 16,
@@ -225,61 +233,75 @@ export const layout = {
   controlMd: 28,
   controlLg: 32,
   paletteWidth: 600,
-} as const;
+});
 
 export const styles = {
-  tooltip: {
-    backgroundColor: colors.elevated,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: space.base,
-    paddingVertical: space.snug,
-    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.14)",
+  get tooltip() {
+    return {
+      backgroundColor: colors.elevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      paddingHorizontal: space.base,
+      paddingVertical: space.snug,
+      boxShadow: "0 4px 12px rgba(0, 0, 0, 0.14)",
+    } as const;
   },
-  tooltipText: {
-    color: colors.foreground,
-    fontSize: fontSize.sm,
+  get tooltipText() {
+    return {
+      color: colors.foreground,
+      fontSize: fontSize.sm,
+    } as const;
   },
-  popover: {
-    backgroundColor: colors.elevated,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: space.cozy,
-    gap: space.cozy,
-    boxShadow: "0 6px 18px rgba(0, 0, 0, 0.16)",
+  get popover() {
+    return {
+      backgroundColor: colors.elevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      padding: space.cozy,
+      gap: space.cozy,
+      boxShadow: "0 6px 18px rgba(0, 0, 0, 0.16)",
+    } as const;
   },
-  input: {
-    color: colors.foreground,
-    fontSize: fontSize.base,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.base,
-    paddingHorizontal: space.base,
-    paddingVertical: space.cozy,
+  get input() {
+    return {
+      color: colors.foreground,
+      fontSize: fontSize.base,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.base,
+      paddingHorizontal: space.base,
+      paddingVertical: space.cozy,
+    } as const;
   },
-  compactInput: {
-    color: colors.foreground,
-    fontSize: fontSize.sm,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.base,
-    paddingHorizontal: space.cozy,
-    paddingVertical: space.snug,
+  get compactInput() {
+    return {
+      color: colors.foreground,
+      fontSize: fontSize.sm,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.base,
+      paddingHorizontal: space.cozy,
+      paddingVertical: space.snug,
+    } as const;
   },
-  iconButton: {
-    width: layout.controlSm,
-    height: layout.controlSm,
-    borderRadius: radius.base,
-    alignItems: "center",
-    justifyContent: "center",
+  get iconButton() {
+    return {
+      width: layout.controlSm,
+      height: layout.controlSm,
+      borderRadius: radius.base,
+      alignItems: "center",
+      justifyContent: "center",
+    } as const;
   },
-  pillButton: {
-    paddingHorizontal: space.base,
-    paddingVertical: space.snug,
-    borderRadius: radius.base,
+  get pillButton() {
+    return {
+      paddingHorizontal: space.base,
+      paddingVertical: space.snug,
+      borderRadius: radius.base,
+    } as const;
   },
-} as const;
+};

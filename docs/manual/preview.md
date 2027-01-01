@@ -31,6 +31,22 @@ The page shows tables, lists with boxes, pictures, code with colors, math and Me
 
 **Contents** in the explorer shows the headings of the file. Click a heading to go there.
 
+### Change the width of the page
+
+Drag the left or the right edge of the page. A small mark shows where each edge is. The page stays in the center of the tab, and each Markdown page uses the same width.
+
+To fill the full tab again, drag the edge to the side of the tab. You can also double-click the edge.
+
+### Look at a picture in the page
+
+Click a picture or a diagram to make it larger. It opens above the window.
+
+- To zoom, press <kbd>Ctrl+=</kbd> or <kbd>Ctrl+-</kbd>. You can also hold <kbd>Ctrl</kbd> and turn the mouse wheel, or use **−** and **+** at the top.
+- To move the picture, drag it.
+- To close it, press <kbd>Escape</kbd> or click next to it.
+
+A click on a picture that is a link opens the link. If the link goes to a picture, the picture becomes larger.
+
 ### Write in the page
 
 1. Click **Edit here** (the pencil) at the top right of the page.

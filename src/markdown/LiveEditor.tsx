@@ -5,7 +5,7 @@ import { colors, font } from "../theme";
 import { liveDecorations } from "./live";
 
 export function LiveEditor(props: { path: string; text: string; fontSize: number; readOnly?: boolean; onEdit: (next: string) => void }) {
-  const size = () => Math.max(12, Math.min(26, props.fontSize + 1));
+  const size = () => Math.max(9, props.fontSize + 1);
   const decorations = computed(() => liveDecorations(props.text, {
     size: size(), mono: font.mono, link: colors.primary, muted: colors.muted, code: colors.codeText, codeBackground: colors.surface, quote: colors.muted,
   }));
