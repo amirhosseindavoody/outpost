@@ -10,7 +10,7 @@ use super::tools::{
     touched_paths,
 };
 use super::{
-    Launch, MAX_TEXT, PendingPermission, PermissionReply, acp, clip, jsonl, now_ms,
+    Launch, MAX_TEXT, PendingPermission, acp, clip, jsonl, now_ms,
 };
 use anyhow::{Context, Result, ensure};
 use outpost_protocol::{
@@ -28,6 +28,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
+
+mod ask;
+mod log;
+
+use log::continues;
 
 const MAX_REPLAY: usize = 8 * 1024;
 /// Rows of the transcript: a run of text counts once, however many pieces the
@@ -178,82 +183,8 @@ impl SessionState {
             saved_ms: 0,
         }
     }
-
-    fn keep(&mut self, event: AgentEvent) {
-        if !continues(self.events.last(), &event.body) {
-            self.rows += 1;
-        }
-        self.events.push(event);
-    }
-
-    /// A call has a newer snapshot than the one at `last`. Its first place in
-    /// the transcript stays, without what the newer one has in full.
-    fn supersede(&mut self, first: u64, last: u64) {
-        let at = self.events.partition_point(|event| event.seq < last);
-        if self.events.get(at).is_none_or(|event| event.seq != last) {
-            return;
-        }
-        if last != first {
-            self.events.remove(at);
-            self.rows = self.rows.saturating_sub(1);
-        } else if let AgentEventBody::ToolCall {
-            diff,
-            output,
-            raw_input,
-            ..
-        } = &mut self.events[at].body
-        {
-            (*diff, *output, *raw_input) = (None, None, None);
-        }
-    }
-
-    /// The events after `after`, pieces of one text put together. At most
-    /// `limit` come, and the second value says whether there are more.
-    pub(super) fn since(&self, after: u64, limit: usize) -> (Vec<AgentEvent>, bool) {
-        let from = self.events.partition_point(|event| event.seq <= after);
-        let mut events: Vec<AgentEvent> = Vec::new();
-        for event in &self.events[from..] {
-            if let Some(last) = events.last_mut()
-                && join(last, event)
-            {
-                continue;
-            }
-            if events.len() >= limit {
-                return (events, true);
-            }
-            events.push(event.clone());
-        }
-        (events, false)
-    }
 }
 
-/// Whether `body` is more of the text that `last` has.
-fn continues(last: Option<&AgentEvent>, body: &AgentEventBody) -> bool {
-    matches!(
-        (last.map(|event| &event.body), body),
-        (
-            Some(AgentEventBody::AssistantText { .. }),
-            AgentEventBody::AssistantText { .. }
-        ) | (
-            Some(AgentEventBody::Thought { .. }),
-            AgentEventBody::Thought { .. }
-        )
-    )
-}
-
-fn join(last: &mut AgentEvent, event: &AgentEvent) -> bool {
-    match (&mut last.body, &event.body) {
-        (AgentEventBody::AssistantText { text }, AgentEventBody::AssistantText { text: more })
-        | (AgentEventBody::Thought { text }, AgentEventBody::Thought { text: more })
-            if text.len() + more.len() <= MAX_TEXT =>
-        {
-            text.push_str(more);
-            last.seq = event.seq;
-            true
-        }
-        _ => false,
-    }
-}
 
 impl Session {
     #[allow(clippy::too_many_arguments)]
@@ -1306,137 +1237,6 @@ impl Session {
         let _ = started;
     }
 
-    pub(super) fn begin_permission(&self, pending: PendingPermission) {
-        // A request can already be in the agent's output when Stop is pressed.
-        if self.cancel.load(Ordering::SeqCst) {
-            let _ = self.answer_permission(&pending, None, None);
-            return;
-        }
-        let body = match &pending.question {
-            Some(question) => AgentEventBody::Question {
-                request_id: pending.request_id.clone(),
-                tool_call_id: pending.tool_call_id.clone(),
-                message: question.message.clone(),
-                fields: question.fields.clone(),
-                url: question.url.clone(),
-            },
-            None => AgentEventBody::PermissionRequest {
-                request_id: pending.request_id.clone(),
-                tool_call_id: pending.tool_call_id.clone(),
-                title: pending.title.clone(),
-                options: pending.options.clone(),
-            },
-        };
-        lock(&self.state).pending.push(pending);
-        self.append(body);
-        self.set_status(AgentStatus::WaitingApproval);
-    }
-
-    /// Notes that a request was answered, or that nobody will answer it.
-    pub(super) fn resolve(&self, pending: &PendingPermission, answer: Option<Answer>) {
-        let request_id = pending.request_id.clone();
-        self.append(if pending.question.is_some() {
-            let (action, answers) = match answer {
-                Some(Answer::Question(action, answers)) => (action, answers),
-                _ => (AgentAnswer::Cancel, Vec::new()),
-            };
-            AgentEventBody::QuestionAnswered {
-                request_id,
-                action,
-                answers,
-            }
-        } else {
-            let option_id = match answer {
-                Some(Answer::Option(id)) => Some(id),
-                _ => None,
-            };
-            AgentEventBody::PermissionResolved {
-                request_id,
-                option_id,
-            }
-        });
-        if !self.cancel.load(Ordering::SeqCst) && self.busy.load(Ordering::SeqCst) {
-            self.set_status(if self.info().permission_request.is_some() {
-                AgentStatus::WaitingApproval
-            } else {
-                AgentStatus::Running
-            });
-        }
-    }
-
-    /// Tells the agent. `content` is what an accepted form sends.
-    pub(super) fn answer_permission(
-        &self,
-        pending: &PendingPermission,
-        answer: Option<&Answer>,
-        content: Option<Value>,
-    ) -> Result<()> {
-        if let (Some(Answer::Option(id)), Some(call)) = (answer, &pending.tool_call_id)
-            && super::option_allows(Some(id), &pending.options)
-        {
-            lock(&self.state).review.reread(&self.root, call);
-        }
-        match pending.reply {
-            PermissionReply::Claude => jsonl::answer_claude(self, pending, answer),
-            _ => acp::answer(self, pending, answer, content),
-        }
-    }
-
-    pub(super) fn clear_pending_permissions(&self) {
-        while let Some(pending) = self.take_any_permission() {
-            self.resolve(&pending, None);
-        }
-    }
-
-    pub(super) fn take_permission(
-        &self,
-        request_id: &str,
-        option_id: Option<&str>,
-    ) -> Result<PendingPermission> {
-        let mut state = lock(&self.state);
-        let index = state
-            .pending
-            .iter()
-            .position(|pending| pending.request_id == request_id)
-            .with_context(|| format!("no pending permission request {request_id}"))?;
-        if let Some(option) = option_id {
-            ensure!(
-                state.pending[index]
-                    .options
-                    .iter()
-                    .any(|candidate| candidate.id == option),
-                "unknown permission option {option}"
-            );
-        }
-        let pending = state.pending.remove(index);
-        if state.info.permission_request.as_deref() == Some(request_id) {
-            state.info.permission_request =
-                state.pending.first().map(|item| item.request_id.clone());
-        }
-        Ok(pending)
-    }
-
-    /// Takes the requests that `which` names out of the waiting ones.
-    pub(super) fn withdraw(
-        &self,
-        which: impl Fn(&PendingPermission) -> bool,
-    ) -> Vec<PendingPermission> {
-        let mut state = lock(&self.state);
-        let (taken, left) = std::mem::take(&mut state.pending)
-            .into_iter()
-            .partition(|pending| which(pending));
-        state.pending = left;
-        taken
-    }
-
-    pub(super) fn take_any_permission(&self) -> Option<PendingPermission> {
-        let mut state = lock(&self.state);
-        if state.pending.is_empty() {
-            None
-        } else {
-            Some(state.pending.remove(0))
-        }
-    }
 
     pub(super) fn record_user(&self, message: &AgentMessage) {
         lock(&self.state).last = Some(message.clone());

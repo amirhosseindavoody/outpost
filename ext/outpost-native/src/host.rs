@@ -1944,6 +1944,23 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
+    /// Any other request about agents: `request` is an `AgentRequest` of the
+    /// protocol as JSON, and the answer is its `AgentReply`.
+    pub async fn agent_request(request: String) -> Result<String, String> {
+        let request = serde_json::from_str(&request)
+            .map_err(|error| format!("bad agent request: {error}"))?;
+        blocking(move || {
+            with_client_request(Request::Agent { request }, |response| match response {
+                Response::Agent { reply } => {
+                    serde_json::to_string(&reply).map_err(|error| error.to_string())
+                }
+                _ => Err("Unexpected agent response".into()),
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Ask a side question about a session. The answer runs in a side session
     /// and is never added to the session itself.
     pub async fn agent_side_question(id: String, text: String) -> Result<String, String> {

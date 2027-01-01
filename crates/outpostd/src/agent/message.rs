@@ -1,12 +1,14 @@
 //! A message for an agent: its text and what its user attached.
 
-use super::{clip, options};
+use super::{clip, options, process};
 use crate::workspace::Workspace;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use outpost_protocol::{AgentAttachment, AgentAttachmentKind as Kind, AgentMessage, base64};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
 pub(super) const MAX_PROMPT: usize = 256 * 1024;
 const MAX_ATTACHMENTS: usize = 32;
@@ -28,7 +30,11 @@ pub(super) fn plain(text: &str) -> AgentMessage {
 }
 
 /// The message as it will be sent, or why it can't be.
-pub(super) fn checked(workspace: &Workspace, message: AgentMessage) -> Result<AgentMessage> {
+pub(super) fn checked(
+    workspace: &Workspace,
+    pictures: &Path,
+    message: AgentMessage,
+) -> Result<AgentMessage> {
     let text = message.text.trim().to_owned();
     ensure!(
         !text.is_empty() || !message.attachments.is_empty(),
@@ -43,8 +49,13 @@ pub(super) fn checked(workspace: &Workspace, message: AgentMessage) -> Result<Ag
     let mut attachments = Vec::new();
     for mut attachment in message.attachments {
         attachment.name = clip(&attachment.name, 200);
-        if let Some(path) = &attachment.path {
-            attachment.path = Some(workspace.relative_entry(path)?);
+        match (&attachment.path, &attachment.text) {
+            (Some(path), _) => attachment.path = Some(workspace.relative_entry(path)?),
+            (None, Some(data)) if attachment.kind == Kind::Image => {
+                let path = save_picture(pictures, &attachment.name, data)?;
+                attachment.path = Some(crate::host::lossy(&path));
+            }
+            _ => {}
         }
         let full = attachment.path.as_ref().map(|path| workspace.path().join(path));
         match attachment.kind {
@@ -76,6 +87,35 @@ pub(super) fn checked(workspace: &Workspace, message: AgentMessage) -> Result<Ag
     }
     ensure!(size <= MAX_PROMPT, "prompt exceeds 256 KiB");
     Ok(AgentMessage { text, attachments })
+}
+
+/// A pasted picture is in no workspace: outpost keeps it with its sessions,
+/// where an agent that only takes paths can read it too.
+fn save_picture(dir: &Path, name: &str, data: &str) -> Result<PathBuf> {
+    ensure!(
+        data.len() as u64 <= MAX_IMAGE / 3 * 4 + 4,
+        "{name} is not a picture of up to 5 MB"
+    );
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("png")
+        .to_ascii_lowercase();
+    let bytes = base64::decode(data).map_err(|error| anyhow!("{name}: {error}"))?;
+    let digest = Sha256::digest(&bytes);
+    let id: String = digest[..12].iter().map(|byte| format!("{byte:02x}")).collect();
+    let path = dir.join(format!("{id}.{extension}"));
+    ensure!(
+        picture_type(&path).is_some(),
+        "{name} is not a picture an agent takes"
+    );
+    crate::host::private_dir(dir)?;
+    if !path.exists() {
+        process::create_private_file(&path)?
+            .write_all(&bytes)
+            .with_context(|| format!("keep {name}"))?;
+    }
+    Ok(path)
 }
 
 /// What the transcript keeps: everything but the attached text.
@@ -301,6 +341,7 @@ mod tests {
         let send = |kind, path: &str| {
             checked(
                 &workspace,
+                &temp.path().join("pictures"),
                 AgentMessage {
                     text: String::new(),
                     attachments: vec![attachment(kind, Some(path), None)],
@@ -311,6 +352,23 @@ mod tests {
         assert!(send(Kind::Folder, "a.rs").is_err());
         assert!(send(Kind::Image, "a.rs").is_err());
         assert!(send(Kind::File, "../a.rs").is_err());
-        assert!(checked(&workspace, plain("  ")).is_err());
+        assert!(checked(&workspace, temp.path(), plain("  ")).is_err());
+
+        let paste = |name: &str| {
+            let mut pasted = attachment(Kind::Image, None, Some(&base64::encode(b"png")));
+            pasted.name = name.to_owned();
+            checked(
+                &workspace,
+                &temp.path().join("pictures"),
+                AgentMessage {
+                    text: String::new(),
+                    attachments: vec![pasted],
+                },
+            )
+        };
+        let kept = paste("Picture.png").unwrap().attachments.remove(0);
+        assert!(kept.text.is_none());
+        assert_eq!(std::fs::read(kept.path.unwrap()).unwrap(), b"png");
+        assert!(paste("Picture.sh").is_err());
     }
 }

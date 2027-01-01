@@ -302,7 +302,7 @@ impl Agents {
         request: StartRequest,
         env: &[(String, String)],
     ) -> Result<AgentSessionInfo> {
-        let message = message::checked(workspace, message::plain(&request.prompt))?;
+        let message = message::checked(workspace, &self.pictures(), message::plain(&request.prompt))?;
         let session = self.new_session(
             workspace,
             config,
@@ -370,7 +370,7 @@ impl Agents {
         text: String,
         env: &[(String, String)],
     ) -> Result<AgentSessionInfo> {
-        let message = message::checked(workspace, message::plain(&text))?;
+        let message = message::checked(workspace, &self.pictures(), message::plain(&text))?;
         let session = self.get(workspace, id)?;
         let _action = lock(&session.actions);
         ensure!(
@@ -483,7 +483,7 @@ impl Agents {
         text: String,
         env: &[(String, String)],
     ) -> Result<AgentSessionInfo> {
-        let message = message::checked(workspace, message::plain(&text))?;
+        let message = message::checked(workspace, &self.pictures(), message::plain(&text))?;
         let source = self.get(workspace, id)?;
         ensure!(
             source.side_of.is_none(),
@@ -557,6 +557,11 @@ impl Agents {
             batch.extend(events);
         }
         (batch, more)
+    }
+
+    /// Where pasted pictures are kept, beside the sessions.
+    fn pictures(&self) -> PathBuf {
+        lock(&self.inner).dir.join("pictures")
     }
 
     fn make_session(

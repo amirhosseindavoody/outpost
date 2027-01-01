@@ -58,7 +58,7 @@ impl Agents {
                 cwd,
                 message,
             } => {
-                let message = message::checked(workspace, message)?;
+                let message = message::checked(workspace, &self.pictures(), message)?;
                 if let Some(ready) =
                     prepared.and_then(|id| self.adopt(workspace, &id, &agent, cwd.as_deref()))
                 {
@@ -69,7 +69,7 @@ impl Agents {
                 session(self.begin(&new, env, message)?)
             }
             AgentRequest::Send { id, message, now } => {
-                let message = message::checked(workspace, message)?;
+                let message = message::checked(workspace, &self.pictures(), message)?;
                 let to = self.get(workspace, &id)?;
                 resolve_cwd(workspace, to.launch.cwd.to_str())?;
                 to.set_env(env);
