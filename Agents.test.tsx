@@ -3,7 +3,7 @@
 import { expect, open, test } from "nsh/test";
 import type { AgentEvent } from "./src/agentTranscript";
 import type { AgentEntry, AgentLive } from "./src/agents/protocol";
-import { fakeAgents } from "./src/testing/agentHost";
+import { fakeAgents, readyAgent } from "./src/testing/agentHost";
 import { modules } from "./src/testing/appModules";
 
 const root = "/home/dev/project";
@@ -105,16 +105,24 @@ test("an agent that is missing installs from the new session, and one that wants
   expect(host.asks("sign_in")[0]).toMatchObject({ id: "draft", method: "copilot-login" });
 });
 
-test("a workspace that nobody trusts asks for that before any agent runs", async () => {
+test("in a workspace that nobody trusts, an agent connects with its first message, and Copilot asks for the trust first", async () => {
   const choices: string[] = [];
   let choice = "restricted";
   const trust = () => JSON.stringify({ choice, environment: "none", environment_path: null, applied: false });
-  const host = fakeAgents({ live });
+  const host = fakeAgents({ live, catalog: [{ ...readyAgent, name: "GitHub Copilot", needs_trust: true }, readyAgent] });
   const app = await start(host, {
     "WorkspaceHost.workspaceTrust": trust,
     "WorkspaceHost.workspaceTrustSet": (next: string) => { choices.push(next); choice = next; return trust(); },
   });
   await newSession(app);
+  await app.waitFor("id:agent-needs-trust");
+  await app.press("id:agent-pick-agent");
+  await app.press("id:agent-choice-Mock");
+  await app.waitUntil(() => !app.shows("id:agent-needs-trust"));
+  await app.type("id:agent-prompt", "Hi");
+  expect(app.accessibility("id:agent-start")?.disabled).toBe(false);
+  await app.press("id:agent-pick-agent");
+  await app.press("id:agent-choice-GitHub Copilot");
   await app.waitFor("id:agent-needs-trust");
   expect(host.asks("prepare")).toHaveLength(0);
   await app.press("id:agent-trust-workspace");

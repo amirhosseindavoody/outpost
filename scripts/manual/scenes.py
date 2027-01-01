@@ -226,15 +226,15 @@ def agents(c):
     c.shot("agent-session")
     c.do('await app.press("id:tab-explorer"); if (!app.shows("id:entry-docs/notes.md")) await app.press("id:entry-docs"); await app.wait(1500);')
     c.shot("agent-marks", box=(0, 0, 420, 560))
-    c.do('await app.press("id:tab-agents"); await app.press("id:agent-tab-changes"); await app.press("id:agent-change-toggle-docs/notes.md"); await app.wait(500);')
+    c.do('await app.press("id:tab-agents"); await app.press("id:agent-tab-changes"); await app.waitFor("id:agent-change-docs/notes.md"); await app.wait(500);')
     c.shot("agent-changes")
-    c.do("""await app.press("id:agent-tab-chat"); await app.press("id:agent-side-toggle");
+    c.do("""await app.press("id:agent-tab-changes"); await app.press("id:agent-attach"); await app.chooseMenuItem("Side question");
         await ask("What does highest() do on an empty day?");
         await app.waitUntil(() => says("nothing to choose from"), { timeout: 30_000 });""")
     c.shot("agent-side-question")
     c.do("""await app.press("id:agent-side-close"); await app.press("id:agent-session-more");
         await app.chooseMenuItem("Fork conversation");
-        await app.waitUntil(() => says("This fork"), { timeout: 20_000 }); await ask("Run the tests");
+        await app.waitFor("id:agent-breadcrumb", { timeout: 20_000 }); await ask("Run the tests");
         await app.waitFor("id:agent-permission-option-allow-once", { timeout: 30_000 });""")
     c.shot("agent-permission")
     c.do('await app.press("id:agent-permission-option-allow-once"); await app.wait(3000);')

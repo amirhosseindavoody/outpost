@@ -260,8 +260,8 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     return () => clearInterval(timer);
   });
 
-  /** An agent runs only in a workspace that its user trusts. */
-  const needsTrust = () => { const trust = host.workspaceTrust(); return trust === "restricted" || trust === "blocked"; };
+  /** Nobody trusts this workspace: an agent connects only with its first message, and some not at all. */
+  const restricted = () => { const trust = host.workspaceTrust(); return trust === "restricted" || trust === "blocked"; };
 
   let preparing = 0;
   let wanted: { agent: string; cwd?: string } | null = null;
@@ -271,7 +271,7 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     wanted = { agent, cwd };
     if (prepared()?.agent !== agent) prepared.set(null);
     prepareError.set("");
-    if (!host.connected() || needsTrust()) return;
+    if (!host.connected() || restricted()) return;
     try {
       const { session } = await askAgents("prepare", { agent, cwd });
       if (!disposed && ticket === preparing) prepared.set(session);
@@ -481,7 +481,7 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     prepared,
     prepareError,
     sideColumn,
-    needsTrust,
+    restricted,
     prepare,
     selectedId,
     screen,

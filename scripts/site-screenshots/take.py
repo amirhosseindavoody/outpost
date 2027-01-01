@@ -143,15 +143,15 @@ def agents(s):
         await app.type("id:agent-prompt", "Cover highest() with tests"); await app.press("id:agent-start");
         await app.waitUntil(() => says("python3 -m unittest"), { timeout: 40_000 });""")
     s.shot("agent-conversation")
-    s.do('await app.press("id:agent-tab-changes"); await app.press("id:agent-change-toggle-docs/notes.md");')
+    s.do('await app.press("id:agent-tab-changes"); await app.waitFor("id:agent-change-docs/notes.md");')
     s.shot("agent-changes")
-    s.do("""await app.press("id:agent-tab-chat"); await app.press("id:agent-side-toggle");
+    s.do("""await app.press("id:agent-tab-changes"); await app.press("id:agent-attach"); await app.chooseMenuItem("Side question");
         await ask("What does highest() do on an empty day?");
         await app.waitUntil(() => says("nothing to choose from"), { timeout: 30_000 });""")
     s.shot("agent-side-question")
     s.do("""await app.press("id:agent-side-close"); await app.press("id:agent-session-more");
         await app.chooseMenuItem("Fork conversation");
-        await app.waitUntil(() => says("This fork"), { timeout: 20_000 }); await ask("Run the tests");
+        await app.waitFor("id:agent-breadcrumb", { timeout: 20_000 }); await ask("Run the tests");
         await app.waitFor("id:agent-permission-option-allow-once", { timeout: 30_000 });""")
     s.shot("agent-permission")
     s.do("""await app.press("id:agent-permission-option-allow-once");

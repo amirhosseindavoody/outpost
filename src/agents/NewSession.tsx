@@ -32,10 +32,11 @@ export function NewSession(props: SessionHost & { store: StructuredAgents }) {
   });
   const agent = () => agents().find((entry) => entry.name === chosen());
   const ready = () => agent()?.state === "ready";
+  const needsTrust = () => Boolean(agent()?.needs_trust) && store.restricted();
   effect(() => {
     const name = chosen();
     const cwd = folder().trim() || undefined;
-    if (!name || !ready() || !props.connected || store.needsTrust()) return;
+    if (!name || !ready() || !props.connected || store.restricted()) return;
     const timer = setTimeout(() => { void store.prepare(name, cwd); }, cwd ? 400 : 0);
     return () => clearTimeout(timer);
   });
@@ -71,7 +72,7 @@ export function NewSession(props: SessionHost & { store: StructuredAgents }) {
           inputID="agent-prompt"
           sendID="agent-start"
           sendLabel={t("agent.form.start")}
-          disabled={!props.connected || !ready() || starting() || store.needsTrust()}
+          disabled={!props.connected || !ready() || starting() || needsTrust()}
           minHeight={px(64)}
           autoFocus
           onSend={(message) => { void start(message); }}
@@ -129,7 +130,7 @@ export function NewSession(props: SessionHost & { store: StructuredAgents }) {
         <If when={prepared()?.live?.sign_in}>
           {(need) => <SignInCard agent={chosen()} signIn={need()} busy={store.busy()} onSignIn={(method) => { const draft = prepared(); if (draft) void store.signIn(draft.id, method); }} onShowTerminal={props.onShowTerminal} />}
         </If>
-        <If when={ready() && store.needsTrust()}>
+        <If when={ready() && needsTrust()}>
           <FailedCard testID="agent-needs-trust" message="workspace trust" agent={chosen()} busy={store.busy()} onTrust={props.onTrustWorkspace} />
         </If>
         <If when={ready() && !prepared()?.live?.sign_in ? store.prepareError() || prepared()?.error : ""}>

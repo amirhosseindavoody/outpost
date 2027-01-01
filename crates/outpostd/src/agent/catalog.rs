@@ -144,6 +144,7 @@ fn entry(agent: &AgentConfig, path: Option<&OsStr>, cwd: &Path) -> AgentEntry {
             Some(_) => AgentState::Ready,
             None => AgentState::Missing,
         },
+        needs_trust: needs_trust(&agent.command),
         managed: programs::installed(&agent.command).is_some(),
         program: program.map(|path| crate::host::lossy(&path)),
         install: install.map(str::to_owned),

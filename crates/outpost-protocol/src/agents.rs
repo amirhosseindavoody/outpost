@@ -433,6 +433,9 @@ pub struct AgentEntry {
     /// The command that installs it, for an agent that outpost does not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub install_command: Vec<String>,
+    /// It runs only in a trusted workspace.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub needs_trust: bool,
     /// Why the last install failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

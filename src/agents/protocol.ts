@@ -76,6 +76,8 @@ export type AgentEntry = {
   install?: string;
   /** The command that installs it, for an agent outpost doesn't. */
   install_command?: string[];
+  /** It runs only in a trusted workspace. */
+  needs_trust?: boolean;
   error?: string;
 };
 
