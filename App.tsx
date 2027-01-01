@@ -178,7 +178,7 @@ import { emacsBindings, extrasStatus } from "./src/editorExtras";
 import { isMarkdownFile } from "./src/MarkdownPreview";
 import { isLatexFile, LatexPreview } from "./src/documents/LatexPreview";
 import { PreviewBlock, previewBlockId, previewTarget } from "./src/blocks/PreviewBlock";
-import { activeHeadingIndex, markdownHeadings } from "./src/markdownOutline";
+import { MarkdownContents } from "./src/markdown/Contents";
 import { containerIdFromHost } from "./src/devcontainer";
 import { createDevcontainers } from "./src/state/devcontainers";
 import {
@@ -2281,10 +2281,6 @@ function App() {
   }
 
   const outlinedFile = () => previewTarget(editor.selected() ?? "") ?? editor.selected() ?? "";
-  function outlineHeadings() {
-    if (!markdownContents() || !isMarkdownFile(outlinedFile())) return [];
-    return markdownHeadings(editor.files().find((entry) => entry.path === outlinedFile())?.value ?? "");
-  }
 
   function jumpMarkdownHeading(line: number) {
     const path = editor.selected();
@@ -3783,41 +3779,8 @@ function App() {
                 </View>
               </If>
               <If when={markdownContents() && isMarkdownFile(editor.selected())}>
-                <View testID="markdown-contents" style={{ maxHeight: 180, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
-                  <Text style={{ color: colors.muted, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: space.cozy }}>{t("explorer.contents")}</Text>
-                  <Scroll style={{ maxHeight: 152 }}>
-                    <View style={{ paddingHorizontal: space.cozy, paddingBottom: space.cozy, gap: 1 }}>
-                      <If when={outlineHeadings().length === 0}>
-                        <Text testID="markdown-contents-empty" style={{ color: colors.subtle, fontSize: fontSize.sm, paddingHorizontal: space.snug, paddingVertical: space.snug }}>No headings</Text>
-                      </If>
-                      <Each of={outlineHeadings()} key={(heading) => `${heading.line}:${heading.text}`}>
-                        {(heading, index) => {
-                          const active = () => index() === activeHeadingIndex(outlineHeadings(), editor.cursors()[outlinedFile()]?.line ?? 1);
-                          return (
-                            <Button
-                              testID={"markdown-heading-" + heading().line}
-                              accessibilityLabel={heading().text || "Untitled heading"}
-                              onPress={() => jumpMarkdownHeading(heading().line)}
-                              hoverStyle={{ backgroundColor: colors.accent }}
-                              style={{
-                                height: layout.treeRowHeight,
-                                justifyContent: "center",
-                                paddingLeft: space.snug + Math.max(0, heading().level - 1) * space.base,
-                                paddingRight: space.snug,
-                                borderRadius: radius.base,
-                                backgroundColor: active() ? colors.selected : "transparent",
-                              }}
-                            >
-                              <Text testID={active() ? "markdown-heading-active" : undefined} class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm }}>
-                                {heading().text || "Untitled heading"}
-                              </Text>
-                            </Button>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  </Scroll>
-                </View>
+                <MarkdownContents text={editor.files().find((entry) => entry.path === outlinedFile())?.value ?? ""}
+                  line={editor.cursors()[outlinedFile()]?.line ?? 1} onJump={jumpMarkdownHeading} />
               </If>
               <Scroll style={{ flex: 1, minHeight: 0 }}>
                 <View testID="explorer-tree" role="tree" style={{ paddingHorizontal: space.snug, paddingVertical: space.snug, borderRadius: radius.base, ...(dropFolder() === "" ? { backgroundColor: colors.accent } : {}) }}>

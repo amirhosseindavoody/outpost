@@ -30,6 +30,18 @@ Where the folder is makes no difference, because nothing goes over the connectio
 
 On the same computer, over SSH, a small file shows 79 ms after the click on its name (463 ms before), and each time the window catches up with fast typing in the first file takes 13 ms of work (627 ms before, which left more than a minute of work after eighty letters).
 
+A Markdown file had a cause of its own until January 1, 2027: the list of its headings above the explorer's files read the whole file again, twice for each heading, whenever the caret moved. Now it reads the file once for each change of the text, and a caret that moves only asks which heading it is under (`src/markdown/Contents.tsx`). Selecting text with the mouse and typing, in files opened over SSH on the same kind of computer, and how long the window went on working after the last movement or letter:
+
+| File | Headings | Pictures per second, before | Now | Seconds busy after a drag of 4 seconds, before | Now | Seconds busy after typing 80 letters, before | Now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `README.md`, 88 lines | 7 | 17 | 37 | 9 | 0 | 4 | 0 |
+| `docs/building.md`, 326 lines | 22 | 5 | 47 | more than 59 | 0 | more than 59 | 0 |
+| Tables, code and links, 480 lines | 30 | 5 | 49 | more than 59 | 0 | 52 | 0 |
+| `docs/PROTOCOL.md`, 212 long lines | 6 | 6 | 48 | more than 59 | 0 | 37 | 0 |
+| `docs/building.md` saved as `.txt` | none | 50 | 51 | 0 | 0 | 0 | 0 |
+
+In WSL and in a local folder `docs/building.md` was as slow (5 and 4 pictures per second, busy for more than 59 seconds) and is as fast now (49 in both, 0 seconds). The same old code was as slow on Linux.
+
 Measure it yourself with the tar.gz of the Linux app:
 
 ```sh
