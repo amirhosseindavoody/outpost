@@ -62,6 +62,7 @@ These pages are grouped by the question they answer. Each page is short and link
 ## Reference
 
 - [Protocol reference](PROTOCOL.md): every request, response and event, version by version.
+- [Working on outpost](../AGENTS.md): what a coding agent, or a person, needs before changing outpost: the environment, versions, GitHub's runners and releases.
 - [Agent guide](agents/SKILL.md): what an agent running in an outpost terminal reads to drive the workspace.
 - [Roadmap](ROADMAP.md): what is done, in progress and missing, by area.
 - [Outpost and Winc, compared](winc.md): which of Winc's design choices and features outpost has.
