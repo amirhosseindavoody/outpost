@@ -27,7 +27,7 @@ Where the views of the sidebars are, which are folded, and the width of the seco
 
 ## Switching workspaces
 
-Switching to another entry on the workspace rail saves the current workspace's layout, closes its connection and restores the other one. Each workspace's terminals keep running on its daemon; switching back reattaches them.
+Switching to another entry on the workspace rail saves the current workspace's layout, closes its connection and restores the other one. Each workspace's terminals keep running on its daemon; switching back reattaches them. Agent sessions go on as well: the ones that had a tab in this window open again with their conversations, including what happened meanwhile.
 
 ## The daemon restarts
 

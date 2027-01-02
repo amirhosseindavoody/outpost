@@ -381,3 +381,129 @@ test("finds words in the conversation, and a narrow pane keeps the facts on a pa
   await app.type("id:agent-find-input", "nowhere");
   await app.waitFor("text:0/0");
 });
+
+/** Two saved workspaces on one host. `host`'s sessions are in the first; the other has none. */
+async function startWithTwo(host: ReturnType<typeof fakeAgents>, more: Record<string, unknown> = {}) {
+  const other = "/home/dev/other";
+  let at = root;
+  const saved = { json: JSON.stringify({ workspaceRail: [root, other].map((path) => ({ name: path.split("/").at(-1), target: `dev@lab:${path}` })) }) };
+  const errors: string[] = [];
+  const app = await start(host, {
+    "WorkspaceHost.clientState": () => saved.json,
+    "WorkspaceHost.clientStateUpdate": (json: string) => (saved.json = json),
+    "WorkspaceHost.openTarget": (target: string) => {
+      at = target.slice(target.indexOf(":") + 1);
+      return JSON.stringify({ root: at, host: "dev@lab", entries: [] });
+    },
+    "WorkspaceHost.agentList": () => (at === root ? host.stubs["WorkspaceHost.agentList"]() : "[]"),
+    "WorkspaceHost.agentAttach": (id: string, after: number) => {
+      if (at !== root || !host.sessions.some((one) => one.id === id)) {
+        errors.push(id);
+        throw new Error(`no session ${id}`);
+      }
+      return host.stubs["WorkspaceHost.agentAttach"](id, after);
+    },
+    ...more,
+  });
+  const go = async (name: string) => {
+    await app.press(`id:workspace-list-open-${name}`);
+    await app.waitUntil(() => app.accessibility(`id:workspace-list-open-${name}`)?.selected === true);
+  };
+  return { app, errors, go };
+}
+
+test("an open session shows its conversation again after a visit to another workspace", async () => {
+  const host = fakeAgents();
+  host.add("s1", { title: "Read the files" }, { type: "user_message", text: "Read the files" }, { type: "assistant_text", text: "They are read." });
+  const { app, errors, go } = await startWithTwo(host);
+  await openSession(app, "s1");
+  await app.waitFor("text:They are read.");
+  await go("other");
+  await app.waitUntil(() => !app.shows("id:agent-session-view"));
+  await go("project");
+  await app.waitFor("id:block-agent-s1 >> id:agent-session-view");
+  await app.waitFor("text:They are read.");
+  expect(errors).toEqual([]);
+});
+
+test("several open sessions come back, also with another view in the sidebar, and one that ended meanwhile does not", async () => {
+  const host = fakeAgents();
+  for (const id of ["s1", "s2", "s3"]) host.add(id, {}, { type: "user_message", text: `Ask ${id}` }, { type: "assistant_text", text: `Answer ${id}` });
+  const { app, errors, go } = await startWithTwo(host);
+  for (const id of ["s1", "s2", "s3"]) {
+    await app.press(`id:agent-row-${id}`);
+    await app.waitFor(`text:Answer ${id}`);
+  }
+  await app.press("id:tab-explorer");
+  await go("other");
+  host.sessions.splice(host.sessions.findIndex((one) => one.id === "s3"), 1);
+  await go("project");
+  await app.waitFor("id:editor-tab-block:agent:s1");
+  await app.waitFor("id:editor-tab-block:agent:s2");
+  for (const id of ["s1", "s2"]) {
+    await app.press(`id:editor-tab-block:agent:${id}`);
+    await app.waitFor(`text:Answer ${id}`);
+  }
+  expect(app.shows("id:editor-tab-block:agent:s3")).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+/** The daemon's event stream, one answer for each thing a test sends. */
+function eventStream() {
+  const waiting: Array<{ agent_events?: AgentEvent[] } | Error> = [];
+  let generation = 1;
+  let wake = () => {};
+  return {
+    send(...next: typeof waiting) { waiting.push(...next); wake(); },
+    next: async () => {
+      if (!waiting.length && generation > 1) await new Promise<void>((resolve) => { wake = resolve; });
+      const sent = waiting.shift();
+      if (sent instanceof Error) throw sent;
+      return JSON.stringify({ lsp: 0, ptys: 0, commands: [], agents: ++generation, agent_events: sent?.agent_events ?? [] });
+    },
+  };
+}
+
+test("what an agent says while its open session loads again goes after what it said before", async () => {
+  const host = fakeAgents();
+  const stream = eventStream();
+  host.add("s1", { title: "Read the files", status: "running" }, { type: "user_message", text: "Read the files" }, { type: "assistant_text", text: "The first half." });
+  let slow = false;
+  const { app, go } = await startWithTwo(host, {
+    "WorkspaceHost.workspaceEventsNext": stream.next,
+    "WorkspaceHost.agentAttach": async (id: string, after: number) => {
+      const answer = host.stubs["WorkspaceHost.agentAttach"](id, after);
+      if (slow) {
+        // Said after the daemon wrote this answer, and here before it.
+        host.push("s1", { type: "user_message", text: "And then?" });
+        stream.send({ agent_events: host.events.s1!.slice(-1) });
+        slow = false;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      return answer;
+    },
+  });
+  await openSession(app, "s1");
+  await app.waitFor("text:The first half.");
+  await go("other");
+  slow = true;
+  await go("project");
+  await app.waitFor("text:The first half.");
+  await app.waitFor("text:And then?");
+});
+
+test("sessions side by side both go on where they were after the connection drops", async () => {
+  const host = fakeAgents();
+  const stream = eventStream();
+  for (const id of ["s1", "s2"]) host.add(id, { status: "running" }, { type: "user_message", text: `Ask ${id}` });
+  const { app } = await startWithTwo(host, { "WorkspaceHost.workspaceEventsNext": stream.next });
+  await openSession(app, "s1");
+  await app.rightClick("id:agent-row-s2");
+  await app.chooseMenuItem("Open to the Side");
+  await app.waitFor("text:Ask s1");
+  await app.waitFor("text:Ask s2");
+  for (const id of ["s1", "s2"]) host.push(id, { type: "assistant_text", text: `Said meanwhile ${id}` });
+  stream.send(new Error("Disconnected from outpostd: outpostd closed the event stream"));
+  await app.waitFor("text:Said meanwhile s2", { timeout: 7000 });
+  await app.waitFor("text:Said meanwhile s1");
+});

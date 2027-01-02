@@ -67,6 +67,8 @@ export type StructuredAgentHost = {
   /// True while the agents sidebar is showing.
   listVisible(): boolean;
   backgroundSessionId(): string | null;
+  /// The sessions that have a tab in the dock, in front or not. Some may belong to a workspace the window left.
+  tabSessionIds(): string[];
   /// The open workspace as a target: its root, with the host for a remote one.
   workspaceRoot(): string;
   /// The open workspace's root folder on its host, as the daemon names it.
@@ -142,7 +144,20 @@ export function createStructuredAgents(host: StructuredAgentHost) {
   // reply for its parent that is still on its way.
   let attachEpoch = 0;
   const attachTickets = new Map<string, number>();
+  // The stream only brings what is new, so it can't tell a conversation from
+  // its start. These say which transcripts it goes on from, which ones miss
+  // something before it, and what it brings while an attach is on its way.
+  const following = new Set<string>();
+  const holed = new Set<string>();
+  const early = new Map<string, AgentEvent[]>();
+  let streaming = false;
   let seenRoot = "";
+
+  function forgetStream() {
+    following.clear();
+    holed.clear();
+    early.clear();
+  }
 
   function applyList(listed: AgentSessionInfo[]) {
     const current = views();
@@ -159,10 +174,10 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     }
   }
 
-  function applyEvents(id: string, events: readonly AgentEvent[], info?: AgentSessionInfo) {
+  function applyEvents(id: string, events: readonly AgentEvent[], info?: AgentSessionInfo, fromStart = false) {
     const current = views();
     const previous = current[id] ?? { info: info ?? stubInfo(id), transcript: emptyTranscript() };
-    const transcript = reduceAgentEvents(previous.transcript, events);
+    const transcript = reduceAgentEvents(fromStart ? emptyTranscript() : previous.transcript, events);
     const base = info ?? previous.info;
     if (transcript === previous.transcript && info === undefined) return;
     views.set({ ...views(), [id]: withTranscript({ ...previous.info, ...base }, transcript) });
@@ -201,13 +216,22 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     attachTickets.set(id, token);
     const epoch = attachEpoch;
     const current = () => !disposed && epoch === attachEpoch && attachTickets.get(id) === token;
-    const after = views()[id]?.transcript.lastSeq ?? 0;
+    const fromStart = holed.has(id);
+    const after = fromStart ? 0 : views()[id]?.transcript.lastSeq ?? 0;
+    if (!following.has(id) && !early.has(id)) early.set(id, []);
     try {
       const attached = await attachAgentSession(id, after);
       if (!current()) return;
-      applyEvents(id, attached.events, attached.session);
+      applyEvents(id, [...attached.events, ...(early.get(id) ?? [])], attached.session, fromStart);
+      early.delete(id);
+      holed.delete(id);
+      if (streaming) following.add(id);
     } catch (failure) {
-      if (current()) host.reportError(failure);
+      if (!current()) return;
+      const waiting = early.get(id) ?? [];
+      early.delete(id);
+      ingest(waiting);
+      host.reportError(failure);
     }
   }
 
@@ -219,7 +243,18 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       bucket.push(event);
       groups.set(event.session_id, bucket);
     }
-    for (const [id, batch] of groups) applyEvents(id, batch);
+    for (const [id, batch] of groups) {
+      if (!following.has(id)) {
+        const waiting = early.get(id);
+        if (waiting) {
+          waiting.push(...batch);
+          continue;
+        }
+        if (batch[0]!.seq > (views()[id]?.transcript.lastSeq ?? 0) + 1) holed.add(id);
+        else if (!holed.has(id)) following.add(id);
+      }
+      applyEvents(id, batch);
+    }
   }
 
   async function loadCatalog() {
@@ -280,12 +315,14 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     }
   }
 
+  const hasTabs = computed(() => host.tabSessionIds().length > 0);
   effect(() => {
     const root = host.workspaceRoot();
     const connected = host.connected();
-    const visible = host.listVisible() || screen() !== "list";
+    const visible = host.listVisible() || screen() !== "list" || hasTabs();
     if (root !== seenRoot) {
       seenRoot = root;
+      forgetStream();
       views.set({});
       others.set([]);
       prepared.set(null);
@@ -308,6 +345,7 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     let stopWatch: (() => void) | undefined;
     let timer: number | undefined;
     if (workspaceEventsAvailable()) {
+      streaming = true;
       stopWatch = watchWorkspaceEvents({
         agents: () => {
           if (!watching) return;
@@ -322,8 +360,9 @@ export function createStructuredAgents(host: StructuredAgentHost) {
         void refresh();
         const open = selectedId();
         if (screen() === "session" && open) await attach(open);
-        if (screen() === "session" && open) {
-          for (const side of sideViews(open)) if (agentTurnBusy(side.info.status)) await attach(side.info.id);
+        for (const id of shownIds()) {
+          const view = views()[id];
+          if (id !== open && view && (agentTurnBusy(view.info.status) || view.transcript.lastSeq < view.info.seq)) await attach(id);
         }
         const backgroundId = host.backgroundSessionId();
         if (backgroundId && (screen() !== "session" || backgroundId !== open)) await attach(backgroundId);
@@ -333,6 +372,8 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     }
     return () => {
       watching = false;
+      streaming = false;
+      following.clear();
       clearInterval(clock);
       clearTimeout(timer);
       stopWatch?.();
@@ -403,19 +444,29 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     });
   }
 
-  // A side question that was asked before this view opened (or in another
-  // window) needs its own replay.
-  const openSideIds = computed(() => {
-    const id = selectedId();
-    if (screen() !== "session" || !id) return "";
-    return sideViews(id).map((view) => view.info.id).join("\n");
+  // Every session on screen needs its replay, not only the chosen one: a tab
+  // that was open when the window left this workspace or lost its host, one in
+  // another group, and a side question that was asked before this view opened.
+  const shownKey = computed(() => {
+    const chosen = screen() === "session" ? selectedId() : null;
+    const listed = views();
+    const open = new Set(host.tabSessionIds().filter((id) => listed[id]));
+    if (chosen) open.add(chosen);
+    return [...new Set([...open].flatMap((id) => [id, ...sideViews(id).map((view) => view.info.id)]))].join("\n");
   });
+  function shownIds() {
+    return shownKey().split("\n").filter(Boolean);
+  }
   effect(() => {
-    const sides = openSideIds().split("\n").filter(Boolean);
-    if (!structuredAgentsAvailable() || !host.connected() || sides.length === 0) return;
+    const ids = shownIds();
+    if (!structuredAgentsAvailable() || !host.connected() || ids.length === 0) return;
     let watching = true;
     void Promise.resolve().then(async () => {
-      for (const side of sides) if (watching) await attach(side);
+      for (const id of ids) {
+        // The effect above attaches the chosen one.
+        const chosen = screen() === "session" && id === selectedId();
+        if (watching && !chosen && !following.has(id)) await attach(id);
+      }
     });
     return () => { watching = false; };
   });
@@ -637,6 +688,7 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       listEpoch += 1;
       attachEpoch += 1;
       attachTickets.clear();
+      forgetStream();
       views.set({});
       others.set([]);
       prepared.set(null);
