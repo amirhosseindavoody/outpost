@@ -16,7 +16,7 @@ import { editorContext } from "./src/agents/context";
 import { createStructuredAgents, structuredAgentsAvailable } from "./src/structuredAgents";
 import { AskOverlay } from "./src/AskOverlay";
 import { askAnswer, askMessage, editorAskContext, insertAnswer } from "./src/askContext";
-import type { AgentListScope, Sidebar } from "./src/session";
+import type { Sidebar } from "./src/session";
 import { workspaceRootName } from "./src/agentWork";
 import { encodingLabel, eolLabel, tabLabel } from "./src/editor/labels";
 import { createFileEditor, FileEditor, type EditorStatusInfo } from "./src/FileEditor";
@@ -88,10 +88,8 @@ import {
   type KeyAction,
 } from "./src/keybindings";
 import {
-  extractAgentScope,
   extractWorkspaceRail,
   extractWorkspaceState,
-  formatWorkspaceTarget,
   normalizeTargetString,
   pushRecentFile,
   recentFilesFromTabs,
@@ -101,7 +99,6 @@ import {
   formatServerStatus,
   isDisconnectError,
   reconnectDelayMs,
-  updateAgentScopeDoc,
   updateWorkspaceRailDoc,
   updateWorkspaceStateDoc,
   workspaceStateKey,
@@ -127,8 +124,9 @@ import { ActivityBar, type ViewSign } from "./src/workspace/ActivityBar";
 import { keepEditorScroll } from "./src/editor/keepScroll";
 import { ViewStack } from "./src/workspace/ViewStack";
 import { workspaceListHeight } from "./src/workspace/WorkspaceList";
+import { createAgentsEverywhere } from "./src/window/agentsEverywhere";
 import { createSavedWorkspaces } from "./src/window/savedWorkspaces";
-import { machineOf } from "./src/window/machines";
+import { machineOf, splitTarget } from "./src/window/machines";
 import { activeView as sidebar, dragLeft, dragOver, draggedViews, draggingViews, drop, dropPlace, leftStack, resetViews, rightStack, secondSidebarShown, setOfferedViews, setSecondSidebar, showView, sidebarVisible, viewLayout, viewShown } from "./src/state/viewPlaces";
 import { extractViewLayout, updateViewLayoutDoc, VIEWS } from "./src/state/views";
 import { Appear, Button as UiButton, DropHighlight, PanelHeader, popoverStyle, setAnimationStyle, smoothScrolling, StatusDot, StatusItem } from "./src/ui";
@@ -151,7 +149,7 @@ import { TREE_INDENT, TreeRowContent } from "./src/workspace/TreeRow";
 import { agentTouches, agentTouchesAvailable, fileMarks, folderBadges, mentionText, mergeTouchSessions, reportSelection, type AgentTouches, type FileMark, type FolderBadge } from "./src/state/agentTouches";
 import { ExplorerBlock } from "./src/workspace/ExplorerBlock";
 import { ActivityList } from "./src/workspace/ActivityList";
-import { agentActivity, attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
+import { attentionCount, sortActivity, type Activity, type ActivityItem } from "./src/state/activity";
 import { createFileTree, type FileTree } from "./src/state/fileTree";
 import { ColorPanel, createColorTools } from "./src/editor/ColorPanel";
 import { createInlayHints } from "./src/editor/inlayHints";
@@ -557,7 +555,6 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
     restoring = true;
     const savedState = await loaded.state.read(opened);
     try {
-      structuredAgents.setScope(extractAgentScope(savedState));
       if (self.number === 1) viewLayout.set(extractViewLayout(savedState));
       devcontainers.refreshLink(opened.host);
       const saved = extractWorkspaceState(savedState, workspaceStateKey(opened.root, opened.host));
@@ -1178,33 +1175,30 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
     void switchWorkspace(next);
   }
 
-  /** Lists the open workspace's agent sessions or every workspace's, and keeps the choice. */
-  function setAgentScope(scope: AgentListScope) {
-    structuredAgents.setScope(scope);
-    const chosen = structuredAgents.scope();
-    void loaded.state.change((json) => updateAgentScopeDoc(json, chosen)).catch(() => {});
-  }
-
-  /** Shows a folder on this host, which joins the workspaces when it isn't one yet. */
-  async function showFolder(path: string): Promise<boolean> {
-    const current = workspace();
-    if (!current || switchingWorkspace()) return false;
-    const target = workspaceTargetString(path, current.host);
+  /** Shows a workspace, which joins the list when it isn't on it yet. */
+  async function showTarget(target: string): Promise<boolean> {
+    if (switchingWorkspace()) return false;
     const known = workspaces().find((entry) => normalizeTargetString(entry.target) === normalizeTargetString(target));
-    const item = known ?? { name: workspaceRootName(path), target };
+    const item = known ?? { name: workspaceRootName(splitTarget(target).path), target };
     if (!known) await savedWorkspaces.remember(item);
     return await switchWorkspace(item);
   }
 
-  /**
-   * Opens an agent session that belongs to another workspace on this host:
-   * the window switches to that workspace, then shows the session.
-   */
-  async function openAgentInWorkspace(root: string, id: string) {
+  /** Shows a folder on this host. */
+  async function showFolder(path: string): Promise<boolean> {
     const current = workspace();
-    if (!current || !await showFolder(root)) return;
-    loaded.find(workspaceTargetString(root, current.host))?.actions?.openAgent(id);
+    return current !== null && await showTarget(workspaceTargetString(path, current.host));
   }
+
+  /** Shows an agent session of another workspace, in that workspace. */
+  async function openAgentElsewhere(target: string, id: string) {
+    if (await showTarget(target)) loaded.find(target)?.actions?.openAgent(id);
+  }
+
+  const everyone = createAgentsEverywhere({
+    loaded, self, target: currentTarget,
+    open: (target, id) => { void openAgentElsewhere(target, id).catch(reportError); },
+  });
 
   function railEntryForPath(path: string, host: string | null, label: string): NamedWorkspace {
     const target = workspaceTargetString(path, host);
@@ -2868,6 +2862,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
       structuredAgents.openListed(id);
     },
     offerUrl,
+    prompts: () => prompts,
     notify: (message) => serverNotice.set(message),
     reportError,
   });
@@ -3058,17 +3053,14 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
     terminalActivity.set({ ...terminalActivity(), [id]: { activity, message, updatedMs: Date.now() } });
   }
 
-  /** Terminals that reported an activity and every structured agent session, waiting ones first. */
+  /** Terminals that reported an activity and the agent sessions of every workspace, waiting ones first. */
   const activityItems = (): ActivityItem[] => {
     const titles = new Map<string, string>(panelTerminals().map((item) => [item.id, item.title]));
     for (const [id, entry] of Object.entries(terminalBlocks())) titles.set(id, entry.title);
     const terminals: ActivityItem[] = Object.entries(terminalActivity())
       .filter(([id]) => titles.has(id))
       .map(([id, entry]) => ({ id, kind: "terminal", title: titles.get(id)!, activity: entry.activity, message: entry.message, updatedMs: entry.updatedMs }));
-    const sessions: ActivityItem[] = Object.values(structuredAgents.views())
-      .filter((view) => !view.info.side_of)
-      .map((view) => ({ id: view.info.id, kind: "agent", title: sessionTitle(view), activity: agentActivity(view.info.status), updatedMs: view.info.updated_ms }));
-    return sortActivity([...terminals, ...sessions]);
+    return sortActivity([...terminals, ...everyone.activity(Object.values(structuredAgents.views()))]);
   };
 
   // The Activity list is a block too, so it shows above a terminal (whose
@@ -3161,6 +3153,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
   }
 
   function openActivityItem(item: ActivityItem) {
+    if (item.target) return everyone.open(item.target, item.id);
     if (item.kind === "agent") {
       clearCenterOverlays();
       structuredAgents.openSession(item.id);
@@ -3862,8 +3855,11 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
                   store={structuredAgents}
                   root={workspace()?.root ?? ""}
                   connected={connectionState() === "connected"}
-                  onScope={setAgentScope}
-                  onOpenInWorkspace={(root, id) => { void openAgentInWorkspace(root, id); }}
+                  scope={loaded.agentScope()}
+                  onScope={loaded.setAgentScope}
+                  place={everyone.place(currentTarget() ?? "")}
+                  others={everyone.others()}
+                  onOpenElsewhere={everyone.open}
                   onSessionMenu={(id, at) => {
                     void Menu.popup([
                       { label: t("agent.open"), onSelect: () => { clearCenterOverlays(); structuredAgents.openSession(id); } },
@@ -4238,7 +4234,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
           <IconButton testID="url-offer-dismiss" icon="x" label="Dismiss" size={layout.controlXs} iconSize={layout.iconXs} onPress={() => answerUrl("dismiss")} />
         </View>
       </If>
-      <PromptBar prompts={prompts} onOpen={openPromptSession} />
+      <PromptBar items={[...prompts.bar().map((prompt) => ({ prompt, from: prompts, onOpen: () => openPromptSession(prompt.session) })), ...everyone.questions()]} />
       <If when={serverNotice()}>
         <View testID="server-status-banner" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
           <Text class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{serverNotice()}</Text>

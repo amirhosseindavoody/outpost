@@ -33,7 +33,7 @@ The window keeps the workspaces you visit loaded. A workspace out of sight keeps
 
 - **The first visit** connects and restores what was saved for that workspace. The workspace you come from stays on screen, and works, until the new folder is there. If it can't be opened, or its machine has a daemon that has to be replaced first, you stay where you are and the window says so.
 - **Eight workspaces stay loaded.** A ninth unloads the one that was away longest: its edits go to the daemon, its connections close, and its terminals and agents go on there. The next visit restores it as a first visit does. One whose edits conflict stays loaded.
-- **Only the workspace on screen has the keyboard**, and only that one looks for new ports and for what agents touched. A link that a program in another one wants to open is offered on screen, and a file that `outpost open` shows in another one is named in the bar at the top.
+- **Only the workspace on screen has the keyboard**, and only that one looks for new ports and for what agents touched. A link that a program in another one wants to open is offered on screen, and a file that `outpost open` shows in another one is named in the bar at the top. What an agent in another one asks shows there too, with the name of its workspace, and can be answered without going there.
 - **Stopping or restarting the server** counts for every loaded workspace on that machine.
 - Closing the window unloads all of them. The next window starts with the one that was last on screen.
 

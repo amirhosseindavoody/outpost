@@ -51,14 +51,14 @@ test("sanitizes recent files and seeds them from open tabs", () => {
   expect(extractWorkspaceState(cleared, "local:/repo")?.recentFiles).toBeUndefined();
 });
 
-test("the agent list scope is kept for every workspace and defaults to the open one", () => {
-  expect(extractAgentScope("{}")).toBe("workspace");
-  expect(extractAgentScope("not json")).toBe("workspace");
-  expect(extractAgentScope(JSON.stringify({ agentScope: "everything" }))).toBe("workspace");
-  const saved = updateAgentScopeDoc(JSON.stringify({ workspaceRail: [{ name: "a", target: "/a" }] }), "all");
-  expect(extractAgentScope(saved)).toBe("all");
+test("the agent list scope is kept for the window and defaults to every workspace", () => {
+  expect(extractAgentScope("{}")).toBe("all");
+  expect(extractAgentScope("not json")).toBe("all");
+  expect(extractAgentScope(JSON.stringify({ agentScope: "everything" }))).toBe("all");
+  const saved = updateAgentScopeDoc(JSON.stringify({ workspaceRail: [{ name: "a", target: "/a" }] }), "workspace");
+  expect(extractAgentScope(saved)).toBe("workspace");
   expect(JSON.parse(saved).workspaceRail).toEqual([{ name: "a", target: "/a" }]);
-  const cleared = updateAgentScopeDoc(saved, "workspace");
-  expect(extractAgentScope(cleared)).toBe("workspace");
+  const cleared = updateAgentScopeDoc(saved, "all");
+  expect(extractAgentScope(cleared)).toBe("all");
   expect("agentScope" in JSON.parse(cleared)).toBe(false);
 });

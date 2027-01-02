@@ -106,6 +106,8 @@ fn a_program_connects_to_a_machine_once() {
         Target::parse(&format!("wsl:lab:{}", path.display())).unwrap()
     };
 
+    let there = || Client::connect_if_there(&target("")).unwrap();
+    assert!(there().is_none(), "nothing leads there yet");
     assert_eq!(remote::prepare("wsl:lab", None).unwrap(), remote::Preparation::Ready);
     let clients: Vec<_> = (0..6)
         .map(|number| {
@@ -118,7 +120,9 @@ fn a_program_connects_to_a_machine_once() {
         assert!(client.root().ends_with(&format!("project-{number}")), "{}", client.root());
     }
     assert_eq!(started(), 1, "every workspace goes through the one connection");
-    assert_eq!(machine::connected(), ["wsl:lab"]);
+    let Response::AgentListAll { workspaces } = there().unwrap().request(Request::AgentListAll).unwrap() else { panic!("expected agents") };
+    assert!(workspaces.is_empty());
+    assert_eq!(started(), 1);
 
     // A folder that isn't there says so, and the connection stays.
     let Err(error) = Client::connect(Target::parse("wsl:lab:/nowhere/at/all").unwrap()) else { panic!("opened nothing") };
@@ -150,7 +154,7 @@ fn a_program_connects_to_a_machine_once() {
     machine::disconnect("wsl:lab");
     let error = clients[0].list(".").unwrap_err();
     assert!(outpost::is_transport_error(&error), "{error:#}");
-    assert!(machine::connected().is_empty());
+    assert!(there().is_none());
     let mut again = Client::connect(target("project-0")).unwrap();
     assert_eq!(started(), 2);
     again.stop_daemon().unwrap();

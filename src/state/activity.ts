@@ -40,6 +40,8 @@ export interface ActivityItem {
   /** What the program said with its status, if anything. */
   message?: string;
   updatedMs: number;
+  /** The workspace it is in, when that is not the one on screen. */
+  target?: string;
 }
 
 const ORDER: Record<Activity, number> = { blocked: 0, error: 1, working: 2, done: 3, idle: 4 };

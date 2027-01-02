@@ -43,7 +43,7 @@ Choose the agent in a new session. If the host doesn't have it, or it is signed 
 
 ## Sessions belong to a workspace
 
-A session belongs to the workspace it started in. The Agents sidebar lists the current workspace's sessions, or every session on the host with **All workspaces**. Opening one from another workspace switches the window to that workspace first.
+A session belongs to the workspace it started in. The Agents sidebar lists the sessions of every workspace on every connected machine, the ones that wait for you on top, or only the current workspace's with **This workspace**. Opening one from another workspace switches the window to that workspace first.
 
 ## What agents see of outpost
 

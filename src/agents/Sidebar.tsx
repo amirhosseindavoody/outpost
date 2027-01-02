@@ -1,20 +1,20 @@
-// The sessions in the sidebar: a fork tree for the open workspace, or a group
-// for each workspace on the host.
+// The sessions in the sidebar: those that wait for the user on top, then a
+// group for each workspace of each machine, or only those of the open one.
 import { endsHold, holdMenu } from "../ui/holdMenu";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Scroll, Text, View, effect, signal } from "nsh";
 import { Button } from "nsh/base";
 import type { JSX } from "nsh";
 import { workspaceFolderLabel } from "../agentTranscript";
-import { sessionTree, workspaceGroups, type TreeRow } from "../agentWork";
-import { Icon, IconButton } from "../Icon";
+import { allSessions, sessionTree, type SessionPlace, type TreeRow, type WaitingSession } from "../agentWork";
+import { Icon, IconButton, type IconName } from "../Icon";
 import { t } from "../i18n";
-import { allWorkspaceAgentsAvailable, type AgentScope, type AgentView, type StructuredAgents } from "../structuredAgents";
+import type { AgentListScope } from "../session";
+import type { AgentView, StructuredAgents } from "../structuredAgents";
 import { colors, fontSize, layout, radius, space } from "../theme";
 import { hint, PanelHeader, StatusDot } from "../ui";
 import { px } from "../uiScale";
 import { ageLabel, agentStatusLabel, sessionTitle, STATUS_COLOR } from "./look";
-import { useHost } from "../host";
 
 export function AgentSidebar(props: {
   store: StructuredAgents;
@@ -22,16 +22,18 @@ export function AgentSidebar(props: {
   connected: boolean;
   onSettings: () => void;
   onShowChat: () => void;
-  /** Keeps the list's scope; without it the switch only changes the store. */
-  onScope?: (scope: AgentScope) => void;
-  /** Switches the window to `root` and opens session `id` there. */
-  onOpenInWorkspace?: (root: string, id: string) => void;
+  scope: AgentListScope;
+  onScope: (scope: AgentListScope) => void;
+  /** The open workspace in the list of all, and the others that have sessions. */
+  place: Omit<SessionPlace<AgentView>, "sessions">;
+  others: SessionPlace<AgentView>[];
+  /** Shows the workspace `target` and opens session `id` there. */
+  onOpenElsewhere: (target: string, id: string) => void;
   /** Opens session `id`'s context menu (Open to the Side) at `at`. */
   onSessionMenu?: (id: string, at?: { x: number; y: number }) => void;
   /** The terminal agents panel, given the entries that lead back to the sessions. */
   terminal: (menu: MenuItem[]) => JSX.Element;
 }) {
-  const workspaceHost = useHost();
   const mode = signal<"sessions" | "terminal">("sessions");
   function openNew() {
     mode.set("sessions");
@@ -43,12 +45,12 @@ export function AgentSidebar(props: {
   const folded = signal<ReadonlySet<string>>(new Set());
   const current = () => Object.values(props.store.views());
   const tree = () => sessionTree(current(), folded());
-  const showAll = () => props.store.scope() === "all";
-  // In "All workspaces" each workspace on the host is a group with its own
-  // tree; the open workspace comes first.
-  const groups = () => workspaceGroups(props.root, current(), props.store.others(), folded());
+  const showAll = () => props.scope === "all";
+  const all = () => allSessions({ ...props.place, sessions: current() }, props.others, folded());
+  /** No other workspace has sessions, so there is nothing to tell apart. */
+  const alone = () => props.others.length === 0 && all().waiting.length === 0;
   const sessionCount = () => showAll()
-    ? groups().reduce((total, group) => total + group.count, 0)
+    ? all().groups.reduce((total, group) => total + group.count, all().waiting.length)
     : current().filter((view) => !view.info.side_of).length;
   const hasRows = () => sessionCount() > 0;
   function toggleFold(id: string) {
@@ -59,10 +61,8 @@ export function AgentSidebar(props: {
   }
   function modeMenu(): MenuItem[] {
     return [
-      ...(allWorkspaceAgentsAvailable(workspaceHost) ? [
-        { label: t("agent.scope.workspace"), checked: mode() === "sessions" && !showAll(), onSelect: () => { mode.set("sessions"); setScope("workspace"); } },
-        { label: t("agent.scope.all"), checked: mode() === "sessions" && showAll(), onSelect: () => { mode.set("sessions"); setScope("all"); } },
-      ] : [{ label: t("agent.sessions"), checked: mode() === "sessions", onSelect: () => mode.set("sessions") }]),
+      { label: t("agent.scope.workspace"), checked: mode() === "sessions" && !showAll(), onSelect: () => { mode.set("sessions"); props.onScope("workspace"); } },
+      { label: t("agent.scope.all"), checked: mode() === "sessions" && showAll(), onSelect: () => { mode.set("sessions"); props.onScope("all"); } },
       { label: t("agent.terminalAgents"), checked: mode() === "terminal", onSelect: () => mode.set("terminal") },
       { type: "separator" },
     ];
@@ -73,10 +73,6 @@ export function AgentSidebar(props: {
       { label: t("ui.refresh"), disabled: !props.connected, onSelect: () => { void props.store.refresh(); } },
       { label: t("agent.configure"), onSelect: props.onSettings },
     ]);
-  }
-  function setScope(scope: AgentScope) {
-    if (props.onScope) props.onScope(scope);
-    else props.store.setScope(scope);
   }
   // A session opened from elsewhere (a path, Artifacts) shows in the list:
   // the sessions above it unfold.
@@ -89,9 +85,10 @@ export function AgentSidebar(props: {
     folded.set(new Set([...current].filter((ancestor) => !above.includes(ancestor))));
   });
 
-  const ownRow = (treeRow: () => TreeRow<AgentView>) => (
+  const ownRow = (treeRow: () => TreeRow<AgentView>, place?: string) => (
     <SessionRow
       row={treeRow()}
+      place={place}
       root={props.root}
       now={props.store.now()}
       selected={props.store.screen() === "session" && props.store.selectedId() === treeRow().view.info.id}
@@ -102,6 +99,26 @@ export function AgentSidebar(props: {
       onDelete={() => { void props.store.close(treeRow().view.info.id); }}
     />
   );
+
+  const otherRow = (treeRow: () => TreeRow<AgentView>, at: () => { target: string; name: string }, place?: string) => (
+    <SessionRow
+      row={treeRow()}
+      place={place}
+      root={treeRow().view.info.cwd}
+      now={props.store.now()}
+      selected={false}
+      busy={props.store.busy()}
+      elsewhere={t("agent.openInWorkspace", { name: at().name })}
+      onOpen={() => props.onOpenElsewhere(at().target, treeRow().view.info.id)}
+      onFold={() => toggleFold(treeRow().view.info.id)}
+    />
+  );
+
+  function waitingRow(item: () => WaitingSession<AgentView>) {
+    const row = (): TreeRow<AgentView> => ({ view: item().view, depth: 0, lines: [], last: true, forks: 0, folded: false });
+    const place = () => [item().name, item().machine].filter(Boolean).join(" · ");
+    return item().current ? ownRow(row, place()) : otherRow(row, item, place());
+  }
 
   return (
     <View testID="agent-manager" style={{ flex: 1, minHeight: 0 }}>
@@ -144,40 +161,21 @@ export function AgentSidebar(props: {
                   {(treeRow) => ownRow(treeRow)}
                 </Each>
               }>
-                <Each of={groups()} key={(group) => group.root}>
+                <If when={all().waiting.length > 0}>
+                  <View testID="agent-waiting" style={{ marginBottom: space.cozy }}>
+                    <GroupHeader icon="bell" name={t("agent.waitingForYou")} lit />
+                    <Each of={all().waiting} key={(item) => `${item.target} ${item.view.info.id}`}>
+                      {(item) => waitingRow(item)}
+                    </Each>
+                  </View>
+                </If>
+                <Each of={all().groups} key={(group) => group.target}>
                   {(group) => (
                     <View testID={"agent-workspace-" + group().name} style={{ marginBottom: space.cozy }}>
-                      <View testID={"agent-workspace-header-" + group().name} style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: space.snug,
-                        paddingHorizontal: space.cozy,
-                        paddingTop: space.cozy,
-                        paddingBottom: space.tight,
-                      }}>
-                        <Icon name="folder-open" size={layout.iconXs} color={group().current ? colors.foreground : colors.muted} />
-                        <Text class="truncate" style={{ color: group().current ? colors.foreground : colors.muted, fontSize: fontSize.label, fontWeight: 600, flexShrink: 1 }}>{group().name}</Text>
-                        <If when={group().current}>
-                          <View testID="agent-workspace-current" style={{ paddingHorizontal: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
-                            <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>{t("agent.workspaceCurrent")}</Text>
-                          </View>
-                        </If>
-                        <View style={{ flex: 1 }} />
-                        <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{t("agent.workspaceSessions", { count: group().count })}</Text>
-                      </View>
+                      <If when={!alone()}><GroupHeader testID={"agent-workspace-header-" + group().name} icon="folder-open" name={group().name} place={group().machine} lit={group().current}
+                        current={group().current} count={t("agent.workspaceSessions", { count: group().count })} /></If>
                       <Each of={group().rows} key={(row) => row.view.info.id}>
-                        {(treeRow) => group().current ? ownRow(treeRow) : (
-                          <SessionRow
-                            row={treeRow()}
-                            root={group().root}
-                            now={props.store.now()}
-                            selected={false}
-                            busy={props.store.busy()}
-                            elsewhere={t("agent.openInWorkspace", { name: group().name })}
-                            onOpen={() => props.onOpenInWorkspace?.(group().root, treeRow().view.info.id)}
-                            onFold={() => toggleFold(treeRow().view.info.id)}
-                          />
-                        )}
+                        {(treeRow) => group().current ? ownRow(treeRow) : otherRow(treeRow, group)}
                       </Each>
                     </View>
                   )}
@@ -193,6 +191,26 @@ export function AgentSidebar(props: {
   );
 }
 
+function GroupHeader(props: { testID?: string; icon: IconName; name: string; place?: string; lit?: boolean; current?: boolean; count?: string }) {
+  const color = () => (props.lit ? colors.foreground : colors.muted);
+  return (
+    <View testID={props.testID} style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingHorizontal: space.cozy, paddingTop: space.cozy, paddingBottom: space.tight }}>
+      <Icon name={props.icon} size={layout.iconXs} color={color()} />
+      <Text class="truncate" style={{ color: color(), fontSize: fontSize.label, fontWeight: 600, flexShrink: 1 }}>{props.name}</Text>
+      <If when={props.place}>
+        <Text class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label, flexShrink: 2 }}>{props.place}</Text>
+      </If>
+      <If when={props.current}>
+        <View testID="agent-workspace-current" style={{ paddingHorizontal: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
+          <Text style={{ color: colors.foreground, fontSize: fontSize.label }}>{t("agent.workspaceCurrent")}</Text>
+        </View>
+      </If>
+      <View style={{ flex: 1 }} />
+      <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{props.count ?? ""}</Text>
+    </View>
+  );
+}
+
 /**
  * One session in the list. A session of another workspace (`elsewhere`, its
  * tooltip) has no delete button: the window switches there to open it.
@@ -204,6 +222,8 @@ function SessionRow(props: {
   selected: boolean;
   busy: boolean;
   elsewhere?: string;
+  /** Its workspace, where the row stands outside of its group. */
+  place?: string;
   onOpen: () => void;
   onMenu?: (at?: { x: number; y: number }) => void;
   onFold: () => void;
@@ -261,7 +281,7 @@ function SessionRow(props: {
             <Text style={{ color: colors.subtle, fontSize: fontSize.label }}>{ageLabel(info().updated_ms, props.now)}</Text>
           </View>
           <If when={waiting() || info().status === "error"}>
-            <Text class="truncate" style={{ color: waiting() ? colors.warning : colors.destructive, fontSize: fontSize.label }}>{agentStatusLabel(info().status)}</Text>
+            <Text class="truncate" style={{ color: waiting() ? colors.warning : colors.destructive, fontSize: fontSize.label }}>{props.place ?? agentStatusLabel(info().status)}</Text>
           </If>
         </View>
       </Button>

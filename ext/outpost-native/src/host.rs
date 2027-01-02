@@ -1718,21 +1718,6 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
-    /// List the structured agent sessions of every workspace on the
-    /// connected daemon, as `[{root, sessions}]` sorted by root.
-    pub async fn agent_list_all(workspace: u32) -> Result<String, String> {
-        blocking(move || {
-            with_client_request(workspace, Request::AgentListAll, |response| match response {
-                Response::AgentListAll { workspaces } => {
-                    serde_json::to_string(&workspaces).map_err(|error| error.to_string())
-                }
-                _ => Err("Unexpected agent list response".into()),
-            })
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
     /// Replay transcript events with `seq` greater than `after`. `after` of 0
     /// is the full transcript.
     pub async fn agent_attach(workspace: u32, id: String, after: u64) -> Result<String, String> {

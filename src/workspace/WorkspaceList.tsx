@@ -8,7 +8,7 @@ import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
 import { formatWorkspaceTarget, normalizeTargetString, workspaceHostLabel, type ConnectionState, type NamedWorkspace } from "../session";
 import { colors, fontSize, layout, radius, space } from "../theme";
-import { PanelHeader, StatusDot } from "../ui";
+import { PanelHeader, StatusDot, type Activity } from "../ui";
 import { endsHold, holdMenu } from "../ui/holdMenu";
 import { px } from "../uiScale";
 import { machineIcon } from "../window/FolderPicker";
@@ -32,6 +32,8 @@ export function WorkspaceList(props: {
   disabled: boolean;
   /** The target that is being opened. */
   opening: string | null;
+  /** What the agents of a workspace do. */
+  activity: (target: string) => Activity | null;
   /** The connection to a machine, or null without one. */
   connection: (machine: string) => ConnectionState | null;
   onOpen: (item: NamedWorkspace) => void;
@@ -107,12 +109,13 @@ export function WorkspaceList(props: {
                   {(item) => {
                     const active = () => props.isActive(item());
                     const opening = () => props.opening !== null && normalizeTargetString(props.opening) === normalizeTargetString(item().target);
+                    const agents = () => props.activity(item().target);
                     const host = () => workspaceHostLabel(item().target);
                     return (
                       <View class="group" style={{ flexDirection: "row", alignItems: "center", borderRadius: radius.base, paddingRight: space.tight, backgroundColor: active() ? colors.selected : "transparent" }}>
                         <Button testID={"workspace-list-open-" + item().name}
                           selected={active()} disabled={props.disabled}
-                          accessibilityLabel={host() ? `${item().name}, ${host()}` : item().name}
+                          accessibilityLabel={[item().name, host(), agents() === "blocked" ? t("agent.waitingForYou") : ""].filter(Boolean).join(", ")}
                           tooltip={formatWorkspaceTarget(item().target)}
                           onPress={() => { if (!endsHold()) props.onOpen(item()); }} {...holdMenu((at) => itemMenu(item(), at))}
                           hoverStyle={{ backgroundColor: active() ? colors.selected : colors.accent }}
@@ -121,6 +124,9 @@ export function WorkspaceList(props: {
                             <View style={{ width: layout.iconSm, alignItems: "center" }}><StatusDot activity="working" testID="workspace-opening" /></View>
                           </If>
                           <Text class="truncate" style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: fontSize.sm, fontWeight: active() ? 600 : 400 }}>{item().name}</Text>
+                          <If when={agents()}>
+                            <StatusDot size={px(6)} activity={agents()!} testID={"workspace-agents-" + item().name} />
+                          </If>
                         </Button>
                         <IconButton testID={"workspace-list-edit-" + item().name} onRowHover icon="pencil" label={t("workspaces.edit", { name: item().name })}
                           size={layout.controlXs} iconSize={layout.iconXs} onPress={() => props.onEdit(item())} />

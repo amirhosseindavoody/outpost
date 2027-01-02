@@ -8,13 +8,15 @@
 import { batch, signal, untracked } from "nsh";
 import { WindowHost } from "outpost-native";
 import { hostOf, type Host } from "../host";
-import { extractWorkspaceRail, normalizeTargetString, updateWorkspaceRailDoc, workspaceTargetString, type ConnectionState, type NamedWorkspace } from "../session";
+import { extractAgentScope, extractWorkspaceRail, normalizeTargetString, updateAgentScopeDoc, updateWorkspaceRailDoc, workspaceTargetString, type AgentListScope, type ConnectionState, type NamedWorkspace } from "../session";
 import type { ExplorerEntry } from "../explorerOps";
 import type { ConfigPayload } from "../settings";
 import { activeView } from "../state/viewPlaces";
 import { createUpdates } from "../updates/updates";
+import type { Prompts } from "../workspace/Prompts";
 import { createSshQuestions } from "../workspace/SshQuestion";
-import { extractMachines, extractRecentFolders, machineOf, rememberFolderDoc, updateMachinesDoc } from "./machines";
+import { extractMachines, extractRecentFolders, machineOf, machinesOf, rememberFolderDoc, updateMachinesDoc } from "./machines";
+import { createRoster } from "./roster";
 import { leastRecent } from "./unload";
 
 export type OpenedWorkspace = { root: string; host: string | null; entries: ExplorerEntry[] };
@@ -40,6 +42,8 @@ export type WorkspaceActions = {
   /** Sends what the editor still holds to the daemon. Fails when an edit can't be left. */
   prepareToUnload: () => Promise<void>;
   openAgent: (id: string) => void;
+  /** The questions of its agents. */
+  prompts: () => Prompts;
   offerUrl: (url: string) => Promise<string>;
   notify: (message: string) => void;
   reportError: (failure: unknown) => void;
@@ -76,6 +80,9 @@ export function createWorkspaces() {
   const recent = signal<string[]>([]);
   /** The dialog that opens a folder, and the machine it starts on: null to choose one. */
   const picker = signal<{ machine: string | null } | null>(null);
+  /** Whether the list of agents has those of the workspace on screen or of all. */
+  const agentScope = signal<AgentListScope>("all");
+  const roster = createRoster(() => machinesOf(machines(), saved()));
   /** Counts the workspaces that came and went, for what reads their `actions`. */
   const arrivals = signal(0);
 
@@ -110,6 +117,7 @@ export function createWorkspaces() {
       }
       saved.set(extractWorkspaceRail(document, opened));
       machines.set(extractMachines(document));
+      agentScope.set(extractAgentScope(document));
       void state.change((json) => rememberFolderDoc(json, workspaceTargetString(opened.root, opened.host)))
         .catch(() => {})
         .then(() => recent.set(extractRecentFolders(document)));
@@ -177,6 +185,13 @@ export function createWorkspaces() {
     machines,
     recent,
     picker,
+    roster,
+    agentScope,
+    /** Changes the scope for the whole window, and keeps it. */
+    setAgentScope(scope: AgentListScope) {
+      agentScope.set(scope);
+      void state.change((json) => updateAgentScopeDoc(json, scope)).catch(() => {});
+    },
     state,
     clientConfig,
     welcome,
@@ -289,6 +304,15 @@ export function createWorkspaces() {
       const first = there.find((other) => other.number === untracked(shown))
         ?? there.reduce((one, other) => (other.lastShown > one.lastShown ? other : one), item);
       return first === item;
+    },
+
+    /** The workspaces that are loaded besides `item`. */
+    others(item: LoadedWorkspace): Array<{ target: string; actions: WorkspaceActions }> {
+      arrivals();
+      return loaded().flatMap((other) => {
+        const target = other.actions?.target() ?? null;
+        return other !== item && other.actions && target !== null ? [{ target, actions: other.actions }] : [];
+      });
     },
 
     /** The other loaded workspaces on the machine of `item`. */

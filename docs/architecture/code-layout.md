@@ -10,7 +10,7 @@
 │   ├── tours/               code tours: their files and the one being followed
 │   ├── terminal/, editor/   mouse reports and file locations; names of files and encodings
 │   ├── state/               logic without UI: commands, hosts, ports, prompts, activity
-│   ├── window/              the workspaces that are loaded, what they share, their list and the folder picker
+│   ├── window/              the workspaces that are loaded, what they share, their list, the folder picker, and the agents of all of them
 │   ├── workspace/           the activity bar, stacked sidebar views, the list of workspaces, dock blocks
 │   ├── ui/                  design system: tokens, buttons, controls, panels
 │   ├── lsp/                 the question about a project's language servers
@@ -76,7 +76,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 
 ## Native module: `ext/outpost-native/src`
 
-`host.rs` holds the `WorkspaceHost` methods the TSX app calls for one of its workspaces, and `window.rs` the `WindowHost` methods, which belong to none. `connection.rs` owns each workspace's request connection and reconnect state, `stream.rs` the event connection and its inbox, `machines.rs` the connections that list folders before one is open, and `peers.rs` the extra hosts in a window. `repositories.rs` sends a Git request to the repository of its file, and `agents.rs` finds agent programs. `forward.rs` runs SSH port tunnels. `config.rs` reads and writes `client.json` and `state.json`, `terminal.rs` decodes terminal text, `viewer.rs` turns image bytes (SVG drawn with resvg) into what the image viewer shows, `paste.rs` saves an image pasted into a file beside it, `mermaid.rs` draws Mermaid diagrams for the Markdown preview, and `devcontainer.rs` runs container jobs.
+`host.rs` holds the `WorkspaceHost` methods the TSX app calls for one of its workspaces, and `window.rs` the `WindowHost` methods, which belong to none. `connection.rs` owns each workspace's request connection and reconnect state, `stream.rs` the event connection and its inbox, `machines.rs` the connections that list folders and agents and have no workspace, and `peers.rs` the extra hosts in a window. `repositories.rs` sends a Git request to the repository of its file, and `agents.rs` finds agent programs. `forward.rs` runs SSH port tunnels. `config.rs` reads and writes `client.json` and `state.json`, `terminal.rs` decodes terminal text, `viewer.rs` turns image bytes (SVG drawn with resvg) into what the image viewer shows, `paste.rs` saves an image pasted into a file beside it, `mermaid.rs` draws Mermaid diagrams for the Markdown preview, and `devcontainer.rs` runs container jobs.
 
 ## Tests
 

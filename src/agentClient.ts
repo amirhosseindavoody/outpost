@@ -3,7 +3,6 @@ import type { AgentEvent, AgentSessionInfo } from "./agentTranscript";
 
 type AgentHost = {
   agentList?: () => Promise<string>;
-  agentListAll?: () => Promise<string>;
   agentAttach?: (id: string, after: number) => Promise<string>;
   agentPermission?: (id: string, requestId: string, optionId: string | null) => Promise<string>;
   agentCancel?: (id: string) => Promise<string>;
@@ -28,27 +27,11 @@ export async function listAgentSessions(host: Host): Promise<AgentSessionInfo[]>
   return Array.isArray(parsed) ? parsed as AgentSessionInfo[] : [];
 }
 
-/** The agent sessions of one workspace on the connected host. */
+/** The agent sessions of one workspace, in the list of a whole machine. */
 export type AgentWorkspaceSessions = {
   root: string;
   sessions: AgentSessionInfo[];
 };
-
-/** True when the daemon bridge can list the sessions of every workspace. */
-export function allWorkspaceAgentsAvailable(host: Host): boolean {
-  return typeof agentHost(host).agentListAll === "function";
-}
-
-/** Every workspace on the connected host that has agent sessions, sorted by root. */
-export async function listAllAgentSessions(host: Host): Promise<AgentWorkspaceSessions[]> {
-  const list = agentHost(host).agentListAll;
-  if (typeof list !== "function") throw new Error("This build cannot list sessions from other workspaces");
-  const parsed: unknown = JSON.parse(await list() || "[]");
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((group): group is AgentWorkspaceSessions => (
-    typeof group?.root === "string" && Array.isArray(group?.sessions)
-  ));
-}
 
 export async function attachAgentSession(host: Host, id: string, after: number): Promise<{
   session: AgentSessionInfo;

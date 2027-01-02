@@ -27,7 +27,7 @@ A workspace holds at most **8 sessions**, forks included. Side questions don't c
 When an agent asks before a step, the session's state becomes **blocked**, and:
 
 - the session shows the request with the agent's options (for example **Allow once** and **Reject**);
-- every other window and view of the workspace shows a bar at the top with the request and its options (a window that is showing the session shows the request there instead);
+- every other window and view of the workspace, and a window that has the workspace loaded out of sight, shows a bar at the top with the request and its options (a window that is showing the session shows the request there instead);
 - the Agents icon in the activity bar gets a dot;
 - `outpost block call workspace prompts` lists it, and `outpost block call agent:<id> answer` can answer it.
 
@@ -85,4 +85,17 @@ The daemon remembers, in memory, every file each session read or edited in the l
 
 ## Sessions in other workspaces
 
-**All workspaces** lists every session on the host, grouped by workspace. Opening a session from another workspace switches the window to that workspace first, because attaching, prompting and closing need the session's own workspace. The list reloads when any session on the host changes status.
+The Agents view lists the sessions of every workspace on every machine that the window is connected to:
+
+1. **Waiting for you**: every session that asks something, the longest wait first, each with the name of its workspace and machine.
+2. The open workspace's other sessions, then those of each other workspace that has some, by machine and name.
+
+Opening a session from another workspace switches the window to that workspace first, because attaching, prompting and closing need the session's own workspace. **This workspace** in the "…" menu lists only the open one's; the window remembers the choice.
+
+Each machine is asked every two seconds over its own connection, so a slow one delays only its own sessions. The window doesn't connect to a machine for this: one that it has not opened a folder on since it started is missing from the list. This computer is in it whenever its daemon runs.
+
+The same sessions also show as
+
+- a dot on the row of their workspace in [the list of workspaces](../ui/sidebar.md#workspaces), while one waits for you or works;
+- lines in the **Activity** list, whose count in the status bar has the waiting and failed ones of every workspace;
+- the bar at the top of the window, for a request of a workspace that is loaded in the window. It names the workspace, and its buttons answer without going there.
