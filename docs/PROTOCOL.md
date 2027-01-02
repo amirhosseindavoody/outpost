@@ -27,10 +27,11 @@ The client sends one request at a time and receives one reply before it sends th
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |
 | `open` | `path` | `opened` with canonical `root` |
+| `allow_outside` | none | `ok`. From here on the connection may name files outside the workspace, see [Files outside the workspace](#files-outside-the-workspace) |
 | `list` | `path` | `listed` with `entries`. Each entry has `name`, `kind`, and optional `ignored`. |
 | `list_many` | `paths` | `listed_many` with `listings`. Each listing has `path` and either `entries` or `error`, so one missing folder does not fail the rest. |
 | `read` | `path` | `file` with `text` |
-| `browse` | `path`, absolute or relative to the home folder | `folders` with the canonical `path`, its `parent` and the user's `home`, each left out when there is none, `folders` (`name`, and `repository` when it holds `.git`) in the order of their names, and `truncated` when there are more than 4,096. Needs no open workspace. Files are not named |
+| `browse` | `path`, absolute or relative to the home folder, and optional `files` | `folders` with the canonical `path`, its `parent` and the user's `home`, each left out when there is none, `folders` (`name`, and `repository` when it holds `.git`) in the order of their names, and `truncated` when there are more than 4,096. With `files`, also `files`, the names of the files there. Needs no open workspace |
 | `fs_stat` | `path` | `fs_stat` with `path`, `kind` (`file`, `directory`, `broken_link` or `other`), `size`, and optional `modified_ms`, `symlink_target`, `mime`, `encoding` and `escapes`, and `content` (`empty`, `text`, `image`, `archive` or `binary`), sniffed from the first 4 KiB, so magic bytes win over the file name. A broken symlink is reported, not an error. |
 | `fs_read_range` | `path`, `offset`, `len` | `fs_range` with `offset`, `data` (base64), `size` and `eof`. It reads at most 1 MiB, binary-safe: the page a viewer shows. |
 | `fs_write` | `path`, `offset`, `data` (base64), optional `create` | `ok`. Writes at most 1 MiB into a regular file at `offset`. With `create` it makes a new file and the folders above it, and fails when the path exists; without it the file must exist. It does not follow a symlink. A copy from another host arrives this way, a page at a time. |
@@ -109,8 +110,8 @@ The client sends one request at a time and receives one reply before it sends th
 | `buffer_drafts` | | `buffer_drafts` with `paths` |
 | `lsp_request` | `path`, `language`, `revision`, `feature`, `position` when required | `lsp_result` with `revision` and `servers`. Each server has `name` and a `result` or `error`. |
 | `lsp_workspace_diagnostics` | | `lsp_workspace_diagnostics` with `reports`. Each report has a workspace-relative `path`, `server`, `items`, and an optional synchronized document `revision`. |
-| `lsp_resolve` | `uri` | `lsp_resolved` with a workspace-relative `path` |
-| `lsp_resolve_many` | `uris` | `lsp_resolved_many` with optional workspace-relative `paths` |
+| `lsp_resolve` | `uri` | `lsp_resolved` with a workspace-relative `path`, or a full one after `allow_outside` |
+| `lsp_resolve_many` | `uris` | `lsp_resolved_many` with optional `paths`, named in the same way |
 | `lsp_workspace_symbols` | `query`, optional `language` | `lsp_workspace_symbol_results` with per-server `servers` |
 | `lsp_prepare_rename` | `path`, `language`, `revision`, `position` | `lsp_prepare_rename_result` with `can_rename`, optional `range`, optional `placeholder`, `fallback`, optional `error` |
 | `lsp_rename` | `path`, `language`, `revision`, `position`, `new_name` | `lsp_result` with `revision` and per-server `servers` |
@@ -128,13 +129,13 @@ The client sends one request at a time and receives one reply before it sends th
 | `terminal_read` | `id` | `terminal_output` with `data`, `dropped`, `eof` |
 | `terminal_exchange` | `id`, `data`, optional `size` with `rows` and `cols` | `terminal_update` with `data`, `dropped`, `eof`, and absolute `cwd` |
 | `terminal_cwd` | `id` | `terminal_cwd` with absolute `path` |
-| `terminal_resolve` | `id`, `path` | `terminal_resolved` with a workspace-relative file `path` |
+| `terminal_resolve` | `id`, `path` | `terminal_resolved` with a workspace-relative file `path`, or a full one after `allow_outside` |
 | `terminal_resize` | `id`, `rows`, `cols` | `ok` |
 | `terminal_close` | `id` | `ok` |
 | `pty_list` | | `pty_list` with `sessions`; a session whose program reported its state with OSC 7501 has `activity` and an optional `activity_message` |
 | `pty_spawn` | optional `agent` name, `size` with `rows` and `cols` | `pty_spawned` with `session` |
 | `pty_exchange` | `id`, byte `offset`, `data`, optional `size` | `pty_update` with `data`, next `offset`, `dropped`, `eof`, and absolute `cwd` |
-| `pty_resolve` | `id`, `path` | `terminal_resolved` with a workspace-relative file `path` |
+| `pty_resolve` | `id`, `path` | `terminal_resolved` with a workspace-relative file `path`, or a full one after `allow_outside` |
 | `pty_close` | `id` | `ok` |
 | `client_command_post` | optional `root`, `command` | `client_command_queued` with `id` |
 | `client_command_poll` | `after` | `client_commands` with `commands`. Each item has `id` and `command`. |
@@ -201,7 +202,7 @@ Terminals start at the workspace root, and IDs belong to the connection. A read 
 
 Writes can contain at most 64 KiB. To change the workspace, close its terminals first. Disconnect releases the connection's terminals and workspace.
 
-`terminal_exchange` applies the resize and input before it drains output and reports the shell cwd. Linux tracks the shell process cwd through `/proc`. `terminal_resolve` starts relative paths at that cwd and checks the resolved file against the workspace boundary.
+`terminal_exchange` applies the resize and input before it drains output and reports the shell cwd. Linux tracks the shell process cwd through `/proc`. `terminal_resolve` starts relative paths at that cwd and checks that the connection may read the resolved file.
 
 Workspace PTYs stay open until the client closes them or the daemon exits. A session has a string `id`, `command`, and optional `agent` name. Agent names come from the daemon configuration. Each session also reports `running` or `exited`. An exited session includes `exit_code` when the process has one. A daemon restart starts a new process. Earlier agent conversations are not restored. An exchange replays up to 64 KiB from the caller's byte offset and does not consume bytes for other clients. Start at zero for a fresh view. The daemon keeps the latest 1 MiB per PTY and reports skipped bytes if the requested offset fell out of history.
 
@@ -220,6 +221,12 @@ A `command` is `open`, `open_folder`, `run_action`, `show_buffer`, `open_url`, `
 Packages live in `<config dir>/packages/<id>/outpost.json` and, in a trusted workspace, `<workspace>/.outpost/packages/<id>/outpost.json`. The config directory is `OUTPOST_CONFIG`'s parent, `$XDG_CONFIG_HOME/outpost`, or `$HOME/.config/outpost`. `package_list` returns each package's `id`, `name`, `version`, `description`, `source`, `path`, `enabled`, its `kinds` as the manifest lists them (`kind`, `title`, `show` of `view`, `terminal` or `none`, `place` of `dock` or `sidebar`, `run`, `methods` with optional `palette` and `key`, `subscribe`, `autostart`, `opens` with `extensions`, `globs` and `priority`, `languages`, `highlighters`, `roles`, `formats`), `settings`, `requires`, `installed_from`, and `error` or `missing` when it can't run. Opening a workspace, trusting it, and turning a package on start one block of each kind with `autostart` or `place: sidebar` that has none; distrusting the workspace or turning a package off stops its blocks. `block_new` on a `terminal` kind starts a terminal running the kind's program and returns `terminal:<pty>`. Enablement is stored per workspace in `<config dir>/package-state.json`, settings in `<config dir>/package-settings/<id>.json`, readable by the daemon's user only.
 
 Quick Open ranks case-insensitive path matches. Legacy `workspace_search` runs literal case-sensitive search. `workspace_search_query` adds case, whole-word, regex, include and exclude globs, open-buffer search, and `search_id` cancellation. `workspace_replace_preview` stages literal or regex edits. `workspace_replace_apply` checks revisions and disk bytes before commit. Both respect ignore files unless `respect_ignore` is false.
+
+## Files outside the workspace
+
+Every path is inside the workspace, unless the connection sent `allow_outside` after `open`. Then these requests also take the full path of any file that the daemon's user can read: `buffer_*`, `large`, `fs_stat`, `fs_read_range`, `document` and the language requests. `..` stays refused. A file has one name: a full path into the workspace is answered with its relative one, and a link that leads out of the workspace with the full path of its target.
+
+Listing, searching, Git, making, moving and deleting files, and edits of several files at once stay in the workspace. So does `block_call`, with which packages read files. outpost's window sends the request. Its command line doesn't, and agents never get files through the window's connection.
 
 ## Event stream
 

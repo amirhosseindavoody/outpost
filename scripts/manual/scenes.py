@@ -268,6 +268,14 @@ def settings(c):
     c.do('await command("Close all tabs");')
 
 
+def open_file(c):
+    """Needs a folder /srv/boats with some files."""
+    c.do(HIDE_TERMINALS + 'await app.keyboard.press("ctrl+o"); await app.waitFor("id:folder-picker-open", { timeout: 20_000 });'
+         'await app.type("id:folder-picker-input", "/srv/boats/"); await app.waitFor("id:folder-picker-file-fleet.py"); await app.wait(500);')
+    c.shot("open-file", "id:folder-picker", pad=12)
+    c.key("Escape")
+
+
 def remote(c):
     """Needs a host that `ssh pier` reaches without a question, with a project in /srv/boats and some folders
     beside it, and with an agent in its daemon's settings that asks before it runs a command (`outpostd --agent-mock acp`)."""

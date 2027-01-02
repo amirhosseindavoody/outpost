@@ -20,7 +20,7 @@ You can also press <kbd>Ctrl+Alt+Page Down</kbd> and <kbd>Ctrl+Alt+Page Up</kbd>
 
 ## Open a folder from the window
 
-1. Press <kbd>Ctrl+O</kbd>. In a terminal, use **Workspace: Open a folder** in the command palette.
+1. Press <kbd>Ctrl+O</kbd>. In a terminal, use **Open a file or folder** in the command palette.
 2. Find the folder. The folders that you opened before are at the top of the list.
 3. Press <kbd>Enter</kbd> on **Open**.
 

@@ -32,7 +32,7 @@ The daemon watches the workspace's folders on the host that has them, and tells 
 
 - Folders your ignore rules leave out, and `.git`, `node_modules`, `vendor`, `target`, `build` and `dist`, aren't watched. Files made there show after **Refresh**.
 - A burst, such as a checkout or a build, is gathered for 60 ms and arrives as one change. If it touches more than 400 paths the window looks at everything it shows again.
-- If the host can't watch every folder (the kernel allows a user only so many, `fs.inotify.max_user_watches`), or the file system reports no changes, as NFS doesn't for another machine's writes, the window checks the file you are editing itself.
+- If the host can't watch every folder (the kernel allows a user only so many, `fs.inotify.max_user_watches`), or the file system reports no changes, as NFS doesn't for another machine's writes, the window checks the file you are editing itself. It does the same for a [file outside the workspace](../concepts/workspaces-and-hosts.md#files-outside-the-workspace).
 
 Scripts and package blocks hear the same changes as the event `files.changed`: `outpost events --topic files.changed`.
 
@@ -52,7 +52,7 @@ A file over 1 MiB opens in the **large file view** instead of a buffer:
 
 ## Explorer operations
 
-- Paths stay inside the workspace: no `..`, and symlinks can't lead out.
+- The Explorer's paths stay inside the workspace: no `..`, and symlinks can't lead out. A file behind such a link still opens, under its own full path.
 - Rename, move and paste never overwrite; a name clash asks whether to **Overwrite** or **Skip**.
 - An entry with unsaved edits in it can't be renamed, moved or deleted until you save or discard them.
 - Delete removes a folder and everything in it.

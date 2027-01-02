@@ -1,7 +1,7 @@
 import { batch, cleanup, Clipboard, computed, effect, keymap, mount, openUrl, Scroll, signal, Text, untracked, View, type JSX, type PanEvent } from "nsh";
 import { AlertDialog, Button, Input, Popover, ResizablePanel, ResizablePanelGroup, Switch, Tooltip } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
-import { isVirtualBufferPath } from "./src/clientCommands";
+import { fileOfWorkspace, isVirtualBufferPath } from "./src/clientCommands";
 import { createClientCommandRunner } from "./src/clientCommandRunner";
 import { createAgentSessions } from "./src/agentSessions";
 import { createGitHistory } from "./src/gitHistoryState";
@@ -1044,7 +1044,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
   effect(() => {
     const path = editor.selected();
     const repo = Boolean(gitStatus()?.repo);
-    if (!path || !repo || path.startsWith("untitled:")) return;
+    if (!path || !repo || isAbsolutePath(path) || path.startsWith("untitled:")) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       void workspaceHost.gitDiff(path).then((raw) => {
@@ -1133,6 +1133,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
     target: currentTarget,
     remote: () => modules().ssh,
     open: async (item) => (await switchWorkspace(item) ? "shown" : upgrade() ? "asks" : "failed"),
+    openFile: (path) => { void openFile(path); },
     onEdit: () => worktreeForm.set(false),
     onPick: () => palette.set(null),
     setError: (message) => error.set(message),
@@ -1922,7 +1923,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
   async function revealActiveFile() {
     const selected = editor.selected();
     const path = selected ? viewerTarget(selected) : null;
-    if (!path || path.startsWith("untitled:")) return;
+    if (!path || path.startsWith("untitled:") || isAbsolutePath(path)) return;
     const chosen = effective().roles.explorer;
     if (chosen && isPackageKind(chosen)) {
       const id = (await daemonBlocks(workspaceHost)).find((item) => item.kind === chosen)?.id ?? await newBlock(workspaceHost, chosen);
@@ -1940,7 +1941,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
   effect(() => {
     const selectedPath = editor.selected();
     const path = selectedPath ? viewerTarget(selectedPath) : null;
-    if (!path || path === revealedPath || path.startsWith("untitled:") || isVirtualBufferPath(path) || !workspace()) return;
+    if (!path || path === revealedPath || isAbsolutePath(path) || path.startsWith("untitled:") || isVirtualBufferPath(path) || !workspace()) return;
     revealedPath = path;
     void Promise.resolve().then(async () => {
       if (restoring || editor.selected() !== path) return;
@@ -2177,7 +2178,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
 
   function openFile(path: string, location?: FileLocation, preview = false) {
     return run(async () => {
-      await editor.open(path, location, true, preview);
+      await editor.open(fileOfWorkspace(workspace()?.root ?? "", path), location, true, preview);
       dashboardPinned.set(false);
     });
   }
@@ -2418,7 +2419,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
     "insert-answer": () => insertAgentAnswer(),
     "git-refresh": () => runGit(() => refreshRepositories()),
     "git-new-worktree": openWorktreeForm,
-    "open-folder": () => savedWorkspaces.pickFolder(machineOf(currentTarget() ?? "")),
+    "open-folder": () => savedWorkspaces.pickFolder(machineOf(currentTarget() ?? ""), true),
     "add-machine": () => savedWorkspaces.pickFolder(null),
     "workspace-next": () => stepWorkspace(1),
     "workspace-previous": () => stepWorkspace(-1),
@@ -3402,7 +3403,7 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
               editor.edit(path, next);
             })().catch(reportError);
           }}
-          onOpenFile={(target, location) => editor.open(target, location)}
+          onOpenFile={(target, location) => openFile(target, location)}
           onError={reportError}
         />
       );
@@ -4377,10 +4378,9 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
                   if (!entry || !isConflictedGitEntry(entry)) return null;
                   return conflictStages()[path] ?? { base: null, current: null, incoming: null };
                 }}
-                onRevealFolder={(targetFolder) => {
-                  switchSidebar("explorer");
-                  void navigate(targetFolder);
-                }}
+                onRevealFolder={(at) => {
+                  if (isAbsolutePath(at)) return savedWorkspaces.pickFolder(machineOf(currentTarget() ?? ""), true, at);
+                  switchSidebar("explorer"); void navigate(at); }}
                 onFocusChange={(focused) => editorFocused.set(focused)}
                 onToolsReady={(actions) => { editorToolActions = actions; }}
                 onWorkspaceFilesMutated={() => {

@@ -1,3 +1,4 @@
+import { isAbsolutePath } from "./absolutePath";
 import { Clipboard, Image, Scroll, Text, View, cleanup, effect, openUrl, signal } from "nsh";
 import { WindowHost } from "outpost-native";
 import { TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
@@ -19,7 +20,8 @@ export type MarkdownLinkTarget =
   | { kind: "anchor"; anchor: string }
   | { kind: "external"; url: string }
   | { kind: "unsupported"; url: string }
-  | { kind: "outside"; url: string }
+  /** Above the folder that the document's path starts from; `path` begins with `../`. */
+  | { kind: "outside"; url: string; path: string; location?: FileLocation }
   | { kind: "workspace"; path: string; location?: FileLocation; anchor?: string };
 
 const MARKDOWN_EXTENSIONS: MarkdownExtension[] = [
@@ -84,14 +86,15 @@ export function resolveMarkdownTarget(currentFile: string, rawUrl: string): Mark
   const lineCol = parsed.location ?? (anchor ? parseAnchorLine(anchor) : undefined);
 
   const baseParts = currentFile.split("/").slice(0, -1).filter(Boolean);
+  // A file outside the workspace has a full path, and so have its links.
+  const top = isAbsolutePath(currentFile) && currentFile.startsWith("/") ? "/" : "";
   const resolved = parsed.path.startsWith("/") ? [] : [...baseParts];
+  let above = "";
   for (const segment of parsed.path.split("/")) {
     if (!segment || segment === ".") continue;
     if (segment === "..") {
-      if (resolved.length === 0) {
-        return { kind: "outside", url: trimmed };
-      }
-      resolved.pop();
+      if (resolved.length > 0) resolved.pop();
+      else if (!top) above += "../";
     } else {
       resolved.push(segment);
     }
@@ -101,7 +104,8 @@ export function resolveMarkdownTarget(currentFile: string, rawUrl: string): Mark
     return { kind: "anchor", anchor: anchor ?? "" };
   }
 
-  const path = resolved.join("/");
+  const path = (top || above) + resolved.join("/");
+  if (above) return { kind: "outside", url: trimmed, path, location: lineCol ? { path, ...lineCol } : undefined };
   return {
     kind: "workspace",
     path,
@@ -438,8 +442,6 @@ export function MarkdownPreview(props: {
         props.onError(new Error(`Unsupported link scheme: ${target.url}`));
         break;
       case "outside":
-        props.onError(new Error(`Link escapes workspace root: ${target.url}`));
-        break;
       case "workspace":
         void props.onOpenFile(target.path, target.location).catch(props.onError);
         break;

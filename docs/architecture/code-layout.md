@@ -40,7 +40,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 
 | Module | Owns |
 | --- | --- |
-| `server.rs` | The socket, `--stdio`, and the request loop for each connection. |
+| `server.rs`, `server/` | The socket, `--stdio`, and the request loop for each connection. |
 | `bridge.rs` | `--multiplex`: the far end of a window's one connection to this computer. |
 | `stream.rs`, `events.rs` | Subscribed connections and the shared pulse that wakes them. |
 | `workspace.rs` | The open root and path checks (a directory handle keeps paths inside it). |

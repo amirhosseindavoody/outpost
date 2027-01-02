@@ -342,7 +342,7 @@ impl Workspace {
         let mut connection = lock(slot);
         let told = match connection.as_mut() {
             Some(client) => client.request(request),
-            None => match Client::connect(target) {
+            None => match Client::connect_window(target) {
                 Ok(client) => connection.insert(client).request(request),
                 Err(error) => Err(outpost::RequestError::Transport(error).into()),
             },
@@ -444,7 +444,7 @@ pub(crate) fn open_workspace_target(
     }
     let here = at(workspace);
     let mut connection = lock(&here.client);
-    let mut client = match Client::connect(target.clone()) {
+    let mut client = match Client::connect_window(target.clone()) {
         // An update leaves the old daemon running, since its terminals end with it.
         Err(error) if matches!(target, Target::Local(_)) && error.is::<OtherProtocol>() => {
             let running = remote::running_here()
@@ -460,7 +460,7 @@ pub(crate) fn open_workspace_target(
                 return Ok(prompt.to_string());
             }
             remote::stop_here(&here.1).map_err(|error| format!("{error:#}"))?;
-            Client::connect(target.clone())
+            Client::connect_window(target.clone())
         }
         connected => connected,
     }

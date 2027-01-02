@@ -168,6 +168,7 @@ test("browses folders and opens a daemon file", async () => {
     { label: "b", folderPath: "a/b" },
     { label: "c.rs", folderPath: null },
   ]);
+  expect(pathBreadcrumbSegments("/srv/c.rs")).toEqual([{ label: "/srv", folderPath: "/srv" }, { label: "c.rs", folderPath: null }]);
   expect(pathBreadcrumbSegments("untitled:1")).toEqual([
     { label: "Untitled-1", folderPath: null },
   ]);
@@ -2567,7 +2568,8 @@ test("resolves Markdown preview links, paths, and task toggles", () => {
   expect(resolveMarkdownTarget("docs/guide.md", "#section")).toEqual({ kind: "anchor", anchor: "section" });
   expect(resolveMarkdownTarget("docs/guide.md", "https://nsh.dev/docs")).toEqual({ kind: "external", url: "https://nsh.dev/docs" });
   expect(resolveMarkdownTarget("docs/guide.md", "javascript:alert(1)")).toEqual({ kind: "unsupported", url: "javascript:alert(1)" });
-  expect(resolveMarkdownTarget("docs/guide.md", "../../etc/passwd")).toEqual({ kind: "outside", url: "../../etc/passwd" });
+  expect(resolveMarkdownTarget("docs/guide.md", "../../etc/passwd")).toEqual({ kind: "outside", url: "../../etc/passwd", path: "../etc/passwd" });
+  expect(resolveMarkdownTarget("/srv/docs/guide.md", "../notes.md")).toEqual({ kind: "workspace", path: "/srv/notes.md" });
   expect(resolveMarkdownTarget("docs/guide.md", "../src/main.rs#L12C4")).toEqual({
     kind: "workspace",
     path: "src/main.rs",
@@ -6243,10 +6245,10 @@ test("handles daemon client commands for open, actions, and virtual buffers", as
           stateJson = json;
           return json;
         },
-        "WorkspaceHost.bufferOpen": (path: string) => path === "src/main.rs"
+        "WorkspaceHost.bufferOpen": (path: string) => path === "src/main.rs" || path === "/etc/passwd"
           ? snap(path, source)
           : stubs["outpost-native"]["WorkspaceHost.bufferOpen"](path),
-        "WorkspaceHost.bufferRefresh": (path: string) => path === "src/main.rs"
+        "WorkspaceHost.bufferRefresh": (path: string) => path === "src/main.rs" || path === "/etc/passwd"
           ? snap(path, source)
           : stubs["outpost-native"]["WorkspaceHost.bufferRefresh"](path),
         "WorkspaceHost.clientCommandPoll": (after: number) => JSON.stringify({
@@ -6300,8 +6302,8 @@ test("handles daemon client commands for open, actions, and virtual buffers", as
     ...queue,
     { id: 6, command: { type: "open", path: "/etc/passwd", line: null, column: null, wait: false } },
   ];
-  await app.waitUntil(() => done.some((item) => item.id === 6 && item.result === "outside workspace"));
-  expect(app.texts()).not.toContain("/etc/passwd");
+  await app.waitUntil(() => done.some((item) => item.id === 6 && item.result === "opened"));
+  await app.waitFor("id:editor-tab-/etc/passwd");
 
   // A web link from a terminal (`outpost open https://…`, `$BROWSER`) waits for a choice.
   queue = [...queue, { id: 7, command: { type: "open_url", url: "https://example.com/oauth?code=1" } }];

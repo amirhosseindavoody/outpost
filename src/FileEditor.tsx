@@ -1,5 +1,5 @@
-import { Scroll, Storage, Text, View, cleanup, computed, effect, keymap, signal, untracked, type JSX } from "nsh";
-import type { PasteEvent, Point } from "nsh";
+import { pollDisk } from "./editor/pollDisk";
+import { Scroll, Storage, Text, View, cleanup, computed, effect, keymap, signal, untracked, type JSX, type PasteEvent, type Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
 import { useHost } from "./host";
@@ -394,11 +394,9 @@ export function createFileEditor(
   const active = () => find(selected());
   const isPinned = (path: string | null) => Boolean(path && pinned().includes(path));
   let disposed = false;
-  let refreshTimer: number | undefined;
 
   cleanup(() => {
     disposed = true;
-    clearTimeout(refreshTimer);
     for (const delay of timers.values()) clearTimeout(delay);
   });
 
@@ -1258,17 +1256,7 @@ export function createFileEditor(
     });
   }
 
-  function poll() {
-    if (disposed) return;
-    // The daemon reports changes itself while it watches the folders; the slow
-    // check is for file systems that report none, such as NFS.
-    refreshTimer = setTimeout(async () => {
-      try { await checkActive(); }
-      catch (failure) { if (!disposed) onError(failure); }
-      finally { poll(); }
-    }, workspaceFilesWatched(workspaceHost) ? 15_000 : 1200);
-  }
-  poll();
+  pollDisk({ check: checkActive, selected, watched: () => workspaceFilesWatched(workspaceHost), onError });
 
   async function reconnectSync() {
     for (const file of [...files()]) {
@@ -2033,7 +2021,7 @@ export function FileEditor(props: {
       </If>
       <If when={form()}>
         <View style={{ flexDirection: "row", padding: space.base, gap: space.base, alignItems: "center", backgroundColor: colors.elevated, borderBottomWidth: 1, borderColor: colors.border }}>
-          <Input testID="new-file-path" autoFocus value={pathText()} onChange={({ value }) => pathText.set(value)} placeholder="Workspace-relative file path"
+          <Input testID="new-file-path" autoFocus value={pathText()} onChange={({ value }) => pathText.set(value)} placeholder="Path in the workspace, or a full path"
             autoCorrect={false} autoCapitalize="none"
             onSubmit={() => perform(submitPath())} style={{ flex: 1, color: colors.foreground, padding: space.cozy, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: radius.base }} />
           <Button testID="submit-file-path" onPress={() => perform(submitPath())} style={button()}><Text style={accent()}>{form() === "new" ? "Open" : "Save copy"}</Text></Button>

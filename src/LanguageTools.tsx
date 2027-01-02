@@ -1050,7 +1050,7 @@ export function createLanguageTools(
       }
       if (!workspaceItems.length) {
         const serverError = reply.servers.find((server) => server.error)?.error;
-        if (items.length) onError(new Error(t("lsp.definitionOutside")));
+        if (items.length) onError(new Error(t("lsp.definitionNowhere")));
         else if (serverError) onError(new Error(serverError));
         return;
       }
@@ -2189,7 +2189,7 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
                     {entry().displayPath}:{entry().line}:{entry().column}
                   </Text>
                   <Text style={{ color: colors.muted, fontSize: fontSize.label }}>
-                    {entry().path ? entry().server : t("lsp.locationOutside", { server: entry().server })}
+                    {entry().path ? entry().server : t("lsp.locationNowhere", { server: entry().server })}
                   </Text>
                 </Button>
               )}

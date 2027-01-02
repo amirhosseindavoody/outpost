@@ -1,16 +1,17 @@
-// The dialog that opens a folder as a workspace: first the machine, then a
-// path on it, with the folders there to pick from. What a folder holds is
+// The dialog that opens a folder as a workspace, or a file in the one on
+// screen: first the machine, then a path on it, with what is there to pick from. What a folder holds is
 // asked from the machine's daemon, which needs no open workspace for it.
 import { effect, keymap, Overlay, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as PlainButton, Input } from "nsh/base";
 import { WindowHost } from "outpost-native";
+import { FileIcon } from "../fileIcons";
 import { Icon, IconButton, type IconName } from "../Icon";
 import { t } from "../i18n";
 import { colors, fontSize, layout, radius, space } from "../theme";
 import { Button, Kbd, PanelFrame, PanelRow, Scrim, WorkingDots } from "../ui";
 import { px } from "../uiScale";
 import { canceledConnection } from "../workspace/SshQuestion";
-import { folderRows, machineRows, restarted, shortPath, splitPath, startFolder, type FolderRow, type Listing } from "./folderRows";
+import { folderRows, joinPath, machineRows, restarted, shortPath, splitPath, startFolder, type FolderRow, type Listing } from "./folderRows";
 import { machineLabel } from "./machines";
 import type { DaemonUpgrade } from "./workspaces";
 
@@ -24,6 +25,7 @@ const rowKey = (row: FolderRow): string => {
     case "open": return "open";
     case "up": return "up";
     case "folder": return `folder-${row.name}`;
+    case "file": return `file-${row.name}`;
     case "machine": return `machine-${row.machine || "here"}`;
     case "connect": return "connect";
   }
@@ -41,12 +43,17 @@ export function FolderPicker(props: {
   remote: boolean;
   /** The machine answered: the window keeps it. */
   onReached: (machine: string) => void;
+  /** The folder to begin in, where it isn't the one beside the workspace. */
+  at?: string;
   onOpen: (target: string) => void;
+  /** Opens a file of the machine `filesOn`; files of others are not listed. */
+  onOpenFile: (path: string) => void;
+  filesOn: string | null;
   onClose: () => void;
 }) {
   const machine = signal(props.machine);
   const startOn = (on: string | null) => (on === null ? "" : startFolder(on, props.current, props.recent));
-  const text = signal(startOn(props.machine));
+  const text = signal(props.at ? joinPath(props.at, "") : startOn(props.machine));
   const selected = signal(0);
   const listing = signal<Listing | null>(null);
   const pending = signal(false);
@@ -80,7 +87,7 @@ export function FolderPicker(props: {
     upgrade.set(null);
     pending.set(!before);
     try {
-      const answer: Listing | { upgrade: DaemonUpgrade } = JSON.parse(await WindowHost.browse(on, folder, approve));
+      const answer: Listing | { upgrade: DaemonUpgrade } = JSON.parse(await WindowHost.browse(on, folder, on === props.filesOn, approve));
       if (turn !== asked) return;
       if ("upgrade" in answer) {
         upgrade.set(answer.upgrade);
@@ -143,6 +150,7 @@ export function FolderPicker(props: {
       case "connect": return choose(row.machine);
       case "up":
       case "folder": return enter(row.path);
+      case "file": return props.onOpenFile(row.path);
       default: return props.onOpen(row.target);
     }
   }
@@ -170,6 +178,7 @@ export function FolderPicker(props: {
       case "open": return { icon: "folder-open", label: t("folders.open", { path: shortPath(row.path, listing()?.home) }), detail: "" };
       case "up": return { icon: "arrow-up", label: "..", detail: t("folders.up") };
       case "folder": return { icon: row.repository ? "git-branch" : "folder", label: row.name, detail: "" };
+      case "file": return { icon: "file-text", label: row.name, detail: "" };
       case "machine": return { icon: machineIcon(row.machine), label: row.label, detail: "" };
       case "connect": return { icon: "plus", label: t("folders.connect", { name: machineLabel(row.machine) }), detail: "" };
       case "target": return { icon: "folder-open", label: t("folders.open", { path: row.target }), detail: "" };
@@ -215,7 +224,9 @@ export function FolderPicker(props: {
                         <Text class="truncate" style={{ color: colors.subtle, fontSize: fontSize.label, fontWeight: 600, paddingHorizontal: space.base, paddingTop: index() === 0 ? space.tight : space.base, paddingBottom: space.tight }}>{heading(row(), index())}</Text>
                       </If>
                       <PanelRow testID={"folder-picker-" + rowKey(row())} minHeight={px(28)} selected={isSelected()} onPress={() => run(row())}>
-                        <Icon name={shown().icon} size={layout.iconSm} color={isSelected() ? colors.foreground : colors.muted} />
+                        <If when={row().kind === "file"} else={<Icon name={shown().icon} size={layout.iconSm} color={isSelected() ? colors.foreground : colors.muted} />}>
+                          <FileIcon name={shown().label} kind="file" size={layout.iconSm} />
+                        </If>
                         <Text class="truncate" style={{ flexShrink: 1, color: colors.foreground, fontSize: fontSize.base, fontWeight: isSelected() ? 500 : 400 }}>{shown().label}</Text>
                         <Text class="truncate" style={{ flex: 1, minWidth: 0, color: colors.subtle, fontSize: fontSize.sm }}>{shown().detail}</Text>
                         <If when={isSelected()}>

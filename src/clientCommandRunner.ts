@@ -1,6 +1,6 @@
 import { effect, signal } from "nsh";
 import { useHost } from "./host";
-import { lookupCommand, parseClientCommands, pathInsideWorkspace, type QueuedClientCommand } from "./clientCommands";
+import { lookupCommand, parseClientCommands, fileOfWorkspace, type QueuedClientCommand } from "./clientCommands";
 import { isDisconnectError } from "./session";
 import type { FileLocation } from "./terminal/locations";
 import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
@@ -86,11 +86,11 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
     try {
       if (command.type === "open") {
         const root = host.root();
-        const relative = root ? pathInsideWorkspace(root, command.path) : null;
-        if (!root || !relative) {
-          await complete(id, "outside workspace");
+        if (!root) {
+          await complete(id, "no workspace");
           return;
         }
+        const relative = fileOfWorkspace(root, command.path);
         const location = command.line == null ? undefined : {
           path: relative,
           line: command.line,

@@ -201,8 +201,9 @@ export function AgentMarkdown(props: { markdown: string; live?: boolean; find?: 
       searchMatches={props.find ? matches(props.markdown, props.find) : []}
       onSelectionChange={({ text, pageBounds, dragging }) => { if (!dragging) props.onSelect?.(text.trim() && pageBounds ? { text, bounds: pageBounds } : null); }}
       onLinkPress={({ url }) => {
-        const target = resolveMarkdownTarget("agent.md", url);
-        if (target.kind === "workspace") props.onOpenFile(target.location?.path ?? target.path);
+        // Agents name files of the computer by their full path.
+        const target = resolveMarkdownTarget(url.startsWith("/") ? "/agent.md" : "agent.md", url);
+        if (target.kind === "workspace" || target.kind === "outside") props.onOpenFile(target.location?.path ?? target.path);
         else if (target.kind === "external") void openUrl(target.url);
       }}
       styles={{

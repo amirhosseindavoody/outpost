@@ -1,7 +1,14 @@
 use super::*;
+use std::path::Path;
 use std::io::Write;
 
 struct Folder(PathBuf);
+
+impl Folder {
+    fn open(&self) -> Workspace {
+        Workspace::open(self.0.to_str().unwrap()).unwrap()
+    }
+}
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -59,7 +66,7 @@ fn a_word_document_reads_as_markdown() {
             ("word/media/i.png", b"png"),
         ],
     );
-    let DocumentReply::Word { markdown, left_out } = read(&folder.0, "a.docx", DocumentOp::Word).unwrap() else {
+    let DocumentReply::Word { markdown, left_out } = read(&folder.open(), "a.docx", DocumentOp::Word).unwrap() else {
         panic!("not a Word reply");
     };
     assert_eq!(
@@ -68,7 +75,7 @@ fn a_word_document_reads_as_markdown() {
     );
     assert_eq!(left_out, ["deleted text of tracked changes"]);
     fs::write(folder.0.join("b.docx"), "old").unwrap();
-    assert!(read(&folder.0, "b.docx", DocumentOp::Word).is_err());
+    assert!(read(&folder.open(), "b.docx", DocumentOp::Word).is_err());
 }
 
 #[test]
@@ -88,7 +95,7 @@ fn a_spreadsheet_gives_its_sheets_and_rows_from_a1() {
             ("xl/worksheets/sheet2.xml", format!(r#"<worksheet xmlns="{main}"><sheetData/></worksheet>"#).as_bytes()),
         ],
     );
-    let rows_of = |sheet, first, count| read(&folder.0, "a.xlsx", DocumentOp::Sheet { sheet, first, count });
+    let rows_of = |sheet, first, count| read(&folder.open(), "a.xlsx", DocumentOp::Sheet { sheet, first, count });
     let row = |cells: &[&str]| cells.iter().map(|cell| (*cell).to_owned()).collect::<Vec<_>>();
     assert_eq!(
         rows_of(0, 0, 2).unwrap(),
@@ -111,6 +118,6 @@ fn files_outside_the_workspace_are_refused() {
     let folder = folder("outside");
     std::os::unix::fs::symlink("/etc/hostname", folder.0.join("link.pdf")).unwrap();
     for path in ["link.pdf", "../x.pdf", "."] {
-        assert!(read(&folder.0, path, DocumentOp::Pages { typeset: false }).is_err());
+        assert!(read(&folder.open(), path, DocumentOp::Pages { typeset: false }).is_err());
     }
 }

@@ -365,12 +365,12 @@ fn folders_are_browsed_before_a_workspace_is_open() {
     fs::write(workspace.join("secret.txt"), "").unwrap();
     let mut client = daemon.stdio();
     client.request(Request::Hello { version: VERSION });
-    let found = match client.request(Request::Browse { path: workspace.to_str().unwrap().into() }) {
+    let found = match client.request(Request::Browse { path: workspace.to_str().unwrap().into(), files: false }) {
         Response::Folders(found) => found,
         other => panic!("expected folders, not {other:?}"),
     };
     assert_eq!(found.folders, [Folder { name: "boats".into(), repository: true }]);
-    let missing = client.request(Request::Browse { path: workspace.join("none").to_str().unwrap().into() });
+    let missing = client.request(Request::Browse { path: workspace.join("none").to_str().unwrap().into(), files: false });
     assert!(matches!(missing, Response::Error { .. }));
     // It opened nothing.
     assert!(matches!(client.request(Request::List { path: ".".into() }), Response::Error { .. }));
@@ -769,6 +769,58 @@ fn buffers_create_files_and_reject_escaping_paths() {
         );
     }
     assert_eq!(fs::read_to_string(outside).unwrap(), "protected");
+}
+
+/// A person may open any file in the window. Everything else stays in the workspace.
+#[test]
+fn a_window_edits_files_outside_the_workspace_by_their_full_path() {
+    let daemon = Daemon::start(None);
+    let root = daemon.workspace();
+    let elsewhere = daemon.temp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let file = fs::canonicalize(&elsewhere).unwrap().join("hosts");
+    fs::write(&file, "one\n").unwrap();
+    fs::write(root.join("inside"), "in\n").unwrap();
+    symlink(&file, root.join("link")).unwrap();
+    let full = file.to_str().unwrap().to_owned();
+    let open = |path: &str| Request::BufferOpen { path: path.into() };
+    let refused = |response: Response| assert!(matches!(response, Response::Error { .. }), "{response:?}");
+
+    let mut agent = daemon.stdio();
+    agent.open(&root);
+    for request in [open(&full), open("link"), Request::FsStat { path: full.clone() }] {
+        refused(agent.request(request));
+    }
+
+    let mut window = daemon.stdio();
+    window.open(&root);
+    assert_eq!(window.request(Request::AllowOutside), Response::Ok);
+    let Response::Buffer { path, text, revision, .. } = window.request(open(&full)) else { panic!("expected the file") };
+    assert_eq!((path.as_str(), text.as_str()), (full.as_str(), "one\n"));
+    // A link out of the workspace is that file, and a full path into it the file of the workspace.
+    for (given, name) in [("link", full.as_str()), (root.join("inside").to_str().unwrap(), "inside")] {
+        let Response::Buffer { path, .. } = window.request(open(given)) else { panic!("expected {given}") };
+        assert_eq!(path, name);
+    }
+    let edited = window.request(Request::BufferEdit { path: full.clone(), revision, text: "two\n".into() });
+    let Response::Buffer { dirty: true, revision, .. } = edited else { panic!("expected an edit") };
+    let Response::Buffer { dirty: false, .. } = window.request(Request::BufferSave { path: full.clone(), revision }) else {
+        panic!("expected a saved file")
+    };
+    assert_eq!(fs::read_to_string(&file).unwrap(), "two\n");
+    let Response::FsStat(stat) = window.request(Request::FsStat { path: full.clone() }) else { panic!("expected a stat") };
+    assert_eq!((stat.path.as_str(), stat.size), (full.as_str(), 4));
+    let uri = format!("file://{full}");
+    assert_eq!(window.request(Request::LspResolve { uri }), Response::LspResolved { path: full.clone() });
+
+    // Neither `..` nor what a package asks through the window gets there.
+    refused(window.request(open("../elsewhere/hosts")));
+    let call = |method: &str| Request::BlockCall { id: "files".into(), method: method.into(), args: serde_json::json!({ "path": full }) };
+    for method in ["stat", "read"] {
+        refused(window.request(call(method)));
+    }
+    refused(window.request(Request::ExplorerDelete { path: full.clone() }));
+    assert!(file.exists());
 }
 
 #[test]

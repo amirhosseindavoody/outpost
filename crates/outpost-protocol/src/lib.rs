@@ -50,10 +50,17 @@ pub enum Request {
     Open {
         path: String,
     },
+    /// From here on this connection may also name files outside its workspace,
+    /// by their full path. For the window of a person; what it runs for
+    /// packages (`block_call`) stays in the workspace all the same.
+    AllowOutside,
     /// The folders in `path`, which is absolute or relative to the home
     /// folder. It needs no open workspace.
     Browse {
         path: String,
+        /// Names the files too.
+        #[serde(default, skip_serializing_if = "is_false")]
+        files: bool,
     },
     List {
         path: String,
@@ -1111,27 +1118,8 @@ pub struct ArchiveEntry {
     pub size: u64,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Entry {
-    pub name: String,
-    pub kind: EntryKind,
-    /// True when a gitignore rule matches this entry.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub ignored: bool,
-}
-
 fn is_zero(value: &u32) -> bool {
     *value == 0
-}
-
-/// One folder of a `list_many` reply: its entries, or why it could not be listed.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Listing {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entries: Option<Vec<Entry>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1153,14 +1141,6 @@ pub struct WorkspaceSearchMatch {
     pub open_buffer: bool,
     #[serde(default)]
     pub dirty: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EntryKind {
-    Directory,
-    File,
-    Other,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
