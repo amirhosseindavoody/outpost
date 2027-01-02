@@ -1,9 +1,11 @@
 import { holdMenu } from "./ui/holdMenu";
-import { Clipboard, OffscreenCanvas, Scroll, Text, View, cleanup, effect, fontScale, keymap, platform, signal } from "nsh";
+import { Clipboard, OffscreenCanvas, Scroll, Text, untracked, View, cleanup, effect, fontScale, keymap, platform, signal } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import type { Modifiers, MouseButton, Point, WheelEvent } from "nsh";
 import { Button, Input, Terminal, type TerminalRef } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "./host";
+import { hasPtyStream, streamWaitMs } from "./terminal/stream";
+import { keepKeyboard } from "./window/keyboard";
 import { isDisconnectError, type TerminalAxis, type TerminalLayout } from "./session";
 import { scanTerminalOsc, type OscAction } from "./terminalOsc";
 import type { Activity } from "./state/activity";
@@ -46,13 +48,6 @@ type ShellPane = TerminalGroup<PtySession>;
 type TerminalUpdate = { text: string; eof: boolean; dropped: number; cwd: string; offset?: number };
 type Size = { rows: number; cols: number };
 /** How long one pushed-output read waits before the pane asks again. */
-const streamWaitMs = 15000;
-
-function hasPtyStream(): boolean {
-  return typeof WorkspaceHost.ptyStreamNext === "function"
-    && typeof WorkspaceHost.ptyStreamSend === "function"
-    && typeof WorkspaceHost.ptyStreamClose === "function";
-}
 const font = themeFont.mono;
 const defaultFontSize = 13;
 const scrollbackLines = 4000;
@@ -119,6 +114,7 @@ export function TerminalPane(props: {
     adopt: (session: PtySession) => void;
   }) => void;
 }) {
+  const workspaceHost = useHost();
   const panes = signal<ShellPane[]>([{ key: 1, tabs: [], active: null }]);
   /** Shells that live in the editor's dock now: the panel leaves them out. */
   const docked = new Set<string>();
@@ -329,7 +325,7 @@ export function TerminalPane(props: {
     void (async () => {
       const savedLayout = props.savedTerminals?.() ?? null;
       const savedBack = props.savedScrollback?.() ?? [];
-      const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
+      const sessions: PtySession[] = JSON.parse(await workspaceHost.ptyList());
       if (disposed || generation !== attachGeneration) return;
       const shells = shellSessions(sessions);
       if (!placed) {
@@ -361,9 +357,9 @@ export function TerminalPane(props: {
   async function requestShell(): Promise<PtySession | undefined> {
     if (props.connected?.() === false) return;
     try {
-      const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(null, 24, 80));
+      const session: PtySession = JSON.parse(await workspaceHost.ptySpawn(null, 24, 80));
       if (disposed) {
-        await WorkspaceHost.ptyClose(session.id);
+        await workspaceHost.ptyClose(session.id);
         return;
       }
       return session;
@@ -422,7 +418,7 @@ export function TerminalPane(props: {
     if (!session) return;
     const current = panes();
     if (!current.some((pane) => pane.tabs.some((tab) => tab.id === id))) {
-      await WorkspaceHost.ptyClose(session.id).catch(() => {});
+      await workspaceHost.ptyClose(session.id).catch(() => {});
       return;
     }
     panes.set(current.map((pane) => {
@@ -454,7 +450,7 @@ export function TerminalPane(props: {
     if (focused() === id) remember(session.id);
     publishScrollback();
     try {
-      await WorkspaceHost.ptyClose(id);
+      await workspaceHost.ptyClose(id);
     } catch (failure) {
       // A shell the daemon lost (it restarted) is already gone.
       if (!disposed && !/unknown workspace PTY/.test(String((failure as Error)?.message ?? failure))) props.onError(failure);
@@ -502,7 +498,7 @@ export function TerminalPane(props: {
     }
     if (props.connected && !props.connected()) return;
     try {
-      await WorkspaceHost.ptyClose(id);
+      await workspaceHost.ptyClose(id);
     } catch (failure) {
       if (!disposed) props.onError(failure);
     }
@@ -810,6 +806,7 @@ export function TerminalSession(props: {
   onFile: (location: FileLocation) => void;
   onError: (failure: unknown) => void;
 }) {
+  const workspaceHost = useHost();
   const palette = () => terminalColorsFor(props.theme?.());
   const termFontSize = () => (props.fontSize ? props.fontSize() : defaultFontSize);
   const termLineHeight = () => Math.round(termFontSize() * 1.385);
@@ -875,7 +872,7 @@ export function TerminalSession(props: {
     stopped = true;
     clearTimeout(timer);
     clearTimeout(syncTimer);
-    if (streaming()) void WorkspaceHost.ptyStreamClose(props.id).catch(() => {});
+    if (streaming()) void workspaceHost.ptyStreamClose(props.id).catch(() => {});
     if (inputFocused()) props.onFocusChange?.(false);
   });
 
@@ -892,18 +889,20 @@ export function TerminalSession(props: {
 
   effect(() => {
     if (!props.focused) return;
-    terminal?.focus();
+    if (untracked(workspaceHost.shown)) terminal?.focus();
     schedule(0);
   });
 
+  keepKeyboard(workspaceHost, inputFocused, () => terminal?.focus());
+
   effect(() => {
-    if (!props.focused || !inputFocused()) return;
+    if (!props.focused || !inputFocused() || !workspaceHost.shown()) return;
     const unbind = pasteKeys.map((keys) => keymap.bind(keys, () => { void paste(); }, { when: "always", overFocused: true }));
     return () => unbind.forEach((dispose) => dispose());
   });
 
   effect(() => {
-    if (!capturing() || !props.focused) return;
+    if (!capturing() || !props.focused || !workspaceHost.shown()) return;
     return keymap.bind("escape", () => {
       swallowEscape = true;
       queueMicrotask(() => { swallowEscape = false; });
@@ -1102,7 +1101,7 @@ export function TerminalSession(props: {
   /// bridge offers it; otherwise, or after the stream fails for this pane,
   /// the pane polls with ptyExchange.
   function streaming(): boolean {
-    return !pollOnly && hasPtyStream();
+    return !pollOnly && hasPtyStream(workspaceHost);
   }
 
   function schedule(delay: number) {
@@ -1178,7 +1177,7 @@ export function TerminalSession(props: {
     pumping = true;
     try {
       while (!stopped && streaming() && props.connected?.() !== false) {
-        const raw = await WorkspaceHost.ptyStreamNext(props.id, offset, streamWaitMs);
+        const raw = await workspaceHost.ptyStreamNext(props.id, offset, streamWaitMs);
         if (stopped) return;
         applyUpdate(JSON.parse(raw));
       }
@@ -1197,7 +1196,7 @@ export function TerminalSession(props: {
       while ((queued || pendingSize) && !stopped && streaming() && props.connected?.() !== false) {
         const { input, rows, cols } = takeInput();
         try {
-          await WorkspaceHost.ptyStreamSend(props.id, input, rows, cols);
+          await workspaceHost.ptyStreamSend(props.id, input, rows, cols);
         } catch (failure) {
           // Keep the keystrokes and the size for the next attempt or for polling.
           queued = input + queued;
@@ -1218,7 +1217,7 @@ export function TerminalSession(props: {
     const { input, rows, cols } = takeInput();
     let delay = props.visible ? 32 : 180;
     try {
-      const raw = await WorkspaceHost.ptyExchange(props.id, offset, input, rows, cols);
+      const raw = await workspaceHost.ptyExchange(props.id, offset, input, rows, cols);
       const update: TerminalUpdate = JSON.parse(raw);
       if (stopped) return;
       applyUpdate(update);
@@ -1291,7 +1290,7 @@ export function TerminalSession(props: {
   async function open(location: FileLocation | undefined) {
     if (!location) return;
     try {
-      const path = await WorkspaceHost.ptyResolve(props.id, location.path);
+      const path = await workspaceHost.ptyResolve(props.id, location.path);
       if (props.focused) props.onFile({ ...location, path });
     } catch (failure) {
       if (props.focused) props.onError(failure);

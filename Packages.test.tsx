@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 
 const pack = (id: string, version: string, extra: object = {}) => ({
@@ -20,7 +21,7 @@ function host(asked: Asked[], saved: string[]) {
     "outpost-native": {
       ...base,
       "WorkspaceHost.listPackages": () => JSON.stringify({ type: "packages", packages: installed }),
-      "WorkspaceHost.saveThemeFile": (file: string) => { saved.push(file); },
+      "WindowHost.saveThemeFile": (file: string) => { saved.push(file); },
       "WorkspaceHost.ask": (request: string) => {
         const wanted = JSON.parse(request) as Asked;
         if (wanted.type === "package_catalog") return JSON.stringify({ type: "package_offers", offers: [offer("me.old"), offer("out.colors")] });

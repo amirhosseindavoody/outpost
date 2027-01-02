@@ -6,13 +6,15 @@ import { t } from "../i18n";
 import { MarkdownPreview } from "../MarkdownPreview";
 import { colors, fontSize, space } from "../ui";
 import { wordDocument } from "./ask";
+import { useHost } from "../host";
 
 export function WordViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void; onOpenFile: (path: string) => Promise<void>; onError: (failure: unknown) => void }) {
+  const workspaceHost = useHost();
   const document = signal<{ markdown: string; left_out: string[] } | null>(null);
   const failure = signal("");
   effect(() => {
     failure.set("");
-    wordDocument(props.path).then((read) => document.set(read), (error) => failure.set(errorText(error)));
+    wordDocument(workspaceHost, props.path).then((read) => document.set(read), (error) => failure.set(errorText(error)));
   });
   return (
     <View testID="word-viewer" style={{ flex: 1, minHeight: 0 }}>

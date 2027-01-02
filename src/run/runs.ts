@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 import type { MenuItem } from "nsh/desktop";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import type { FileEditorState } from "../FileEditor";
 import { t } from "../i18n";
 import {
@@ -24,6 +24,7 @@ export function createRuns(host: {
   /** Runs a line in a new terminal and shows it. */
   runLine: (line: string) => Promise<void>;
 }) {
+  const workspaceHost = useHost();
   const { editor } = host;
   const list = signal<WorkspaceCommand[]>([]);
   const form = signal<RunDraft | null>(null);
@@ -34,7 +35,7 @@ export function createRuns(host: {
 
   async function read(): Promise<string> {
     try {
-      return await WorkspaceHost.read(COMMANDS_FILE);
+      return await workspaceHost.read(COMMANDS_FILE);
     } catch {
       return "";
     }
@@ -72,10 +73,10 @@ export function createRuns(host: {
     const text = await read();
     const command = { ...draft, id: draft.id ?? newCommandId(draft.title, parseWorkspaceCommands(text)) };
     const next = withCommand(text, command);
-    const buffer = JSON.parse(await WorkspaceHost.bufferOpen(COMMANDS_FILE));
+    const buffer = JSON.parse(await workspaceHost.bufferOpen(COMMANDS_FILE));
     if (buffer.dirty) throw new Error(t("run.unsaved", { file: COMMANDS_FILE }));
-    const edited = JSON.parse(await WorkspaceHost.bufferEdit(COMMANDS_FILE, buffer.revision, next));
-    await WorkspaceHost.bufferSave(COMMANDS_FILE, edited.revision);
+    const edited = JSON.parse(await workspaceHost.bufferEdit(COMMANDS_FILE, buffer.revision, next));
+    await workspaceHost.bufferSave(COMMANDS_FILE, edited.revision);
     list.set(parseWorkspaceCommands(next));
     form.set(null);
     if (editor.files().some((file) => file.path === COMMANDS_FILE)) await editor.syncExternal([COMMANDS_FILE]);

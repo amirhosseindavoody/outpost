@@ -1,5 +1,5 @@
 import { effect, signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "./host";
 import { lookupCommand, parseClientCommands, pathInsideWorkspace, type QueuedClientCommand } from "./clientCommands";
 import { isDisconnectError } from "./session";
 import type { FileLocation } from "./terminal/locations";
@@ -9,7 +9,6 @@ import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvent
 export type ClientCommandHost = {
   connected(): boolean;
   /// Changes when the window opens another workspace, which restarts command ids.
-  generation(): number;
   root(): string | null;
   openFile(path: string, location?: FileLocation): Promise<unknown>;
   isFileOpen(path: string): boolean;
@@ -42,9 +41,9 @@ export type ClientCommandRunner = {
 /// on the daemon for this window. Commands arrive on the workspace event
 /// stream, or by polling every 500 ms when the native module has no stream.
 export function createClientCommandRunner(host: ClientCommandHost): ClientCommandRunner {
+  const workspaceHost = useHost();
   let timer: number | undefined;
   let after = 0;
-  let generation = -1;
   let epoch = 0;
   let busy = false;
   let queue: Promise<void> = Promise.resolve();
@@ -76,7 +75,7 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
 
   async function complete(id: number, result: string) {
     try {
-      await WorkspaceHost.clientCommandDone(id, result);
+      await workspaceHost.clientCommandDone(id, result);
     } catch (failure) {
       reportError(failure);
     }
@@ -159,10 +158,10 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
 
   async function poll(batch: number) {
     if (busy || batch !== epoch || disposed) return;
-    if (typeof WorkspaceHost.clientCommandPoll !== "function") return;
+    if (typeof workspaceHost.clientCommandPoll !== "function") return;
     busy = true;
     try {
-      await runBatch(batch, await WorkspaceHost.clientCommandPoll(after));
+      await runBatch(batch, await workspaceHost.clientCommandPoll(after));
     } catch (failure) {
       if (batch === epoch) reportError(failure);
     } finally {
@@ -181,7 +180,6 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
 
   effect(() => {
     const connected = host.connected();
-    const current = host.generation();
     const root = host.root() ?? "";
     clearTimeout(timer);
     timer = undefined;
@@ -190,13 +188,8 @@ export function createClientCommandRunner(host: ClientCommandHost): ClientComman
     // connection can report its own.
     if (!connected) errorReported = false;
     if (!connected || !root) return;
-    if (generation !== current) {
-      generation = current;
-      after = 0;
-      errorReported = false;
-    }
-    if (workspaceEventsAvailable()) {
-      return watchWorkspaceEvents({
+    if (workspaceEventsAvailable(workspaceHost)) {
+      return watchWorkspaceEvents(workspaceHost, {
         commands: (raw) => receive(batch, raw),
         commandsAfter: () => after,
         error: (failure) => {

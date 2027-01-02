@@ -5,6 +5,7 @@ import { errorText, Failure, Grid, Loading, ViewerBar } from "../blocks/viewerPa
 import { t } from "../i18n";
 import { Button, colors, space } from "../ui";
 import { sheetPage, type SheetPage } from "./ask";
+import { useHost } from "../host";
 
 const ROWS = 200;
 
@@ -16,13 +17,14 @@ export function columnName(index: number): string {
 }
 
 export function SheetViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void }) {
+  const workspaceHost = useHost();
   const at = signal({ sheet: 0, first: 0 });
   const page = signal<(SheetPage & { first: number }) | null>(null);
   const failure = signal("");
   effect(() => {
     const { sheet, first } = at();
     failure.set("");
-    sheetPage(props.path, sheet, first, ROWS).then((read) => {
+    sheetPage(workspaceHost, props.path, sheet, first, ROWS).then((read) => {
       if (at().sheet === sheet && at().first === first) page.set({ ...read, first });
     }, (error) => failure.set(errorText(error)));
   });

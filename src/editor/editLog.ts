@@ -4,7 +4,7 @@
 // changed the text (a reload, a save policy, another window) makes it useless,
 // and the whole text is sent as before.
 import type { EditorEdit } from "nsh/base";
-import { BufferEdits, WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 
 /** More edits than this are sent as one span, as replacing every match in a file makes them. */
 const MAX_EDITS = 2000;
@@ -54,14 +54,15 @@ export function createEditLog() {
 
 /** Sends the text of buffers to the workspace, as edits where they are known. */
 export function createBufferSender() {
+  const workspaceHost = useHost();
   const log = createEditLog();
-  const native = typeof BufferEdits?.send === "function";
+  const native = typeof workspaceHost.edits?.send === "function";
 
   /** Makes `value` of the buffer whose text is `file.text`, and returns the buffer as JSON; its text may be left out. */
   async function send(file: { path: string; revision: number; text: string }, value: string): Promise<string> {
     const changes = native ? log.take(file.path, file.text, value) : null;
-    const answer = changes === null ? "" : await BufferEdits.send(file.path, file.revision, changes, value.length);
-    return answer || WorkspaceHost.bufferEdit(file.path, file.revision, value);
+    const answer = changes === null ? "" : await workspaceHost.edits.send(file.path, file.revision, changes, value.length);
+    return answer || workspaceHost.bufferEdit(file.path, file.revision, value);
   }
 
   return {
@@ -70,8 +71,8 @@ export function createBufferSender() {
     send,
     /** Compares the text that edits made with the text on screen, before it goes to the disk. Returns the buffer when the text had to be sent. */
     async verify(file: { path: string; revision: number; text: string }): Promise<string | null> {
-      if (!log.check(file.path) || await BufferEdits.matches(file.path, file.revision, file.text)) return null;
-      return WorkspaceHost.bufferEdit(file.path, file.revision, file.text);
+      if (!log.check(file.path) || await workspaceHost.edits.matches(file.path, file.revision, file.text)) return null;
+      return workspaceHost.bufferEdit(file.path, file.revision, file.text);
     },
   };
 }

@@ -1,6 +1,6 @@
 import { cleanup, effect, signal, untracked } from "nsh";
 import type { EditorDecoration } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import { isBlockPath } from "../blocks/registry";
 import { isVirtualBufferPath } from "../clientCommands";
 import type { FileEditorState } from "../FileEditor";
@@ -67,13 +67,14 @@ export function hintDecorations(hints: readonly Hint[]): EditorDecoration[] {
 
 /** The types and parameter names that language servers give for the file in front. */
 export function createInlayHints(host: { editor: FileEditorState; enabled: () => boolean }) {
+  const workspaceHost = useHost();
   const { editor } = host;
   const news = signal(0);
   /** The choice made in this window, over the setting. */
   const chosen = signal<boolean | null>(null);
   const shown = () => chosen() ?? host.enabled();
   const current = signal<{ path: string; text: string; hints: Hint[] } | null>(null);
-  cleanup(watchWorkspaceEvents({ lsp: () => news.set(untracked(news) + 1) }));
+  cleanup(watchWorkspaceEvents(workspaceHost, { lsp: () => news.set(untracked(news) + 1) }));
 
   effect(() => {
     const path = editor.selected();
@@ -95,7 +96,7 @@ export function createInlayHints(host: { editor: FileEditorState; enabled: () =>
       const file = await editor.synchronize(path);
       if (!file || cancelled()) return;
       const reply: { revision: number; servers: Array<{ result: unknown }> } = JSON.parse(
-        await WorkspaceHost.lspRequest(path, id, file.revision, "inlay_hints", null, null),
+        await workspaceHost.lspRequest(path, id, file.revision, "inlay_hints", null, null),
       );
       if (cancelled() || reply.revision !== file.revision) return;
       current.set({ path, text: file.text, hints: reply.servers.flatMap((server) => readHints(server.result)) });

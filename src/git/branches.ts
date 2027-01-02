@@ -3,6 +3,7 @@ import type { Command } from "../CommandPalette";
 import { t } from "../i18n";
 import { timeAgo } from "./blame";
 import { git, type Branch, type Branches } from "./client";
+import { useHost } from "../host";
 
 /** Whether Git would take `name` for a branch, near enough to offer it. */
 export function isBranchName(name: string): boolean {
@@ -63,6 +64,7 @@ export function createBranches(host: {
   /** Shows what the switch changed: open files, the explorer and the status. */
   switched: () => Promise<void>;
 }) {
+  const workspaceHost = useHost();
   const list = signal<Branches | null>(null);
   /** Whether Source Control shows the tree; it loads only then. */
   const open = signal(false);
@@ -81,11 +83,11 @@ export function createBranches(host: {
   }
 
   async function load() {
-    list.set(await git("branches", {}));
+    list.set(await git(workspaceHost, "branches", {}));
   }
 
   const go = (name: string, create: boolean) => host.runGit(async () => {
-    await git("switch", create ? { name, create } : { name });
+    await git(workspaceHost, "switch", create ? { name, create } : { name });
     await host.switched();
   });
 

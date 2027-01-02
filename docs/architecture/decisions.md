@@ -34,6 +34,14 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 
 **Cost:** outpost has its own flow control, and when the one connection breaks, every workspace of that machine reconnects.
 
+## Visited workspaces stay loaded
+
+**Choice:** the window keeps a whole set of panes for each of the last eight workspaces and hides all but one. A switch changes which one is shown.
+
+**Why:** restoring a workspace takes a dozen requests, and however fast they are, the eye sees tabs and trees come back one by one. What is only hidden can't come back wrong: scroll places, the caret, undo and the terminal's screen need no saving.
+
+**Cost:** each loaded workspace takes memory in the window, and hidden panes still take in their events. Code in the window must know which workspace it is in, so nothing of a workspace may live at the top level of a module. See [the desktop app](desktop-app.md#several-workspaces).
+
 ## The host watches its own folders
 
 **Choice:** the daemon watches the workspace where it is stored and pushes what changed; the window reads again only that. Nothing in the window asks on a timer whether files changed.

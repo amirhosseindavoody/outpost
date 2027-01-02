@@ -10,6 +10,7 @@ import { colors, fontSize, layout, space, WorkingDots } from "../ui";
 import { typesetDocument, type Typeset } from "./ask";
 import { PdfPages } from "./PdfPages";
 import { px } from "../uiScale";
+import { useHost } from "../host";
 
 const SHOWN = 5;
 
@@ -24,6 +25,7 @@ export function LatexPreview(props: {
   file: () => { revision: number; dirty: boolean } | undefined;
   onOpenLine: (line: number) => void;
 }) {
+  const workspaceHost = useHost();
   const result = signal<Typeset | null>(null);
   const failure = signal("");
   const running = signal(false);
@@ -38,7 +40,7 @@ export function LatexPreview(props: {
     }
     running.set(true);
     try {
-      const done = await typesetDocument(props.path);
+      const done = await typesetDocument(workspaceHost, props.path);
       result.set(done);
       failure.set("");
       if (done.ok) runs.set(runs() + 1);

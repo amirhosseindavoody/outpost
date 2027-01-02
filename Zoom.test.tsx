@@ -1,5 +1,6 @@
 // The zoom shortcuts in the whole window.
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 import { zoomedConfig } from "./src/state/zoom";
 
@@ -13,8 +14,8 @@ async function start(appearance: Record<string, unknown> = {}, native: Record<st
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientConfig": payload,
-        "WorkspaceHost.clientConfigUpdate": (json: string) => { saved.json = json; return payload(); },
+        "WindowHost.clientConfig": payload,
+        "WindowHost.clientConfigUpdate": (json: string) => { saved.json = json; return payload(); },
         ...native,
       },
     },
@@ -59,14 +60,14 @@ test("the plus key zooms the text, and with Shift the whole window", async () =>
 });
 
 test("the number pad's plus, which Windows reports with Shift, zooms the text", async () => {
-  const { app, until } = await start({}, { "WorkspaceHost.numberPadPlus": () => true });
+  const { app, until } = await start({}, { "WindowHost.numberPadPlus": () => true });
   await app.keyboard.press("mod+shift+=");
   await until(110, 100);
 });
 
 test("a window opens at the zoom it was left at", async () => {
   // A value, not a function: the app reads it as it starts, without waiting.
-  const { height } = await start({ uiZoom: 130 }, { "WorkspaceHost.clientUiZoom": 130 });
+  const { height } = await start({ uiZoom: 130 }, { "WindowHost.clientUiZoom": 130 });
   expect(height("status-bar")).toBe(29);
 });
 

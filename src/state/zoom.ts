@@ -2,7 +2,7 @@
 // client.json: the text of the editor, the terminals and the previews, and the
 // whole window.
 import { effect, type Signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
 import { isPlainObject, tryParseJsonObject, type ConfigPayload } from "../settings";
 import { DEFAULT_ZOOM, clampZoom, setContentScale, setUiScale, validZoom } from "../uiScale";
 
@@ -45,7 +45,7 @@ export function createZooms(options: {
   const change = (to: (zoom: number, kind: ZoomKind) => number) => {
     last = last.then(async () => {
       const json = zoomedConfig(options.config().json, to);
-      options.config.set(JSON.parse(await WorkspaceHost.clientConfigUpdate(json)));
+      options.config.set(JSON.parse(await WindowHost.clientConfigUpdate(json)));
     }).catch(options.reportError);
   };
   const zoom = (kind: ZoomKind, direction: 1 | -1) => {
@@ -56,7 +56,7 @@ export function createZooms(options: {
   return {
     "zoom-content-in": () => zoom("contentZoom", 1),
     "zoom-content-out": () => zoom("contentZoom", -1),
-    "zoom-ui-in": () => zoom(WorkspaceHost.numberPadPlus?.() ? "contentZoom" : "uiZoom", 1),
+    "zoom-ui-in": () => zoom(WindowHost.numberPadPlus?.() ? "contentZoom" : "uiZoom", 1),
     "zoom-ui-out": () => zoom("uiZoom", -1),
     "zoom-reset": () => {
       const picture = inFront.at(-1);

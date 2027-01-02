@@ -1,5 +1,6 @@
 // What the editor sends to the workspace: the edits, never the whole text.
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules, root } from "./src/testing/appModules";
 
 type Edit = { range: { start: { line: number; column: number }; end: { line: number; column: number } }; text: string };

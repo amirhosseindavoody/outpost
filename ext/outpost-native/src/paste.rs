@@ -91,7 +91,7 @@ fn free_image_name(taken: &[String], extension: &str) -> String {
 
 /// Writes `data` as a new image file in the workspace folder `folder`, a page
 /// at a time, and returns its workspace path.
-pub(crate) fn save_image(folder: &str, extension: &str, data: &[u8]) -> Result<String, String> {
+pub(crate) fn save_image(workspace: u32, folder: &str, extension: &str, data: &[u8]) -> Result<String, String> {
     if data.is_empty() {
         return Err("The pasted image is empty".into());
     }
@@ -112,7 +112,7 @@ pub(crate) fn save_image(folder: &str, extension: &str, data: &[u8]) -> Result<S
     let list = Request::List {
         path: if folder.is_empty() { "." } else { folder }.into(),
     };
-    let taken: Vec<String> = with_client_request(list, |response| match response {
+    let taken: Vec<String> = with_client_request(workspace, list, |response| match response {
         Response::Listed { entries } => Ok(entries.into_iter().map(|entry| entry.name).collect()),
         _ => Err("Unexpected directory response".into()),
     })?;
@@ -129,14 +129,14 @@ pub(crate) fn save_image(folder: &str, extension: &str, data: &[u8]) -> Result<S
             data: page.to_vec(),
             create: index == 0,
         };
-        let written = with_client_request(write, |response| match response {
+        let written = with_client_request(workspace, write, |response| match response {
             Response::Ok => Ok(()),
             _ => Err("Unexpected write response".to_string()),
         });
         if let Err(error) = written {
             if index > 0 {
                 // Don't leave half an image behind.
-                let _ = with_client_request(Request::ExplorerDelete { path }, |_| Ok(()));
+                let _ = with_client_request(workspace, Request::ExplorerDelete { path }, |_| Ok(()));
             }
             return Err(error);
         }
@@ -218,18 +218,18 @@ mod tests {
     #[test]
     fn refuses_a_pasted_image_it_cannot_name_or_hold() {
         assert!(
-            save_image("docs", "png", &[])
+            save_image(1, "docs", "png", &[])
                 .unwrap_err()
                 .contains("empty")
         );
         assert!(
-            save_image("docs", "../x", b"x")
+            save_image(1, "docs", "../x", b"x")
                 .unwrap_err()
                 .contains("type")
         );
         let large = vec![0; IMAGE_LIMIT as usize + 1];
         assert!(
-            save_image("docs", "png", &large)
+            save_image(1, "docs", "png", &large)
                 .unwrap_err()
                 .contains("32 MiB")
         );

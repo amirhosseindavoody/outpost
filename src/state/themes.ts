@@ -1,7 +1,7 @@
 // The themes to pick from: the built-in ones, the user's files and the ones
 // packages add. The choice is a name in client.json, read when the window starts.
 import type { Signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
 import type { Command } from "../CommandPalette";
 import { packageThemes, type PackageEntry } from "../packages";
 import { tryParseJsonObject } from "../settings";
@@ -16,16 +16,16 @@ export function createThemes(options: {
   onChosen: () => void;
 }) {
   async function select(name: string) {
-    const document = tryParseJsonObject((JSON.parse(await WorkspaceHost.clientConfig()) as Config).json);
+    const document = tryParseJsonObject((JSON.parse(await WindowHost.clientConfig()) as Config).json);
     document.theme = name;
-    options.clientConfig.set(JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document))));
+    options.clientConfig.set(JSON.parse(await WindowHost.clientConfigUpdate(JSON.stringify(document))));
     options.onChosen();
   }
 
   function commands(): Command[] {
     let files: ReturnType<typeof readThemeSources> = [];
     try {
-      files = readThemeSources(WorkspaceHost.themeFiles());
+      files = readThemeSources(WindowHost.themeFiles());
     } catch {
       // No themes folder: the built-in ones are left.
     }
@@ -41,7 +41,7 @@ export function createThemes(options: {
       disabled: entry.error !== null,
       run: async () => {
         const theme = added.find((theme) => theme.file === entry.file);
-        if (theme) WorkspaceHost.saveThemeFile(theme.file, theme.text);
+        if (theme) WindowHost.saveThemeFile(theme.file, theme.text);
         await select(entry.name);
       },
     }));

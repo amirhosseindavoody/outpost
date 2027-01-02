@@ -1,14 +1,14 @@
 import { effect, signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 import { parseCodeTour, type ActiveTour, type CodeTour } from "./files";
 
 /** The workspace's tours, in the order of their files. */
-export async function readCodeTourList(): Promise<CodeTour[]> {
+export async function readCodeTourList(host: Host): Promise<CodeTour[]> {
   const tours: CodeTour[] = [];
   for (const dir of [".tours", ".outpost/tours"]) {
     let listed: Array<{ name: string; kind: string }>;
     try {
-      listed = JSON.parse(await WorkspaceHost.list(dir));
+      listed = JSON.parse(await host.list(dir));
     } catch {
       continue;
     }
@@ -19,7 +19,7 @@ export async function readCodeTourList(): Promise<CodeTour[]> {
     for (const name of names) {
       const path = `${dir}/${name}`;
       try {
-        const tour = parseCodeTour(await WorkspaceHost.read(path), path);
+        const tour = parseCodeTour(await host.read(path), path);
         if (tour) tours.push(tour);
       } catch {
         // Skip a tour file the daemon cannot read.

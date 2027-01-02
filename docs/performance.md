@@ -1,6 +1,6 @@
 # How fast outpost is
 
-Measured from outside, by what is on the screen, with the packaged Linux app on December 29, 2026. The computer was a cloud machine with four processor cores and **no graphics card**, so every frame was drawn by the processor; a computer with a screen of its own is quicker.
+Measured from outside, by what is on the screen, with the packaged Linux app on December 29, 2026, and the last three on January 1, 2027. The computer was a cloud machine with four processor cores and **no graphics card**, so every frame was drawn by the processor; a computer with a screen of its own is quicker.
 
 | What | Measured | Budget in CI |
 | --- | --- | --- |
@@ -11,8 +11,22 @@ Measured from outside, by what is on the screen, with the packaged Linux app on 
 | Wheel to the moved text on screen | 8.9 ms | 80 ms |
 | Memory of the window, a folder open | 109 MB | 260 MB |
 | Memory of the window, a 100 MB file open too | 131 MB | 330 MB |
+| Another folder, the first visit | 82 ms | 600 ms |
+| Another folder that was visited before | 28 ms | 200 ms |
+| Memory of the window, eight folders open | 170 MB | 500 MB |
 
 Each time is the middle one of several tries: three starts, forty letters, forty turns of the wheel. The first start after the computer was switched on takes longer, since the program is read from the disk. Memory is the window's own share; the daemon that serves the folder has [budgets of its own](building.md#speed-and-size-checks), such as listing 50,000 files and searching them.
+
+Going to another folder that the window has loaded asks the daemon for nothing, so it takes as long on a remote machine as here. Over SSH to a computer 40 ms away and back, from the press to the folder's files and its tab, measured with the debug build and a test tool that itself takes about 230 ms of each time:
+
+| | Before | Now |
+| --- | ---: | ---: |
+| A folder that was visited before | 2,300 ms | 245 ms |
+| A folder that was not | 2,300 ms | 400 ms |
+
+Before, each of them made three new SSH connections. Now all folders of a machine share one, and a folder that you leave stays loaded ([how](behavior/connection-and-restore.md#switching-workspaces)).
+
+On Windows, a folder that was visited before shows 47 to 108 ms after the click, and as fast when it is in WSL or on an SSH host. That was on one of GitHub's machines without a graphics card, on January 2, 2027, and looking at the screen takes up to 24 ms of it.
 
 A big file costs more per letter. In a text file of 1 MB and 15,000 lines, each key takes the window about 45 ms of processor time after the letter is on screen, measured on the same kind of computer on December 30, 2026. Until that day it took 490 ms. Two carets at both ends of that file send 0.2 KB to the daemon for each key, and until then sent 516 KB: the text between them.
 

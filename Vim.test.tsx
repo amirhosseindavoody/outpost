@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules, root } from "./src/testing/appModules";
 
 /** Characters with Shift on a US keyboard. */
@@ -17,8 +18,8 @@ function host(settings: object, written: string[] = []) {
     "outpost-native": {
       ...base,
       "WorkspaceHost.open": () => JSON.stringify({ target: "local", root: "/home/dev/project", entries: root }),
-      "WorkspaceHost.clientConfig": config,
-      "WorkspaceHost.clientConfigUpdate": (json: string) => { client = json; return config(); },
+      "WindowHost.clientConfig": config,
+      "WindowHost.clientConfigUpdate": (json: string) => { client = json; return config(); },
       "WorkspaceHost.bufferOpen": buffer,
       "WorkspaceHost.bufferRefresh": buffer,
       "WorkspaceHost.bufferEdit": (path: string, _revision: number, next: string) => { text = next; revision++; dirty = true; return buffer(path); },

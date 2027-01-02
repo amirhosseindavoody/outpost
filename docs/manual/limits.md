@@ -12,6 +12,7 @@ summary: The maximum sizes and numbers in outpost.
 | Size of a file in the search | 16 MiB |
 | Picture in the picture view or in Markdown | 32 MiB |
 | Files in an archive | 10,000 |
+| Workspaces that stay loaded in one window | 8 |
 | Changes that outpost shows for one file | 1 MiB of text on each side |
 | Folders that outpost follows for changes | 30,000 for each workspace |
 | Copy between two hosts | 2000 files or 1 GiB |

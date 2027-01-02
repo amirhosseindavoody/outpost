@@ -3,7 +3,7 @@
 // (crates/outpostd/src/large.rs); the window's edits go to it as byte-range replacements.
 import { Text, View, signal } from "nsh";
 import { Button, Editor, Input, type EditorPosition, type EditorRef, type EditorSelection } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "./host";
 import { IconButton } from "./Icon";
 import { t } from "./i18n";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
@@ -133,6 +133,7 @@ export async function openLargeFile(path: string, onError: (error: unknown) => v
 }
 
 export function createLargeFile(path: string, onError: (error: unknown) => void) {
+  const workspaceHost = useHost();
   let doc = 0;
   let closed = false;
   const info = signal<LargeInfo>({ path, size: 0, indexed: 0 });
@@ -161,7 +162,7 @@ export function createLargeFile(path: string, onError: (error: unknown) => void)
   let lastMatch: number | null = null;
 
   async function call(op: LargeOp): Promise<LargeInfo> {
-    const reply = JSON.parse(await WorkspaceHost.large(doc, JSON.stringify(op))) as { doc: number; info: LargeInfo };
+    const reply = JSON.parse(await workspaceHost.large(doc, JSON.stringify(op))) as { doc: number; info: LargeInfo };
     if (op.kind === "open") doc = reply.doc;
     if (op.kind !== "close") info.set({ ...reply.info, text: undefined });
     return reply.info;

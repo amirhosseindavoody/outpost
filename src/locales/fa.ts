@@ -687,6 +687,7 @@ export const fa: Catalog = {
   "workspaces.add": "افزودن فضای کار",
   "workspaces.edit": "ویرایش {name}",
   "workspaces.remove": "حذف {name}",
+  "workspaces.openedThere": "در {name} باز شد",
   "view.moveToBar": "انتقال به نوار فعالیت",
   "view.moveToSecond": "انتقال به نوار کناری دوم",
   "view.moveUnder": "انتقال به زیر",

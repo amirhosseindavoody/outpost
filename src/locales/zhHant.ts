@@ -687,6 +687,7 @@ export const zhHant: Catalog = {
   "workspaces.add": "新增工作區",
   "workspaces.edit": "編輯{name}",
   "workspaces.remove": "移除{name}",
+  "workspaces.openedThere": "已在{name}開啟",
   "view.moveToBar": "移到活動列",
   "view.moveToSecond": "移到第二側邊欄",
   "view.moveUnder": "移到其下方",

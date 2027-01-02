@@ -2,7 +2,7 @@
 // daemon. A new one is a variant of `Request` in crates/outpost-protocol and a
 // row here.
 
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "./host";
 import type { WorkspaceEditBufferUpdate } from "./FileEditor";
 import type { Selection } from "./lsp/projectServers";
 
@@ -25,6 +25,6 @@ type Requests = {
   lsp_select: { asks: { answer: boolean | null }; answers: { selection: Selection } };
 };
 
-export async function ask<K extends keyof Requests>(type: K, fields: Requests[K]["asks"]): Promise<Requests[K]["answers"]> {
-  return JSON.parse(await WorkspaceHost.ask(JSON.stringify({ type, ...fields })));
+export async function ask<K extends keyof Requests>(host: Host, type: K, fields: Requests[K]["asks"]): Promise<Requests[K]["answers"]> {
+  return JSON.parse(await host.ask(JSON.stringify({ type, ...fields })));
 }

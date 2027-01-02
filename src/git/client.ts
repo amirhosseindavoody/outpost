@@ -1,7 +1,7 @@
 // The Git requests that go through `WorkspaceHost.git`, typed on both sides
 // (`GitRequest` and `GitReply` in crates/outpost-protocol/src/git.rs).
 
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 
 export type GitRef = { kind: "worktree" } | { kind: "index" } | { kind: "commit"; rev: string };
 
@@ -48,8 +48,8 @@ type Requests = {
 };
 
 /** Sends one Git request to the daemon and returns its reply. */
-export async function git<Op extends keyof Requests>(op: Op, fields: Requests[Op][0]): Promise<Requests[Op][1]> {
-  const { reply } = JSON.parse(await WorkspaceHost.git(JSON.stringify({ op, ...fields })));
+export async function git<Op extends keyof Requests>(host: Host, op: Op, fields: Requests[Op][0]): Promise<Requests[Op][1]> {
+  const { reply } = JSON.parse(await host.git(JSON.stringify({ op, ...fields })));
   if (reply?.op !== op) throw new Error("Unexpected answer from Git");
   return reply;
 }

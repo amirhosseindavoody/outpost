@@ -11,7 +11,10 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-static PEERS: Mutex<Option<HashMap<String, Client>>> = Mutex::new(None);
+/// By the workspace that shows it, and its target.
+type Peers = HashMap<(u32, String), Client>;
+
+static PEERS: Mutex<Option<Peers>> = Mutex::new(None);
 
 /// The most a copy moves in one go, files and bytes.
 const COPY_FILE_LIMIT: usize = 2000;
@@ -32,20 +35,21 @@ pub(crate) struct CopyResult {
 }
 
 fn with_peer<T>(
+    workspace: u32,
     target: &str,
     run: impl FnOnce(&mut Client) -> Result<T, (bool, String)>,
 ) -> Result<T, String> {
     let mut peers = PEERS.lock().map_err(|_| "Host connections lock failed")?;
     let client = peers
         .get_or_insert_with(HashMap::new)
-        .get_mut(target)
+        .get_mut(&(workspace, target.to_owned()))
         .ok_or_else(|| format!("{target} is not open in this window"))?;
     match run(client) {
         Ok(value) => Ok(value),
         Err((transport, message)) => {
             if transport {
                 // The connection broke: forget it, so opening the host again reconnects.
-                peers.as_mut().map(|map| map.remove(target));
+                peers.as_mut().map(|map| map.remove(&(workspace, target.to_owned())));
             }
             Err(message)
         }
@@ -54,7 +58,7 @@ fn with_peer<T>(
 
 /// Connects to `target` (a local path or `host:path`) beside the window's
 /// own workspace and lists its root.
-pub(crate) fn open(target: &str) -> Result<String, String> {
+pub(crate) fn open(workspace: u32, target: &str) -> Result<String, String> {
     let trimmed = target.trim();
     if trimmed.is_empty() {
         return Err("Host target cannot be empty".into());
@@ -80,7 +84,7 @@ pub(crate) fn open(target: &str) -> Result<String, String> {
         .lock()
         .map_err(|_| "Host connections lock failed")?
         .get_or_insert_with(HashMap::new)
-        .insert(trimmed.to_owned(), client);
+        .insert((workspace, trimmed.to_owned()), client);
     serde_json::to_string(&PeerWorkspace {
         target: trimmed.to_owned(),
         root,
@@ -90,33 +94,32 @@ pub(crate) fn open(target: &str) -> Result<String, String> {
     .map_err(|error| error.to_string())
 }
 
-pub(crate) fn close(target: &str) -> Result<(), String> {
+pub(crate) fn close(workspace: u32, target: &str) -> Result<(), String> {
     if let Some(map) = PEERS
         .lock()
         .map_err(|_| "Host connections lock failed")?
         .as_mut()
     {
-        map.remove(target.trim());
+        map.remove(&(workspace, target.trim().to_owned()));
     }
     Ok(())
 }
 
-pub(crate) fn targets() -> Result<Vec<String>, String> {
-    let peers = PEERS.lock().map_err(|_| "Host connections lock failed")?;
-    let mut list: Vec<String> = peers
-        .as_ref()
-        .map(|map| map.keys().cloned().collect())
-        .unwrap_or_default();
-    list.sort();
-    Ok(list)
+/// Closes the connections to other hosts that `workspace` has.
+pub(crate) fn close_all(workspace: u32) {
+    if let Ok(mut peers) = PEERS.lock()
+        && let Some(map) = peers.as_mut()
+    {
+        map.retain(|(of, _), _| *of != workspace);
+    }
 }
 
 /// Sends one request to `target`, or to the window's own daemon for "".
-fn request(target: &str, request: Request) -> Result<Response, String> {
+fn request(workspace: u32, target: &str, request: Request) -> Result<Response, String> {
     if target.is_empty() {
-        return with_client_request(request, Ok);
+        return with_client_request(workspace, request, Ok);
     }
-    with_peer(target, |client| {
+    with_peer(workspace, target, |client| {
         client
             .request(request)
             .map_err(outpost::describe_request_error)
@@ -130,8 +133,8 @@ fn reject_error(response: Response) -> Result<Response, String> {
     }
 }
 
-pub(crate) fn list(target: &str, path: &str) -> Result<String, String> {
-    match reject_error(request(target, Request::List { path: path.into() })?)? {
+pub(crate) fn list(workspace: u32, target: &str, path: &str) -> Result<String, String> {
+    match reject_error(request(workspace, target, Request::List { path: path.into() })?)? {
         Response::Listed { entries } => {
             serde_json::to_string(&entries).map_err(|error| error.to_string())
         }
@@ -139,20 +142,22 @@ pub(crate) fn list(target: &str, path: &str) -> Result<String, String> {
     }
 }
 
-pub(crate) fn stat(target: &str, path: &str) -> Result<String, String> {
-    match reject_error(request(target, Request::FsStat { path: path.into() })?)? {
+pub(crate) fn stat(workspace: u32, target: &str, path: &str) -> Result<String, String> {
+    match reject_error(request(workspace, target, Request::FsStat { path: path.into() })?)? {
         Response::FsStat(stat) => serde_json::to_string(&stat).map_err(|error| error.to_string()),
         _ => Err("Unexpected stat response".into()),
     }
 }
 
 pub(crate) fn read_range(
+    workspace: u32,
     target: &str,
     path: &str,
     offset: u64,
     len: u64,
 ) -> Result<String, String> {
     let response = reject_error(request(
+        workspace,
         target,
         Request::FsReadRange {
             path: path.into(),
@@ -168,8 +173,9 @@ pub(crate) fn read_range(
     }
 }
 
-fn read_page(target: &str, path: &str, offset: u64) -> Result<(Vec<u8>, u64, bool), String> {
+fn read_page(workspace: u32, target: &str, path: &str, offset: u64) -> Result<(Vec<u8>, u64, bool), String> {
     match reject_error(request(
+        workspace,
         target,
         Request::FsReadRange {
             path: path.into(),
@@ -185,6 +191,7 @@ fn read_page(target: &str, path: &str, offset: u64) -> Result<(Vec<u8>, u64, boo
 }
 
 fn write_page(
+    workspace: u32,
     target: &str,
     path: &str,
     offset: u64,
@@ -192,6 +199,7 @@ fn write_page(
     create: bool,
 ) -> Result<(), String> {
     match reject_error(request(
+        workspace,
         target,
         Request::FsWrite {
             path: path.into(),
@@ -208,6 +216,7 @@ fn write_page(
 /// Copies one file, a page at a time. The copy is a new file: it fails
 /// when `to_path` exists on the destination.
 fn copy_file(
+    workspace: u32,
     from: &str,
     from_path: &str,
     to: &str,
@@ -216,13 +225,13 @@ fn copy_file(
 ) -> Result<(), String> {
     let mut offset = 0;
     loop {
-        let (data, size, eof) = read_page(from, from_path, offset)?;
+        let (data, size, eof) = read_page(workspace, from, from_path, offset)?;
         if result.bytes + size.saturating_sub(offset) > COPY_BYTE_LIMIT {
             return Err("The copy is larger than 1 GiB".into());
         }
         let len = data.len() as u64;
         if offset == 0 || len > 0 {
-            write_page(to, to_path, offset, data, offset == 0)?;
+            write_page(workspace, to, to_path, offset, data, offset == 0)?;
         }
         offset += len;
         result.bytes += len;
@@ -235,6 +244,7 @@ fn copy_file(
 }
 
 fn copy_tree(
+    workspace: u32,
     from: &str,
     from_path: &str,
     to: &str,
@@ -242,6 +252,7 @@ fn copy_tree(
     result: &mut CopyResult,
 ) -> Result<(), String> {
     let entries = match reject_error(request(
+        workspace,
         from,
         Request::List {
             path: from_path.into(),
@@ -252,6 +263,7 @@ fn copy_tree(
     };
     if entries.is_empty() {
         match reject_error(request(
+            workspace,
             to,
             Request::ExplorerCreate {
                 path: to_path.into(),
@@ -266,12 +278,12 @@ fn copy_tree(
         let source = format!("{from_path}/{}", entry.name);
         let dest = format!("{to_path}/{}", entry.name);
         match entry.kind {
-            EntryKind::Directory => copy_tree(from, &source, to, &dest, result)?,
+            EntryKind::Directory => copy_tree(workspace, from, &source, to, &dest, result)?,
             EntryKind::File => {
                 if result.files >= COPY_FILE_LIMIT {
                     return Err(format!("The copy has more than {COPY_FILE_LIMIT} files"));
                 }
-                copy_file(from, &source, to, &dest, result)?;
+                copy_file(workspace, from, &source, to, &dest, result)?;
             }
             EntryKind::Other => {}
         }
@@ -281,12 +293,13 @@ fn copy_tree(
 
 /// Copies `from_path` on `from` to `to_path` on `to` ("" is the window's own
 /// host), a file or a whole folder. Nothing on the destination is replaced.
-pub(crate) fn copy(from: &str, from_path: &str, to: &str, to_path: &str) -> Result<String, String> {
+pub(crate) fn copy(workspace: u32, from: &str, from_path: &str, to: &str, to_path: &str) -> Result<String, String> {
     if from == to {
         return Err("Copy between two different hosts".into());
     }
     let mut result = CopyResult::default();
     let kind = match reject_error(request(
+        workspace,
         from,
         Request::FsStat {
             path: from_path.into(),
@@ -297,9 +310,9 @@ pub(crate) fn copy(from: &str, from_path: &str, to: &str, to_path: &str) -> Resu
     };
     match kind {
         outpost_protocol::FsKind::Directory => {
-            copy_tree(from, from_path, to, to_path, &mut result)?
+            copy_tree(workspace, from, from_path, to, to_path, &mut result)?
         }
-        outpost_protocol::FsKind::File => copy_file(from, from_path, to, to_path, &mut result)?,
+        outpost_protocol::FsKind::File => copy_file(workspace, from, from_path, to, to_path, &mut result)?,
         _ => return Err(format!("{from_path} is not a file or folder")),
     }
     serde_json::to_string(&result).map_err(|error| error.to_string())
@@ -307,7 +320,7 @@ pub(crate) fn copy(from: &str, from_path: &str, to: &str, to_path: &str) -> Resu
 
 /// Copies a file on this computer (dropped from the file manager) to
 /// `to_path` on `to`.
-pub(crate) fn copy_local(local_path: &str, to: &str, to_path: &str) -> Result<String, String> {
+pub(crate) fn copy_local(workspace: u32, local_path: &str, to: &str, to_path: &str) -> Result<String, String> {
     use std::io::Read;
     let path = local_path.strip_prefix("file://").unwrap_or(local_path);
     let mut file = std::fs::File::open(path).map_err(|error| format!("open {path}: {error}"))?;
@@ -324,7 +337,7 @@ pub(crate) fn copy_local(local_path: &str, to: &str, to_path: &str) -> Result<St
             .read_to_end(&mut page)
             .map_err(|error| error.to_string())? as u64;
         if offset == 0 || read > 0 {
-            write_page(to, to_path, offset, page, offset == 0)?;
+            write_page(workspace, to, to_path, offset, page, offset == 0)?;
         }
         offset += read;
         result.bytes += read;

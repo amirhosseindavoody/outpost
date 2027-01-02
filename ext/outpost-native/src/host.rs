@@ -2,15 +2,14 @@
 //! the connection, configuration, stream and dev container modules.
 
 use crate::arguments::blank_to_none;
-use crate::config::*;
+use crate::config::ConfigPayload;
 use crate::connection::*;
-use crate::devcontainer::*;
-use crate::repositories::{git_done, git_ref, git_request};
 use crate::terminal::terminal_text;
+use crate::repositories::{git_done, git_ref, git_request};
 use nsh_core::prelude::*;
 use outpost::remote;
 use outpost::{
-    Client, DaemonStatusInfo, Target, container_remote_user, describe_request_error,
+    Client, DaemonStatusInfo, Target, container_remote_user,
     restart_container_daemon, restart_local_daemon, restart_ssh_daemon, stop_container_daemon,
     stop_local_daemon, stop_ssh_daemon,
 };
@@ -69,8 +68,8 @@ impl DaemonStatusPayload {
     }
 }
 
-pub(crate) fn daemon_config_request(request: Request) -> Result<String, String> {
-    with_client_request(request, |response| match response {
+pub(crate) fn daemon_config_request(workspace: u32, request: Request) -> Result<String, String> {
+    with_client_request(workspace, request, |response| match response {
         Response::DaemonConfig { path, json } => {
             serde_json::to_string(&ConfigPayload { path, json }).map_err(|error| error.to_string())
         }
@@ -78,8 +77,8 @@ pub(crate) fn daemon_config_request(request: Request) -> Result<String, String> 
     })
 }
 
-pub(crate) fn package_reply(request: Request) -> Result<String, String> {
-    with_client_request(request, |response| match response {
+pub(crate) fn package_reply(workspace: u32, request: Request) -> Result<String, String> {
+    with_client_request(workspace, request, |response| match response {
         Response::Packages { .. } | Response::PackageSettings { .. } => {
             serde_json::to_string(&response).map_err(|error| error.to_string())
         }
@@ -87,8 +86,8 @@ pub(crate) fn package_reply(request: Request) -> Result<String, String> {
     })
 }
 
-pub(crate) fn workspace_config_request(request: Request) -> Result<String, String> {
-    with_client_request(request, |response| match response {
+pub(crate) fn workspace_config_request(workspace: u32, request: Request) -> Result<String, String> {
+    with_client_request(workspace, request, |response| match response {
         Response::WorkspaceConfig { path, json } => serde_json::to_string(&ConfigPayload {
             path: Some(path),
             json,
@@ -98,97 +97,78 @@ pub(crate) fn workspace_config_request(request: Request) -> Result<String, Strin
     })
 }
 
-/// Lists and reads files in the connected workspace.
+/// What a window does in its workspaces. It numbers them: each method takes the
+/// number first, and `open` or `open_target` connects it to a folder.
 #[module]
 pub struct WorkspaceHost;
 
 #[module]
 impl WorkspaceHost {
     /// Open the workspace selected by the launcher and list its root.
-    pub async fn open(approve_upgrade: bool) -> Result<String, String> {
-        blocking(move || open_workspace(approve_upgrade, false))
+    pub async fn open(workspace: u32, approve_upgrade: bool) -> Result<String, String> {
+        blocking(move || open_workspace(workspace, approve_upgrade, false))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Open an explicitly selected local path or SSH target (`host:path`).
-    pub async fn open_target(target: String, approve_upgrade: bool) -> Result<String, String> {
+    pub async fn open_target(workspace: u32, target: String, approve_upgrade: bool) -> Result<String, String> {
         blocking(move || {
             let trimmed = target.trim();
             if trimmed.is_empty() {
                 return Err("Workspace target cannot be empty".into());
             }
             let target = Target::parse(trimmed).map_err(|error| format!("{error:#}"))?;
-            open_workspace_target(target, approve_upgrade, false)
+            open_workspace_target(workspace, target, approve_upgrade, false)
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    /// End the connections of a workspace that the window no longer shows. Its
+    /// terminals and agents go on.
+    pub async fn close(workspace: u32) -> Result<(), String> {
+        blocking(move || {
+            crate::peers::close_all(workspace);
+            close_workspace(workspace);
+        })
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    /// Make an open workspace the one that the next window starts with.
+    pub async fn remember(workspace: u32) -> Result<(), String> {
+        blocking(move || remember_target(workspace)).await.map_err(|error| error.to_string())?
     }
 
     /// Return current daemon connection state.
-    pub async fn connection_status() -> Result<String, String> {
+    pub async fn connection_status(workspace: u32) -> Result<String, String> {
         blocking(move || {
-            let connected = connection()?.is_some();
-            let host = LAST_TARGET
-                .lock()
-                .ok()
-                .and_then(|slot| slot.as_ref().and_then(Target::host_label));
-            let reason = DISCONNECT_REASON.lock().ok().and_then(|r| r.clone());
-            serde_json::to_string(&ConnectionSnapshot {
-                connected,
-                host,
-                reason,
-            })
-            .map_err(|error| error.to_string())
+            let (connected, host, reason) = at(workspace).state();
+            serde_json::to_string(&ConnectionSnapshot { connected, host, reason }).map_err(|error| error.to_string())
         })
         .await
         .map_err(|error| error.to_string())?
     }
 
-    /// Read persisted desktop client state (last workspace, open tabs, active file, explorer folder).
-    pub async fn client_state() -> Result<String, String> {
-        blocking(move || read_client_state_at(client_state_path().as_deref()))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-
-    /// Update persisted desktop client state atomically.
-    pub async fn client_state_update(json: String) -> Result<String, String> {
-        blocking(move || write_client_state_at(client_state_path().as_deref(), json))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-
     /// Query daemon status (PID, version, protocol, uptime, active sessions, config path).
-    pub async fn daemon_status() -> Result<String, String> {
+    pub async fn daemon_status(workspace: u32) -> Result<String, String> {
         blocking(move || {
-            let target = active_target().ok();
+            let target = at(workspace).target().ok();
             let host = target.as_ref().and_then(Target::host_label);
-            {
-                let mut conn = connection()?;
-                if let Some(session) = conn.as_mut() {
-                    match session.client.daemon_status() {
-                        Ok(info) => {
-                            return serde_json::to_string(&DaemonStatusPayload::from_info(
-                                host, info,
-                            ))
-                            .map_err(|error| error.to_string());
-                        }
-                        Err(error) => {
-                            let (transport, message) =
-                                tag_request_error(describe_request_error(error));
-                            if transport {
-                                *conn = None;
-                                drop(conn);
-                                drop_all_connections(Some(
-                                    message.trim_start_matches(DISCONNECT_PREFIX).to_owned(),
-                                ));
-                            } else {
-                                return Err(message);
-                            }
-                        }
-                    }
+            let told = with_client_request(workspace, Request::DaemonStatus, |response| match response {
+                Response::DaemonStatus { pid, version, protocol_version, uptime_secs, active_sessions, config_path } => {
+                    Ok(DaemonStatusInfo { pid, version, protocol_version, uptime_secs, active_sessions, config_path })
                 }
+                _ => Err("Unexpected daemon status response".into()),
+            });
+            match told {
+                Ok(info) => {
+                    return serde_json::to_string(&DaemonStatusPayload::from_info(host, info)).map_err(|error| error.to_string());
+                }
+                // Without a connection the daemon may still run.
+                Err(error) if error.starts_with(DISCONNECT_PREFIX) || error.starts_with("Open a workspace") => {}
+                Err(error) => return Err(error),
             }
             let payload = match target {
                 Some(Target::Ssh { host: ssh_host, .. }) => {
@@ -234,10 +214,12 @@ impl WorkspaceHost {
     }
 
     /// Stop the running daemon on the active host cleanly.
-    pub async fn daemon_stop() -> Result<(), String> {
+    pub async fn daemon_stop(workspace: u32) -> Result<(), String> {
         blocking(move || {
-            let target = active_target().ok();
-            drop_all_connections(Some("Daemon stopped".into()));
+            let target = at(workspace).target().ok();
+            if let Some(target) = &target {
+                drop_connections_to(target, "Daemon stopped");
+            }
             match target {
                 Some(Target::Ssh { host, .. }) => {
                     let _ = stop_ssh_daemon(&host).map_err(|error| format!("{error:#}"))?;
@@ -258,10 +240,10 @@ impl WorkspaceHost {
     }
 
     /// Restart the daemon on the active host and reopen the workspace.
-    pub async fn daemon_restart() -> Result<String, String> {
+    pub async fn daemon_restart(workspace: u32) -> Result<String, String> {
         blocking(move || {
-            let target = active_target()?;
-            drop_all_connections(Some("Restarting daemon".into()));
+            let target = at(workspace).target()?;
+            drop_connections_to(&target, "Restarting daemon");
             match &target {
                 Target::Ssh { host, .. } => {
                     let _ = restart_ssh_daemon(host).map_err(|error| format!("{error:#}"))?;
@@ -275,16 +257,16 @@ impl WorkspaceHost {
                         .map_err(|error| format!("{error:#}"))?;
                 }
             }
-            open_workspace(false, true)
+            open_workspace(workspace, false, true)
         })
         .await
         .map_err(|error| error.to_string())?
     }
 
     /// List entries in a workspace-relative directory.
-    pub async fn list(path: String) -> Result<String, String> {
+    pub async fn list(workspace: u32, path: String) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::List { path }, |response| match response {
+            with_client_request(workspace, Request::List { path }, |response| match response {
                 Response::Listed { entries } => {
                     serde_json::to_string(&entries).map_err(|error| error.to_string())
                 }
@@ -296,9 +278,9 @@ impl WorkspaceHost {
     }
 
     /// List several folders in one request, as `[{path, entries?, error?}]`.
-    pub async fn list_many(paths: Vec<String>) -> Result<String, String> {
+    pub async fn list_many(workspace: u32, paths: Vec<String>) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::ListMany { paths }, |response| match response {
+            with_client_request(workspace, Request::ListMany { paths }, |response| match response {
                 Response::ListedMany { listings } => {
                     serde_json::to_string(&listings).map_err(|error| error.to_string())
                 }
@@ -310,9 +292,10 @@ impl WorkspaceHost {
     }
 
     /// Rename a workspace entry. `overwrite` replaces an existing file.
-    pub async fn explorer_rename(from: String, to: String, overwrite: bool) -> Result<(), String> {
+    pub async fn explorer_rename(workspace: u32, from: String, to: String, overwrite: bool) -> Result<(), String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::ExplorerRename {
                     from,
                     to,
@@ -329,9 +312,10 @@ impl WorkspaceHost {
     }
 
     /// Delete a workspace entry.
-    pub async fn explorer_delete(path: String) -> Result<(), String> {
+    pub async fn explorer_delete(workspace: u32, path: String) -> Result<(), String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::ExplorerDelete { path },
                 |response| match response {
                     Response::Ok => Ok(()),
@@ -344,9 +328,9 @@ impl WorkspaceHost {
     }
 
     /// Create an empty file, or a folder when `directory` is set.
-    pub async fn explorer_create(path: String, directory: bool) -> Result<(), String> {
+    pub async fn explorer_create(workspace: u32, path: String, directory: bool) -> Result<(), String> {
         blocking(move || {
-            with_client_request(Request::ExplorerCreate { path, directory }, |response| {
+            with_client_request(workspace, Request::ExplorerCreate { path, directory }, |response| {
                 match response {
                     Response::Ok => Ok(()),
                     _ => Err("Unexpected create response".into()),
@@ -358,9 +342,9 @@ impl WorkspaceHost {
     }
 
     /// Read a workspace-relative UTF-8 file.
-    pub async fn read(path: String) -> Result<String, String> {
+    pub async fn read(workspace: u32, path: String) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::Read { path }, |response| match response {
+            with_client_request(workspace, Request::Read { path }, |response| match response {
                 Response::File { text } => Ok(text),
                 _ => Err("Unexpected file response".into()),
             })
@@ -372,7 +356,7 @@ impl WorkspaceHost {
     /// A block request (`block_kinds`, `block_list`, `block_describe`,
     /// `block_new`, `block_call`, `layout_get`, `layout_set`) as JSON, and the
     /// daemon's answer as JSON. Other requests are refused.
-    pub async fn block_request(request_json: String) -> Result<String, String> {
+    pub async fn block_request(workspace: u32, request_json: String) -> Result<String, String> {
         blocking(move || {
             let request: Request =
                 serde_json::from_str(&request_json).map_err(|error| error.to_string())?;
@@ -388,7 +372,7 @@ impl WorkspaceHost {
             ) {
                 return Err("only block requests go through block_request".into());
             }
-            with_client_request(request, |response| {
+            with_client_request(workspace, request, |response| {
                 serde_json::to_string(&response).map_err(|error| error.to_string())
             })
         })
@@ -399,50 +383,42 @@ impl WorkspaceHost {
     /// Connect to another host's workspace (a local path or `host:path`)
     /// beside this window's own, and list its root:
     /// `{target, root, host, entries}`.
-    pub async fn peer_open(target: String) -> Result<String, String> {
-        blocking(move || crate::peers::open(&target))
+    pub async fn peer_open(workspace: u32, target: String) -> Result<String, String> {
+        blocking(move || crate::peers::open(workspace, &target))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Close another host's connection.
-    pub async fn peer_close(target: String) -> Result<(), String> {
-        blocking(move || crate::peers::close(&target))
+    pub async fn peer_close(workspace: u32, target: String) -> Result<(), String> {
+        blocking(move || crate::peers::close(workspace, &target))
             .await
             .map_err(|error| error.to_string())?
     }
 
-    /// The other hosts open in this window, as a JSON list of targets.
-    pub async fn peer_targets() -> Result<String, String> {
-        blocking(move || {
-            serde_json::to_string(&crate::peers::targets()?).map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
     /// List a folder on another host ("" is this window's own).
-    pub async fn peer_list(target: String, path: String) -> Result<String, String> {
-        blocking(move || crate::peers::list(&target, &path))
+    pub async fn peer_list(workspace: u32, target: String, path: String) -> Result<String, String> {
+        blocking(move || crate::peers::list(workspace, &target, &path))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Stat a file on another host ("" is this window's own).
-    pub async fn peer_stat(target: String, path: String) -> Result<String, String> {
-        blocking(move || crate::peers::stat(&target, &path))
+    pub async fn peer_stat(workspace: u32, target: String, path: String) -> Result<String, String> {
+        blocking(move || crate::peers::stat(workspace, &target, &path))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Read a page of a file on another host, as `fs_read_range` does.
     pub async fn peer_read_range(
+        workspace: u32,
         target: String,
         path: String,
         offset: u64,
         len: u64,
     ) -> Result<String, String> {
-        blocking(move || crate::peers::read_range(&target, &path, offset, len))
+        blocking(move || crate::peers::read_range(workspace, &target, &path, offset, len))
             .await
             .map_err(|error| error.to_string())?
     }
@@ -450,40 +426,42 @@ impl WorkspaceHost {
     /// Copy a file or folder from one host to another ("" is this window's
     /// own); nothing on the destination is replaced. `{files, bytes}`.
     pub async fn peer_copy(
+        workspace: u32,
         from: String,
         from_path: String,
         to: String,
         to_path: String,
     ) -> Result<String, String> {
-        blocking(move || crate::peers::copy(&from, &from_path, &to, &to_path))
+        blocking(move || crate::peers::copy(workspace, &from, &from_path, &to, &to_path))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Copy a file from this computer (a file manager drop) to a host.
     pub async fn copy_local_file(
+        workspace: u32,
         local_path: String,
         to: String,
         to_path: String,
     ) -> Result<String, String> {
-        blocking(move || crate::peers::copy_local(&local_path, &to, &to_path))
+        blocking(move || crate::peers::copy_local(workspace, &local_path, &to, &to_path))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Ports that programs in this workspace's terminals listen on:
     /// `[{port, address, pid, command, pty}]`.
-    pub async fn listening_ports() -> Result<String, String> {
-        blocking(crate::forward::listening_ports)
+    pub async fn listening_ports(workspace: u32) -> Result<String, String> {
+        blocking(move || crate::forward::listening_ports(workspace))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// The permission requests the workspace's agent sessions wait on, as
     /// JSON `PendingPrompt`s. Any window may answer one with `agent_permission`.
-    pub async fn prompt_list() -> Result<String, String> {
-        blocking(|| {
-            with_client_request(Request::PromptList, |response| match response {
+    pub async fn prompt_list(workspace: u32) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(workspace, Request::PromptList, |response| match response {
                 Response::Prompts { prompts } => {
                     serde_json::to_string(&prompts).map_err(|error| error.to_string())
                 }
@@ -496,9 +474,9 @@ impl WorkspaceHost {
 
     /// The files the workspace's agent sessions read or edited in the last
     /// 15 minutes: `{now_ms, touches}`.
-    pub async fn agent_touches() -> Result<String, String> {
-        blocking(|| {
-            with_client_request(Request::AgentTouches, |response| match response {
+    pub async fn agent_touches(workspace: u32) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(workspace, Request::AgentTouches, |response| match response {
                 Response::AgentTouches { .. } => {
                     serde_json::to_string(&response).map_err(|error| error.to_string())
                 }
@@ -512,7 +490,7 @@ impl WorkspaceHost {
     /// Tell the daemon which block kinds this window serves and which it shows
     /// now (`{kinds, blocks}` as JSON), so agents and the CLI can list and
     /// call them.
-    pub async fn window_blocks(report: String) -> Result<(), String> {
+    pub async fn window_blocks(workspace: u32, report: String) -> Result<(), String> {
         #[derive(serde::Deserialize)]
         struct Report {
             kinds: Vec<outpost_protocol::BlockKindInfo>,
@@ -521,6 +499,7 @@ impl WorkspaceHost {
         let report: Report = serde_json::from_str(&report).map_err(|error| error.to_string())?;
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::WindowBlocks {
                     kinds: report.kinds,
                     blocks: report.blocks,
@@ -536,9 +515,9 @@ impl WorkspaceHost {
     }
 
     /// Tell the daemon what the explorer has selected, for agents that ask.
-    pub async fn selection_set(paths: Vec<String>) -> Result<(), String> {
+    pub async fn selection_set(workspace: u32, paths: Vec<String>) -> Result<(), String> {
         blocking(move || {
-            with_client_request(Request::SelectionSet { paths }, |response| match response {
+            with_client_request(workspace, Request::SelectionSet { paths }, |response| match response {
                 Response::Ok => Ok(()),
                 _ => Err("Unexpected selection response".into()),
             })
@@ -549,30 +528,30 @@ impl WorkspaceHost {
 
     /// Make a workspace port reachable from this computer (an SSH tunnel for a
     /// remote workspace): `{port, local_port, url, tunnel}`.
-    pub async fn forward_port(port: u32) -> Result<String, String> {
-        blocking(move || crate::forward::forward(u16::try_from(port).map_err(|_| "bad port")?))
+    pub async fn forward_port(workspace: u32, port: u32) -> Result<String, String> {
+        blocking(move || crate::forward::forward(workspace, u16::try_from(port).map_err(|_| "bad port")?))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Stop the tunnel of a forwarded port.
-    pub async fn stop_forward(port: u32) -> Result<(), String> {
-        blocking(move || crate::forward::stop(u16::try_from(port).map_err(|_| "bad port")?))
+    pub async fn stop_forward(workspace: u32, port: u32) -> Result<(), String> {
+        blocking(move || crate::forward::stop(workspace, u16::try_from(port).map_err(|_| "bad port")?))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// The ports with a running tunnel, as `[[port, local_port]]`.
-    pub async fn port_tunnels() -> Result<String, String> {
-        blocking(crate::forward::tunnels)
+    pub async fn port_tunnels(workspace: u32) -> Result<String, String> {
+        blocking(move || crate::forward::tunnels(workspace))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// List a zip or tar archive's members: `{entries: [{path, kind, size}], truncated}`.
-    pub async fn fs_archive_list(path: String) -> Result<String, String> {
+    pub async fn fs_archive_list(workspace: u32, path: String) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::ArchiveList { path }, |response| match response {
+            with_client_request(workspace, Request::ArchiveList { path }, |response| match response {
                 Response::ArchiveEntries { .. } => {
                     serde_json::to_string(&response).map_err(|error| error.to_string())
                 }
@@ -585,6 +564,7 @@ impl WorkspaceHost {
 
     /// Read a page of an archive member, as `fs_read_range` does for a file.
     pub async fn fs_archive_read(
+        workspace: u32,
         path: String,
         member: String,
         offset: u64,
@@ -592,6 +572,7 @@ impl WorkspaceHost {
     ) -> Result<String, String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::ArchiveRead {
                     path,
                     member,
@@ -612,12 +593,13 @@ impl WorkspaceHost {
 
     /// Copy an archive member to a new workspace file.
     pub async fn fs_archive_extract(
+        workspace: u32,
         path: String,
         member: String,
         dest: String,
     ) -> Result<(), String> {
         blocking(move || {
-            with_client_request(Request::ArchiveExtract { path, member, dest }, |response| {
+            with_client_request(workspace, Request::ArchiveExtract { path, member, dest }, |response| {
                 match response {
                     Response::Ok => Ok(()),
                     _ => Err("Unexpected extract response".into()),
@@ -629,9 +611,9 @@ impl WorkspaceHost {
     }
 
     /// Stat a workspace file and sniff what it holds (`FsStat` as JSON).
-    pub async fn fs_stat(path: String) -> Result<String, String> {
+    pub async fn fs_stat(workspace: u32, path: String) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::FsStat { path }, |response| match response {
+            with_client_request(workspace, Request::FsStat { path }, |response| match response {
                 Response::FsStat(stat) => {
                     serde_json::to_string(&stat).map_err(|error| error.to_string())
                 }
@@ -644,9 +626,9 @@ impl WorkspaceHost {
 
     /// Read `len` bytes of a workspace file from `offset`, binary-safe:
     /// `{offset, data, size, eof}` with `data` in base64.
-    pub async fn fs_read_range(path: String, offset: u64, len: u64) -> Result<String, String> {
+    pub async fn fs_read_range(workspace: u32, path: String, offset: u64, len: u64) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::FsReadRange { path, offset, len }, |response| {
+            with_client_request(workspace, Request::FsReadRange { path, offset, len }, |response| {
                 match response {
                     Response::FsRange { .. } => {
                         serde_json::to_string(&response).map_err(|error| error.to_string())
@@ -661,7 +643,7 @@ impl WorkspaceHost {
 
     /// Read a whole workspace image (at most 32 MiB) as `{uri, width, height,
     /// mime}` for an `Image` element; SVG comes back drawn as a PNG.
-    pub async fn fs_image(path: String, mime: String) -> Result<String, String> {
+    pub async fn fs_image(workspace: u32, path: String, mime: String) -> Result<String, String> {
         blocking(move || {
             let mut bytes = Vec::new();
             loop {
@@ -671,7 +653,7 @@ impl WorkspaceHost {
                     offset,
                     len: outpost_protocol::FS_RANGE_LIMIT,
                 };
-                let done = with_client_request(request, |response| match response {
+                let done = with_client_request(workspace, request, |response| match response {
                     Response::FsRange {
                         data, size, eof, ..
                     } => {
@@ -698,21 +680,22 @@ impl WorkspaceHost {
     /// `image.<extension>` or `image-<n>.<extension>`, on the daemon's host.
     /// Returns its workspace path.
     pub async fn fs_save_image(
+        workspace: u32,
         folder: String,
         extension: String,
         data: Vec<u8>,
     ) -> Result<String, String> {
-        blocking(move || crate::paste::save_image(&folder, &extension, &data))
+        blocking(move || crate::paste::save_image(workspace, &folder, &extension, &data))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// A hex dump of `len` bytes (at most 64 KiB) from `offset`:
     /// `{offset, size, eof, lines: [{offset, hex, ascii}]}`.
-    pub async fn fs_hex(path: String, offset: u64, len: u64) -> Result<String, String> {
+    pub async fn fs_hex(workspace: u32, path: String, offset: u64, len: u64) -> Result<String, String> {
         let len = len.min(64 * 1024);
         blocking(move || {
-            with_client_request(Request::FsReadRange { path, offset, len }, |response| {
+            with_client_request(workspace, Request::FsReadRange { path, offset, len }, |response| {
                 match response {
                     Response::FsRange {
                         offset,
@@ -737,6 +720,7 @@ impl WorkspaceHost {
     /// A page of at most `rows` rows of a delimited file from `offset`, which
     /// must be a row start: `{offset, next, size, eof, rows}`.
     pub async fn fs_table(
+        workspace: u32,
         path: String,
         offset: u64,
         rows: u32,
@@ -761,7 +745,7 @@ impl WorkspaceHost {
                     offset: offset + text.len() as u64,
                     len: CHUNK,
                 };
-                with_client_request(request, |response| match response {
+                with_client_request(workspace, request, |response| match response {
                     Response::FsRange {
                         data,
                         size: s,
@@ -792,106 +776,23 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
-    /// Read the local desktop client configuration.
-    pub async fn client_config() -> Result<String, String> {
-        blocking(move || {
-            let payload = read_client_config_at(client_config_path().as_deref())?;
-            serde_json::to_string(&payload).map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Draw a Mermaid diagram as `{uri, width, height}`: a PNG data URI and its
-    /// size in points. `palette` is the window's colors as JSON.
-    pub async fn render_mermaid(source: String, palette: String) -> Result<String, String> {
-        blocking(move || {
-            let palette = serde_json::from_str(&palette).unwrap_or_default();
-            let diagram = crate::mermaid::render_guarded(&source, &palette)?;
-            serde_json::to_string(&diagram).map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// The WSL distributions of this computer, for opening a folder in one.
-    pub async fn wsl_distributions() -> Result<Vec<String>, String> {
-        blocking(outpost::hosts::distributions).await.map_err(|error| error.to_string())
-    }
-
-    /// Whether outpost has never run here: neither its settings nor its state
-    /// are on disk yet.
-    pub fn first_launch() -> bool {
-        let there = |path: Option<std::path::PathBuf>| path.is_none_or(|path| path.exists());
-        !there(client_config_path()) && !there(crate::config::client_state_path())
-    }
-
-    /// Saved `theme` name from the client config. Missing values are empty.
-    pub fn client_theme() -> String {
-        read_client_theme_at(client_config_path().as_deref())
-    }
-
-    /// Saved `appearance.uiZoom` in percent, for a window that opens at its
-    /// size instead of growing once its settings are read.
-    pub fn client_ui_zoom() -> f64 {
-        read_client_ui_zoom_at(client_config_path().as_deref())
-    }
-
-    /// Whether the plus key of the number pad is down without Shift. Windows
-    /// reports that key to shortcuts as Shift and the other plus key.
-    pub fn number_pad_plus() -> bool {
-        crate::keys::number_pad_plus()
-    }
-
-    /// Saved `locale` from the client config. Missing values are `auto`.
-    pub fn client_locale() -> String {
-        read_client_locale_at(client_config_path().as_deref())
-    }
-
-    /// Process locale: `LC_ALL`, then `LC_MESSAGES`, then `LANG`. Windows returns `en`.
-    pub fn process_locale() -> String {
-        read_process_locale()
-    }
-
-    /// Read `themes/*.json` from the client config directory as `[{file, text}]`.
-    pub fn theme_files() -> Result<String, String> {
-        let files = read_theme_files_at(client_config_path().as_deref())?;
-        serde_json::to_string(&files).map_err(|error| error.to_string())
-    }
-
-    /// Keeps a package's theme beside the user's own, so that this window
-    /// starts with it whatever host it opens.
-    pub fn save_theme_file(file: String, text: String) -> Result<(), String> {
-        write_theme_file_at(client_config_path().as_deref(), &file, &text)
-    }
-
-    /// Validate and write the local desktop client configuration.
-    pub async fn client_config_update(json: String) -> Result<String, String> {
-        blocking(move || {
-            let payload = write_client_config_at(client_config_path().as_deref(), json)?;
-            serde_json::to_string(&payload).map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
     /// Read the daemon configuration JSON and file path.
-    pub async fn daemon_config() -> Result<String, String> {
-        blocking(move || daemon_config_request(Request::DaemonConfig))
+    pub async fn daemon_config(workspace: u32) -> Result<String, String> {
+        blocking(move || daemon_config_request(workspace, Request::DaemonConfig))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Update and reload the daemon configuration JSON without restarting the daemon.
-    pub async fn daemon_config_update(json: String) -> Result<String, String> {
-        blocking(move || daemon_config_request(Request::DaemonConfigUpdate { json }))
+    pub async fn daemon_config_update(workspace: u32, json: String) -> Result<String, String> {
+        blocking(move || daemon_config_request(workspace, Request::DaemonConfigUpdate { json }))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Reload the daemon configuration from disk without restarting the daemon.
-    pub async fn daemon_reload() -> Result<String, String> {
-        blocking(move || daemon_config_request(Request::DaemonReload))
+    pub async fn daemon_reload(workspace: u32) -> Result<String, String> {
+        blocking(move || daemon_config_request(workspace, Request::DaemonReload))
             .await
             .map_err(|error| error.to_string())?
     }
@@ -900,7 +801,7 @@ impl WorkspaceHost {
     /// session hook; `action` "install" or "remove" changes that. JSON with
     /// `agents` (`name`, `present`, `skill_path`, `skill`, `hook_path`, `hook`)
     /// and `changed`.
-    pub async fn agent_setup(action: String) -> Result<String, String> {
+    pub async fn agent_setup(workspace: u32, action: String) -> Result<String, String> {
         blocking(move || {
             let action = match action.as_str() {
                 "status" => outpost_protocol::AgentSetupAction::Status,
@@ -908,7 +809,7 @@ impl WorkspaceHost {
                 "remove" => outpost_protocol::AgentSetupAction::Remove,
                 other => return Err(format!("unknown agent setup action {other}")),
             };
-            with_client_request(Request::AgentSetup { action }, |response| match response {
+            with_client_request(workspace, Request::AgentSetup { action }, |response| match response {
                 Response::AgentSetup { .. } => {
                     serde_json::to_string(&response).map_err(|error| error.to_string())
                 }
@@ -920,23 +821,23 @@ impl WorkspaceHost {
     }
 
     /// Read the open workspace's .outpost/settings.json file.
-    pub async fn workspace_config() -> Result<String, String> {
-        blocking(move || workspace_config_request(Request::WorkspaceConfig))
+    pub async fn workspace_config(workspace: u32) -> Result<String, String> {
+        blocking(move || workspace_config_request(workspace, Request::WorkspaceConfig))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Update the open workspace's .outpost/settings.json file.
-    pub async fn workspace_config_update(json: String) -> Result<String, String> {
-        blocking(move || workspace_config_request(Request::WorkspaceConfigUpdate { json }))
+    pub async fn workspace_config_update(workspace: u32, json: String) -> Result<String, String> {
+        blocking(move || workspace_config_request(workspace, Request::WorkspaceConfigUpdate { json }))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Read the trust choice and detected environment for the open workspace.
-    pub async fn workspace_trust() -> Result<String, String> {
+    pub async fn workspace_trust(workspace: u32) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::WorkspaceTrust, |response| match response {
+            with_client_request(workspace, Request::WorkspaceTrust, |response| match response {
                 Response::WorkspaceTrust { .. } => {
                     serde_json::to_string(&response).map_err(|error| error.to_string())
                 }
@@ -948,7 +849,7 @@ impl WorkspaceHost {
     }
 
     /// Remember a trust choice for the open workspace root.
-    pub async fn workspace_trust_set(choice: String) -> Result<String, String> {
+    pub async fn workspace_trust_set(workspace: u32, choice: String) -> Result<String, String> {
         let choice = match choice.as_str() {
             "trusted" => outpost_protocol::TrustChoice::Trusted,
             "blocked" => outpost_protocol::TrustChoice::Blocked,
@@ -957,6 +858,7 @@ impl WorkspaceHost {
         };
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::WorkspaceTrustSet { choice },
                 |response| match response {
                     Response::WorkspaceTrust { .. } => {
@@ -971,51 +873,51 @@ impl WorkspaceHost {
     }
 
     /// The packages of this host and the open workspace, with their kinds.
-    pub async fn list_packages() -> Result<String, String> {
-        blocking(move || package_reply(Request::PackageList))
+    pub async fn list_packages(workspace: u32) -> Result<String, String> {
+        blocking(move || package_reply(workspace, Request::PackageList))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Turn one package on or off in the open workspace.
-    pub async fn set_package_enabled(id: String, enabled: bool) -> Result<String, String> {
-        blocking(move || package_reply(Request::SetPackageEnabled { id, enabled }))
+    pub async fn set_package_enabled(workspace: u32, id: String, enabled: bool) -> Result<String, String> {
+        blocking(move || package_reply(workspace, Request::SetPackageEnabled { id, enabled }))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Remove a package that was installed.
-    pub async fn uninstall_package(id: String) -> Result<String, String> {
-        blocking(move || package_reply(Request::UninstallPackage { id }))
+    pub async fn uninstall_package(workspace: u32, id: String) -> Result<String, String> {
+        blocking(move || package_reply(workspace, Request::UninstallPackage { id }))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// A package's settings: `{id, values, secrets_set}`.
-    pub async fn package_settings(id: String) -> Result<String, String> {
-        blocking(move || package_reply(Request::PackageSettings { id }))
+    pub async fn package_settings(workspace: u32, id: String) -> Result<String, String> {
+        blocking(move || package_reply(workspace, Request::PackageSettings { id }))
             .await
             .map_err(|error| error.to_string())?
     }
 
     /// Change a package's settings from a JSON object of key to value (null
     /// clears one).
-    pub async fn set_package_settings(id: String, values: String) -> Result<String, String> {
+    pub async fn set_package_settings(workspace: u32, id: String, values: String) -> Result<String, String> {
         blocking(move || {
             let values: std::collections::BTreeMap<String, serde_json::Value> =
                 serde_json::from_str(&values).map_err(|error| error.to_string())?;
-            package_reply(Request::SetPackageSettings { id, values })
+            package_reply(workspace, Request::SetPackageSettings { id, values })
         })
         .await
         .map_err(|error| error.to_string())?
     }
 
     /// One step on a large file: `op` is a `LargeOp` as JSON. Returns the `large` response.
-    pub async fn large(doc: u64, op: String) -> Result<String, String> {
+    pub async fn large(workspace: u32, doc: u64, op: String) -> Result<String, String> {
         let op: outpost_protocol::LargeOp =
             serde_json::from_str(&op).map_err(|error| error.to_string())?;
         blocking(move || {
-            with_client_request(Request::Large { doc, op }, |response| match response {
+            with_client_request(workspace, Request::Large { doc, op }, |response| match response {
                 Response::Large { .. } => {
                     serde_json::to_string(&response).map_err(|error| error.to_string())
                 }
@@ -1027,32 +929,33 @@ impl WorkspaceHost {
     }
 
     /// Open or recover a revisioned workspace buffer.
-    pub async fn buffer_open(path: String) -> Result<String, String> {
-        buffer_request(Request::BufferOpen { path }).await
+    pub async fn buffer_open(workspace: u32, path: String) -> Result<String, String> {
+        buffer_request(workspace, Request::BufferOpen { path }).await
     }
 
     /// List the workspace's recoverable draft paths.
-    pub async fn buffer_drafts() -> Result<String, String> {
-        buffer_request(Request::BufferDrafts).await
+    pub async fn buffer_drafts(workspace: u32) -> Result<String, String> {
+        buffer_request(workspace, Request::BufferDrafts).await
     }
 
     /// Replace the acknowledged revision with the editor's text.
-    pub async fn buffer_edit(path: String, revision: u64, text: String) -> Result<String, String> {
-        buffer_edit_request(path, revision, text).await
+    pub async fn buffer_edit(workspace: u32, path: String, revision: u64, text: String) -> Result<String, String> {
+        buffer_edit_request(workspace, path, revision, text).await
     }
 
     /// Write the accepted revision to disk.
-    pub async fn buffer_save(path: String, revision: u64) -> Result<String, String> {
-        buffer_request(Request::BufferSave { path, revision }).await
+    pub async fn buffer_save(workspace: u32, path: String, revision: u64) -> Result<String, String> {
+        buffer_request(workspace, Request::BufferSave { path, revision }).await
     }
 
     /// Read the file again with `encoding` and replace the buffer text.
     pub async fn buffer_reload_as(
+        workspace: u32,
         path: String,
         revision: u64,
         encoding: String,
     ) -> Result<String, String> {
-        buffer_request(Request::BufferReloadAs {
+        buffer_request(workspace, Request::BufferReloadAs {
             path,
             revision,
             encoding,
@@ -1062,13 +965,14 @@ impl WorkspaceHost {
 
     /// Change the encoding, BOM, or line ending used the next time the buffer is saved.
     pub async fn buffer_set_format(
+        workspace: u32,
         path: String,
         revision: u64,
         encoding: Option<String>,
         bom: Option<bool>,
         eol: Option<String>,
     ) -> Result<String, String> {
-        buffer_request(Request::BufferSetFormat {
+        buffer_request(workspace, Request::BufferSetFormat {
             path,
             revision,
             encoding,
@@ -1080,6 +984,7 @@ impl WorkspaceHost {
 
     /// Inspect the disk or resolve a conflict at a known revision.
     pub async fn buffer_refresh(
+        workspace: u32,
         path: String,
         action: String,
         revision: Option<u64>,
@@ -1090,7 +995,7 @@ impl WorkspaceHost {
             "keep" => BufferRefreshAction::Keep,
             _ => return Err("Unknown buffer refresh action".into()),
         };
-        buffer_request(Request::BufferRefresh {
+        buffer_request(workspace, Request::BufferRefresh {
             path,
             action,
             revision,
@@ -1100,6 +1005,7 @@ impl WorkspaceHost {
 
     /// Request a feature from the daemon's language servers for a buffer revision.
     pub async fn lsp_request(
+        workspace: u32,
         path: String,
         language: String,
         revision: u64,
@@ -1113,7 +1019,7 @@ impl WorkspaceHost {
             .zip(character)
             .map(|(line, character)| LspPosition { line, character });
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspRequest {
                 path,
                 language,
@@ -1126,29 +1032,30 @@ impl WorkspaceHost {
     }
 
     /// Read diagnostics reported across workspace files.
-    pub async fn lsp_workspace_diagnostics() -> Result<String, String> {
-        background_request(&LANGUAGE_CLIENT, Request::LspWorkspaceDiagnostics).await
+    pub async fn lsp_workspace_diagnostics(workspace: u32) -> Result<String, String> {
+        background_request(workspace, Lane::Language, Request::LspWorkspaceDiagnostics).await
     }
 
     /// Resolve a language-server file URI to a file in the open workspace.
-    pub async fn lsp_resolve(uri: String) -> Result<String, String> {
-        background_request(&LANGUAGE_CLIENT, Request::LspResolve { uri }).await
+    pub async fn lsp_resolve(workspace: u32, uri: String) -> Result<String, String> {
+        background_request(workspace, Lane::Language, Request::LspResolve { uri }).await
     }
 
     /// Resolve a JSON array of language-server file URIs against the open workspace.
-    pub async fn lsp_resolve_many(uris_json: String) -> Result<String, String> {
+    pub async fn lsp_resolve_many(workspace: u32, uris_json: String) -> Result<String, String> {
         let uris: Vec<String> =
             serde_json::from_str(&uris_json).map_err(|error| error.to_string())?;
-        background_request(&LANGUAGE_CLIENT, Request::LspResolveMany { uris }).await
+        background_request(workspace, Lane::Language, Request::LspResolveMany { uris }).await
     }
 
     /// Query matching workspace symbol providers across the open workspace.
     pub async fn lsp_workspace_symbols(
+        workspace: u32,
         query: String,
         language: Option<String>,
     ) -> Result<String, String> {
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspWorkspaceSymbols { query, language },
         )
         .await
@@ -1156,6 +1063,7 @@ impl WorkspaceHost {
 
     /// Ask matching language servers whether rename is allowed and get its range/placeholder.
     pub async fn lsp_prepare_rename(
+        workspace: u32,
         path: String,
         language: String,
         revision: u64,
@@ -1163,7 +1071,7 @@ impl WorkspaceHost {
         character: u32,
     ) -> Result<String, String> {
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspPrepareRename {
                 path,
                 language,
@@ -1176,6 +1084,7 @@ impl WorkspaceHost {
 
     /// Ask matching language servers to compute a workspace edit renaming the symbol at `(line, character)`.
     pub async fn lsp_rename(
+        workspace: u32,
         path: String,
         language: String,
         revision: u64,
@@ -1184,7 +1093,7 @@ impl WorkspaceHost {
         new_name: String,
     ) -> Result<String, String> {
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspRename {
                 path,
                 language,
@@ -1199,6 +1108,7 @@ impl WorkspaceHost {
     /// Ask matching language servers for code actions with diagnostics and an optional kind filter.
     #[allow(clippy::too_many_arguments)]
     pub async fn lsp_code_actions(
+        workspace: u32,
         path: String,
         language: String,
         revision: u64,
@@ -1212,7 +1122,7 @@ impl WorkspaceHost {
         let diagnostics: Vec<serde_json::Value> =
             serde_json::from_str(&diagnostics_json).map_err(|error| error.to_string())?;
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspCodeActions {
                 path,
                 language,
@@ -1234,13 +1144,14 @@ impl WorkspaceHost {
 
     /// Resolve a deferred code action on `server`.
     pub async fn lsp_code_action_resolve(
+        workspace: u32,
         server: String,
         action_json: String,
     ) -> Result<String, String> {
         let action: serde_json::Value =
             serde_json::from_str(&action_json).map_err(|error| error.to_string())?;
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspCodeActionResolve { server, action },
         )
         .await
@@ -1248,6 +1159,7 @@ impl WorkspaceHost {
 
     /// Execute a language server command on `server`, applying any server-sent workspace edits transactionally.
     pub async fn lsp_execute_command(
+        workspace: u32,
         server: String,
         command: String,
         arguments_json: String,
@@ -1258,7 +1170,7 @@ impl WorkspaceHost {
         let known_revisions: Vec<BufferRevision> =
             serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspExecuteCommand {
                 server,
                 command,
@@ -1271,6 +1183,7 @@ impl WorkspaceHost {
 
     /// Validate a WorkspaceEdit JSON against open buffer revisions and disk state and generate per-file diff previews.
     pub async fn lsp_workspace_edit_preview(
+        workspace: u32,
         title: Option<String>,
         edit_json: String,
         known_revisions_json: String,
@@ -1280,7 +1193,7 @@ impl WorkspaceHost {
         let known_revisions: Vec<BufferRevision> =
             serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspWorkspaceEditPreview {
                 title,
                 edit,
@@ -1292,13 +1205,14 @@ impl WorkspaceHost {
 
     /// Apply a previously previewed workspace edit transactionally after re-checking open buffer revisions and disk state.
     pub async fn lsp_workspace_edit_apply(
+        workspace: u32,
         proposal_id: String,
         known_revisions_json: String,
     ) -> Result<String, String> {
         let known_revisions: Vec<BufferRevision> =
             serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspWorkspaceEditApply {
                 proposal_id,
                 known_revisions,
@@ -1308,23 +1222,23 @@ impl WorkspaceHost {
     }
 
     /// Discard a pending workspace edit proposal.
-    pub async fn lsp_workspace_edit_cancel(proposal_id: String) -> Result<String, String> {
+    pub async fn lsp_workspace_edit_cancel(workspace: u32, proposal_id: String) -> Result<String, String> {
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspWorkspaceEditCancel { proposal_id },
         )
         .await
     }
 
     /// Inspect status of configured language servers for the open workspace.
-    pub async fn lsp_server_status() -> Result<String, String> {
-        background_request(&LANGUAGE_CLIENT, Request::LspServerStatus).await
+    pub async fn lsp_server_status(workspace: u32) -> Result<String, String> {
+        background_request(workspace, Lane::Language, Request::LspServerStatus).await
     }
 
     /// Fetch bounded logs captured from a configured language server.
-    pub async fn lsp_server_logs(server: String, tail: Option<u32>) -> Result<String, String> {
+    pub async fn lsp_server_logs(workspace: u32, server: String, tail: Option<u32>) -> Result<String, String> {
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspServerLogs {
                 server,
                 tail: tail.map(|value| value as usize),
@@ -1334,7 +1248,7 @@ impl WorkspaceHost {
     }
 
     /// Start, stop, or restart an individual configured language server.
-    pub async fn lsp_server_control(server: String, action: String) -> Result<String, String> {
+    pub async fn lsp_server_control(workspace: u32, server: String, action: String) -> Result<String, String> {
         let action = match action.as_str() {
             "start" => LspServerAction::Start,
             "stop" => LspServerAction::Stop,
@@ -1342,25 +1256,26 @@ impl WorkspaceHost {
             _ => return Err("Unknown language server control action".into()),
         };
         background_request(
-            &LANGUAGE_CLIENT,
+            workspace, Lane::Language,
             Request::LspServerControl { server, action },
         )
         .await
     }
 
     /// Find workspace paths by name or fuzzy path match.
-    pub async fn quick_open(query: String, limit: u16) -> Result<String, String> {
-        background_request(&SEARCH_CLIENT, Request::QuickOpen { query, limit }).await
+    pub async fn quick_open(workspace: u32, query: String, limit: u16) -> Result<String, String> {
+        background_request(workspace, Lane::Search, Request::QuickOpen { query, limit }).await
     }
 
     /// Search bounded workspace file contents on the daemon host.
-    pub async fn workspace_search(query: String, limit: u16) -> Result<String, String> {
-        background_request(&SEARCH_CLIENT, Request::WorkspaceSearch { query, limit }).await
+    pub async fn workspace_search(workspace: u32, query: String, limit: u16) -> Result<String, String> {
+        background_request(workspace, Lane::Search, Request::WorkspaceSearch { query, limit }).await
     }
 
     /// Search workspace file contents and open buffers with options, globs, and cancellation ID.
     #[allow(clippy::too_many_arguments)]
     pub async fn workspace_search_query(
+        workspace: u32,
         search_id: Option<String>,
         query: String,
         limit: u16,
@@ -1376,7 +1291,7 @@ impl WorkspaceHost {
         let exclude: Vec<String> =
             serde_json::from_str(&exclude_json).map_err(|error| error.to_string())?;
         background_request(
-            &SEARCH_CLIENT,
+            workspace, Lane::Search,
             Request::WorkspaceSearchQuery {
                 search_id,
                 query,
@@ -1393,9 +1308,9 @@ impl WorkspaceHost {
     }
 
     /// Cancel an active daemon-side workspace search.
-    pub async fn workspace_search_cancel(search_id: String) -> Result<(), String> {
+    pub async fn workspace_search_cancel(workspace: u32, search_id: String) -> Result<(), String> {
         background_request(
-            &SEARCH_CANCEL_CLIENT,
+            workspace, Lane::Cancel,
             Request::WorkspaceSearchCancel { search_id },
         )
         .await
@@ -1405,6 +1320,7 @@ impl WorkspaceHost {
     /// Compute a revision-checked preview for replacing across workspace files and open buffers.
     #[allow(clippy::too_many_arguments)]
     pub async fn workspace_replace_preview(
+        workspace: u32,
         query: String,
         replacement: String,
         case_sensitive: bool,
@@ -1427,7 +1343,7 @@ impl WorkspaceHost {
         let known_revisions: Vec<BufferRevision> =
             serde_json::from_str(&known_revisions_json).map_err(|error| error.to_string())?;
         background_request(
-            &SEARCH_CLIENT,
+            workspace, Lane::Search,
             Request::WorkspaceReplacePreview {
                 query,
                 replacement,
@@ -1446,6 +1362,7 @@ impl WorkspaceHost {
 
     /// Apply a previously previewed workspace replace transactionally across files and open buffers.
     pub async fn workspace_replace_apply(
+        workspace: u32,
         proposal_id: String,
         known_revisions_json: String,
         files_json: Option<String>,
@@ -1457,7 +1374,7 @@ impl WorkspaceHost {
             None => None,
         };
         background_request(
-            &SEARCH_CLIENT,
+            workspace, Lane::Search,
             Request::WorkspaceReplaceApply {
                 proposal_id,
                 known_revisions,
@@ -1468,9 +1385,9 @@ impl WorkspaceHost {
     }
 
     /// Discard a pending workspace replace preview proposal.
-    pub async fn workspace_replace_cancel(proposal_id: String) -> Result<(), String> {
+    pub async fn workspace_replace_cancel(workspace: u32, proposal_id: String) -> Result<(), String> {
         background_request(
-            &SEARCH_CLIENT,
+            workspace, Lane::Search,
             Request::WorkspaceReplaceCancel { proposal_id },
         )
         .await
@@ -1478,8 +1395,8 @@ impl WorkspaceHost {
     }
 
     /// The status of the repository shown, or of the one in `folder` of the workspace.
-    pub async fn git_status(folder: Option<String>) -> Result<String, String> {
-        git_request(match folder {
+    pub async fn git_status(workspace: u32, folder: Option<String>) -> Result<String, String> {
+        git_request(workspace, match folder {
             Some(folder) => crate::repositories::status_of(folder),
             None => Request::GitStatus,
         })
@@ -1487,94 +1404,96 @@ impl WorkspaceHost {
     }
 
     /// Compare a workspace file against HEAD on the daemon host.
-    pub async fn git_diff(path: String) -> Result<String, String> {
-        git_request(Request::GitDiff { path }).await
+    pub async fn git_diff(workspace: u32, path: String) -> Result<String, String> {
+        git_request(workspace, Request::GitDiff { path }).await
     }
 
     /// Stage unstaged or untracked changes for a workspace file.
-    pub async fn git_stage(path: String) -> Result<(), String> {
-        git_done(Request::GitStage { path }).await
+    pub async fn git_stage(workspace: u32, path: String) -> Result<(), String> {
+        git_done(workspace, Request::GitStage { path }).await
     }
 
     /// Unstage staged changes for a workspace file.
-    pub async fn git_unstage(path: String) -> Result<(), String> {
-        git_done(Request::GitUnstage { path }).await
+    pub async fn git_unstage(workspace: u32, path: String) -> Result<(), String> {
+        git_done(workspace, Request::GitUnstage { path }).await
     }
 
     /// Restore a tracked file (including staged changes) to HEAD.
-    pub async fn git_revert(path: String) -> Result<(), String> {
-        git_done(Request::GitRevert { path }).await
+    pub async fn git_revert(workspace: u32, path: String) -> Result<(), String> {
+        git_done(workspace, Request::GitRevert { path }).await
     }
 
     /// Delete an untracked file from the workspace.
-    pub async fn git_remove_untracked(path: String) -> Result<(), String> {
-        git_done(Request::GitRemoveUntracked { path }).await
+    pub async fn git_remove_untracked(workspace: u32, path: String) -> Result<(), String> {
+        git_done(workspace, Request::GitRemoveUntracked { path }).await
     }
 
     /// Commit staged changes in the repository root.
-    pub async fn git_commit(message: String) -> Result<(), String> {
-        git_done(Request::GitCommit { message }).await
+    pub async fn git_commit(workspace: u32, message: String) -> Result<(), String> {
+        git_done(workspace, Request::GitCommit { message }).await
     }
 
     /// Fetch and integrate changes from the configured remote tracking branch.
-    pub async fn git_pull() -> Result<String, String> {
-        git_request(Request::GitPull).await
+    pub async fn git_pull(workspace: u32) -> Result<String, String> {
+        git_request(workspace, Request::GitPull).await
     }
 
     /// Update remote refs with committed local objects.
-    pub async fn git_push() -> Result<String, String> {
-        git_request(Request::GitPush).await
+    pub async fn git_push(workspace: u32) -> Result<String, String> {
+        git_request(workspace, Request::GitPush).await
     }
 
     /// List commit history for the repository or a single file.
-    pub async fn git_log(path: Option<String>, limit: Option<u32>) -> Result<String, String> {
+    pub async fn git_log(workspace: u32, path: Option<String>, limit: Option<u32>) -> Result<String, String> {
         let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
-        git_request(Request::GitLog { path, limit }).await
+        git_request(workspace, Request::GitLog { path, limit }).await
     }
 
     /// List the commit graph of every branch, or of `rev`, newest first.
     pub async fn git_graph(
+        workspace: u32,
         limit: Option<u32>,
         skip: Option<u32>,
         rev: Option<String>,
     ) -> Result<String, String> {
         let limit = limit.map(|value| u16::try_from(value).unwrap_or(u16::MAX));
-        git_request(Request::GitGraph { limit, skip, rev }).await
+        git_request(workspace, Request::GitGraph { limit, skip, rev }).await
     }
 
     /// The workspace's repositories, as folders, and the one the window shows.
-    pub fn git_repositories(folders: Vec<String>, shown: String) {
-        crate::repositories::choose(folders, shown);
+    pub fn git_repositories(workspace: u32, folders: Vec<String>, shown: String) {
+        crate::repositories::choose(workspace, folders, shown);
     }
 
     /// Sends one of the daemon's Git requests (`GitRequest` as JSON, such as
     /// `{"op":"branches"}`) and returns its reply as JSON.
-    pub async fn git(request: String) -> Result<String, String> {
+    pub async fn git(workspace: u32, request: String) -> Result<String, String> {
         let request = serde_json::from_str(&request).map_err(|error| error.to_string())?;
-        git_request(Request::Git { request }).await
+        git_request(workspace, Request::Git { request }).await
     }
 
     /// Send a request to the daemon beside the window's own, so that a slow
     /// one holds nothing up: `src/daemon.ts` has the types.
-    pub async fn ask(request: String) -> Result<String, String> {
+    pub async fn ask(workspace: u32, request: String) -> Result<String, String> {
         let request = serde_json::from_str(&request).map_err(|error| error.to_string())?;
-        ask(request).await
+        ask(workspace, request).await
     }
 
     /// List Git worktrees for the open repository, including dirty and upstream counts.
-    pub async fn git_worktree_list() -> Result<String, String> {
-        git_request(Request::GitWorktreeList).await
+    pub async fn git_worktree_list(workspace: u32) -> Result<String, String> {
+        git_request(workspace, Request::GitWorktreeList).await
     }
 
     /// Add a Git worktree. `path` is absolute, or relative to the parent of the repository.
     /// `create_branch` creates `branch` from optional `base`; otherwise `branch` must already exist.
     pub async fn git_worktree_add(
+        workspace: u32,
         path: String,
         branch: String,
         create_branch: bool,
         base: Option<String>,
     ) -> Result<String, String> {
-        git_request(Request::GitWorktreeAdd {
+        git_request(workspace, Request::GitWorktreeAdd {
             path,
             branch,
             create_branch,
@@ -1584,17 +1503,18 @@ impl WorkspaceHost {
     }
 
     /// Remove a clean linked worktree and return the updated list. The branch is kept.
-    pub async fn git_worktree_remove(path: String) -> Result<String, String> {
-        git_request(Request::GitWorktreeRemove { path }).await
+    pub async fn git_worktree_remove(workspace: u32, path: String) -> Result<String, String> {
+        git_request(workspace, Request::GitWorktreeRemove { path }).await
     }
 
     /// Fetch commit metadata and changed files for a single revision.
-    pub async fn git_commit_show(rev: String) -> Result<String, String> {
-        git_request(Request::GitCommitShow { rev }).await
+    pub async fn git_commit_show(workspace: u32, rev: String) -> Result<String, String> {
+        git_request(workspace, Request::GitCommitShow { rev }).await
     }
 
     /// Compare two Git refs (`Worktree`, `Index`, or `Commit`) for one file.
     pub async fn git_diff_between(
+        workspace: u32,
         path: String,
         base_json: Option<String>,
         target_json: Option<String>,
@@ -1602,7 +1522,7 @@ impl WorkspaceHost {
     ) -> Result<String, String> {
         let base = git_ref(base_json)?;
         let target = git_ref(target_json)?;
-        git_request(Request::GitDiffBetween {
+        git_request(workspace, Request::GitDiffBetween {
             path,
             base,
             target,
@@ -1612,10 +1532,10 @@ impl WorkspaceHost {
     }
 
     /// Stage, unstage, or revert a single unified diff hunk for a workspace file.
-    pub async fn git_apply_hunk(path: String, patch: String, action: String) -> Result<(), String> {
+    pub async fn git_apply_hunk(workspace: u32, path: String, patch: String, action: String) -> Result<(), String> {
         let action: GitHunkAction = serde_json::from_value(action.into())
             .map_err(|error| format!("Unsupported hunk action: {error}"))?;
-        git_request(Request::GitApplyHunk {
+        git_request(workspace, Request::GitApplyHunk {
             path,
             patch,
             action,
@@ -1625,14 +1545,14 @@ impl WorkspaceHost {
     }
 
     /// Load index merge-conflict stages (base, current, incoming) for a workspace file.
-    pub async fn git_conflict_stages(path: String) -> Result<String, String> {
-        git_request(Request::GitConflictStages { path }).await
+    pub async fn git_conflict_stages(workspace: u32, path: String) -> Result<String, String> {
+        git_request(workspace, Request::GitConflictStages { path }).await
     }
 
     /// List daemon-owned PTYs in the current workspace.
-    pub async fn pty_list() -> Result<String, String> {
-        blocking(|| {
-            with_client_request(Request::PtyList, |response| match response {
+    pub async fn pty_list(workspace: u32) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(workspace, Request::PtyList, |response| match response {
                 Response::PtyList { sessions } => {
                     serde_json::to_string(&sessions).map_err(|e| e.to_string())
                 }
@@ -1644,9 +1564,10 @@ impl WorkspaceHost {
     }
 
     /// Launch a shell or configured coding agent on the daemon host.
-    pub async fn pty_spawn(agent: Option<String>, rows: u16, cols: u16) -> Result<String, String> {
+    pub async fn pty_spawn(workspace: u32, agent: Option<String>, rows: u16, cols: u16) -> Result<String, String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::PtySpawn {
                     agent,
                     size: TerminalSize { rows, cols },
@@ -1665,6 +1586,7 @@ impl WorkspaceHost {
 
     /// Exchange input and replay output from the client's cursor.
     pub async fn pty_exchange(
+        workspace: u32,
         id: String,
         offset: u64,
         input: String,
@@ -1672,6 +1594,7 @@ impl WorkspaceHost {
         cols: u16,
     ) -> Result<String, String> {
         blocking(move || with_client_request(
+                workspace,
             Request::PtyExchange {
                 id, offset, data: input.into_bytes(),
                 size: (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
@@ -1693,12 +1616,14 @@ impl WorkspaceHost {
     /// `offset`. Returns the same shape as `pty_exchange` without a round trip
     /// per read: the daemon pushes output over the window's event stream.
     pub async fn pty_stream_next(
+        workspace: u32,
         id: String,
         offset: u64,
         timeout_ms: u32,
     ) -> Result<String, String> {
         blocking(move || {
             let chunk = crate::stream::pty_next(
+                workspace,
                 id,
                 offset,
                 std::time::Duration::from_millis(timeout_ms.into()),
@@ -1712,6 +1637,7 @@ impl WorkspaceHost {
     /// Send input and an optional new size to a workspace PTY over the event
     /// stream, without waiting for a reply.
     pub async fn pty_stream_send(
+        workspace: u32,
         id: String,
         input: String,
         rows: u16,
@@ -1719,6 +1645,7 @@ impl WorkspaceHost {
     ) -> Result<(), String> {
         blocking(move || {
             crate::stream::pty_send(
+                workspace,
                 id,
                 input,
                 (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
@@ -1729,8 +1656,8 @@ impl WorkspaceHost {
     }
 
     /// Stop pushing a workspace PTY's output to this window.
-    pub async fn pty_stream_close(id: String) -> Result<(), String> {
-        blocking(move || crate::stream::pty_detach(id))
+    pub async fn pty_stream_close(workspace: u32, id: String) -> Result<(), String> {
+        blocking(move || crate::stream::pty_detach(workspace, id))
             .await
             .map_err(|error| error.to_string())?
     }
@@ -1741,6 +1668,7 @@ impl WorkspaceHost {
     /// ptys, commands, agents, agent_events, files, files_watched}`. Pass `lsp` and `ptys` back as seen. Agent events are
     /// drained on each call; `agents` is the latest roster generation.
     pub async fn workspace_events_next(
+        workspace: u32,
         lsp_seen: u64,
         ptys_seen: u64,
         commands_after: u64,
@@ -1748,6 +1676,7 @@ impl WorkspaceHost {
     ) -> Result<String, String> {
         blocking(move || {
             let events = crate::stream::workspace_next(
+                workspace,
                 lsp_seen,
                 ptys_seen,
                 commands_after,
@@ -1760,9 +1689,10 @@ impl WorkspaceHost {
     }
 
     /// Resolve a path relative to a daemon-owned PTY.
-    pub async fn pty_resolve(id: String, path: String) -> Result<String, String> {
+    pub async fn pty_resolve(workspace: u32, id: String, path: String) -> Result<String, String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::PtyResolve { id, path },
                 |response| match response {
                     Response::TerminalResolved { path } => Ok(path),
@@ -1775,9 +1705,9 @@ impl WorkspaceHost {
     }
 
     /// List structured agent sessions for the open workspace.
-    pub async fn agent_list() -> Result<String, String> {
-        blocking(|| {
-            with_client_request(Request::AgentList, |response| match response {
+    pub async fn agent_list(workspace: u32) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(workspace, Request::AgentList, |response| match response {
                 Response::AgentList { sessions } => {
                     serde_json::to_string(&sessions).map_err(|error| error.to_string())
                 }
@@ -1790,9 +1720,9 @@ impl WorkspaceHost {
 
     /// List the structured agent sessions of every workspace on the
     /// connected daemon, as `[{root, sessions}]` sorted by root.
-    pub async fn agent_list_all() -> Result<String, String> {
-        blocking(|| {
-            with_client_request(Request::AgentListAll, |response| match response {
+    pub async fn agent_list_all(workspace: u32) -> Result<String, String> {
+        blocking(move || {
+            with_client_request(workspace, Request::AgentListAll, |response| match response {
                 Response::AgentListAll { workspaces } => {
                     serde_json::to_string(&workspaces).map_err(|error| error.to_string())
                 }
@@ -1805,9 +1735,10 @@ impl WorkspaceHost {
 
     /// Replay transcript events with `seq` greater than `after`. `after` of 0
     /// is the full transcript.
-    pub async fn agent_attach(id: String, after: u64) -> Result<String, String> {
+    pub async fn agent_attach(workspace: u32, id: String, after: u64) -> Result<String, String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::AgentAttach { id, after },
                 |response| match response {
                     Response::AgentAttached { session, events } => serde_json::to_string(
@@ -1824,12 +1755,14 @@ impl WorkspaceHost {
 
     /// Answer a pending permission request. A blank `option_id` cancels it.
     pub async fn agent_permission(
+        workspace: u32,
         id: String,
         request_id: String,
         option_id: Option<String>,
     ) -> Result<String, String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::AgentPermission {
                     id,
                     request_id,
@@ -1848,9 +1781,9 @@ impl WorkspaceHost {
     }
 
     /// Cancel the current turn. The session stays in the daemon.
-    pub async fn agent_cancel(id: String) -> Result<String, String> {
+    pub async fn agent_cancel(workspace: u32, id: String) -> Result<String, String> {
         blocking(move || {
-            with_client_request(Request::AgentCancel { id }, |response| match response {
+            with_client_request(workspace, Request::AgentCancel { id }, |response| match response {
                 Response::AgentUpdated { session } => {
                     serde_json::to_string(&session).map_err(|error| error.to_string())
                 }
@@ -1862,9 +1795,9 @@ impl WorkspaceHost {
     }
 
     /// Stop the agent process and drop the session.
-    pub async fn agent_close(id: String) -> Result<(), String> {
+    pub async fn agent_close(workspace: u32, id: String) -> Result<(), String> {
         blocking(move || {
-            with_client_request(Request::AgentClose { id }, |response| match response {
+            with_client_request(workspace, Request::AgentClose { id }, |response| match response {
                 Response::Ok => Ok(()),
                 _ => Err("Unexpected agent close response".into()),
             })
@@ -1876,9 +1809,10 @@ impl WorkspaceHost {
     /// Start an idle copy of a session's conversation. A `before_seq` above 0
     /// keeps only the events before it, so the copy starts from an earlier
     /// message. 0 copies the whole conversation.
-    pub async fn agent_fork(id: String, before_seq: u64) -> Result<String, String> {
+    pub async fn agent_fork(workspace: u32, id: String, before_seq: u64) -> Result<String, String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::AgentFork {
                     id,
                     before_seq: (before_seq > 0).then_some(before_seq),
@@ -1897,11 +1831,11 @@ impl WorkspaceHost {
 
     /// Any other request about agents: `request` is an `AgentRequest` of the
     /// protocol as JSON, and the answer is its `AgentReply`.
-    pub async fn agent_request(request: String) -> Result<String, String> {
+    pub async fn agent_request(workspace: u32, request: String) -> Result<String, String> {
         let request = serde_json::from_str(&request)
             .map_err(|error| format!("bad agent request: {error}"))?;
         blocking(move || {
-            with_client_request(Request::Agent { request }, |response| match response {
+            with_client_request(workspace, Request::Agent { request }, |response| match response {
                 Response::Agent { reply } => {
                     serde_json::to_string(&reply).map_err(|error| error.to_string())
                 }
@@ -1914,9 +1848,10 @@ impl WorkspaceHost {
 
     /// Ask a side question about a session. The answer runs in a side session
     /// and is never added to the session itself.
-    pub async fn agent_side_question(id: String, text: String) -> Result<String, String> {
+    pub async fn agent_side_question(workspace: u32, id: String, text: String) -> Result<String, String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::AgentSideQuestion { id, text },
                 |response| match response {
                     Response::AgentStarted { session } => {
@@ -1931,9 +1866,9 @@ impl WorkspaceHost {
     }
 
     /// End a daemon-owned PTY and release its transcript.
-    pub async fn pty_close(id: String) -> Result<(), String> {
+    pub async fn pty_close(workspace: u32, id: String) -> Result<(), String> {
         blocking(move || {
-            with_client_request(Request::PtyClose { id }, |response| match response {
+            with_client_request(workspace, Request::PtyClose { id }, |response| match response {
                 Response::Ok => Ok(()),
                 _ => Err("Unexpected PTY close response".into()),
             })
@@ -1942,129 +1877,11 @@ impl WorkspaceHost {
         .map_err(|error| error.to_string())?
     }
 
-    /// Create a PTY in the open workspace.
-    pub async fn terminal_spawn(rows: u16, cols: u16) -> Result<String, String> {
-        blocking(move || {
-            with_client_request(
-                Request::TerminalSpawn { rows, cols },
-                |response| match response {
-                    Response::TerminalSpawned { id, shell } => {
-                        Ok(serde_json::json!({"id": id, "shell": shell}).to_string())
-                    }
-                    _ => Err("Unexpected terminal spawn response".into()),
-                },
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Exchange keystrokes, dimensions, and pending terminal output in one request.
-    pub async fn terminal_exchange(
-        id: u32,
-        input: String,
-        rows: u16,
-        cols: u16,
-    ) -> Result<String, String> {
-        blocking(move || {
-            let mut dropped_reason: Option<String> = None;
-            let result = {
-                let mut conn = connection()?;
-                let Some(session) = conn.as_mut() else {
-                    if let Ok(reason) = DISCONNECT_REASON.lock()
-                        && let Some(message) = reason.as_ref()
-                    {
-                        return Err(format!("{DISCONNECT_PREFIX}{message}"));
-                    }
-                    return Err("Open a workspace first".into());
-                };
-                match session.client.request(Request::TerminalExchange {
-                    id,
-                    data: input.into_bytes(),
-                    size: (rows != 0 && cols != 0).then_some(TerminalSize { rows, cols }),
-                }) {
-                    Ok(Response::TerminalUpdate {
-                        data,
-                        dropped,
-                        eof,
-                        cwd,
-                    }) => {
-                        let pending = session.terminal_utf8.entry(id).or_default();
-                        if dropped > 0 {
-                            pending.clear();
-                        }
-                        let text = terminal_text(pending, data, eof);
-                        Ok(
-                            serde_json::json!({"text": text, "dropped": dropped, "eof": eof, "cwd": cwd})
-                                .to_string(),
-                        )
-                    }
-                    Ok(_) => Err("Unexpected terminal output response".into()),
-                    Err(error) => {
-                        let (transport, message) =
-                            tag_request_error(describe_request_error(error));
-                        if transport {
-                            *conn = None;
-                            dropped_reason = Some(
-                                message.trim_start_matches(DISCONNECT_PREFIX).to_owned(),
-                            );
-                        }
-                        Err(message)
-                    }
-                }
-            };
-            if let Some(reason) = dropped_reason {
-                clear_background_clients();
-                if let Ok(mut slot) = DISCONNECT_REASON.lock() {
-                    *slot = Some(reason);
-                }
-            }
-            result
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Close the PTY belonging to a removed tab.
-    pub async fn terminal_close(id: u32) -> Result<(), String> {
-        blocking(move || {
-            let mut dropped_reason: Option<String> = None;
-            let result = {
-                let mut conn = connection()?;
-                let Some(session) = conn.as_mut() else {
-                    return Ok(());
-                };
-                session.terminal_utf8.remove(&id);
-                match session.client.request(Request::TerminalClose { id }) {
-                    Ok(Response::Ok) => Ok(()),
-                    Ok(_) => Err("Unexpected terminal close response".into()),
-                    Err(error) => {
-                        let (transport, message) = tag_request_error(describe_request_error(error));
-                        if transport {
-                            *conn = None;
-                            dropped_reason =
-                                Some(message.trim_start_matches(DISCONNECT_PREFIX).to_owned());
-                        }
-                        Err(message)
-                    }
-                }
-            };
-            if let Some(reason) = dropped_reason {
-                clear_background_clients();
-                if let Ok(mut slot) = DISCONNECT_REASON.lock() {
-                    *slot = Some(reason);
-                }
-            }
-            result
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
     /// Poll client commands queued for this workspace after `after`.
-    pub async fn client_command_poll(after: u64) -> Result<String, String> {
+    pub async fn client_command_poll(workspace: u32, after: u64) -> Result<String, String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::ClientCommandPoll { after },
                 |response| match response {
                     Response::ClientCommands { .. } => {
@@ -2079,88 +1896,14 @@ impl WorkspaceHost {
     }
 
     /// Mark a client command done and store its optional result.
-    pub async fn client_command_done(id: u64, result: Option<String>) -> Result<(), String> {
+    pub async fn client_command_done(workspace: u32, id: u64, result: Option<String>) -> Result<(), String> {
         blocking(move || {
             with_client_request(
+                workspace,
                 Request::ClientCommandDone { id, result },
                 |response| match response {
                     Response::Ok => Ok(()),
                     _ => Err("Unexpected client command response".into()),
-                },
-            )
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Find a devcontainer.json for a local workspace root.
-    pub async fn devcontainer_detect(root: String) -> Result<String, String> {
-        blocking(move || {
-            let path = require_local_workspace_root(&root)?;
-            let detection =
-                outpost::devcontainer::detect(&path).map_err(|error| format!("{error:#}"))?;
-            let config_path = detection
-                .config_path
-                .to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("{} must be UTF-8", detection.config_path.display()))?;
-            serde_json::to_string(&serde_json::json!({
-                "found": detection.found,
-                "name": detection.name,
-                "configPath": config_path,
-            }))
-            .map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Report the dev container state, id, image, and ports for a local workspace root.
-    pub async fn devcontainer_status(root: String) -> Result<String, String> {
-        blocking(move || {
-            let path = require_local_workspace_root(&root)?;
-            let status = outpost::devcontainer::status(&path, |_| {})
-                .map_err(|error| format!("{error:#}"))?;
-            serde_json::to_string(&serde_json::json!({
-                "state": status.state,
-                "id": status.id,
-                "image": status.image,
-                "ports": status.ports,
-            }))
-            .map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Start an up, rebuild, or down job. Logs are read with `devcontainer_poll`.
-    pub async fn devcontainer_start(root: String, action: String) -> Result<String, String> {
-        blocking(move || {
-            let path = require_local_workspace_root(&root)?;
-            let action = parse_devcontainer_action(&action)?;
-            let job_id = spawn_devcontainer_job(path, action);
-            serde_json::to_string(&serde_json::json!({ "jobId": job_id }))
-                .map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// Read dev container log lines appended since `offset`.
-    pub async fn devcontainer_poll(job_id: String, offset: u64) -> Result<String, String> {
-        blocking(move || poll_devcontainer_job(&job_id, offset))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-
-    /// Resolve a terminal path on the daemon, relative to the shell when applicable.
-    pub async fn terminal_resolve(id: u32, path: String) -> Result<String, String> {
-        blocking(move || {
-            with_client_request(
-                Request::TerminalResolve { id, path },
-                |response| match response {
-                    Response::TerminalResolved { path } => Ok(path),
-                    _ => Err("Unexpected terminal path response".into()),
                 },
             )
         })

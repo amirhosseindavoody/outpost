@@ -1,11 +1,11 @@
-//! The window's event stream: pushed terminal output and workspace events.
+//! A workspace's event stream: pushed terminal output and workspace events.
 //!
-//! One connection per window subscribes to the daemon's event stream. A reader
+//! One connection per workspace subscribes to the daemon's event stream. A reader
 //! thread files each pushed event into an inbox, and the host methods below
 //! wait on that inbox, so the UI no longer polls the daemon. Over SSH this keeps
 //! terminal output and language server activity from queueing behind requests.
 
-use crate::connection::{DISCONNECT_PREFIX, with_session};
+use crate::connection::{DISCONNECT_PREFIX, Workspace, at};
 use crate::terminal::terminal_text;
 use outpost::{Client, EventSender, describe_request_error};
 use outpost_protocol::{
@@ -14,7 +14,7 @@ use outpost_protocol::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,15 +27,24 @@ const AGENT_EVENT_LIMIT: usize = 4000;
 /// Changed paths waiting for the UI before they become "look at everything".
 const CHANGED_PATHS_LIMIT: usize = 1000;
 
-/// Agents generation last returned to the UI. The wait blocks until it changes
-/// or new transcript events arrive, without a new argument on `workspace_next`.
-static AGENTS_SEEN: AtomicU64 = AtomicU64::new(0);
-/// Package blocks generation last returned to the UI, the same way.
-static BLOCKS_SEEN: AtomicU64 = AtomicU64::new(0);
+/// The event stream of one workspace.
+#[derive(Default)]
+pub(crate) struct Stream {
+    sender: Mutex<Option<Connection>>,
+    inbox: Arc<Arrivals>,
+    /// Agents generation last returned to the UI. The wait blocks until it
+    /// changes or new transcript events arrive, without a new argument on
+    /// `workspace_next`.
+    agents_seen: AtomicU64,
+    /// Package blocks generation last returned to the UI, the same way.
+    blocks_seen: AtomicU64,
+}
 
-static SENDER: Mutex<Option<Connection>> = Mutex::new(None);
-static INBOX: LazyLock<(Mutex<Inbox>, Condvar)> =
-    LazyLock::new(|| (Mutex::new(Inbox::default()), Condvar::new()));
+#[derive(Default)]
+struct Arrivals {
+    inbox: Mutex<Inbox>,
+    bell: Condvar,
+}
 
 struct Connection {
     sender: EventSender,
@@ -117,69 +126,86 @@ pub(crate) struct WorkspaceEvents {
     pub files_watched: Option<bool>,
 }
 
-fn inbox() -> MutexGuard<'static, Inbox> {
-    INBOX
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+impl Arrivals {
+    fn inbox(&self) -> MutexGuard<'_, Inbox> {
+        self.inbox
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Report the failure on this stream until the workspace is reopened. A stream
+    /// ending must not tear down a request connection, which may already be new.
+    fn fail(&self, inbox: &mut Inbox, message: String) -> String {
+        let message = inbox.failure.get_or_insert(message);
+        self.bell.notify_all();
+        format!("{DISCONNECT_PREFIX}{message}")
+    }
 }
 
-fn sender() -> Result<MutexGuard<'static, Option<Connection>>, String> {
-    SENDER
-        .lock()
-        .map_err(|_| "Event stream lock failed".to_owned())
-}
+impl Workspace {
+    fn inbox(&self) -> MutexGuard<'_, Inbox> {
+        self.stream.inbox.inbox()
+    }
 
-/// Closes the stream; waiters return and the next call opens a new one.
-pub(crate) fn close() {
-    if let Ok(mut connection) = SENDER.lock() {
-        {
-            let mut inbox = inbox();
-            *inbox = Inbox {
-                epoch: inbox.epoch + 1,
-                ..Inbox::default()
-            };
-            AGENTS_SEEN.store(0, Ordering::Relaxed);
-            BLOCKS_SEEN.store(0, Ordering::Relaxed);
-            INBOX.1.notify_all();
+    /// Runs `operation` on the open stream, opening it first if needed.
+    fn with_stream<T>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut connection = self.stream.sender()?;
+        if connection.is_none() {
+            let target = self.connected_target()?;
+            let (sender, receiver) = Client::connect(target)
+                .and_then(Client::subscribe)
+                .map_err(|error| format!("{error:#}"))?;
+            let epoch = self.inbox().restart();
+            let arrivals = self.stream.inbox.clone();
+            thread::Builder::new()
+                .name("outpost-events".into())
+                .spawn(move || read(&arrivals, receiver, epoch))
+                .map_err(|error| format!("start event reader: {error}"))?;
+            *connection = Some(Connection {
+                sender,
+                epoch,
+                commands_after: None,
+            });
         }
-        *connection = None;
+        if let Some(message) = self.inbox().failure.as_ref() {
+            return Err(format!("{DISCONNECT_PREFIX}{message}"));
+        }
+        let stream = connection.as_mut().expect("event stream is open");
+        operation(stream).map_err(|message| self.stream.inbox.fail(&mut self.inbox(), message))
     }
 }
 
-/// Runs `operation` on the open stream, opening it first if needed.
-fn with_stream<T>(
-    operation: impl FnOnce(&mut Connection) -> Result<T, String>,
-) -> Result<T, String> {
-    let mut connection = sender()?;
-    if connection.is_none() {
-        let target = with_session(|session| Ok(session.target.clone()))?;
-        let (sender, receiver) = Client::connect(target)
-            .and_then(Client::subscribe)
-            .map_err(|error| format!("{error:#}"))?;
-        let epoch = {
-            let mut inbox = inbox();
-            *inbox = Inbox {
-                epoch: inbox.epoch + 1,
-                ..Inbox::default()
-            };
-            inbox.epoch
+impl Inbox {
+    /// Empties the inbox for a new stream, whose epoch it returns.
+    fn restart(&mut self) -> u64 {
+        *self = Self {
+            epoch: self.epoch + 1,
+            ..Self::default()
         };
-        thread::Builder::new()
-            .name("outpost-events".into())
-            .spawn(move || read(receiver, epoch))
-            .map_err(|error| format!("start event reader: {error}"))?;
-        *connection = Some(Connection {
-            sender,
-            epoch,
-            commands_after: None,
-        });
+        self.epoch
     }
-    if let Some(message) = inbox().failure.as_ref() {
-        return Err(format!("{DISCONNECT_PREFIX}{message}"));
+}
+
+impl Stream {
+    fn sender(&self) -> Result<MutexGuard<'_, Option<Connection>>, String> {
+        self.sender
+            .lock()
+            .map_err(|_| "Event stream lock failed".to_owned())
     }
-    let stream = connection.as_mut().expect("event stream is open");
-    operation(stream).map_err(|message| fail(&mut inbox(), message))
+
+    /// Closes the stream; waiters return and the next call opens a new one.
+    pub(crate) fn close(&self) {
+        if let Ok(mut connection) = self.sender.lock() {
+            self.inbox.inbox().restart();
+            self.agents_seen.store(0, Ordering::Relaxed);
+            self.blocks_seen.store(0, Ordering::Relaxed);
+            self.inbox.bell.notify_all();
+            *connection = None;
+        }
+    }
 }
 
 fn send(stream: &mut Connection, request: Request) -> Result<(), String> {
@@ -189,18 +215,10 @@ fn send(stream: &mut Connection, request: Request) -> Result<(), String> {
         .map_err(|error| describe_request_error(error).1)
 }
 
-/// Report the failure on this stream until the workspace is reopened. A stream
-/// ending must not tear down a request connection, which may already be new.
-fn fail(inbox: &mut Inbox, message: String) -> String {
-    let message = inbox.failure.get_or_insert(message);
-    INBOX.1.notify_all();
-    format!("{DISCONNECT_PREFIX}{message}")
-}
-
-fn read(mut receiver: outpost::EventReceiver, epoch: u64) {
+fn read(arrivals: &Arrivals, mut receiver: outpost::EventReceiver, epoch: u64) {
     loop {
         let event = receiver.recv();
-        let mut inbox = inbox();
+        let mut inbox = arrivals.inbox();
         if inbox.epoch != epoch {
             return;
         }
@@ -211,11 +229,12 @@ fn read(mut receiver: outpost::EventReceiver, epoch: u64) {
                     Err(error) => describe_request_error(error).1,
                     _ => "outpostd closed the event stream".into(),
                 };
-                fail(&mut inbox, message);
+                arrivals.fail(&mut inbox, message);
                 return;
             }
         }
-        INBOX.1.notify_all();
+        drop(inbox);
+        arrivals.bell.notify_all();
     }
 }
 
@@ -284,12 +303,13 @@ fn file(inbox: &mut Inbox, event: StreamEvent) {
 
 /// Waits on the inbox until `ready` holds, the timeout passes or the stream ends.
 fn wait(
+    arrivals: &Arrivals,
     epoch: u64,
     timeout: Duration,
     mut ready: impl FnMut(&mut Inbox) -> bool,
-) -> Result<MutexGuard<'static, Inbox>, String> {
+) -> Result<MutexGuard<'_, Inbox>, String> {
     let deadline = Instant::now() + timeout.min(WAIT_LIMIT);
-    let mut inbox = inbox();
+    let mut inbox = arrivals.inbox();
     loop {
         if inbox.epoch != epoch {
             // The stream was replaced; the caller starts again on the new one.
@@ -305,8 +325,8 @@ fn wait(
         if now >= deadline {
             return Ok(inbox);
         }
-        inbox = INBOX
-            .1
+        inbox = arrivals
+            .bell
             .wait_timeout(inbox, deadline - now)
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .0;
@@ -317,14 +337,16 @@ fn wait(
 ///
 /// The first call for a PTY, or a call at another offset than the last one
 /// returned, attaches the stream at that offset so the daemon replays from it.
-pub(crate) fn pty_next(id: String, offset: u64, timeout: Duration) -> Result<PtyChunk, String> {
-    let epoch = with_stream(|stream| {
-        let attached = inbox()
+pub(crate) fn pty_next(workspace: u32, id: String, offset: u64, timeout: Duration) -> Result<PtyChunk, String> {
+    let here = at(workspace);
+    let epoch = here.with_stream(|stream| {
+        let attached = here
+            .inbox()
             .ptys
             .get(&id)
             .is_some_and(|pty| pty.offset == offset && pty.error.is_none());
         if !attached {
-            inbox().ptys.insert(
+            here.inbox().ptys.insert(
                 id.clone(),
                 Pty {
                     offset,
@@ -341,7 +363,7 @@ pub(crate) fn pty_next(id: String, offset: u64, timeout: Duration) -> Result<Pty
         }
         Ok(stream.epoch)
     })?;
-    let mut inbox = wait(epoch, timeout, |inbox| {
+    let mut inbox = wait(&here.stream.inbox, epoch, timeout, |inbox| {
         inbox.ptys.get(&id).is_none_or(|pty| {
             !pty.pending.is_empty() || pty.eof || pty.dropped > 0 || pty.error.is_some()
         })
@@ -378,6 +400,7 @@ pub(crate) fn pty_next(id: String, offset: u64, timeout: Duration) -> Result<Pty
 
 /// Sends input and an optional new size to a workspace PTY without waiting.
 pub(crate) fn pty_send(
+    workspace: u32,
     id: String,
     input: String,
     size: Option<TerminalSize>,
@@ -385,7 +408,7 @@ pub(crate) fn pty_send(
     if input.is_empty() && size.is_none() {
         return Ok(());
     }
-    with_stream(|stream| {
+    at(workspace).with_stream(|stream| {
         send(
             stream,
             Request::StreamPtyInput {
@@ -398,14 +421,15 @@ pub(crate) fn pty_send(
 }
 
 /// Stops pushing a PTY's output to this window.
-pub(crate) fn pty_detach(id: String) -> Result<(), String> {
-    inbox().ptys.remove(&id);
-    INBOX.1.notify_all();
-    let mut connection = sender()?;
+pub(crate) fn pty_detach(workspace: u32, id: String) -> Result<(), String> {
+    let here = at(workspace);
+    here.inbox().ptys.remove(&id);
+    here.stream.inbox.bell.notify_all();
+    let mut connection = here.stream.sender()?;
     if let Some(stream) = connection.as_mut()
         && let Err(message) = send(stream, Request::StreamPtyDetach { id })
     {
-        fail(&mut inbox(), message);
+        here.stream.inbox.fail(&mut here.inbox(), message);
     }
     Ok(())
 }
@@ -413,12 +437,14 @@ pub(crate) fn pty_detach(id: String) -> Result<(), String> {
 /// Waits until language server activity, a PTY list change, a structured
 /// agent change, or a client command arrives after what the caller has seen.
 pub(crate) fn workspace_next(
+    workspace: u32,
     lsp_seen: u64,
     ptys_seen: u64,
     commands_after: u64,
     timeout: Duration,
 ) -> Result<WorkspaceEvents, String> {
-    let epoch = with_stream(|stream| {
+    let here = at(workspace);
+    let epoch = here.with_stream(|stream| {
         if stream.commands_after.is_none() {
             stream.commands_after = Some(commands_after);
             send(
@@ -430,9 +456,9 @@ pub(crate) fn workspace_next(
         }
         Ok(stream.epoch)
     })?;
-    let agents_seen = AGENTS_SEEN.load(Ordering::Relaxed);
-    let blocks_seen = BLOCKS_SEEN.load(Ordering::Relaxed);
-    let mut inbox = wait(epoch, timeout, |inbox| {
+    let agents_seen = here.stream.agents_seen.load(Ordering::Relaxed);
+    let blocks_seen = here.stream.blocks_seen.load(Ordering::Relaxed);
+    let mut inbox = wait(&here.stream.inbox, epoch, timeout, |inbox| {
         inbox.commands.retain(|command| command.id > commands_after);
         inbox.lsp != lsp_seen
             || !inbox.lsp_installs.is_empty()
@@ -458,9 +484,9 @@ pub(crate) fn workspace_next(
         });
     }
     let agents = inbox.agents;
-    AGENTS_SEEN.store(agents, Ordering::Relaxed);
+    here.stream.agents_seen.store(agents, Ordering::Relaxed);
     let blocks = inbox.blocks;
-    BLOCKS_SEEN.store(blocks, Ordering::Relaxed);
+    here.stream.blocks_seen.store(blocks, Ordering::Relaxed);
     Ok(WorkspaceEvents {
         lsp: inbox.lsp,
         lsp_installs: std::mem::take(&mut inbox.lsp_installs)
@@ -590,9 +616,10 @@ mod tests {
             env::set_var("SHELL", "/bin/sh");
         }
         let workspace = fs::canonicalize(&workspace).unwrap();
-        open_workspace_target(Target::Local(workspace.clone()), false, true).unwrap();
+        open_workspace_target(1, Target::Local(workspace.clone()), false, true).unwrap();
 
         let id = with_client_request(
+            1,
             Request::PtySpawn {
                 agent: None,
                 size: TerminalSize { rows: 24, cols: 80 },
@@ -605,6 +632,7 @@ mod tests {
         .unwrap();
 
         pty_send(
+            1,
             id.clone(),
             "stty -echo; printf 'size:'; stty size; printf 'caf\\303\\251\\n'\n".into(),
             Some(TerminalSize { rows: 30, cols: 90 }),
@@ -615,7 +643,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !text.contains("café") {
             assert!(Instant::now() < deadline, "no pushed output: {text:?}");
-            let chunk = pty_next(id.clone(), offset, Duration::from_secs(2)).unwrap();
+            let chunk = pty_next(1, id.clone(), offset, Duration::from_secs(2)).unwrap();
             assert!(chunk.offset >= offset);
             offset = chunk.offset;
             text.push_str(&chunk.text);
@@ -626,6 +654,24 @@ mod tests {
             0,
             "UTF-8 split across pushes"
         );
+
+        // Another workspace of the window has connections of its own, and this
+        // one's stream goes on meanwhile.
+        let other = temp.join("other");
+        fs::create_dir_all(other.join("only here")).unwrap();
+        let opened = open_workspace_target(2, Target::Local(other.clone()), false, true).unwrap();
+        assert!(opened.contains("only here"), "{opened}");
+        let error = pty_next(2, id.clone(), 0, Duration::from_secs(2)).err().unwrap();
+        assert!(error.contains("unknown workspace PTY"), "{error}");
+        pty_send(1, id.clone(), "echo still-$((40 + 2))\n".into(), None).unwrap();
+        while !text.contains("still-42") {
+            assert!(Instant::now() < deadline, "no output after the switch: {text:?}");
+            let chunk = pty_next(1, id.clone(), offset, Duration::from_secs(2)).unwrap();
+            offset = chunk.offset;
+            text.push_str(&chunk.text);
+        }
+        crate::connection::close_workspace(2);
+        assert!(with_client_request(2, Request::List { path: ".".into() }, |_| Ok(())).is_err());
 
         // A command posted by another client wakes the workspace waiter.
         let mut poster = outpost::Client::connect(Target::Local(workspace.clone())).unwrap();
@@ -639,7 +685,7 @@ mod tests {
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let events = loop {
-            let events = workspace_next(u64::MAX, u64::MAX, 0, Duration::from_secs(2)).unwrap();
+            let events = workspace_next(1, u64::MAX, u64::MAX, 0, Duration::from_secs(2)).unwrap();
             if !events.commands.is_empty() || Instant::now() > deadline {
                 break events;
             }
@@ -654,10 +700,10 @@ mod tests {
         );
 
         // Closing the PTY reports an error to a waiting reader.
-        with_client_request(Request::PtyClose { id: id.clone() }, |_| Ok(())).unwrap();
+        with_client_request(1, Request::PtyClose { id: id.clone() }, |_| Ok(())).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            match pty_next(id.clone(), offset, Duration::from_secs(2)) {
+            match pty_next(1, id.clone(), offset, Duration::from_secs(2)) {
                 Err(message) => {
                     assert!(message.contains("unknown workspace PTY"), "{message}");
                     break;
@@ -666,26 +712,27 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "closed PTY kept streaming");
         }
-        pty_detach(id).unwrap();
+        pty_detach(1, id).unwrap();
 
         // A stream can close while the request connection is still usable.
-        let epoch = super::sender().unwrap().as_ref().unwrap().epoch;
+        let here = crate::connection::at(1);
+        let epoch = here.stream.sender().unwrap().as_ref().unwrap().epoch;
         let (sender, receiver) = outpost::Client::connect(Target::Local(workspace.clone()))
             .unwrap()
             .subscribe()
             .unwrap();
         drop(sender);
-        super::read(receiver, epoch);
+        super::read(&here.stream.inbox, receiver, epoch);
         assert!(
-            workspace_next(0, 0, 0, Duration::ZERO)
+            workspace_next(1, 0, 0, 0, Duration::ZERO)
                 .err()
                 .is_some_and(|message| message.starts_with(crate::connection::DISCONNECT_PREFIX))
         );
-        with_client_request(Request::List { path: ".".into() }, |_| Ok(())).unwrap();
+        with_client_request(1, Request::List { path: ".".into() }, |_| Ok(())).unwrap();
 
-        open_workspace_target(Target::Local(workspace), false, true).unwrap();
-        workspace_next(0, 0, 0, Duration::ZERO).unwrap();
-        crate::connection::drop_all_connections(None);
+        open_workspace_target(1, Target::Local(workspace), false, true).unwrap();
+        workspace_next(1, 0, 0, 0, Duration::ZERO).unwrap();
+        crate::connection::close_workspace(1);
         drop(poster);
         let _ = outpost::stop_local_daemon();
         let _ = fs::remove_dir_all(&temp);

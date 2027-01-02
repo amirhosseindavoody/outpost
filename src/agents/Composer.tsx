@@ -4,7 +4,7 @@ import { Canvas, Overlay, Text, View, keymap, signal, effect, type InputRef, typ
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, Input } from "nsh/base";
 import type { JSX } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import { Icon, IconButton, type IconName } from "../Icon";
 import { t } from "../i18n";
 import { imageExtension } from "../pastedImage";
@@ -62,6 +62,7 @@ export type ComposerProps = {
 };
 
 export function Composer(props: ComposerProps) {
+  const workspaceHost = useHost();
   let input: InputRef | undefined;
   const box = signal<ViewRef | null>(null);
   const caret = signal(0);
@@ -82,7 +83,7 @@ export function Composer(props: ComposerProps) {
     const query = at.query;
     let stop = false;
     const timer = setTimeout(() => {
-      void WorkspaceHost.quickOpen(query, 8).then((raw) => {
+      void workspaceHost.quickOpen(query, 8).then((raw) => {
         if (!stop) files.set({ query, paths: (JSON.parse(raw) as { paths: string[] }).paths });
       }).catch(() => { if (!stop) files.set({ query, paths: [] }); });
     }, 60);
@@ -118,7 +119,7 @@ export function Composer(props: ComposerProps) {
   }
 
   effect(() => {
-    if (!open()) return;
+    if (!open() || !workspaceHost.shown()) return;
     const move = (by: number) => { const count = suggestions().length; if (count) moved.set({ query: query(), at: (highlighted() + by + count) % count }); };
     return keymap.bind({
       up: () => move(-1),
@@ -130,7 +131,7 @@ export function Composer(props: ComposerProps) {
 
   // Ctrl+Enter doesn't wait for the turn that runs.
   effect(() => {
-    if (!focused() || !props.running) return;
+    if (!focused() || !props.running || !workspaceHost.shown()) return;
     return keymap.bind({ "mod+enter": () => send(true) }, { when: "always", overFocused: true });
   });
 

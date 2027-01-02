@@ -1,7 +1,7 @@
 // Dev containers from the window: looking for a configuration in the folder,
 // building and opening its container, and going back to the folder.
 import { effect, signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
 import {
   DEVCONTAINER_LOG_TITLE, containerIdFromHost, containerWorkspaceTarget, devcontainerCommandSpecs, devcontainerLifecycle, devcontainerLogDocument,
   devcontainerLogOffset, devcontainerOpensContainer, devcontainerOperationRoot, devcontainerWorkspaceKind, emptyDevcontainerLog, localWorkspaceTarget,
@@ -18,10 +18,9 @@ import { VIRTUAL_BUFFER_PREFIX } from "../clientCommands";
 export function createDevcontainers(host: {
   editor: FileEditorState;
   workspace: () => { root: string; host: string | null } | null;
-  /** Grows each time a workspace opens. */
-  workspaceGeneration: () => number;
   connectionState: () => string;
-  switchWorkspace: (item: { name: string; target: string }) => Promise<unknown>;
+  /** True when the window shows it. */
+  switchWorkspace: (item: { name: string; target: string }) => Promise<boolean>;
   /** The window's error line. */
   error: { (): string; set: (message: string) => void };
   reportError: (failure: unknown) => void;
@@ -83,7 +82,7 @@ export function createDevcontainers(host: {
       host.error.set(t("error.devcontainerBusy"));
       return;
     }
-    if (typeof WorkspaceHost.devcontainerStart !== "function" || typeof WorkspaceHost.devcontainerPoll !== "function") {
+    if (typeof WindowHost.devcontainerStart !== "function" || typeof WindowHost.devcontainerPoll !== "function") {
       fail(action, root, reopen, "Dev container support is unavailable");
       return;
     }
@@ -94,9 +93,9 @@ export function createDevcontainers(host: {
     log = emptyDevcontainerLog();
     reveal(true);
     try {
-      const started = parseDevcontainerJob(await WorkspaceHost.devcontainerStart(root, action));
+      const started = parseDevcontainerJob(await WindowHost.devcontainerStart(root, action));
       while (!host.disposed() && epoch === epochs) {
-        const poll = parseDevcontainerPoll(await WorkspaceHost.devcontainerPoll(started.jobId, devcontainerLogOffset(log)));
+        const poll = parseDevcontainerPoll(await WindowHost.devcontainerPoll(started.jobId, devcontainerLogOffset(log)));
         log = mergeDevcontainerLog(log, poll);
         if (poll.lines.length || poll.done) reveal(false);
         if (!log.done) {
@@ -111,13 +110,9 @@ export function createDevcontainers(host: {
         const target = containerWorkspaceTarget(log.containerId, log.workspaceFolder);
         const name = detection()?.name || link()?.name || root.split("/").filter(Boolean).pop() || "Dev Container";
         await remember(log.containerId, root, name);
-        const before = host.workspace() ? workspaceTargetString(host.workspace()!.root, host.workspace()!.host) : "";
-        await host.switchWorkspace({ name, target });
+        const shown = await host.switchWorkspace({ name, target });
         if (host.disposed() || epoch !== epochs) return;
-        const after = host.workspace() ? workspaceTargetString(host.workspace()!.root, host.workspace()!.host) : "";
-        if (host.error() || normalizeTargetString(after) === normalizeTargetString(before)) {
-          fail(action, root, true, host.error() || "Could not open the dev container workspace");
-        }
+        if (!shown) fail(action, root, true, host.error() || "Could not open the dev container workspace");
         return;
       }
     } catch (failure) {
@@ -170,7 +165,6 @@ export function createDevcontainers(host: {
   effect(() => {
     const current = host.workspace();
     const connected = host.connectionState() === "connected";
-    host.workspaceGeneration();
     if (!current || !connected) {
       detection.set(null);
       return;
@@ -182,7 +176,7 @@ export function createDevcontainers(host: {
       return;
     }
     link.set(null);
-    if (kind !== "local" || typeof WorkspaceHost.devcontainerDetect !== "function") {
+    if (kind !== "local" || typeof WindowHost.devcontainerDetect !== "function") {
       detection.set(null);
       return;
     }
@@ -190,7 +184,7 @@ export function createDevcontainers(host: {
     let cancelled = false;
     void (async () => {
       try {
-        const detected = parseDevcontainerDetection(await WorkspaceHost.devcontainerDetect(root));
+        const detected = parseDevcontainerDetection(await WindowHost.devcontainerDetect(root));
         if (cancelled || host.disposed() || host.workspace()?.root !== root) return;
         detection.set(detected.found ? detected : null);
       } catch (failure) {

@@ -1,7 +1,7 @@
 // Ports that programs in the workspace's terminals listen on (protocol 45), and
 // opening one: as `localhost` for a local workspace, through an SSH tunnel for
 // a remote one.
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 
 export type ListeningPort = { port: number; address: string; pid: number; command: string; pty: string };
 export type Forwarded = { port: number; local_port: number; url: string; tunnel: boolean };
@@ -13,34 +13,34 @@ type Native = {
   portTunnels?: () => Promise<string>;
 };
 
-function native(): Native {
-  return WorkspaceHost as unknown as Native;
+function native(host: Host): Native {
+  return host as unknown as Native;
 }
 
-export function portsAvailable(): boolean {
-  return typeof native().listeningPorts === "function";
+export function portsAvailable(host: Host): boolean {
+  return typeof native(host).listeningPorts === "function";
 }
 
-export async function listeningPorts(): Promise<ListeningPort[]> {
-  const fn = native().listeningPorts;
+export async function listeningPorts(host: Host): Promise<ListeningPort[]> {
+  const fn = native(host).listeningPorts;
   if (typeof fn !== "function") return [];
   return JSON.parse(await fn()) as ListeningPort[];
 }
 
-export async function forwardPort(port: number): Promise<Forwarded> {
-  const fn = native().forwardPort;
+export async function forwardPort(host: Host, port: number): Promise<Forwarded> {
+  const fn = native(host).forwardPort;
   if (typeof fn !== "function") throw new Error("This build of outpost cannot forward ports");
   return JSON.parse(await fn(port)) as Forwarded;
 }
 
-export async function stopForward(port: number): Promise<void> {
-  const fn = native().stopForward;
+export async function stopForward(host: Host, port: number): Promise<void> {
+  const fn = native(host).stopForward;
   if (typeof fn === "function") await fn(port);
 }
 
 /** Ports with a running tunnel: remote port to local port. */
-export async function portTunnels(): Promise<Map<number, number>> {
-  const fn = native().portTunnels;
+export async function portTunnels(host: Host): Promise<Map<number, number>> {
+  const fn = native(host).portTunnels;
   if (typeof fn !== "function") return new Map();
   return new Map(JSON.parse(await fn()) as Array<[number, number]>);
 }

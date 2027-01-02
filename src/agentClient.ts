@@ -1,4 +1,4 @@
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "./host";
 import type { AgentEvent, AgentSessionInfo } from "./agentTranscript";
 
 type AgentHost = {
@@ -12,18 +12,18 @@ type AgentHost = {
   agentSideQuestion?: (id: string, text: string) => Promise<string>;
 };
 
-function host(): AgentHost {
-  return WorkspaceHost as AgentHost;
+function agentHost(host: Host): AgentHost {
+  return host as AgentHost;
 }
 
 /** True when this build can drive structured agent sessions. */
-export function structuredAgentsAvailable(): boolean {
-  const api = host();
+export function structuredAgentsAvailable(host: Host): boolean {
+  const api = agentHost(host);
   return typeof api.agentList === "function" && typeof api.agentAttach === "function";
 }
 
-export async function listAgentSessions(): Promise<AgentSessionInfo[]> {
-  const raw = await host().agentList?.();
+export async function listAgentSessions(host: Host): Promise<AgentSessionInfo[]> {
+  const raw = await agentHost(host).agentList?.();
   const parsed: unknown = JSON.parse(raw || "[]");
   return Array.isArray(parsed) ? parsed as AgentSessionInfo[] : [];
 }
@@ -35,13 +35,13 @@ export type AgentWorkspaceSessions = {
 };
 
 /** True when the daemon bridge can list the sessions of every workspace. */
-export function allWorkspaceAgentsAvailable(): boolean {
-  return typeof host().agentListAll === "function";
+export function allWorkspaceAgentsAvailable(host: Host): boolean {
+  return typeof agentHost(host).agentListAll === "function";
 }
 
 /** Every workspace on the connected host that has agent sessions, sorted by root. */
-export async function listAllAgentSessions(): Promise<AgentWorkspaceSessions[]> {
-  const list = host().agentListAll;
+export async function listAllAgentSessions(host: Host): Promise<AgentWorkspaceSessions[]> {
+  const list = agentHost(host).agentListAll;
   if (typeof list !== "function") throw new Error("This build cannot list sessions from other workspaces");
   const parsed: unknown = JSON.parse(await list() || "[]");
   if (!Array.isArray(parsed)) return [];
@@ -50,47 +50,48 @@ export async function listAllAgentSessions(): Promise<AgentWorkspaceSessions[]> 
   ));
 }
 
-export async function attachAgentSession(id: string, after: number): Promise<{
+export async function attachAgentSession(host: Host, id: string, after: number): Promise<{
   session: AgentSessionInfo;
   events: AgentEvent[];
 }> {
-  const raw = await host().agentAttach?.(id, after);
+  const raw = await agentHost(host).agentAttach?.(id, after);
   const parsed = JSON.parse(raw || "{}") as { session?: AgentSessionInfo; events?: AgentEvent[] };
   if (!parsed.session) throw new Error("Agent session is gone");
   return { session: parsed.session, events: Array.isArray(parsed.events) ? parsed.events : [] };
 }
 
 export async function answerAgentPermission(
+  host: Host,
   id: string,
   requestId: string,
   optionId?: string,
 ): Promise<AgentSessionInfo> {
-  return JSON.parse(await host().agentPermission?.(id, requestId, optionId ?? null) || "{}") as AgentSessionInfo;
+  return JSON.parse(await agentHost(host).agentPermission?.(id, requestId, optionId ?? null) || "{}") as AgentSessionInfo;
 }
 
-export async function cancelAgentSession(id: string): Promise<AgentSessionInfo> {
-  return JSON.parse(await host().agentCancel?.(id) || "{}") as AgentSessionInfo;
+export async function cancelAgentSession(host: Host, id: string): Promise<AgentSessionInfo> {
+  return JSON.parse(await agentHost(host).agentCancel?.(id) || "{}") as AgentSessionInfo;
 }
 
-export async function closeAgentSession(id: string): Promise<void> {
-  await host().agentClose?.(id);
+export async function closeAgentSession(host: Host, id: string): Promise<void> {
+  await agentHost(host).agentClose?.(id);
 }
 
 /** True when the daemon bridge can fork sessions and ask side questions. */
-export function agentForkAvailable(): boolean {
-  return typeof host().agentFork === "function" && typeof host().agentSideQuestion === "function";
+export function agentForkAvailable(host: Host): boolean {
+  return typeof agentHost(host).agentFork === "function" && typeof agentHost(host).agentSideQuestion === "function";
 }
 
 /** Starts an idle copy of the conversation. `beforeSeq` keeps only earlier events. */
-export async function forkAgentSession(id: string, beforeSeq?: number): Promise<AgentSessionInfo> {
-  const fork = host().agentFork;
+export async function forkAgentSession(host: Host, id: string, beforeSeq?: number): Promise<AgentSessionInfo> {
+  const fork = agentHost(host).agentFork;
   if (typeof fork !== "function") throw new Error("This build cannot fork agent sessions");
   return JSON.parse(await fork(id, beforeSeq ?? 0) || "{}") as AgentSessionInfo;
 }
 
 /** Asks a question in a side session. Its answer is not added to `id`. */
-export async function askAgentSideQuestion(id: string, text: string): Promise<AgentSessionInfo> {
-  const ask = host().agentSideQuestion;
+export async function askAgentSideQuestion(host: Host, id: string, text: string): Promise<AgentSessionInfo> {
+  const ask = agentHost(host).agentSideQuestion;
   if (typeof ask !== "function") throw new Error("This build cannot ask side questions");
   return JSON.parse(await ask(id, text) || "{}") as AgentSessionInfo;
 }

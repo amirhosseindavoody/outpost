@@ -687,6 +687,7 @@ export const en: Catalog = {
   "workspaces.add": "Add workspace",
   "workspaces.edit": "Edit {name}",
   "workspaces.remove": "Remove {name}",
+  "workspaces.openedThere": "Opened in {name}",
   "view.moveToBar": "Move to the activity bar",
   "view.moveToSecond": "Move to the second sidebar",
   "view.moveUnder": "Move under",

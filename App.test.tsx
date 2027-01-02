@@ -1,4 +1,5 @@
-import { expect, open as openApp, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { numbered, open as openApp, openFolders } from "./src/testing/open";
 import { logDecorations } from "./src/logHighlight";
 import { applyTerminalModeSequence, createTerminalModeState, encodeMouseReport, terminalMouseReports, withoutMouseModes } from "./src/terminal/mouse";
 import { parseTerminalLocation, terminalLocationAt } from "./src/terminal/locations";
@@ -319,8 +320,8 @@ test("searches scrollback, captures keys, holds output, restarts, and restores t
   const liveModules = () => ({
     "outpost-native": {
       ...stubs["outpost-native"],
-      "WorkspaceHost.clientState": () => stateJson,
-      "WorkspaceHost.clientStateUpdate": (json: string) => {
+      "WindowHost.clientState": () => stateJson,
+      "WindowHost.clientStateUpdate": (json: string) => {
         stateJson = json;
         return json;
       },
@@ -388,8 +389,8 @@ test("searches scrollback, captures keys, holds output, restarts, and restores t
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => saved,
-        "WorkspaceHost.clientStateUpdate": (json: string) => json,
+        "WindowHost.clientState": () => saved,
+        "WindowHost.clientStateUpdate": (json: string) => json,
         "WorkspaceHost.ptyList": () => "[]",
         "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "restored", command: "/bin/bash", agent: null }),
         "WorkspaceHost.ptyExchange": () => JSON.stringify({ text: "", offset: 1, dropped: 0, eof: false, cwd: "/home/dev/project" }),
@@ -410,8 +411,8 @@ test("offers a program's resume command in the shell that replaces a lost one", 
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => { stateJson = json; return json; },
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => { stateJson = json; return json; },
         "WorkspaceHost.ptyList": () => "[]",
         "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "1", command: "/bin/bash", agent: null }),
         "WorkspaceHost.ptyExchange": (_id: string, offset: number) => JSON.stringify({
@@ -436,8 +437,8 @@ test("offers a program's resume command in the shell that replaces a lost one", 
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => saved,
-        "WorkspaceHost.clientStateUpdate": (json: string) => json,
+        "WindowHost.clientState": () => saved,
+        "WindowHost.clientStateUpdate": (json: string) => json,
         "WorkspaceHost.ptyList": () => "[]",
         "WorkspaceHost.ptySpawn": () => JSON.stringify({ id: "restored", command: "/bin/bash", agent: null }),
         "WorkspaceHost.ptyExchange": (_id: string, _offset: number, input: string) => {
@@ -533,8 +534,8 @@ test("supports terminal splits, placement, MRU tab selection, and scrollback res
   const makeModules = () => ({
     "outpost-native": {
       ...stubs["outpost-native"],
-      "WorkspaceHost.clientState": () => stateJson,
-      "WorkspaceHost.clientStateUpdate": (json: string) => {
+      "WindowHost.clientState": () => stateJson,
+      "WindowHost.clientStateUpdate": (json: string) => {
         stateJson = json;
         return json;
       },
@@ -970,8 +971,8 @@ test("shows language diagnostics, filters them, and applies formatting", async (
         "WorkspaceHost.bufferOpen": getSnapshot,
         "WorkspaceHost.bufferRefresh": getSnapshot,
         "WorkspaceHost.bufferSetFormat": getSnapshot,
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
-        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WindowHost.clientConfigUpdate": (json: string) => {
           clientJson = json;
           return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
         },
@@ -1648,8 +1649,8 @@ test("edits local, daemon, and workspace settings live and reloads daemon config
         ...stubs["outpost-native"],
         "WorkspaceHost.open": () => JSON.stringify({ root: "/home/dev/project", host: null, entries: rootEntries }),
         "WorkspaceHost.list": () => JSON.stringify(rootEntries),
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
-        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WindowHost.clientConfigUpdate": (json: string) => {
           clientJson = json;
           return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
         },
@@ -1807,8 +1808,8 @@ test("applies context-aware keybindings across global, editor, and terminal focu
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
-        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WindowHost.clientConfigUpdate": (json: string) => {
           clientJson = json;
           return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
         },
@@ -2295,8 +2296,8 @@ test("persists and restores open tabs, active file, and explorer folder across a
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -2386,8 +2387,8 @@ test("supports editor tab pin, reorder, bulk close, dock splits, and persisted l
           dirtySet.add(path);
           return snapshot(path);
         },
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -2805,7 +2806,7 @@ test("selects explorer entries, copies paths, renames, and confirms batch deleti
 
 test("switches named workspaces, edits names and roots, and scopes state per target", async () => {
   const stubs = modules();
-  let currentTarget = "/home/dev/project";
+  const folders = openFolders("/home/dev/project", null, root);
   let stateJson = "{}";
   const filesByTarget: Record<string, Record<string, string>> = {
     "/home/dev/project": { "README.md": "project content", "src/main.rs": "fn project() {}" },
@@ -2821,33 +2822,29 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   const makeModules = () => ({
     "outpost-native": {
       ...stubs["outpost-native"],
-      "WorkspaceHost.open": () => JSON.stringify({ root: currentTarget, host: null, entries: root }),
-      "WorkspaceHost.openTarget": (next: string) => {
-        currentTarget = next;
-        return JSON.stringify({ root: currentTarget, host: null, entries: root });
-      },
-      "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({
+      ...folders.stubs,
+      "WorkspaceHost.bufferOpen": numbered((workspace: number, path: string) => JSON.stringify({
         path,
-        text: filesByTarget[currentTarget]?.[path] ?? "",
+        text: filesByTarget[folders.at(workspace)]?.[path] ?? "",
         revision: 0,
         dirty: false,
         conflict: false,
         exists: true,
-      }),
-      "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({
+      })),
+      "WorkspaceHost.bufferRefresh": numbered((workspace: number, path: string) => JSON.stringify({
         path,
-        text: filesByTarget[currentTarget]?.[path] ?? "",
+        text: filesByTarget[folders.at(workspace)]?.[path] ?? "",
         revision: 0,
         dirty: false,
         conflict: false,
         exists: true,
-      }),
-      "WorkspaceHost.clientState": () => stateJson,
-      "WorkspaceHost.clientStateUpdate": (json: string) => {
+      })),
+      "WindowHost.clientState": () => stateJson,
+      "WindowHost.clientStateUpdate": (json: string) => {
         stateJson = json;
         return stateJson;
       },
-      "WorkspaceHost.ptyList": () => JSON.stringify(ptysByTarget[currentTarget] ?? []),
+      "WorkspaceHost.ptyList": numbered((workspace: number) => JSON.stringify(ptysByTarget[folders.at(workspace)] ?? [])),
     },
   });
 
@@ -2871,7 +2868,7 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.press("id:workspace-save");
   await app.waitFor("id:workspace-select-Other");
   await app.press("id:workspace-select-Other");
-  await app.waitUntil(() => currentTarget === "/home/dev/other");
+  await app.waitUntil(() => folders.opened.at(-1) === "/home/dev/other");
   await app.waitFor("id:dashboard");
   await app.press("id:entry-README.md");
   await app.waitUntil(() => app.value("id:file-view") === "other content");
@@ -2880,7 +2877,9 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.press("id:project-switcher");
   await app.waitFor("id:workspace-select-project");
   await app.press("id:workspace-select-project");
-  await app.waitUntil(() => currentTarget === "/home/dev/project" && app.value("id:file-view") === "project content");
+  await app.waitUntil(() => app.value("id:file-view") === "project content");
+  // It was still loaded.
+  expect(folders.opened).toEqual(["/home/dev/other"]);
 
   // Editing active workspace's name updates rail label without reconnect; editing root triggers immediate switch.
   await app.press("id:project-switcher");
@@ -2890,13 +2889,13 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.type("id:workspace-name", "Main");
   await app.press("id:workspace-save");
   await app.waitFor("id:workspace-select-Main");
-  expect(currentTarget).toBe("/home/dev/project");
+  expect(folders.opened).toEqual(["/home/dev/other"]);
 
   await app.press("id:workspace-edit-Main");
   await app.clear("id:workspace-target");
   await app.type("id:workspace-target", "/home/dev/moved");
   await app.press("id:workspace-save");
-  await app.waitUntil(() => currentTarget === "/home/dev/moved");
+  await app.waitUntil(() => folders.opened.at(-1) === "/home/dev/moved");
   await app.waitFor("id:dashboard");
   await app.press("id:entry-README.md");
   await app.waitUntil(() => app.value("id:file-view") === "moved content");
@@ -4207,8 +4206,8 @@ test("supports in-buffer find, replace, query replace, search options, and termi
     modules: {
       "outpost-native": {
         ...stubs,
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -4660,8 +4659,8 @@ test("edits a split diff, saves it, and restores the diff tab", async () => {
           return JSON.stringify({ ...buffer(), text: disk, dirty: false });
         },
         "WorkspaceHost.bufferRefresh": () => JSON.stringify(buffer()),
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return json;
         },
@@ -4808,7 +4807,7 @@ test("shows file encoding, reloads it, and auto-saves with the save policy", asy
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({
+        "WindowHost.clientConfig": () => JSON.stringify({
           path: "/home/dev/.config/outpost/client.json",
           json: JSON.stringify({
             editor: { autoSave: true, trimTrailingWhitespace: true, insertFinalNewline: true },
@@ -4997,8 +4996,8 @@ test("records an editor macro and bookmarks a line", async () => {
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -5072,8 +5071,8 @@ test("resizes the shared sidebar and the terminal dock", async () => {
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -5278,8 +5277,8 @@ test("a dark theme also colors what nsh draws itself", async () => {
         "WorkspaceHost.bufferOpen": plain,
         "WorkspaceHost.bufferRefresh": plain,
         // Values, not functions: the app reads both as it starts, without waiting.
-        "WorkspaceHost.clientTheme": theme,
-        "WorkspaceHost.themeFiles": JSON.stringify(files),
+        "WindowHost.clientTheme": theme,
+        "WindowHost.themeFiles": JSON.stringify(files),
       },
     },
   });
@@ -5308,7 +5307,7 @@ test("shows a Mermaid block as source when it cannot be drawn", async () => {
         "WorkspaceHost.list": () => JSON.stringify([{ name: "flow.md", kind: "file" }]),
         "WorkspaceHost.bufferOpen": (path: string) => JSON.stringify({ path, text: markdown, revision: 0, dirty: false, conflict: false, exists: true }),
         "WorkspaceHost.bufferRefresh": (path: string) => JSON.stringify({ path, text: markdown, revision: 0, dirty: false, conflict: false, exists: true }),
-        "WorkspaceHost.renderMermaid": () => {
+        "WindowHost.renderMermaid": () => {
           throw new Error("Unsupported diagram type");
         },
       },
@@ -5426,7 +5425,7 @@ test("opens the command palette with Animation off and still runs a command", as
     modules: {
       "outpost-native": {
         ...modules()["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: JSON.stringify({ appearance: { animation: "off" } }) }),
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: JSON.stringify({ appearance: { animation: "off" } }) }),
       },
     },
   });
@@ -5449,7 +5448,7 @@ test("opens a file through the opener registry, with Open With and an openers se
     modules: {
       "outpost-native": {
         ...modules()["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
       },
     },
   });
@@ -5474,7 +5473,7 @@ test("an openers setting opens Markdown in the preview", async () => {
     modules: {
       "outpost-native": {
         ...modules()["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: JSON.stringify({ openers: { "*.md": "dev.outpost.markdown" } }) }),
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: JSON.stringify({ openers: { "*.md": "dev.outpost.markdown" } }) }),
       },
     },
   });
@@ -5578,8 +5577,8 @@ test("keeps UI zoom separate from content zoom", async () => {
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
-        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WindowHost.clientConfigUpdate": (json: string) => {
           clientJson = json;
           return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
         },
@@ -5993,8 +5992,8 @@ test("the dashboard drops the previous workspace's git info after a switch", asy
           currentTarget = next;
           return JSON.stringify({ root: currentTarget, host: null, entries: [] });
         },
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -6041,8 +6040,8 @@ test("creates a worktree, records its rail entry, and switches to it", async () 
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -6108,8 +6107,8 @@ test("asks before removing a worktree and drops its rail entry", async () => {
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -6182,8 +6181,7 @@ test("switches to the next and previous workspace from the command palette and k
       { name: "Gamma", target: "dev@lab:/home/dev/gamma" },
     ],
   });
-  let currentRoot = "/home/dev/project";
-  const opened: string[] = [];
+  const folders = openFolders("/home/dev/project", "dev@lab", root);
   const app = await open("./App.tsx", {
     width: 1280,
     height: 720,
@@ -6191,14 +6189,9 @@ test("switches to the next and previous workspace from the command palette and k
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.open": () => JSON.stringify({ root: currentRoot, host: "dev@lab", entries: root }),
-        "WorkspaceHost.openTarget": (target: string) => {
-          opened.push(target);
-          currentRoot = rootFromTarget(target);
-          return JSON.stringify({ root: currentRoot, host: "dev@lab", entries: root });
-        },
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        ...folders.stubs,
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -6213,23 +6206,20 @@ test("switches to the next and previous workspace from the command palette and k
   await app.press("id:top-command-trigger");
   await app.type("id:palette-query", "Workspace: Next");
   await app.press("id:palette-workspace-next");
-  await app.waitUntil(() => currentRoot === "/home/dev/other" && app.texts().includes("Beta"));
+  const showsNow = (name: string) => app.accessibility(`id:workspace-list-open-${name}`)?.selected === true;
+  await app.waitUntil(() => showsNow("Beta"));
 
   await app.press("id:top-command-trigger");
   await app.type("id:palette-query", "Workspace: Previous");
   await app.press("id:palette-workspace-previous");
-  await app.waitUntil(() => currentRoot === "/home/dev/project" && app.texts().includes("Alpha"));
+  await app.waitUntil(() => showsNow("Alpha"));
 
   await app.keyboard.press("ctrl+alt+pagedown");
-  await app.waitUntil(() => currentRoot === "/home/dev/other");
+  await app.waitUntil(() => showsNow("Beta"));
   await app.keyboard.press("ctrl+alt+pageup");
-  await app.waitUntil(() => currentRoot === "/home/dev/project");
-  expect(opened).toEqual([
-    "dev@lab:/home/dev/other",
-    "dev@lab:/home/dev/project",
-    "dev@lab:/home/dev/other",
-    "dev@lab:/home/dev/project",
-  ]);
+  await app.waitUntil(() => showsNow("Alpha"));
+  // Only the first visit connects.
+  expect(folders.opened).toEqual(["dev@lab:/home/dev/other"]);
 });
 
 test("handles daemon client commands for open, actions, and virtual buffers", async () => {
@@ -6249,13 +6239,13 @@ test("handles daemon client commands for open, actions, and virtual buffers", as
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
-        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson }),
+        "WindowHost.clientConfigUpdate": (json: string) => {
           clientJson = json;
           return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: clientJson });
         },
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return json;
         },
@@ -6674,8 +6664,8 @@ test("lists agent sessions from every workspace and opens one in its own workspa
           currentTarget = next;
           return JSON.stringify({ root: currentTarget, host: null, entries: [] });
         },
-        "WorkspaceHost.clientState": () => stateJson,
-        "WorkspaceHost.clientStateUpdate": (json: string) => {
+        "WindowHost.clientState": () => stateJson,
+        "WindowHost.clientStateUpdate": (json: string) => {
           stateJson = json;
           return stateJson;
         },
@@ -7096,7 +7086,7 @@ test("opens another workspace beside this one, previews its file and copies file
     modules: {
       "outpost-native": {
         ...modules()["outpost-native"],
-        "WorkspaceHost.clientState": () => JSON.stringify({ workspaceRail: [{ name: "Devbox", target: devbox }] }),
+        "WindowHost.clientState": () => JSON.stringify({ workspaceRail: [{ name: "Devbox", target: devbox }] }),
         "WorkspaceHost.peerOpen": (target: string) => JSON.stringify({ target, root: "/srv/app", host: "devbox", entries: [] }),
         "WorkspaceHost.peerClose": () => {},
         "WorkspaceHost.peerList": (target: string, path: string) => JSON.stringify(target === devbox && path === "."

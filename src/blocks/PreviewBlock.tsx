@@ -5,7 +5,7 @@
 // shown. It fills the `preview` role; `roles.preview` can name a package
 // kind instead (see App's openMarkdownPreview).
 import { effect, signal, Text, View } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import { IconButton } from "../Icon";
 import { t } from "../i18n";
 import { LiveEditor } from "../markdown/LiveEditor";
@@ -37,6 +37,7 @@ export function PreviewBlock(props: {
   onOpenFile: (path: string, location?: FileLocation) => Promise<void>;
   onError: (failure: unknown) => void;
 }) {
+  const workspaceHost = useHost();
   const loaded = signal<string | null>(null);
   const failure = signal("");
   /** Edited as it looks, in place of only being read. */
@@ -44,7 +45,7 @@ export function PreviewBlock(props: {
 
   async function load() {
     try {
-      const snapshot = JSON.parse(await WorkspaceHost.bufferOpen(props.path)) as { text?: unknown };
+      const snapshot = JSON.parse(await workspaceHost.bufferOpen(props.path)) as { text?: unknown };
       loaded.set(typeof snapshot.text === "string" ? snapshot.text : "");
       failure.set("");
     } catch (error) {

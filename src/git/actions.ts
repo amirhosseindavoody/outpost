@@ -1,5 +1,5 @@
 import { AlertDialog } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import type { FileEditorState } from "../FileEditor";
 import type { GitEntry } from "../gitTree";
 import { t } from "../i18n";
@@ -17,6 +17,7 @@ export type GitActionsHost = {
 
 /** What Source Control's buttons do to the repository. */
 export function createGitActions({ editor, runGit, reload, refreshExplorer, notify }: GitActionsHost) {
+  const workspaceHost = useHost();
   async function confirmed(title: string, description: string, action: string) {
     const result = await AlertDialog.show({
       title,
@@ -37,12 +38,12 @@ export function createGitActions({ editor, runGit, reload, refreshExplorer, noti
   }
 
   const stage = (path: string) => runGit(async () => {
-    await WorkspaceHost.gitStage(path);
+    await workspaceHost.gitStage(path);
     await reload();
   });
 
   const unstage = (path: string) => runGit(async () => {
-    await WorkspaceHost.gitUnstage(path);
+    await workspaceHost.gitUnstage(path);
     await reload();
   });
 
@@ -51,7 +52,7 @@ export function createGitActions({ editor, runGit, reload, refreshExplorer, noti
     const description = hasStaged ? t("dialog.revertStaged") : t("dialog.revertWorking");
     if (!await confirmed(t("dialog.revertPath", { path: entry.path }), description, t("dialog.revert"))) return;
     await runGit(async () => {
-      await WorkspaceHost.gitRevert(entry.path);
+      await workspaceHost.gitRevert(entry.path);
       await showChanged(entry.original_path ? [entry.path, entry.original_path] : [entry.path]);
     });
   }
@@ -59,7 +60,7 @@ export function createGitActions({ editor, runGit, reload, refreshExplorer, noti
   async function removeUntracked(entry: GitEntry) {
     if (!await confirmed(t("dialog.deletePath", { path: entry.path }), t("dialog.deleteUntracked"), t("dialog.delete"))) return;
     await runGit(async () => {
-      await WorkspaceHost.gitRemoveUntracked(entry.path);
+      await workspaceHost.gitRemoveUntracked(entry.path);
       await showChanged([entry.path]);
     });
   }
@@ -68,7 +69,7 @@ export function createGitActions({ editor, runGit, reload, refreshExplorer, noti
   async function commit(message: string) {
     let committed = false;
     await runGit(async () => {
-      await WorkspaceHost.gitCommit(message);
+      await workspaceHost.gitCommit(message);
       committed = true;
       await reload();
     });
@@ -79,7 +80,7 @@ export function createGitActions({ editor, runGit, reload, refreshExplorer, noti
   async function commitPaths(message: string, paths: string[]) {
     let committed = false;
     await runGit(async () => {
-      await git("commit_paths", { message, paths });
+      await git(workspaceHost, "commit_paths", { message, paths });
       committed = true;
       await reload();
     });
@@ -87,13 +88,13 @@ export function createGitActions({ editor, runGit, reload, refreshExplorer, noti
   }
 
   const pull = () => runGit(async () => {
-    const summary = await WorkspaceHost.gitPull();
+    const summary = await workspaceHost.gitPull();
     notify(summary || "Pulled changes");
     await showChanged();
   });
 
   const push = () => runGit(async () => {
-    const summary = await WorkspaceHost.gitPush();
+    const summary = await workspaceHost.gitPush();
     notify(summary || "Pushed changes");
     await reload();
   });

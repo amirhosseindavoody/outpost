@@ -1,6 +1,6 @@
 import { Scroll, Text, View } from "nsh";
 import { Button, DiffView } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import type { BufferRevision, WorkspaceEditBufferUpdate } from "../FileEditor";
 import { Icon } from "../Icon";
 import { colors, fontSize, layout, radius, space } from "../theme";
@@ -38,6 +38,7 @@ export function WorkspaceReplacePreviewPane(props: {
   onUpdate: (next: WorkspaceReplacePreviewState | null) => void;
   onApplied: (appliedFiles: string[], buffers: WorkspaceEditBufferUpdate[]) => void;
 }) {
+  const workspaceHost = useHost();
   const preview = props.preview;
 
   function toggleFileSelected(path: string) {
@@ -57,7 +58,7 @@ export function WorkspaceReplacePreviewPane(props: {
       const selectedList = current.files
         .filter((file) => current.selectedPaths.has(file.path))
         .map((file) => file.path);
-      const raw = await WorkspaceHost.workspaceReplaceApply(
+      const raw = await workspaceHost.workspaceReplaceApply(
         current.proposal_id,
         JSON.stringify(known),
         JSON.stringify(selectedList),
@@ -81,7 +82,7 @@ export function WorkspaceReplacePreviewPane(props: {
   async function cancelPreview() {
     const current = preview();
     props.onUpdate(null);
-    await WorkspaceHost.workspaceReplaceCancel(current.proposal_id).catch(() => {});
+    await workspaceHost.workspaceReplaceCancel(current.proposal_id).catch(() => {});
   }
 
   return { toggleFileSelected, applySelected, cancelPreview };

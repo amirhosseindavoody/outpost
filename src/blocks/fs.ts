@@ -3,7 +3,7 @@
 // image). The heavy work happens on the host that owns the file, so only the
 // visible page crosses an SSH connection.
 
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 import type { Resource, ResourceKind } from "./openers";
 import { decodeBase64 } from "../terminalOsc";
 
@@ -27,20 +27,20 @@ export type HexPage = { offset: number; size: number; eof: boolean; lines: HexLi
 export type TablePage = { offset: number; next: number; size: number; eof: boolean; rows: string[][] };
 export type ImageView = { uri: string; width?: number | null; height?: number | null; mime: string };
 
-export async function fsStat(path: string): Promise<FileStat> {
-  return JSON.parse(await WorkspaceHost.fsStat(path)) as FileStat;
+export async function fsStat(host: Host, path: string): Promise<FileStat> {
+  return JSON.parse(await host.fsStat(path)) as FileStat;
 }
 
-export async function fsHex(path: string, offset: number, len: number): Promise<HexPage> {
-  return JSON.parse(await WorkspaceHost.fsHex(path, offset, len)) as HexPage;
+export async function fsHex(host: Host, path: string, offset: number, len: number): Promise<HexPage> {
+  return JSON.parse(await host.fsHex(path, offset, len)) as HexPage;
 }
 
-export async function fsTable(path: string, offset: number, rows: number, delimiter: string): Promise<TablePage> {
-  return JSON.parse(await WorkspaceHost.fsTable(path, offset, rows, delimiter)) as TablePage;
+export async function fsTable(host: Host, path: string, offset: number, rows: number, delimiter: string): Promise<TablePage> {
+  return JSON.parse(await host.fsTable(path, offset, rows, delimiter)) as TablePage;
 }
 
-export async function fsImage(path: string, mime: string): Promise<ImageView> {
-  return JSON.parse(await WorkspaceHost.fsImage(path, mime)) as ImageView;
+export async function fsImage(host: Host, path: string, mime: string): Promise<ImageView> {
+  return JSON.parse(await host.fsImage(path, mime)) as ImageView;
 }
 
 /** What the registry needs from a stat. An empty file is text: it opens in
@@ -65,18 +65,18 @@ export function formatBytes(bytes: number): string {
 
 export type ArchiveEntry = { path: string; kind: "file" | "directory" | "other"; size: number };
 
-export async function fsArchiveList(path: string): Promise<{ entries: ArchiveEntry[]; truncated: boolean }> {
-  return JSON.parse(await WorkspaceHost.fsArchiveList(path)) as { entries: ArchiveEntry[]; truncated: boolean };
+export async function fsArchiveList(host: Host, path: string): Promise<{ entries: ArchiveEntry[]; truncated: boolean }> {
+  return JSON.parse(await host.fsArchiveList(path)) as { entries: ArchiveEntry[]; truncated: boolean };
 }
 
 /** Up to 1 MiB of an archive member from `offset`, as bytes. */
-export async function fsArchiveRead(path: string, member: string, offset: number, len: number): Promise<{ bytes: Uint8Array; size: number; eof: boolean }> {
-  const page = JSON.parse(await WorkspaceHost.fsArchiveRead(path, member, offset, len)) as { data: string; size: number; eof: boolean };
+export async function fsArchiveRead(host: Host, path: string, member: string, offset: number, len: number): Promise<{ bytes: Uint8Array; size: number; eof: boolean }> {
+  const page = JSON.parse(await host.fsArchiveRead(path, member, offset, len)) as { data: string; size: number; eof: boolean };
   return { bytes: page.data ? decodeBase64(page.data) ?? new Uint8Array() : new Uint8Array(), size: page.size, eof: page.eof };
 }
 
-export async function fsArchiveExtract(path: string, member: string, dest: string): Promise<void> {
-  await WorkspaceHost.fsArchiveExtract(path, member, dest);
+export async function fsArchiveExtract(host: Host, path: string, member: string, dest: string): Promise<void> {
+  await host.fsArchiveExtract(path, member, dest);
 }
 
 /** The entries directly inside `folder` ("" is the archive's root), folders first. */

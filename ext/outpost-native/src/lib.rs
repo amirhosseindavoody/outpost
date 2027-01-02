@@ -2,6 +2,7 @@
 //!
 //! The bridge is split by concern:
 //! - `host`: the `WorkspaceHost` methods the UI calls,
+//! - `window`: the `WindowHost` methods, for what belongs to no workspace,
 //! - `connection`: the request connections to outpostd and opening a workspace,
 //! - `edits`: the changes an editor reports, sent as they are,
 //! - `stream`: the pushed event stream for terminals and workspace events,
@@ -33,6 +34,7 @@ mod stream;
 mod terminal;
 mod updates;
 mod viewer;
+mod window;
 
 use nsh_core::prelude::*;
 
@@ -42,6 +44,7 @@ pub use host::WorkspaceHost;
 #[native_module("outpost-native")]
 fn native(registry: &mut Registry) {
     registry.module::<WorkspaceHost>();
+    registry.module::<window::WindowHost>();
     registry.module::<updates::Releases>();
     registry.module::<notices::Notices>();
     registry.module::<questions::SshQuestions>();

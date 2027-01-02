@@ -1,5 +1,5 @@
 import { setColorScheme, setTheme } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
 import { DEFAULT_ZOOM, scaled, setUiScale, textPx, validZoom } from "./uiScale";
 import { designTokens, readThemeSources, resolveTheme, terminalPalette, type ResolvedTheme } from "./themes";
 import geistFamily from "../assets/fonts/Geist-Regular.ttf";
@@ -113,8 +113,8 @@ export const darkColors = {
 };
 function loadTheme(): ResolvedTheme<typeof lightColors> {
   try {
-    const saved = WorkspaceHost.clientTheme();
-    const files = readThemeSources(WorkspaceHost.themeFiles());
+    const saved = WindowHost.clientTheme();
+    const files = readThemeSources(WindowHost.themeFiles());
     return resolveTheme(typeof saved === "string" ? saved : "", files, lightColors, darkColors);
   } catch {
     return { colors: lightColors, base: lightColors, dark: false };
@@ -125,7 +125,7 @@ const active = loadTheme();
 
 // Before the first picture, so that the window doesn't grow as it opens.
 try {
-  setUiScale((validZoom(WorkspaceHost.clientUiZoom()) ?? DEFAULT_ZOOM) / 100);
+  setUiScale((validZoom(WindowHost.clientUiZoom()) ?? DEFAULT_ZOOM) / 100);
 } catch {
   // A test, or a window without its native module's answer: 100%.
 }

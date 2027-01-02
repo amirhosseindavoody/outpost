@@ -25,6 +25,7 @@ import { FailedCard, InstallCard, SignInCard } from "./Setup";
 import { SideColumn } from "./SideColumn";
 import { SideQuestion } from "./SideQuestion";
 import type { OpenRows } from "./Steps";
+import { useHost } from "../host";
 
 /** From this width on, changes and facts go beside the conversation. */
 const WIDE = 860;
@@ -45,6 +46,7 @@ export type SessionHost = {
 };
 
 export function SessionView(props: SessionHost & { store: StructuredAgents; view: () => AgentView; onBack?: () => void }) {
+  const workspaceHost = useHost();
   let list: ListRef | undefined;
   let findInput: InputRef | undefined;
   const store = props.store;
@@ -149,7 +151,7 @@ export function SessionView(props: SessionHost & { store: StructuredAgents; view
   const sides = () => store.sideViews(id());
   const side = () => sides().find((view) => view.info.id === sideId());
   const forks = () => store.forksOf(id());
-  const canFork = () => agentForkAvailable() && props.connected && !store.busy();
+  const canFork = () => agentForkAvailable(workspaceHost) && props.connected && !store.busy();
   const entry = () => store.catalog().find((agent) => agent.name === info().agent);
   const missing = () => { const agent = entry(); return agent && agent.state !== "ready" && !running() ? agent : null; };
   /** The session failed before it said why in the conversation. */
@@ -244,11 +246,11 @@ export function SessionView(props: SessionHost & { store: StructuredAgents; view
     setTimeout(() => findInput?.focus(), 0);
   }
   effect(() => {
-    if (!inside()) return;
+    if (!inside() || !workspaceHost.shown()) return;
     return keymap.bind({ "mod+f": openFind }, { when: "always", overFocused: true });
   });
   effect(() => {
-    if (finding() === null) return;
+    if (finding() === null || !workspaceHost.shown()) return;
     return keymap.bind({ escape: () => finding.set(null) }, { when: "always", overFocused: true });
   });
 
@@ -258,7 +260,7 @@ export function SessionView(props: SessionHost & { store: StructuredAgents; view
     void Menu.popup([
       { label: t("agent.find"), onSelect: openFind },
       { label: t("agent.rename"), onSelect: () => renaming.set(sessionTitle(props.view())) },
-      ...(agentForkAvailable() ? [{ label: t("agent.fork"), disabled: !canFork(), onSelect: forkConversation }] : []),
+      ...(agentForkAvailable(workspaceHost) ? [{ label: t("agent.fork"), disabled: !canFork(), onSelect: forkConversation }] : []),
       ...(others.length ? [{
         label: t("agent.handOver"),
         disabled: !canFork(),
@@ -354,7 +356,7 @@ export function SessionView(props: SessionHost & { store: StructuredAgents; view
                     onSelect={(next) => passage.set(next)}
                     onTrust={props.onTrustWorkspace}
                     onRetry={() => { void store.retry(id()); }}
-                    onFork={agentForkAvailable() ? forkFrom : undefined}
+                    onFork={agentForkAvailable(workspaceHost) ? forkFrom : undefined}
                     onRestore={changed().length > 0 ? (message) => { void restore(message); } : undefined}
                     busy={() => store.busy() || !props.connected}
                     agent={() => info().agent}
@@ -420,7 +422,7 @@ export function SessionView(props: SessionHost & { store: StructuredAgents; view
                   onChoose={(option, value) => { void store.choose(id(), option, value); }}
                   onError={props.onError}
                   tint={aside() ? colors.info : undefined}
-                  menu={() => (agentForkAvailable() && !aside() ? [{ label: t("agent.side.toggle"), onSelect: () => aside.set(true) }] : [])}
+                  menu={() => (agentForkAvailable(workspaceHost) && !aside() ? [{ label: t("agent.side.toggle"), onSelect: () => aside.set(true) }] : [])}
                   banner={
                     <If when={aside()}>
                       <View testID="agent-aside" style={{ flexDirection: "row", alignItems: "center", gap: space.snug, paddingLeft: space.cozy }}>

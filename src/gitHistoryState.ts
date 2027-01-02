@@ -1,5 +1,5 @@
 import { signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "./host";
 import {
   parseGitCommit,
   parseGitGraph,
@@ -22,6 +22,7 @@ export type GitHistoryHost = {
  * which commit is selected, and the requests that fill them.
  */
 export function createGitHistory(host: GitHistoryHost) {
+  const workspaceHost = useHost();
   const historyOpen = signal(false);
   const historyPath = signal<string | null>(null);
   const historyEntries = signal<GitLogEntry[]>([]);
@@ -44,7 +45,7 @@ export function createGitHistory(host: GitHistoryHost) {
     const request = ++graphRequest;
     graphLoading.set(true);
     try {
-      const result = parseGitGraph(await WorkspaceHost.gitGraph(limit, 0, graphBranch()));
+      const result = parseGitGraph(await workspaceHost.gitGraph(limit, 0, graphBranch()));
       if (host.disposed() || request !== graphRequest) return;
       graphRows.set(result.rows);
       graphHasMore.set(result.hasMore);
@@ -74,7 +75,7 @@ export function createGitHistory(host: GitHistoryHost) {
   async function loadHistory(path: string | null, limit: number) {
     historyLoading.set(true);
     try {
-      const result = parseGitLog(await WorkspaceHost.gitLog(path, limit));
+      const result = parseGitLog(await workspaceHost.gitLog(path, limit));
       historyEntries.set(result.entries);
       historyHasMore.set(result.hasMore);
       historyLimit.set(limit);
@@ -99,7 +100,7 @@ export function createGitHistory(host: GitHistoryHost) {
     historySelected.set(sha);
     historyLoading.set(true);
     try {
-      const details = parseGitCommit(await WorkspaceHost.gitCommitShow(sha));
+      const details = parseGitCommit(await workspaceHost.gitCommitShow(sha));
       if (historySelected() !== sha) return;
       historyMessage.set(details.message);
       historyFiles.set(details.files);

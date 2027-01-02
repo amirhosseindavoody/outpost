@@ -5,6 +5,7 @@ pub mod desktop;
 pub mod devcontainer;
 pub mod hosts;
 pub mod machine;
+pub mod pipeline;
 #[cfg(all(test, unix))]
 #[path = "../../outpostd/tests/support/program.rs"]
 mod program;

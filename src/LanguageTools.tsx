@@ -15,7 +15,8 @@ import {
   type EditorRange,
   type EditorSelection,
 } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "./host";
+import { diagnosticOverlapsRange } from "./lsp/ranges";
 import { isUntitledPath } from "./editor/labels";
 import { type BufferRevision, type FileEditorState, type WorkspaceEditBufferUpdate } from "./FileEditor";
 import { isVirtualBufferPath } from "./clientCommands";
@@ -284,15 +285,6 @@ function sliceLspRange(text: string, span: Range): string {
   return text.slice(start, end);
 }
 
-function posCompare(aLine: number, aCol: number, bLine: number, bCol: number): number {
-  return aLine !== bLine ? aLine - bLine : aCol - bCol;
-}
-
-function diagnosticOverlapsRange(diag: Range, selection: EditorRange): boolean {
-  return posCompare(diag.end.line, diag.end.character, selection.start.line, selection.start.column) >= 0
-    && posCompare(selection.end.line, selection.end.column, diag.start.line, diag.start.character) >= 0;
-}
-
 function parseFollowUpCommand(server: string, action: LspCodeAction): FollowUpCommand | undefined {
   if (typeof action.command === "string") {
     return {
@@ -471,6 +463,7 @@ export function createLanguageTools(
   onError: (failure: unknown) => void,
   options?: { onWorkspaceFilesMutated?: (paths: string[]) => void; trusted?: () => boolean },
 ) {
+  const workspaceHost = useHost();
   const problems = signal(false);
   const errorsOnly = signal(false);
   const scope = signal<ProblemsScope>("workspace");
@@ -543,17 +536,17 @@ export function createLanguageTools(
     clearTimeout(refreshTimer);
     const activePreview = editPreview();
     if (activePreview && !activePreview.consumed) {
-      void WorkspaceHost.lspWorkspaceEditCancel(activePreview.proposalId).catch(() => {});
+      void workspaceHost.lspWorkspaceEditCancel(activePreview.proposalId).catch(() => {});
     }
   });
 
   effect(() => {
-    if (!editPreview()) return;
+    if (!editPreview() || !workspaceHost.shown()) return;
     return keymap.bind({ escape: () => { void cancelEditPreview(); } }, { when: "always", overFocused: true });
   });
 
   effect(() => {
-    if (!renamePrompt() || editPreview()) return;
+    if (!renamePrompt() || editPreview() || !workspaceHost.shown()) return;
     return keymap.bind({ escape: cancelRename }, { when: "always", overFocused: true });
   });
 
@@ -573,7 +566,7 @@ export function createLanguageTools(
     if (!id || editor.selected() !== path) return;
     const file = await editor.synchronize(path);
     if (!file || disposed || editor.selected() !== path) return;
-    const response: Reply = JSON.parse(await WorkspaceHost.lspRequest(path, id, file.revision, feature, position?.line ?? null, position?.column ?? null));
+    const response: Reply = JSON.parse(await workspaceHost.lspRequest(path, id, file.revision, feature, position?.line ?? null, position?.column ?? null));
     if (response.revision === file.revision && isCurrent(path, file.revision, feature)) return response;
   }
 
@@ -623,7 +616,7 @@ export function createLanguageTools(
       }
     }
     const workspace: { reports: Array<{ path: string; server: string; revision: number | null; items: Diagnostic[] }> } =
-      JSON.parse(await WorkspaceHost.lspWorkspaceDiagnostics());
+      JSON.parse(await workspaceHost.lspWorkspaceDiagnostics());
     if (disposed || !editor.connected() || !toolsAllowed()) return;
     const nextReports = workspace.reports.map(({ path, server, revision, items }) => ({
       path, server, revision,
@@ -647,7 +640,7 @@ export function createLanguageTools(
   async function refreshServers(includeLogs = serversOpen()) {
     if (!editor.connected() || disposed || !toolsAllowed()) return;
     const before = installStatuses();
-    const reply: { servers: LspServerInfo[] } = JSON.parse(await WorkspaceHost.lspServerStatus());
+    const reply: { servers: LspServerInfo[] } = JSON.parse(await workspaceHost.lspServerStatus());
     if (disposed || !editor.connected() || !toolsAllowed()) return;
     updateServerStatuses(reply.servers, before);
     const currentSelected = selectedServerName();
@@ -674,7 +667,7 @@ export function createLanguageTools(
   async function loadServerLogs(serverName: string) {
     if (!editor.connected() || disposed) return;
     const reply: { server: string; entries: LspLogEntry[] } = JSON.parse(
-      await WorkspaceHost.lspServerLogs(serverName, 200),
+      await workspaceHost.lspServerLogs(serverName, 200),
     );
     if (disposed) return;
     const existing = serverLogs()[serverName];
@@ -707,7 +700,7 @@ export function createLanguageTools(
     try {
       const before = installStatuses();
       const reply: { servers: LspServerInfo[] } = JSON.parse(
-        await WorkspaceHost.lspServerControl(serverName, action),
+        await workspaceHost.lspServerControl(serverName, action),
       );
       if (disposed || !editor.connected() || !toolsAllowed()) return;
       updateServerStatuses(reply.servers, before);
@@ -769,7 +762,7 @@ export function createLanguageTools(
   /// With pushed events, language server activity triggers a refresh and the
   /// timer only catches what no event announces, such as new log lines.
   function pollDelay(): number {
-    if (!workspaceEventsAvailable()) return 900;
+    if (!workspaceEventsAvailable(workspaceHost)) return 900;
     return serversOpen() ? 2000 : 10000;
   }
 
@@ -783,13 +776,13 @@ export function createLanguageTools(
   }
   // Restart the timer when pushed events start or stop, since that changes the delay.
   effect(() => {
-    workspaceEventsAvailable();
+    workspaceEventsAvailable(workspaceHost);
     const epoch = ++pollEpoch;
     clearTimeout(pollTimer);
     poll(epoch);
   });
 
-  const stopEvents = watchWorkspaceEvents({
+  const stopEvents = watchWorkspaceEvents(workspaceHost, {
     lsp: scheduleRefresh,
     lspInstalls(statuses) {
       if (!editor.connected() || !toolsAllowed()) return;
@@ -1000,7 +993,7 @@ export function createLanguageTools(
     const unique = Array.from(new Set(uris.filter(Boolean)));
     const map = new Map<string, string | null>();
     if (!unique.length) return map;
-    const reply: { paths: Array<string | null> } = JSON.parse(await WorkspaceHost.lspResolveMany(JSON.stringify(unique)));
+    const reply: { paths: Array<string | null> } = JSON.parse(await workspaceHost.lspResolveMany(JSON.stringify(unique)));
     unique.forEach((uri, index) => {
       map.set(uri, reply.paths[index] ?? null);
     });
@@ -1173,7 +1166,7 @@ export function createLanguageTools(
   }
 
   async function workspaceSymbols(query: string): Promise<SymbolPaletteItem[]> {
-    const reply: { servers: Server[] } = JSON.parse(await WorkspaceHost.lspWorkspaceSymbols(query, null));
+    const reply: { servers: Server[] } = JSON.parse(await workspaceHost.lspWorkspaceSymbols(query, null));
     const collected: Array<{ name: string; kind: string; container: string; uri: string; line: number; column: number }> = [];
     for (const server of reply.servers) {
       if (!Array.isArray(server.result)) continue;
@@ -1218,7 +1211,7 @@ export function createLanguageTools(
       title: string;
       files: WorkspaceEditFilePreview[];
     } = JSON.parse(
-      await WorkspaceHost.lspWorkspaceEditPreview(title, JSON.stringify(edit), JSON.stringify(knownRevisions)),
+      await workspaceHost.lspWorkspaceEditPreview(title, JSON.stringify(edit), JSON.stringify(knownRevisions)),
     );
     return reply;
   }
@@ -1231,11 +1224,11 @@ export function createLanguageTools(
   ) {
     const previous = editPreview();
     if (previous && !previous.consumed) {
-      void WorkspaceHost.lspWorkspaceEditCancel(previous.proposalId).catch(() => {});
+      void workspaceHost.lspWorkspaceEditCancel(previous.proposalId).catch(() => {});
     }
     const reply = await previewWorkspaceEdit(title, edit, knownRevisions);
     if (!reply.files.length) {
-      void WorkspaceHost.lspWorkspaceEditCancel(reply.proposal_id).catch(() => {});
+      void workspaceHost.lspWorkspaceEditCancel(reply.proposal_id).catch(() => {});
       onError(new Error("No file changes were produced for this operation"));
       return;
     }
@@ -1263,7 +1256,7 @@ export function createLanguageTools(
       applied_files: string[];
       buffers: WorkspaceEditBufferUpdate[];
     } = JSON.parse(
-      await WorkspaceHost.lspExecuteCommand(
+      await workspaceHost.lspExecuteCommand(
         server,
         command,
         JSON.stringify(args),
@@ -1293,7 +1286,7 @@ export function createLanguageTools(
         fallback: boolean;
         error?: string | null;
       } = JSON.parse(
-        await WorkspaceHost.lspPrepareRename(
+        await workspaceHost.lspPrepareRename(
           target.path,
           lang,
           file.revision,
@@ -1347,7 +1340,7 @@ export function createLanguageTools(
         throw new Error("Document changed before rename; try again");
       }
       const reply: Reply = JSON.parse(
-        await WorkspaceHost.lspRename(
+        await workspaceHost.lspRename(
           state.path,
           state.language,
           state.revision,
@@ -1380,14 +1373,14 @@ export function createLanguageTools(
   async function queryCodeActions(
     path: string, lang: string, revision: number, span: EditorRange, diagnostics: Diagnostic[], only: string[] | null = null,
   ): Promise<Reply> {
-    return JSON.parse(await WorkspaceHost.lspCodeActions(
+    return JSON.parse(await workspaceHost.lspCodeActions(
       path, lang, revision, span.start.line, span.start.column, span.end.line, span.end.column,
       JSON.stringify(diagnostics), only,
     ));
   }
 
   async function resolveCodeAction(server: string, action: LspCodeAction): Promise<LspCodeAction | null> {
-    const reply = JSON.parse(await WorkspaceHost.lspCodeActionResolve(server, JSON.stringify(action)));
+    const reply = JSON.parse(await workspaceHost.lspCodeActionResolve(server, JSON.stringify(action)));
     return reply.action;
   }
 
@@ -1553,7 +1546,7 @@ export function createLanguageTools(
         if (!isCurrentDocument()) return;
         if (!resolved?.edit || resolved.disabled) continue;
         const preview = await previewWorkspaceEdit(t("command.organizeImports"), resolved.edit, [{ path, revision: file.revision }]);
-        void WorkspaceHost.lspWorkspaceEditCancel(preview.proposal_id).catch(() => {});
+        void workspaceHost.lspWorkspaceEditCancel(preview.proposal_id).catch(() => {});
         if (!isCurrentDocument()) return;
         if (!preview.files.length) continue;
         const [change] = preview.files;
@@ -1587,7 +1580,7 @@ export function createLanguageTools(
         applied_files: string[];
         buffers: WorkspaceEditBufferUpdate[];
       } = JSON.parse(
-        await WorkspaceHost.lspWorkspaceEditApply(preview.proposalId, JSON.stringify(currentRevs)),
+        await workspaceHost.lspWorkspaceEditApply(preview.proposalId, JSON.stringify(currentRevs)),
       );
       if (applied.buffers?.length) editor.applyBufferUpdates(applied.buffers);
       if (applied.applied_files?.length) options?.onWorkspaceFilesMutated?.(applied.applied_files);
@@ -1617,7 +1610,7 @@ export function createLanguageTools(
     editPreview.set(null);
     if (preview && !preview.consumed) {
       try {
-        await WorkspaceHost.lspWorkspaceEditCancel(preview.proposalId);
+        await workspaceHost.lspWorkspaceEditCancel(preview.proposalId);
       } catch {
         // Proposal may already be closed on disconnect.
       }
@@ -1849,6 +1842,7 @@ function HoverParagraph(props: { spans: HoverSpan[] }) {
 }
 
 export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageTools>; editor: FileEditorState }) {
+  const workspaceHost = useHost();
   const { tools, editor } = props;
   const activeServerName = () => {
     const selected = tools.selectedServerName();
@@ -1897,7 +1891,7 @@ export function LanguagePanels(props: { tools: ReturnType<typeof createLanguageT
 
   async function jumpRelated(rel: WorkspaceProblemRelated) {
     try {
-      const target = rel.uri.startsWith("file://") ? await WorkspaceHost.lspResolve(rel.uri) : rel.uri;
+      const target = rel.uri.startsWith("file://") ? await workspaceHost.lspResolve(rel.uri) : rel.uri;
       await editor.open(target, { path: target, line: rel.line + 1, column: rel.column + 1 });
     } catch (failure) {
       tools.onError(failure);

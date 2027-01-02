@@ -1,6 +1,6 @@
 import { Overlay, Scroll, Text, View, effect, keymap, signal } from "nsh";
 import { Input } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "./host";
 import { parseTerminalLocation, type FileLocation } from "./terminal/locations";
 import { FileIcon } from "./fileIcons";
 import { Icon, IconButton, type IconName } from "./Icon";
@@ -103,6 +103,7 @@ export function CommandPalette(props: {
   onWorkspaceSymbols?: (query: string) => Promise<SymbolPaletteItem[]>;
   onError: (error: unknown) => void;
 }) {
+  const workspaceHost = useHost();
   const query = signal("");
   const results = signal<Row[]>([]);
   const truncated = signal(false);
@@ -206,7 +207,7 @@ export function CommandPalette(props: {
         if (mode === "files") {
           const input = value.trim();
           const location = input.includes(":") ? parseTerminalLocation(input) : undefined;
-          const response: { paths: string[]; truncated: boolean } = JSON.parse(await WorkspaceHost.quickOpen(location?.path ?? input, 70));
+          const response: { paths: string[]; truncated: boolean } = JSON.parse(await workspaceHost.quickOpen(location?.path ?? input, 70));
           if (canceled) return;
           results.set(fileResults(response.paths, location?.path ?? input, location));
           truncated.set(response.truncated);
@@ -215,7 +216,7 @@ export function CommandPalette(props: {
           if (canceled) return;
           results.set(items.map(symbolRow));
         } else {
-          const response: { matches: Match[]; truncated: boolean } = JSON.parse(await WorkspaceHost.workspaceSearch(value, 100));
+          const response: { matches: Match[]; truncated: boolean } = JSON.parse(await workspaceHost.workspaceSearch(value, 100));
           if (canceled) return;
           results.set(response.matches.map((match) => ({
             key: JSON.stringify([match.path, match.line, match.column]),

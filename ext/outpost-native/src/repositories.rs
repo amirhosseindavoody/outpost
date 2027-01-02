@@ -1,31 +1,28 @@
 //! Which of the workspace's repositories a Git request is about: the one its
 //! file is in, or else the one the window shows.
 
-use crate::connection::{GIT_CLIENT, background_request};
+use crate::connection::{Lane, at, background_request};
 use outpost_protocol::{GitDiffRef, GitRequest, Request};
-use std::sync::{LazyLock, Mutex};
 
 #[derive(Default)]
-struct Repositories {
+pub(crate) struct Repositories {
     /// Folders of the workspace; "" is the repository around it.
     folders: Vec<String>,
     shown: String,
 }
 
-static REPOSITORIES: LazyLock<Mutex<Repositories>> = LazyLock::new(Mutex::default);
-
-pub(crate) fn choose(folders: Vec<String>, shown: String) {
-    if let Ok(mut known) = REPOSITORIES.lock() {
+pub(crate) fn choose(workspace: u32, folders: Vec<String>, shown: String) {
+    if let Ok(mut known) = at(workspace).repositories.lock() {
         *known = Repositories { folders, shown };
     }
 }
 
-pub(crate) async fn git_request(request: Request) -> Result<String, String> {
-    let request = match REPOSITORIES.lock() {
+pub(crate) async fn git_request(workspace: u32, request: Request) -> Result<String, String> {
+    let request = match at(workspace).repositories.lock() {
         Ok(known) => known.place(request),
         Err(_) => request,
     };
-    background_request(&GIT_CLIENT, request).await
+    background_request(workspace, Lane::Git, request).await
 }
 
 pub(crate) fn status_of(folder: String) -> Request {
@@ -85,8 +82,8 @@ impl Repositories {
 }
 
 /// Sends a Git request whose answer says nothing more than that it worked.
-pub(crate) async fn git_done(request: Request) -> Result<(), String> {
-    git_request(request).await.map(|_| ())
+pub(crate) async fn git_done(workspace: u32, request: Request) -> Result<(), String> {
+    git_request(workspace, request).await.map(|_| ())
 }
 
 pub(crate) fn git_ref(json: Option<String>) -> Result<Option<GitDiffRef>, String> {

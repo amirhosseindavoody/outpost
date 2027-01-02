@@ -9,7 +9,7 @@ import { Icon, IconButton } from "../Icon";
 import { t } from "../i18n";
 import { colors, font, fontSize, layout, radius, space } from "../ui";
 import { errorText, Failure, Grid, Loading, ViewerBar } from "./viewerParts";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import { archiveChildren, fsArchiveExtract, fsArchiveList, fsArchiveRead, fsHex, fsImage, fsTable, formatBytes, type ArchiveEntry, type FileStat, type HexPage, type ImageView, type TablePage } from "./fs";
 import { createZoom, ZoomControls, ZoomPane } from "./ZoomPane";
 import { ANSI_OPENER, ARCHIVE_OPENER, extensionsOf, HEX_OPENER, IMAGE_OPENER, PDF_OPENER, SHEET_OPENER, TABLE_OPENER, WORD_OPENER } from "./openers";
@@ -27,6 +27,7 @@ const HEX_PAGE = 4096;
 const TABLE_PAGE = 200;
 
 export function ImageViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void }) {
+  const workspaceHost = useHost();
   const view = signal<ImageView | null>(null);
   const failure = signal("");
   /** The size the drawn image has, for formats whose header is not read. */
@@ -37,7 +38,7 @@ export function ImageViewer(props: { path: string; stat: FileStat; onOpenWith?: 
     view.set(null);
     loaded.set({ width: 0, height: 0 });
     failure.set("");
-    fsImage(path, mime).then((result) => view.set(result), (error) => failure.set(errorText(error)));
+    fsImage(workspaceHost, path, mime).then((result) => view.set(result), (error) => failure.set(errorText(error)));
   });
   const natural = () => ({ width: view()?.width || loaded().width, height: view()?.height || loaded().height });
   const zoom = createZoom(natural);
@@ -77,6 +78,7 @@ function hexOffset(offset: number): string {
 }
 
 export function HexViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void }) {
+  const workspaceHost = useHost();
   const offset = signal(0);
   const page = signal<HexPage | null>(null);
   const failure = signal("");
@@ -85,7 +87,7 @@ export function HexViewer(props: { path: string; stat: FileStat; onOpenWith?: ()
     const path = props.path;
     const at = offset();
     failure.set("");
-    fsHex(path, at, HEX_PAGE).then((result) => page.set(result), (error) => failure.set(errorText(error)));
+    fsHex(workspaceHost, path, at, HEX_PAGE).then((result) => page.set(result), (error) => failure.set(errorText(error)));
   });
   const size = () => page()?.size ?? props.stat.size;
   const range = () => {
@@ -153,6 +155,7 @@ export function tableDelimiter(path: string): string {
 }
 
 export function TableViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void }) {
+  const workspaceHost = useHost();
   const starts = signal<number[]>([0]);
   const page = signal<TablePage | null>(null);
   const header = signal<string[] | null>(null);
@@ -163,7 +166,7 @@ export function TableViewer(props: { path: string; stat: FileStat; onOpenWith?: 
     const stack = starts();
     const at = stack[stack.length - 1] ?? 0;
     failure.set("");
-    fsTable(path, at, TABLE_PAGE + (at === 0 ? 1 : 0), tableDelimiter(path)).then((result) => {
+    fsTable(workspaceHost, path, at, TABLE_PAGE + (at === 0 ? 1 : 0), tableDelimiter(path)).then((result) => {
       if (at === 0) {
         header.set(result.rows[0] ?? []);
         page.set({ ...result, rows: result.rows.slice(1) });
@@ -219,6 +222,7 @@ const ANSI_PAGE = 256 * 1024;
 
 /** Terminal output saved to a file, with its colors drawn, a page at a time. */
 export function AnsiViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void }) {
+  const workspaceHost = useHost();
   const page = signal<{ offset: number; next: number; lines: AnsiLine[] } | null>(null);
   const failure = signal("");
   // The style in effect where each page starts, so colors carry across pages.
@@ -227,7 +231,7 @@ export function AnsiViewer(props: { path: string; stat: FileStat; onOpenWith?: (
   async function load(offset: number) {
     failure.set("");
     try {
-      const raw = JSON.parse(await WorkspaceHost.fsReadRange(props.path, offset, ANSI_PAGE)) as { data: string; size: number; eof: boolean };
+      const raw = JSON.parse(await workspaceHost.fsReadRange(props.path, offset, ANSI_PAGE)) as { data: string; size: number; eof: boolean };
       let bytes = raw.data ? decodeBase64(raw.data) ?? new Uint8Array() : new Uint8Array();
       // End the page after its last full line, so a line is never cut in two.
       if (!raw.eof) {
@@ -325,6 +329,7 @@ export type ArchiveActions = {
 /** A zip or tar file browsed as a folder: its members in a tree, a click shows
  * a text member, and Extract copies one next to the archive. */
 export function ArchiveViewer(props: { path: string; stat: FileStat; onOpenWith?: () => void; actions?: ArchiveActions }) {
+  const workspaceHost = useHost();
   const listing = signal<{ entries: ArchiveEntry[]; truncated: boolean } | null>(null);
   const failure = signal("");
   const archiveName = props.path.split("/").pop() ?? props.path;
@@ -339,7 +344,7 @@ export function ArchiveViewer(props: { path: string; stat: FileStat; onOpenWith?
     onError: (error) => failure.set(errorText(error)),
   });
   function load() {
-    loading ??= fsArchiveList(props.path).then((value) => {
+    loading ??= fsArchiveList(workspaceHost, props.path).then((value) => {
       listing.set(value);
       return value;
     });
@@ -348,7 +353,7 @@ export function ArchiveViewer(props: { path: string; stat: FileStat; onOpenWith?
   void load().catch((error) => failure.set(errorText(error)));
   async function preview(member: string) {
     const entry = listing()?.entries.find((item) => item.path === member);
-    const page = await fsArchiveRead(props.path, member, 0, 1024 * 1024);
+    const page = await fsArchiveRead(workspaceHost, props.path, member, 0, 1024 * 1024);
     if (page.bytes.includes(0)) {
       props.actions?.onError(new Error(`${member} is not text: Extract it to open it`));
       return;
@@ -360,7 +365,7 @@ export function ArchiveViewer(props: { path: string; stat: FileStat; onOpenWith?
     const name = member.split("/").pop() ?? member;
     const folder = folderOf(props.path);
     const dest = folder ? `${folder}/${name}` : name;
-    await fsArchiveExtract(props.path, member, dest);
+    await fsArchiveExtract(workspaceHost, props.path, member, dest);
     props.actions?.extracted(dest);
   }
   const range = () => {

@@ -4,7 +4,7 @@
 // is working or waiting for approval has been. Also the explorer's selection,
 // which the window reports so agents can ask for it with
 // `outpost block call files selection`.
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 
 export type AgentTouch = { path: string; session: string; kind: "read" | "edited"; at_ms: number };
 /** A session as the explorer needs it: its id, name and status. */
@@ -29,23 +29,23 @@ type Native = {
   selectionSet?: (paths: string[]) => Promise<void>;
 };
 
-function native(): Native {
-  return WorkspaceHost as unknown as Native;
+function native(host: Host): Native {
+  return host as unknown as Native;
 }
 
-export function agentTouchesAvailable(): boolean {
-  return typeof native().agentTouches === "function";
+export function agentTouchesAvailable(host: Host): boolean {
+  return typeof native(host).agentTouches === "function";
 }
 
-export async function agentTouches(): Promise<AgentTouches> {
-  const fn = native().agentTouches;
+export async function agentTouches(host: Host): Promise<AgentTouches> {
+  const fn = native(host).agentTouches;
   if (typeof fn !== "function") return { now_ms: Date.now(), touches: [], sessions: [] };
   return parseAgentTouches(await fn());
 }
 
 /** Tells the daemon what the explorer has selected; older daemons ignore it. */
-export async function reportSelection(paths: string[]): Promise<void> {
-  const fn = native().selectionSet;
+export async function reportSelection(host: Host, paths: string[]): Promise<void> {
+  const fn = native(host).selectionSet;
   if (typeof fn === "function") await fn(paths);
 }
 

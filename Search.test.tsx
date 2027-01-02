@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 
 test("search moves to a dialog, stays there, and shows its results as a tree", async () => {
@@ -9,8 +10,8 @@ test("search moves to a dialog, stays there, and shows its results as a tree", a
     modules: {
       "outpost-native": {
         ...modules()["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "", json: saved.client }),
-        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "", json: saved.client }),
+        "WindowHost.clientConfigUpdate": (json: string) => {
           saved.client = json;
           return JSON.stringify({ path: "", json });
         },
