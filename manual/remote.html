@@ -53,13 +53,17 @@
 <pre tabindex="0"><code>outpost ssh ada@pier</code></pre>
 <p>This opens your home folder on the host. To open a different folder, add it: <code>outpost ssh ada@pier:/home/ada/harbour</code>.</p>
 <p>From the window:</p>
-<ol><li>Click the name of the folder at the top left of the window.</li><li>Click <b>Add workspace</b> (the plus symbol).</li><li>Type a name.</li><li>Type the target, such as <code>ada@pier</code> or <code>ada@pier:/home/ada/harbour</code>.</li><li>Click <b>Save</b>.</li><li>Click the new workspace.</li></ol>
-<figure><a href="images/workspace-form.webp"><img src="images/workspace-form.webp" width="460" height="330" loading="lazy" alt="The form for a new workspace"></a></figure>
-<figure><a href="images/remote.webp"><img src="images/remote.webp" width="1120" height="720" loading="lazy" alt="The window with a workspace on a remote host"></a><figcaption>The status bar shows the name of the host.</figcaption></figure>
+<ol><li>In the list of workspaces, click <b>Add workspace</b> (the plus symbol).</li><li>Type the name of the host, such as <code>ada@pier</code>, or click a host in the list. The list shows the hosts of your SSH configuration.</li><li>Press <span class="keys"><kbd>Enter</kbd></span>. outpost connects to the host and shows its folders.</li><li>Find the folder and open it. See <a href="workspaces.html#open-a-folder-from-the-window">Open a folder from the window</a>.</li></ol>
+<figure><a href="images/machine-picker.webp"><img src="images/machine-picker.webp" width="624" height="174" loading="lazy" alt="The list of computers"></a></figure>
+<figure><a href="images/remote.webp"><img src="images/remote.webp" width="1120" height="740" loading="lazy" alt="The window with a workspace on a remote host"></a><figcaption>The status bar shows the name of the host.</figcaption></figure>
 <p>The first time, outpost installs its daemon on the host. No other steps are necessary.</p>
+<h3 id="open-more-folders-on-the-same-host">Open more folders on the same host<a class="anchor" href="#open-more-folders-on-the-same-host" aria-label="Link to this section"></a></h3>
+<p>The host stays in the list of workspaces. To open one more folder on it, point at the name of the host and click its plus symbol.</p>
+<p>All folders of a host use the same connection. Thus a new folder opens quickly, and you go from one folder to a different one immediately. A green dot shows that outpost is connected to the host.</p>
+<p>To remove a host from the list, point at its name and click the <b>×</b>. Its workspaces go from the list also. The files on the host do not change. You cannot remove the host of the workspace that the window shows.</p>
 <h3 id="the-questions-of-ssh">The questions of SSH<a class="anchor" href="#the-questions-of-ssh" aria-label="Link to this section"></a></h3>
 <div class="table" tabindex="0"><table><thead><tr><th scope="col">What SSH wants</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>Is the key of this new host correct?</td><td>Compare the fingerprint with the fingerprint of the host. If they are the same, click <b>Connect</b>. outpost asks this one time for each host.</td></tr><tr><td>Your password</td><td>Type your password for the host.</td></tr><tr><td>The passphrase of your SSH key</td><td>Type the passphrase of the key file.</td></tr><tr><td>A one-time code, or something else</td><td>Type what the host wants.</td></tr></tbody></table></div>
-<p>outpost keeps a password or a passphrase until the window closes. It does not write them to the disk. outpost asks for a one-time code again for each connection, and a window uses some connections at the same time. Thus an SSH key is better for these hosts.</p>
+<p>outpost keeps a password or a passphrase until the window closes. It does not write them to the disk. A window uses one connection for each host, for all the folders on it. Thus outpost asks for a one-time code one time, and again after the connection stops.</p>
 <p>If the key of a host changes, outpost does not connect. It shows which line of your <code>known_hosts</code> file has the old key.</p>
 <div class="table" tabindex="0"><table><thead><tr><th scope="col">Host</th><th scope="col">What is necessary</th></tr></thead><tbody><tr><td>Linux</td><td>x86-64 or ARM64</td></tr><tr><td>macOS</td><td><b>Remote Login</b> must be on in the system settings</td></tr><tr><td>Windows</td><td>The OpenSSH server must be on in the system settings</td></tr></tbody></table></div>
 <div class="note caution" role="note"><p class="note-kind">Caution</p><p>The daemon on the host must have the same version as the window. If an old daemon runs, outpost asks before it replaces it. The replacement stops all programs in the terminals of that host.</p></div>
@@ -71,7 +75,7 @@
 <p>Then open the folder with <code>outpost ssh pier</code>. The command <code>outpost remotes</code> shows all names.</p>
 <h2 id="open-a-folder-in-wsl">Open a folder in WSL<a class="anchor" href="#open-a-folder-in-wsl" aria-label="Link to this section"></a></h2>
 <p>You can open a folder of a Linux distribution on Windows. An SSH server is not necessary.</p>
-<ol><li>Click the name of the folder at the top left of the window.</li><li>Click <b>Add workspace</b>.</li><li>Click the name of the distribution.</li><li>Click <b>Save</b>.</li></ol>
+<ol><li>In the list of workspaces, click <b>Add workspace</b>.</li><li>Click the name of the distribution.</li><li>Find the folder and open it.</li></ol>
 <p>From PowerShell, use <code>outpost.exe wsl:Ubuntu:/home/ada/harbour</code>.</p>
 <h2 id="use-a-dev-container">Use a dev container<a class="anchor" href="#use-a-dev-container" aria-label="Link to this section"></a></h2>
 <p>If the project has a file <code>.devcontainer/devcontainer.json</code>, outpost can open it in its container. Docker must be on your computer.</p>
@@ -92,7 +96,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="agents.html"><span>Previous</span>Agents</a><a rel="next" href="workspaces.html"><span>Next</span>Workspaces and trust</a></nav>
       <footer>
-        <p>This manual is for outpost 0.15.0.</p>
+        <p>This manual is for outpost 0.16.0.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/remote.md">Source of this page</a></li>

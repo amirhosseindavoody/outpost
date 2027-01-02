@@ -1,12 +1,12 @@
 # Outpost user manual
 
-Version 0.15.0. https://amirhosseindavoody.github.io/outpost/manual/
+Version 0.16.0. https://amirhosseindavoody.github.io/outpost/manual/
 
 ## Where to start
 
 How to use outpost, from the first start to a full list of shortcuts, commands and settings.
 
-This manual tells you how to use outpost 0.15.0 on Linux, Windows and macOS. Each chapter is about one part of the work.
+This manual tells you how to use outpost 0.16.0 on Linux, Windows and macOS. Each chapter is about one part of the work.
 
 New to outpost? Do these four steps:
 
@@ -179,12 +179,11 @@ To open the folder that you used last, start outpost from the menu of your syste
 
 To open a different folder from the window:
 
-1. Click the name of the folder at the top left of the window.
-2. Click **Add workspace** (the plus symbol).
-3. Type a name for the workspace.
-4. Type the path of the folder.
-5. Click **Save**.
-6. Click the new workspace in the list.
+1. Press <kbd>Ctrl+O</kbd>.
+2. Type a part of the name of a folder, or click a folder to go into it.
+3. When you are in the correct folder, press <kbd>Enter</kbd>.
+
+See [Open a folder from the window](#open-a-folder-from-the-window).
 
 ### Set up outpost
 
@@ -304,10 +303,10 @@ A number on **Source Control** is the number of changed files. A dot on **Agents
 
 ### Go to a different workspace
 
-The second sidebar is at the right edge of the window. It shows all your workspaces. The name of the host is at the right of a remote workspace.
+The second sidebar is at the right edge of the window. It shows all your workspaces. If some are on a different computer, they are in groups, one for each computer.
 
 - Click a workspace to open it in this window.
-- Click **Add workspace** (the plus sign) to add a workspace.
+- Click **Add workspace** (the plus sign) to [open a folder](#open-a-folder-from-the-window) on your computer or on a different one.
 - Point at a workspace to see the buttons that edit it or remove it from the list.
 
 Press <kbd>Ctrl+Alt+B</kbd> to show or hide the second sidebar.
@@ -420,7 +419,25 @@ To keep the tab, click the file two times, press <kbd>Enter</kbd>, or edit the f
 
 The list does not show files that `.gitignore` excludes. It can hold 1,000,000 files.
 
-To open a file by its full path, click **More** (the three dots) at the right end of the tabs. Then select **Open file by path…**.
+### Open a file outside the workspace
+
+You can open all files that you can read on the computer of the workspace.
+
+1. Press <kbd>Ctrl+O</kbd>.
+2. Type the path, such as `/etc/hosts`.
+3. Press <kbd>Enter</kbd> when the file is the first in the list.
+
+![The dialog with the files of a folder](https://amirhosseindavoody.github.io/outpost/manual/images/open-file.webp "The dialog shows the folders first, and then the files.")
+
+The file opens in a tab. The line above the text shows its full path. To see the other files in a folder of this path, click the folder.
+
+These also open files outside the workspace:
+
+- <kbd>F12</kbd> (go to the definition), for example in the library of your language
+- A path in the output of a terminal
+- The command `outpost open` with a full path
+
+The search, Git and the agents do not use these files. They use only the folder of the workspace.
 
 ### Go to a line or a symbol
 
@@ -1249,7 +1266,7 @@ For some steps, the agent must have your permission. Then the session stops and 
 
 ![An agent asks for permission to run a command](https://amirhosseindavoody.github.io/outpost/manual/images/agent-permission.webp)
 
-If the session is not open, the question shows in a bar at the top of the window. You can answer it there.
+If the session is not open, the question shows in a bar at the top of the window. You can answer it there. The bar also shows questions from other workspaces that are loaded in the window.
 
 ![The question in a bar at the top of the window](https://amirhosseindavoody.github.io/outpost/manual/images/agent-permission-bar.webp)
 
@@ -1319,10 +1336,18 @@ The list shows the forks below their session.
 
 ### See the sessions of all workspaces
 
-1. Click **More** (the three dots) at the top of **Agents**.
-2. Select **All workspaces**.
+**Agents** shows the sessions of all your workspaces, on all computers that outpost is connected to. The sessions that wait for your answer are at the top, below **Waiting for you**.
+
+![The sessions of two workspaces](https://amirhosseindavoody.github.io/outpost/manual/images/agents-all.webp "Each workspace has its own group.")
 
 If you open a session of a different workspace, the window goes to that workspace.
+
+In the list of workspaces, a dot shows that an agent works or waits for you in that workspace.
+
+To see only the sessions of the open workspace:
+
+1. Click **More** (the three dots) at the top of **Agents**.
+2. Select **This workspace**.
 
 ### End a session
 
@@ -1366,18 +1391,24 @@ This opens your home folder on the host. To open a different folder, add it: `ou
 
 From the window:
 
-1. Click the name of the folder at the top left of the window.
-2. Click **Add workspace** (the plus symbol).
-3. Type a name.
-4. Type the target, such as `ada@pier` or `ada@pier:/home/ada/harbour`.
-5. Click **Save**.
-6. Click the new workspace.
+1. In the list of workspaces, click **Add workspace** (the plus symbol).
+2. Type the name of the host, such as `ada@pier`, or click a host in the list. The list shows the hosts of your SSH configuration.
+3. Press <kbd>Enter</kbd>. outpost connects to the host and shows its folders.
+4. Find the folder and open it. See [Open a folder from the window](#open-a-folder-from-the-window).
 
-![The form for a new workspace](https://amirhosseindavoody.github.io/outpost/manual/images/workspace-form.webp)
+![The list of computers](https://amirhosseindavoody.github.io/outpost/manual/images/machine-picker.webp)
 
 ![The window with a workspace on a remote host](https://amirhosseindavoody.github.io/outpost/manual/images/remote.webp "The status bar shows the name of the host.")
 
 The first time, outpost installs its daemon on the host. No other steps are necessary.
+
+#### Open more folders on the same host
+
+The host stays in the list of workspaces. To open one more folder on it, point at the name of the host and click its plus symbol.
+
+All folders of a host use the same connection. Thus a new folder opens quickly, and you go from one folder to a different one immediately. A green dot shows that outpost is connected to the host.
+
+To remove a host from the list, point at its name and click the **×**. Its workspaces go from the list also. The files on the host do not change. You cannot remove the host of the workspace that the window shows.
 
 #### The questions of SSH
 
@@ -1388,7 +1419,7 @@ The first time, outpost installs its daemon on the host. No other steps are nece
 | The passphrase of your SSH key | Type the passphrase of the key file. |
 | A one-time code, or something else | Type what the host wants. |
 
-outpost keeps a password or a passphrase until the window closes. It does not write them to the disk. outpost asks for a one-time code again for each connection, and a window uses some connections at the same time. Thus an SSH key is better for these hosts.
+outpost keeps a password or a passphrase until the window closes. It does not write them to the disk. A window uses one connection for each host, for all the folders on it. Thus outpost asks for a one-time code one time, and again after the connection stops.
 
 If the key of a host changes, outpost does not connect. It shows which line of your `known_hosts` file has the old key.
 
@@ -1417,10 +1448,9 @@ Then open the folder with `outpost ssh pier`. The command `outpost remotes` show
 
 You can open a folder of a Linux distribution on Windows. An SSH server is not necessary.
 
-1. Click the name of the folder at the top left of the window.
-2. Click **Add workspace**.
-3. Click the name of the distribution.
-4. Click **Save**.
+1. In the list of workspaces, click **Add workspace**.
+2. Click the name of the distribution.
+3. Find the folder and open it.
 
 From PowerShell, use `outpost.exe wsl:Ubuntu:/home/ada/harbour`.
 
@@ -1479,23 +1509,43 @@ A window shows one workspace at a time. Each workspace has its own tabs, termina
 
 ![The workspace menu](https://amirhosseindavoody.github.io/outpost/manual/images/workspace-menu.webp "The menu shows your workspaces and the Git worktrees.")
 
-outpost keeps the tabs and the layout of the first workspace. Its terminals and agents continue to run.
+outpost keeps the first workspace loaded. When you go back to it, it shows immediately. Its tabs, its text and its terminals are as you left them. Its programs and agents continue to run.
+
+One window keeps 8 workspaces loaded. If you open more, outpost closes the workspace that you did not use for the longest time. Its terminals and agents continue to run, and its tabs open again when you go back to it.
 
 You can also press <kbd>Ctrl+Alt+Page Down</kbd> and <kbd>Ctrl+Alt+Page Up</kbd> to go through the list.
 
-### Add or remove a workspace
+### Open a folder from the window
 
-To add a workspace, click **Add workspace** (the plus symbol) in the menu. See [Open a folder](#open-a-folder).
+1. Press <kbd>Ctrl+O</kbd>. In a terminal, use **Open a file or folder** in the command palette.
+2. Find the folder. The folders that you opened before are at the top of the list.
+3. Press <kbd>Enter</kbd> on **Open**.
 
-To change or remove a workspace, point at it in the menu. Then click the pencil or the **×**.
+![The dialog with the folders of a computer](https://amirhosseindavoody.github.io/outpost/manual/images/folder-picker.webp "A branch symbol shows a folder that has a Git repository.")
 
-When you remove a workspace from the menu, its folder stays on the disk.
+| To do this | Do this |
+| --- | --- |
+| Find a folder by its name | Type a part of the name. |
+| Go into a folder | Click it, or select it and press <kbd>Enter</kbd>. |
+| Open a folder and do not go into it | Select it and press <kbd>Ctrl+Enter</kbd>. |
+| Go to the folder above | Click the line with the two dots. |
+| Go to a different place | Type the full path, such as `/srv` or `~/projects`. |
+| See hidden folders | Type a dot. |
+| Use a different computer | Click the name of the computer at the left of the path. See [Remote hosts](#12-remote-hosts). |
 
-You can also add a folder from a terminal in outpost:
+The folder becomes a workspace, and its name goes into the list.
+
+You can also open a folder from a terminal in outpost:
 
 ```sh
 outpost open ~/projects/boats
 ```
+
+### Change or remove a workspace
+
+Point at the workspace in the list. Then click the pencil or the **×**.
+
+When you remove a workspace from the list, its folder stays on the disk.
 
 ### Trust a workspace
 
@@ -1841,6 +1891,8 @@ outpost open report.py:12
 outpost open report.py:12:5
 ```
 
+The file can also be [outside the workspace](#open-a-file-outside-the-workspace).
+
 The numbers are the line and the column. You can also write them as separate words: `outpost open report.py 12 5`.
 
 With `--wait`, the command stops until you close the tab. Thus you can use outpost as the editor of Git:
@@ -2052,6 +2104,7 @@ You can change each shortcut. See [Change a shortcut](#change-a-shortcut).
 | Show Explorer | <kbd>Ctrl+B</kbd> | <kbd>Cmd+B</kbd> | All parts | `explorer` |
 | Show Source Control | <kbd>Ctrl+Shift+G</kbd> | <kbd>Cmd+Shift+G</kbd> | All parts | `sourceControl` |
 | Toggle second sidebar | <kbd>Ctrl+Alt+B</kbd> | <kbd>Cmd+Option+B</kbd> | All parts | `toggleSecondSidebar` |
+| Open a file or folder | <kbd>Ctrl+O</kbd> | <kbd>Cmd+O</kbd> | All parts | `openFolder` |
 | Workspace: Next | <kbd>Ctrl+Alt+Page Down</kbd> | <kbd>Ctrl+Option+Page Down</kbd> | All parts | `workspaceNext` |
 | Workspace: Previous | <kbd>Ctrl+Alt+Page Up</kbd> | <kbd>Ctrl+Option+Page Up</kbd> | All parts | `workspacePrevious` |
 | Zoom in: editor and preview | <kbd>Ctrl+=</kbd> | <kbd>Cmd+=</kbd> | All parts | `zoomIn` |
@@ -2354,6 +2407,8 @@ The palette also shows your [saved commands](#save-a-command), the commands of [
 
 | Command | Shortcut | ID |
 | --- | --- | --- |
+| Open a file or folder | <kbd>Ctrl+O</kbd> | `open-folder` |
+| Workspace: Add a machine | | `add-machine` |
 | Workspace: Next | <kbd>Ctrl+Alt+Page Down</kbd> | `workspace-next` |
 | Workspace: Previous | <kbd>Ctrl+Alt+Page Up</kbd> | `workspace-previous` |
 
@@ -2666,6 +2721,7 @@ The maximum sizes and numbers in outpost.
 | Size of a file in the search | 16 MiB |
 | Picture in the picture view or in Markdown | 32 MiB |
 | Files in an archive | 10,000 |
+| Workspaces that stay loaded in one window | 8 |
 | Changes that outpost shows for one file | 1 MiB of text on each side |
 | Folders that outpost follows for changes | 30,000 for each workspace |
 | Copy between two hosts | 2000 files or 1 GiB |

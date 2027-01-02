@@ -49,14 +49,19 @@
 <h2 id="go-to-a-different-workspace">Go to a different workspace<a class="anchor" href="#go-to-a-different-workspace" aria-label="Link to this section"></a></h2>
 <ol><li>Click the name of the folder at the top left of the window.</li><li>Click a workspace.</li></ol>
 <figure><a href="images/workspace-menu.webp"><img src="images/workspace-menu.webp" width="460" height="400" loading="lazy" alt="The workspace menu"></a><figcaption>The menu shows your workspaces and the Git worktrees.</figcaption></figure>
-<p>outpost keeps the tabs and the layout of the first workspace. Its terminals and agents continue to run.</p>
+<p>outpost keeps the first workspace loaded. When you go back to it, it shows immediately. Its tabs, its text and its terminals are as you left them. Its programs and agents continue to run.</p>
+<p>One window keeps 8 workspaces loaded. If you open more, outpost closes the workspace that you did not use for the longest time. Its terminals and agents continue to run, and its tabs open again when you go back to it.</p>
 <p>You can also press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Page Down</kbd></span> and <span class="keys"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Page Up</kbd></span> to go through the list.</p>
-<h2 id="add-or-remove-a-workspace">Add or remove a workspace<a class="anchor" href="#add-or-remove-a-workspace" aria-label="Link to this section"></a></h2>
-<p>To add a workspace, click <b>Add workspace</b> (the plus symbol) in the menu. See <a href="install.html#open-a-folder">Open a folder</a>.</p>
-<p>To change or remove a workspace, point at it in the menu. Then click the pencil or the <b>×</b>.</p>
-<p>When you remove a workspace from the menu, its folder stays on the disk.</p>
-<p>You can also add a folder from a terminal in outpost:</p>
+<h2 id="open-a-folder-from-the-window">Open a folder from the window<a class="anchor" href="#open-a-folder-from-the-window" aria-label="Link to this section"></a></h2>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>O</kbd></span>. In a terminal, use <b>Open a file or folder</b> in the command palette.</li><li>Find the folder. The folders that you opened before are at the top of the list.</li><li>Press <span class="keys"><kbd>Enter</kbd></span> on <b>Open</b>.</li></ol>
+<figure><a href="images/folder-picker.webp"><img src="images/folder-picker.webp" width="624" height="336" loading="lazy" alt="The dialog with the folders of a computer"></a><figcaption>A branch symbol shows a folder that has a Git repository.</figcaption></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">To do this</th><th scope="col">Do this</th></tr></thead><tbody><tr><td>Find a folder by its name</td><td>Type a part of the name.</td></tr><tr><td>Go into a folder</td><td>Click it, or select it and press <span class="keys"><kbd>Enter</kbd></span>.</td></tr><tr><td>Open a folder and do not go into it</td><td>Select it and press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span>.</td></tr><tr><td>Go to the folder above</td><td>Click the line with the two dots.</td></tr><tr><td>Go to a different place</td><td>Type the full path, such as <code>/srv</code> or <code>~/projects</code>.</td></tr><tr><td>See hidden folders</td><td>Type a dot.</td></tr><tr><td>Use a different computer</td><td>Click the name of the computer at the left of the path. See <a href="remote.html">Remote hosts</a>.</td></tr></tbody></table></div>
+<p>The folder becomes a workspace, and its name goes into the list.</p>
+<p>You can also open a folder from a terminal in outpost:</p>
 <pre tabindex="0"><code>outpost open ~/projects/boats</code></pre>
+<h2 id="change-or-remove-a-workspace">Change or remove a workspace<a class="anchor" href="#change-or-remove-a-workspace" aria-label="Link to this section"></a></h2>
+<p>Point at the workspace in the list. Then click the pencil or the <b>×</b>.</p>
+<p>When you remove a workspace from the list, its folder stays on the disk.</p>
 <h2 id="trust-a-workspace">Trust a workspace<a class="anchor" href="#trust-a-workspace" aria-label="Link to this section"></a></h2>
 <p>A project can contain settings that start programs. Thus outpost does not start them until you trust the workspace.</p>
 <div class="table" tabindex="0"><table><thead><tr><th scope="col">Choice</th><th scope="col">What outpost can do</th></tr></thead><tbody><tr><td><b>Restricted</b></td><td>You can read and edit files, use Git, search and use terminals. The tools of the project do not start. This is the choice for each new workspace.</td></tr><tr><td>Trusted</td><td>All functions work. New terminals use the environment of the project.</td></tr><tr><td><b>Blocked</b></td><td>The same as <b>Restricted</b>, but terminals do not start.</td></tr></tbody></table></div>
@@ -73,7 +78,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="remote.html"><span>Previous</span>Remote hosts</a><a rel="next" href="code.html"><span>Next</span>Code help</a></nav>
       <footer>
-        <p>This manual is for outpost 0.15.0.</p>
+        <p>This manual is for outpost 0.16.0.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/workspaces.md">Source of this page</a></li>
@@ -81,7 +86,7 @@
         </ul>
       </footer>
     </main>
-    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#go-to-a-different-workspace">Go to a different workspace</a></li><li><a href="#add-or-remove-a-workspace">Add or remove a workspace</a></li><li><a href="#trust-a-workspace">Trust a workspace</a></li><li><a href="#the-environment-of-the-project">The environment of the project</a></li><li><a href="#work-with-two-windows">Work with two windows</a></li></ul></nav></aside>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#go-to-a-different-workspace">Go to a different workspace</a></li><li><a href="#open-a-folder-from-the-window">Open a folder from the window</a></li><li><a href="#change-or-remove-a-workspace">Change or remove a workspace</a></li><li><a href="#trust-a-workspace">Trust a workspace</a></li><li><a href="#the-environment-of-the-project">The environment of the project</a></li><li><a href="#work-with-two-windows">Work with two windows</a></li></ul></nav></aside>
   </div>
 </body>
 </html>

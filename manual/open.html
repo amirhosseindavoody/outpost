@@ -53,7 +53,14 @@
 <ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>P</kbd></span>.</li><li>Type a part of the name or of the path.</li><li>Press <span class="keys"><kbd>Enter</kbd></span> to open the first file in the list.</li></ol>
 <figure><a href="images/quick-open.webp"><img src="images/quick-open.webp" width="632" height="211" loading="lazy" alt="Quick open with the word &quot;tide&quot;"></a><figcaption>Type a part of the name. The best result is at the top.</figcaption></figure>
 <p>The list does not show files that <code>.gitignore</code> excludes. It can hold 1,000,000 files.</p>
-<p>To open a file by its full path, click <b>More</b> (the three dots) at the right end of the tabs. Then select <b>Open file by path…</b>.</p>
+<h2 id="open-a-file-outside-the-workspace">Open a file outside the workspace<a class="anchor" href="#open-a-file-outside-the-workspace" aria-label="Link to this section"></a></h2>
+<p>You can open all files that you can read on the computer of the workspace.</p>
+<ol><li>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>O</kbd></span>.</li><li>Type the path, such as <code>/etc/hosts</code>.</li><li>Press <span class="keys"><kbd>Enter</kbd></span> when the file is the first in the list.</li></ol>
+<figure><a href="images/open-file.webp"><img src="images/open-file.webp" width="624" height="264" loading="lazy" alt="The dialog with the files of a folder"></a><figcaption>The dialog shows the folders first, and then the files.</figcaption></figure>
+<p>The file opens in a tab. The line above the text shows its full path. To see the other files in a folder of this path, click the folder.</p>
+<p>These also open files outside the workspace:</p>
+<ul><li><span class="keys"><kbd>F12</kbd></span> (go to the definition), for example in the library of your language</li><li>A path in the output of a terminal</li><li>The command <code>outpost open</code> with a full path</li></ul>
+<p>The search, Git and the agents do not use these files. They use only the folder of the workspace.</p>
 <h2 id="go-to-a-line-or-a-symbol">Go to a line or a symbol<a class="anchor" href="#go-to-a-line-or-a-symbol" aria-label="Link to this section"></a></h2>
 <p>A symbol is a name in your code, such as a function or a class.</p>
 <div class="table" tabindex="0"><table><thead><tr><th scope="col">Task</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>Go to a line</td><td>Click the line and column in the status bar. Type a number, such as <code>40</code> or <code>40:12</code>.</td></tr><tr><td>Go to a symbol in this file</td><td>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></span>.</td></tr><tr><td>Go to a symbol in the workspace</td><td>Press <span class="keys"><kbd>Ctrl</kbd>+<kbd>T</kbd></span>.</td></tr><tr><td>Go to the definition of a name</td><td>Hold <span class="keys"><kbd>Ctrl</kbd></span> and click the name, or press <span class="keys"><kbd>F12</kbd></span>.</td></tr><tr><td>Go back</td><td>Press <span class="keys"><kbd>Alt</kbd>+<kbd>[</kbd></span>.</td></tr><tr><td>Go forward</td><td>Press <span class="keys"><kbd>Alt</kbd>+<kbd>]</kbd></span>.</td></tr></tbody></table></div>
@@ -79,7 +86,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="window.html"><span>Previous</span>The window</a><a rel="next" href="find.html"><span>Next</span>Find and replace</a></nav>
       <footer>
-        <p>This manual is for outpost 0.15.0.</p>
+        <p>This manual is for outpost 0.16.0.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/open.md">Source of this page</a></li>
@@ -87,7 +94,7 @@
         </ul>
       </footer>
     </main>
-    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#open-a-file-from-the-explorer">Open a file from the explorer</a></li><li><a href="#open-a-file-by-name">Open a file by name</a></li><li><a href="#go-to-a-line-or-a-symbol">Go to a line or a symbol</a></li><li><a href="#work-with-tabs">Work with tabs</a></li><li><a href="#put-tabs-side-by-side">Put tabs side by side</a></li><li><a href="#open-a-file-with-a-different-view">Open a file with a different view</a></li></ul></nav></aside>
+    <aside class="contents"><nav aria-label="On this page"><p>On this page</p><ul><li><a href="#open-a-file-from-the-explorer">Open a file from the explorer</a></li><li><a href="#open-a-file-by-name">Open a file by name</a></li><li><a href="#open-a-file-outside-the-workspace">Open a file outside the workspace</a></li><li><a href="#go-to-a-line-or-a-symbol">Go to a line or a symbol</a></li><li><a href="#work-with-tabs">Work with tabs</a></li><li><a href="#put-tabs-side-by-side">Put tabs side by side</a></li><li><a href="#open-a-file-with-a-different-view">Open a file with a different view</a></li></ul></nav></aside>
   </div>
 </body>
 </html>

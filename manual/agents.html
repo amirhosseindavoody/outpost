@@ -72,7 +72,7 @@
 <p>For some steps, the agent must have your permission. Then the session stops and asks you.</p>
 <ol><li>Read the step.</li><li>Click <b>Allow once</b> to permit it, or click <b>Reject</b>.</li></ol>
 <figure><a href="images/agent-permission.webp"><img src="images/agent-permission.webp" width="1200" height="720" loading="lazy" alt="An agent asks for permission to run a command"></a></figure>
-<p>If the session is not open, the question shows in a bar at the top of the window. You can answer it there.</p>
+<p>If the session is not open, the question shows in a bar at the top of the window. You can answer it there. The bar also shows questions from other workspaces that are loaded in the window.</p>
 <figure><a href="images/agent-permission-bar.webp"><img src="images/agent-permission-bar.webp" width="1120" height="180" loading="lazy" alt="The question in a bar at the top of the window"></a></figure>
 <p>If you work in a different application, the question shows as a notification on your desktop. The notification has the same buttons. When you click a button, outpost gives your answer to the agent and the window comes to the front.</p>
 <figure><a href="images/agent-notification.webp"><img src="images/agent-notification.webp" width="300" height="120" loading="lazy" alt="The question as a notification on the desktop"></a></figure>
@@ -101,8 +101,12 @@
 <h2 id="ask-about-the-open-file">Ask about the open file<a class="anchor" href="#ask-about-the-open-file" aria-label="Link to this section"></a></h2>
 <ol><li>Select some code.</li><li>Select <b>Ask agent</b> in the command palette.</li><li>Type your question.</li><li>Click the name of an agent.</li><li>Click <b>Insert answer</b> to put the answer in the file.</li></ol>
 <h2 id="see-the-sessions-of-all-workspaces">See the sessions of all workspaces<a class="anchor" href="#see-the-sessions-of-all-workspaces" aria-label="Link to this section"></a></h2>
-<ol><li>Click <b>More</b> (the three dots) at the top of <b>Agents</b>.</li><li>Select <b>All workspaces</b>.</li></ol>
+<p><b>Agents</b> shows the sessions of all your workspaces, on all computers that outpost is connected to. The sessions that wait for your answer are at the top, below <b>Waiting for you</b>.</p>
+<figure><a href="images/agents-all.webp"><img src="images/agents-all.webp" width="247" height="220" loading="lazy" alt="The sessions of two workspaces"></a><figcaption>Each workspace has its own group.</figcaption></figure>
 <p>If you open a session of a different workspace, the window goes to that workspace.</p>
+<p>In the list of workspaces, a dot shows that an agent works or waits for you in that workspace.</p>
+<p>To see only the sessions of the open workspace:</p>
+<ol><li>Click <b>More</b> (the three dots) at the top of <b>Agents</b>.</li><li>Select <b>This workspace</b>.</li></ol>
 <h2 id="end-a-session">End a session<a class="anchor" href="#end-a-session" aria-label="Link to this section"></a></h2>
 <p>Point at the session in the list and click <b>End agent session</b>.</p>
 <p>If you close only the tab, the session continues.</p>
@@ -115,7 +119,7 @@
       </article>
       <nav class="steps" aria-label="Previous and next chapter"><a rel="prev" href="terminal.html"><span>Previous</span>Terminals</a><a rel="next" href="remote.html"><span>Next</span>Remote hosts</a></nav>
       <footer>
-        <p>This manual is for outpost 0.15.0.</p>
+        <p>This manual is for outpost 0.16.0.</p>
         <ul>
           <li><a href="outpost-manual.md" download>Download the manual as one Markdown file</a></li>
           <li><a href="https://github.com/amirhosseindavoody/outpost/blob/main/docs/manual/agents.md">Source of this page</a></li>
