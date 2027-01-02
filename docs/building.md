@@ -281,7 +281,7 @@ Each has a `.sha256` file beside it.
 
 `<target>` is a Rust target triple, such as `x86_64-unknown-linux-gnu`. The `.sha256` file is the output of `sha256sum`.
 
-`.github/workflows/release.yml` publishes a release. Bump the version in `Cargo.toml`, merge it to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It has CI build the files on every system. Then it makes the Windows zip and installers, checks that every file is there and matches its `.sha256` file, and creates the tag and the GitHub release with all of them.
+`.github/workflows/release.yml` publishes a release. Raise the version in its [five files](../AGENTS.md#versions), merge that to `main`, then open the Actions tab, pick Release and press Run workflow with the tag, such as `v0.6.0`. Pushing a `v*` tag runs it too. The workflow checks that the tag matches `Cargo.toml` and that no release by that name exists. It has CI build the files on every system. Then it makes the Windows zip and installers, checks that every file is there and matches its `.sha256` file, and creates the tag and the GitHub release with all of them.
 
 After the release is out, the same run records the intro video of the new version and publishes the website with it. See [The intro video](intro-video.md).
 
