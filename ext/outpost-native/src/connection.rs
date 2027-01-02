@@ -411,6 +411,25 @@ pub(crate) fn open_workspace(
     open_workspace_target(workspace, at(workspace).target()?, approve_upgrade, skip_remote_prepare)
 }
 
+/// Sees to a daemon of this version on `host`. Answers with the question
+/// whether to replace the one that runs there, if the user has to be asked.
+pub(crate) fn prepare(host: &str, approve_upgrade: bool) -> Result<Option<String>, String> {
+    let mut pending = REMOTE_UPGRADE.lock().map_err(|_| "Remote upgrade lock failed")?;
+    let approved = pending.take().filter(|(previous_host, _)| approve_upgrade && previous_host == host);
+    match remote::prepare(host, approved.as_ref().map(|(_, daemon)| daemon))
+        .map_err(|error| format!("Prepare outpostd on {host}: {error:#}"))?
+    {
+        Preparation::Ready => Ok(None),
+        Preparation::ConfirmationRequired(daemon) => {
+            let prompt = serde_json::json!({"upgrade": {
+                "host": host, "pid": daemon.pid, "version": daemon.version,
+            }});
+            *pending = Some((host.to_owned(), daemon));
+            Ok(Some(prompt.to_string()))
+        }
+    }
+}
+
 pub(crate) fn open_workspace_target(
     workspace: u32,
     target: Target,
@@ -418,25 +437,10 @@ pub(crate) fn open_workspace_target(
     skip_remote_prepare: bool,
 ) -> Result<String, String> {
     let host = target.host_label();
-    if !skip_remote_prepare && let Some(ssh_host) = target.ssh_host() {
-        let mut pending = REMOTE_UPGRADE
-            .lock()
-            .map_err(|_| "Remote upgrade lock failed")?;
-        let approved = pending
-            .take()
-            .filter(|(previous_host, _)| approve_upgrade && previous_host == ssh_host);
-        match remote::prepare(ssh_host, approved.as_ref().map(|(_, daemon)| daemon))
-            .map_err(|error| format!("Prepare outpostd on {ssh_host}: {error:#}"))?
-        {
-            Preparation::Ready => {}
-            Preparation::ConfirmationRequired(daemon) => {
-                let prompt = serde_json::json!({"upgrade": {
-                    "host": ssh_host, "pid": daemon.pid, "version": daemon.version,
-                }});
-                *pending = Some((ssh_host.to_owned(), daemon));
-                return Ok(prompt.to_string());
-            }
-        }
+    if !skip_remote_prepare
+        && let Some(prompt) = target.ssh_host().map(|host| prepare(host, approve_upgrade)).transpose()?.flatten()
+    {
+        return Ok(prompt);
     }
     let here = at(workspace);
     let mut connection = lock(&here.client);

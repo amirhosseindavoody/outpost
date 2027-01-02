@@ -52,6 +52,20 @@ impl WindowHost {
         blocking(outpost::hosts::distributions).await.map_err(|error| error.to_string())
     }
 
+    /// The folders in `path` on a machine as JSON, or its question whether to
+    /// replace the daemon there. "" is this computer, and no folder has to be
+    /// open on the machine.
+    pub async fn browse(machine: String, path: String, approve_upgrade: bool) -> Result<String, String> {
+        blocking(move || crate::machines::browse(&machine, &path, approve_upgrade))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+
+    /// The hosts that the SSH settings of this computer's user name.
+    pub async fn known_hosts() -> Result<Vec<String>, String> {
+        blocking(crate::machines::known_hosts).await.map_err(|error| error.to_string())
+    }
+
     /// Whether outpost has never run here: neither its settings nor its state
     /// are on disk yet.
     pub fn first_launch() -> bool {

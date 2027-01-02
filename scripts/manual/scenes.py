@@ -269,12 +269,14 @@ def settings(c):
 
 
 def remote(c):
-    """Needs a host that `ssh pier` reaches without a question, with a project in /srv/boats."""
+    """Needs a host that `ssh pier` reaches without a question, with a project in /srv/boats and some folders beside it."""
     c.do(HIDE_TERMINALS)
-    c.do('await app.press("id:project-switcher"); await app.waitFor("id:workspace-rail"); await app.press("id:workspace-add"); await app.waitFor("id:workspace-name");'
-         'await app.type("id:workspace-name", "boats"); await app.type("id:workspace-target", "pier:/srv/boats"); await app.wait(500);')
-    c.shot("workspace-form", box=(0, 0, 460, 330))
-    c.do('await app.press("id:workspace-save"); await app.wait(1500); if (!app.shows("id:workspace-select-boats")) await app.press("id:project-switcher"); await app.press("id:workspace-select-boats");'
+    c.do('await app.press("id:workspace-list-add"); await app.waitFor("id:folder-picker-machine-pier"); await app.wait(500);')
+    c.shot("machine-picker", "id:folder-picker", pad=12)
+    c.do('await app.press("id:folder-picker-machine-pier"); await app.waitFor("id:folder-picker-open", { timeout: 90_000 });'
+         'await app.type("id:folder-picker-input", "/srv/"); await app.waitFor("id:folder-picker-folder-boats"); await app.wait(500);')
+    c.shot("folder-picker", "id:folder-picker", pad=12)
+    c.do('await app.press("id:folder-picker-folder-boats"); await app.waitUntil(() => app.value("id:folder-picker-input") === "/srv/boats/"); await app.press("id:folder-picker-open");'
          'await app.waitFor("id:entry-fleet.py", { timeout: 90_000 }); await app.wait(2000); await file("fleet.py");'
          'if (!app.shows("id:terminal-more")) await app.press("id:toggle-panel"); await app.press("id:new-terminal"); await app.wait(3000);', timeout=120)
     c.type("python3 fleet.py")

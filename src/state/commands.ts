@@ -147,6 +147,8 @@ export const COMMANDS: ReadonlyArray<CommandSpec | CommandSlot> = [
   { id: "toggle-inlay-hints", label: "LSP: Show or hide type and parameter hints", labelKey: "command.inlayHints", group: "LSP", icon: "text-select" },
   { id: "git-blame", label: "Git: Show or hide who wrote each line", labelKey: "command.blame", group: "Git", icon: "git-commit-horizontal" },
   { id: "git-new-worktree", label: "Git: New worktree", group: "Git", icon: "git-branch" },
+  { id: "open-folder", label: "Workspace: Open a folder", group: "Workspaces", icon: "folder-open", key: "openFolder" },
+  { id: "add-machine", label: "Workspace: Add a machine", group: "Workspaces", icon: "server" },
   { id: "workspace-next", label: "Workspace: Next", group: "Workspaces", icon: "chevron-down", key: "workspaceNext" },
   { id: "workspace-previous", label: "Workspace: Previous", group: "Workspaces", icon: "chevron-up", key: "workspacePrevious" },
   { id: "git-pull", label: "Git: Pull", group: "Git", icon: "download" },

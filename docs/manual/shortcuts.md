@@ -53,6 +53,7 @@ You can change each shortcut. See [Change a shortcut](settings.md#change-a-short
 | Show Explorer | <kbd>Ctrl+B</kbd> | <kbd>Cmd+B</kbd> | All parts | `explorer` |
 | Show Source Control | <kbd>Ctrl+Shift+G</kbd> | <kbd>Cmd+Shift+G</kbd> | All parts | `sourceControl` |
 | Toggle second sidebar | <kbd>Ctrl+Alt+B</kbd> | <kbd>Cmd+Option+B</kbd> | All parts | `toggleSecondSidebar` |
+| Workspace: Open a folder | <kbd>Ctrl+O</kbd> | <kbd>Cmd+O</kbd> | All parts | `openFolder` |
 | Workspace: Next | <kbd>Ctrl+Alt+Page Down</kbd> | <kbd>Ctrl+Option+Page Down</kbd> | All parts | `workspaceNext` |
 | Workspace: Previous | <kbd>Ctrl+Alt+Page Up</kbd> | <kbd>Ctrl+Option+Page Up</kbd> | All parts | `workspacePrevious` |
 | Zoom in: editor and preview | <kbd>Ctrl+=</kbd> | <kbd>Cmd+=</kbd> | All parts | `zoomIn` |

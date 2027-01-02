@@ -1,8 +1,7 @@
-// The form that adds or edits a workspace: its name and where its folder is.
+// The form that edits a saved workspace: its name and where its folder is.
 import { Text, View, type Signal } from "nsh";
 import { Button, Input } from "nsh/base";
 import { colors, fontSize, radius, space } from "../theme";
-import { WslChoices, distributionOf } from "./WslChoices";
 
 export function WorkspaceForm(props: {
   name: Signal<string>;
@@ -23,10 +22,6 @@ export function WorkspaceForm(props: {
         onChange={({ value }) => props.target.set(value)}
         onSubmit={props.onSave}
         style={props.inputStyle} />
-      <WslChoices onPick={(target) => {
-        props.target.set(target);
-        if (!props.name().trim()) props.name.set(distributionOf(target) ?? "");
-      }} />
       <View style={{ flexDirection: "row", gap: space.cozy }}>
         <Button testID="workspace-save" onPress={props.onSave} style={{ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base, backgroundColor: colors.selected }}>
           <Text style={{ color: colors.foreground, fontSize: fontSize.sm }}>Save</Text>

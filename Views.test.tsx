@@ -63,8 +63,14 @@ test("a press on a workspace opens it, and the list stays where it is", async ()
 test("a workspace is added, renamed and removed in the list", async () => {
   const { app } = await start();
   await app.press("id:workspace-list-add");
+  await app.type("id:folder-picker-input", "/home/me/notes");
+  await app.press("id:folder-picker-target");
+  await app.waitUntil(() => app.accessibility("id:workspace-list-open-notes")?.selected === true);
+  await app.press("id:workspace-list-open-Docs");
+  await app.waitUntil(() => app.accessibility("id:workspace-list-open-Docs")?.selected === true);
+  await app.press("id:workspace-list-edit-notes");
+  await app.clear("id:workspace-name");
   await app.type("id:workspace-name", "Notes");
-  await app.type("id:workspace-target", "/home/me/notes");
   await app.press("id:workspace-save");
   await app.waitFor("id:workspace-list-open-Notes");
   expect(app.shows("id:workspace-name")).toBe(false);

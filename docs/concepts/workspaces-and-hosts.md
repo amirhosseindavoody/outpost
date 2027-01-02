@@ -19,11 +19,22 @@ The daemon resolves the target to a canonical root, and two windows on the same 
 
 ## The workspace rail
 
-The project menu at the top left of the window lists saved workspaces, local and SSH, and the Git worktrees of the current repository. Choosing one shows it: at once if you visited it in this window, and else after the app has opened the root and restored the tabs, dock and terminals it saved for it. See [switching workspaces](../behavior/connection-and-restore.md#switching-workspaces). You can add, rename and remove entries that aren't active.
+The project menu at the top left of the window lists saved workspaces, local and SSH, and the Git worktrees of the current repository. Choosing one shows it: at once if you visited it in this window, and else after the app has opened the root and restored the tabs, dock and terminals it saved for it. See [switching workspaces](../behavior/connection-and-restore.md#switching-workspaces). You can rename every entry, and remove those that aren't on screen.
 
 The same list, without the worktrees, is a view of the window that stays in sight: it starts in the second sidebar on the right, and you can [drag it](../ui/sidebar.md#move-a-view) under another view or to the activity bar.
 
 ![The project menu with the workspace rail](../images/ui-workspace-rail.png)
+
+## Opening a folder
+
+**Workspace: Open a folder** (`Ctrl+O`, except in a terminal, whose programs use that key) and the `+` of the list open any folder of any machine you can reach. It is one dialog with two steps:
+
+1. **The machine**: this computer, those of the list, the hosts that `~/.ssh/config` and `remotes.json` name, and WSL distributions. A name that isn't listed, such as `dev@build-box`, connects as soon as you press Enter, and the machine stays in the list from then on. `Ctrl+O` and the `+` of a machine skip this step.
+2. **The folder**: a path, with the folders there under it. The list starts beside the folder that is open, with the ones you opened last on that machine on top. Typing narrows it, Enter goes into a folder, and Enter on the first row opens the folder you are in; `Ctrl+Enter` opens a folder without going in. Git repositories have a branch for an icon, and folders whose name starts with a dot show once you type one.
+
+A whole target (`dev@build-box:/srv/app`) works in both steps. The machine's daemon lists the folders and needs no workspace for it; it names folders only, and no files.
+
+If the machine runs another version of the daemon, the dialog asks whether to replace it. What SSH asks, such as a password, comes up over the dialog.
 
 ## Worktrees
 

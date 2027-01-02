@@ -14,6 +14,7 @@ import type { ConfigPayload } from "../settings";
 import { activeView } from "../state/viewPlaces";
 import { createUpdates } from "../updates/updates";
 import { createSshQuestions } from "../workspace/SshQuestion";
+import { extractMachines, extractRecentFolders, machineOf, rememberFolderDoc, updateMachinesDoc } from "./machines";
 import { leastRecent } from "./unload";
 
 export type OpenedWorkspace = { root: string; host: string | null; entries: ExplorerEntry[] };
@@ -69,6 +70,14 @@ export function createWorkspaces() {
   const saved = signal<NamedWorkspace[]>([]);
   /** The target of the workspace that is being opened. */
   const opening = signal<string | null>(null);
+  /** The machines that were added, also those without a saved workspace. */
+  const machines = signal<string[]>([]);
+  /** The folders that were opened, the newest first, as targets. */
+  const recent = signal<string[]>([]);
+  /** The dialog that opens a folder, and the machine it starts on: null to choose one. */
+  const picker = signal<{ machine: string | null } | null>(null);
+  /** Counts the workspaces that came and went, for what reads their `actions`. */
+  const arrivals = signal(0);
 
   const front = () => untracked(loaded).find((item) => item.number === untracked(shown))?.actions ?? null;
   const notify = (message: string) => front()?.notify(message);
@@ -100,6 +109,10 @@ export function createWorkspaces() {
         document = "{}";
       }
       saved.set(extractWorkspaceRail(document, opened));
+      machines.set(extractMachines(document));
+      void state.change((json) => rememberFolderDoc(json, workspaceTargetString(opened.root, opened.host)))
+        .catch(() => {})
+        .then(() => recent.set(extractRecentFolders(document)));
       return document;
     },
     written: () => writes,
@@ -151,11 +164,19 @@ export function createWorkspaces() {
     for (const item of spare) await unload(item).catch(() => {});
   }
 
+  const setMachines = (next: string[]) => {
+    machines.set(next);
+    return state.change((json) => updateMachinesDoc(json, next));
+  };
+
   return {
     loaded,
     shown,
     saved,
     opening,
+    machines,
+    recent,
+    picker,
     state,
     clientConfig,
     welcome,
@@ -166,6 +187,39 @@ export function createWorkspaces() {
     show,
     /** The workspace on screen. */
     front,
+
+    /** The `App` of a loaded workspace says what it can do, and takes it back when it ends. */
+    register(item: LoadedWorkspace, actions: WorkspaceActions | null) {
+      item.actions = actions;
+      arrivals.set(untracked(arrivals) + 1);
+    },
+
+    /** The connection to a machine: that of its workspaces that are loaded, or null without one. */
+    connection(machine: string): ConnectionState | null {
+      arrivals();
+      const states = loaded().flatMap(({ actions }) => {
+        const target = actions?.target() ?? null;
+        return actions && target !== null && machineOf(target) === machine ? [actions.state()] : [];
+      });
+      return states.find((one) => one === "connected") ?? states[0] ?? null;
+    },
+
+    /** Keeps a machine in the list, with or without a workspace. */
+    async addMachine(machine: string) {
+      if (machine && !untracked(machines).includes(machine)) await setMachines([...untracked(machines), machine]);
+    },
+
+    /** Takes a machine and its workspaces off the list. Nothing changes on the machine. */
+    async removeMachine(machine: string) {
+      const gone = untracked(saved).filter((item) => machineOf(item.target) === machine);
+      saved.set(untracked(saved).filter((item) => machineOf(item.target) !== machine));
+      await setMachines(untracked(machines).filter((item) => item !== machine));
+      for (const item of gone) {
+        const there = find(item.target);
+        if (there && there.number !== untracked(shown)) await unload(there);
+      }
+      await state.change((json) => updateWorkspaceRailDoc(json, untracked(saved)));
+    },
 
     /** Shows `target` if it is loaded. */
     showLoaded(target: string): boolean {
@@ -190,7 +244,9 @@ export function createWorkspaces() {
         }
         const canonical = workspaceTargetString(answer.root, answer.host);
         if (!sameTarget(canonical, target)) {
-          saved.set(saved().map((entry) => sameTarget(entry.target, target) ? { ...entry, target: canonical } : entry));
+          // The folder may be listed already, by the name that its machine gives it.
+          const listed = saved().some((entry) => sameTarget(entry.target, canonical));
+          saved.set(saved().flatMap((entry) => (!sameTarget(entry.target, target) ? [entry] : listed ? [] : [{ ...entry, target: canonical }])));
         }
         const known = find(canonical);
         if (known) {

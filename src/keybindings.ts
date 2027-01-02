@@ -41,6 +41,7 @@ export type KeyAction =
   | "splitTerminalDown"
   | "refreshExplorer"
   | "gitRefresh"
+  | "openFolder"
   | "workspaceNext"
   | "workspacePrevious"
   | "zoomIn"
@@ -89,6 +90,7 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "splitTerminalDown", label: "Split terminal down" },
   { id: "refreshExplorer", label: "Refresh explorer" },
   { id: "gitRefresh", label: "Refresh Source Control" },
+  { id: "openFolder", label: "Workspace: Open a folder" },
   { id: "workspaceNext", label: "Workspace: Next" },
   { id: "workspacePrevious", label: "Workspace: Previous" },
   { id: "zoomIn", label: "Zoom in: editor and preview" },
@@ -131,6 +133,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "f3", action: "findNext", context: "editor" },
   { key: "shift+f3", action: "findPrevious", context: "editor" },
   { key: "ctrl+shift+t", action: "newTerminal", context: "terminal" },
+  { key: "mod+o", action: "openFolder", context: "global" },
+  // Programs in a terminal use Ctrl+O themselves.
+  { key: "ctrl+o", action: null, context: "terminal" },
   { key: "ctrl+alt+pagedown", action: "workspaceNext", context: "global" },
   { key: "ctrl+alt+pageup", action: "workspacePrevious", context: "global" },
   // The plus key is the one with `=`, so Shift tells the two zooms apart.

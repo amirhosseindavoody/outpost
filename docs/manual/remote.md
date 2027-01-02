@@ -21,18 +21,24 @@ This opens your home folder on the host. To open a different folder, add it: `ou
 
 From the window:
 
-1. Click the name of the folder at the top left of the window.
-2. Click **Add workspace** (the plus symbol).
-3. Type a name.
-4. Type the target, such as `ada@pier` or `ada@pier:/home/ada/harbour`.
-5. Click **Save**.
-6. Click the new workspace.
+1. In the list of workspaces, click **Add workspace** (the plus symbol).
+2. Type the name of the host, such as `ada@pier`, or click a host in the list. The list shows the hosts of your SSH configuration.
+3. Press <kbd>Enter</kbd>. outpost connects to the host and shows its folders.
+4. Find the folder and open it. See [Open a folder from the window](workspaces.md#open-a-folder-from-the-window).
 
-![The form for a new workspace](images/workspace-form.webp)
+![The list of computers](images/machine-picker.webp)
 
 ![The window with a workspace on a remote host](images/remote.webp "The status bar shows the name of the host.")
 
 The first time, outpost installs its daemon on the host. No other steps are necessary.
+
+### Open more folders on the same host
+
+The host stays in the list of workspaces. To open one more folder on it, point at the name of the host and click its plus symbol.
+
+All folders of a host use the same connection. Thus a new folder opens quickly, and you go from one folder to a different one immediately. A green dot shows that outpost is connected to the host.
+
+To remove a host from the list, point at its name and click the **×**. Its workspaces go from the list also. The files on the host do not change. You cannot remove the host of the workspace that the window shows.
 
 ### The questions of SSH
 
@@ -72,10 +78,9 @@ Then open the folder with `outpost ssh pier`. The command `outpost remotes` show
 
 You can open a folder of a Linux distribution on Windows. An SSH server is not necessary.
 
-1. Click the name of the folder at the top left of the window.
-2. Click **Add workspace**.
-3. Click the name of the distribution.
-4. Click **Save**.
+1. In the list of workspaces, click **Add workspace**.
+2. Click the name of the distribution.
+3. Find the folder and open it.
 
 From PowerShell, use `outpost.exe wsl:Ubuntu:/home/ada/harbour`.
 
