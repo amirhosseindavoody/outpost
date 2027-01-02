@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 
 test("asks once whether to use the servers a project picks", async () => {

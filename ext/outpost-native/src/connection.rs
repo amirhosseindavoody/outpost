@@ -1,37 +1,74 @@
-//! Connections to outpostd: the window's request connection, background
-//! connections for slow requests, and opening a workspace.
+//! Connections to outpostd: the request connection of each workspace in the
+//! window, its side connections for slow requests, and opening a workspace.
 
 use crate::config::{client_state_path, read_last_target_at, save_last_target_at};
 use nsh_core::prelude::*;
+use outpost::pipeline::Pipeline;
 use outpost::remote::{self, Preparation, RunningDaemon};
 use outpost::{Client, OtherProtocol, Target, describe_request_error};
 use outpost_protocol::{Entry, Request, Response, patch};
 use serde::Serialize;
-use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub(crate) const DISCONNECT_PREFIX: &str = "Disconnected from outpostd: ";
 
-pub(crate) static TARGET: OnceLock<Target> = OnceLock::new();
-pub(crate) static LAST_TARGET: Mutex<Option<Target>> = Mutex::new(None);
-pub(crate) static DISCONNECT_REASON: Mutex<Option<String>> = Mutex::new(None);
-pub(crate) static CLIENT: Mutex<Option<Session>> = Mutex::new(None);
-pub(crate) static LANGUAGE_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
-pub(crate) static SEARCH_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
-pub(crate) static SEARCH_CANCEL_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
-pub(crate) static GIT_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
-pub(crate) static DOCUMENT_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
-pub(crate) static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
+static TARGET: OnceLock<Target> = OnceLock::new();
+static REMOTE_UPGRADE: Mutex<Option<(String, RunningDaemon)>> = Mutex::new(None);
 /// Stands where the prompt to replace a daemon names the host. No host has a space in its name.
 const THIS_COMPUTER: &str = "this computer";
 
-pub(crate) struct Session {
-    pub(crate) client: Client,
-    pub(crate) target: Target,
-    pub(crate) terminal_utf8: HashMap<u32, Vec<u8>>,
+/// A workspace of this window, which has its own connections to its daemon. On
+/// another computer all of them go through the one that the machine has.
+#[derive(Default)]
+pub(crate) struct Workspace {
+    /// The folder it was opened with, which a lost connection doesn't change.
+    target: Mutex<Option<Target>>,
+    client: Mutex<Option<Session>>,
+    lost: Mutex<Option<String>>,
+    /// The connections of the requests that may take a while, by their lane.
+    lanes: [Mutex<Option<Client>>; 5],
+    pub(crate) stream: crate::stream::Stream,
+    pub(crate) repositories: Mutex<crate::repositories::Repositories>,
+}
+
+/// Requests of one lane wait for each other, and for no other lane.
+#[derive(Clone, Copy)]
+pub(crate) enum Lane {
+    Language,
+    Search,
+    /// Cancels a search, which holds the search lane.
+    Cancel,
+    Git,
+    Document,
+}
+
+struct Session {
+    client: Arc<Pipeline>,
     /// The last text and revision the daemon confirmed for each buffer, so an
     /// edit can send only the changed span.
-    pub(crate) buffer_texts: HashMap<String, (u64, String)>,
+    buffer_texts: HashMap<String, (u64, String)>,
+}
+
+/// The window's workspaces by their number.
+static WORKSPACES: Mutex<BTreeMap<u32, Arc<Workspace>>> = Mutex::new(BTreeMap::new());
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The workspace `number`, which starts with its first use.
+pub(crate) fn at(number: u32) -> Arc<Workspace> {
+    lock(&WORKSPACES).entry(number).or_default().clone()
+}
+
+/// Ends the connections of the workspace `number` and forgets it. What it has
+/// on its daemon goes on there.
+pub(crate) fn close_workspace(number: u32) {
+    let closed = lock(&WORKSPACES).remove(&number);
+    if let Some(workspace) = closed {
+        workspace.drop_connections(None);
+    }
 }
 
 /// Used by the portable host, which receives launch arguments directly.
@@ -40,142 +77,126 @@ pub fn set_target(target: Target) {
 }
 
 #[derive(Serialize)]
-pub(crate) struct Workspace {
-    pub(crate) root: String,
-    pub(crate) host: Option<String>,
-    pub(crate) entries: Vec<Entry>,
+struct Opened {
+    root: String,
+    host: Option<String>,
+    entries: Vec<Entry>,
 }
 
-pub(crate) fn clear_background_clients() {
-    if let Ok(mut client) = LANGUAGE_CLIENT.lock() {
-        *client = None;
+impl Workspace {
+    fn clear_lanes(&self) {
+        for lane in &self.lanes {
+            *lock(lane) = None;
+        }
+        self.stream.close();
     }
-    if let Ok(mut client) = SEARCH_CLIENT.lock() {
-        *client = None;
-    }
-    if let Ok(mut client) = SEARCH_CANCEL_CLIENT.lock() {
-        *client = None;
-    }
-    if let Ok(mut client) = GIT_CLIENT.lock() {
-        *client = None;
-    }
-    if let Ok(mut client) = DOCUMENT_CLIENT.lock() {
-        *client = None;
-    }
-    crate::stream::close();
-}
 
-pub(crate) fn drop_all_connections(reason: Option<String>) {
-    if let Ok(mut client) = CLIENT.lock() {
-        *client = None;
+    fn drop_connections(&self, reason: Option<String>) {
+        // Threads that wait for an answer have the connection too.
+        if let Some(session) = lock(&self.client).take() {
+            session.client.close();
+        }
+        self.clear_lanes();
+        *lock(&self.lost) = reason;
     }
-    clear_background_clients();
-    if let Ok(mut slot) = DISCONNECT_REASON.lock() {
-        *slot = reason;
+
+    /// Why there is no connection.
+    fn missing(&self) -> String {
+        match lock(&self.lost).as_ref() {
+            Some(message) => format!("{DISCONNECT_PREFIX}{message}"),
+            None => "Open a workspace first".into(),
+        }
     }
-}
 
-pub(crate) fn tag_request_error((transport, message): (bool, String)) -> (bool, String) {
-    if transport {
-        (true, format!("{DISCONNECT_PREFIX}{message}"))
-    } else {
-        (false, message)
+    fn with_session<T>(&self, operation: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
+        match lock(&self.client).as_mut() {
+            Some(session) => operation(session),
+            None => Err(self.missing()),
+        }
     }
-}
 
-pub(crate) fn connection() -> Result<MutexGuard<'static, Option<Session>>, String> {
-    CLIENT
-        .lock()
-        .map_err(|_| "Workspace connection lock failed".into())
-}
+    pub(crate) fn request<T>(&self, request: Request, handle: impl FnOnce(Response) -> Result<T, String>) -> Result<T, String> {
+        let client = self.with_session(|session| Ok(session.client.clone()))?;
+        match client.request(request) {
+            Ok(response) => handle(response),
+            Err(error) => {
+                let (transport, message) = describe_request_error(error);
+                if !transport {
+                    return Err(message);
+                }
+                // Not the connections of a workspace that is open again meanwhile.
+                let current = lock(&self.client).as_ref().is_some_and(|session| Arc::ptr_eq(&session.client, &client));
+                if current {
+                    self.drop_connections(Some(message.clone()));
+                }
+                Err(format!("{DISCONNECT_PREFIX}{message}"))
+            }
+        }
+    }
 
-pub(crate) fn with_session<T>(
-    operation: impl FnOnce(&mut Session) -> Result<T, String>,
-) -> Result<T, String> {
-    let mut connection = connection()?;
-    if let Some(session) = connection.as_mut() {
-        operation(session)
-    } else if let Ok(reason) = DISCONNECT_REASON.lock()
-        && let Some(message) = reason.as_ref()
-    {
-        Err(format!("{DISCONNECT_PREFIX}{message}"))
-    } else {
-        Err("Open a workspace first".into())
+    /// The target of a workspace that is connected.
+    pub(crate) fn connected_target(&self) -> Result<Target, String> {
+        self.with_session(|_| Ok(()))?;
+        lock(&self.target).clone().ok_or_else(|| "Open a workspace first".into())
+    }
+
+    /// The target of this workspace, or the one that the window starts with.
+    pub(crate) fn target(&self) -> Result<Target, String> {
+        if let Some(target) = lock(&self.target).clone().or_else(|| TARGET.get().cloned()) {
+            return Ok(target);
+        }
+        if let Some(target) = Target::from_env_explicit().map_err(|error| format!("{error:#}"))? {
+            return Ok(target);
+        }
+        if let Some(target) = read_last_target_at(client_state_path().as_deref()) {
+            return Ok(target);
+        }
+        Target::from_env().map_err(|error| format!("{error:#}"))
+    }
+
+    /// Whether it is connected, its host, and why it is not.
+    pub(crate) fn state(&self) -> (bool, Option<String>, Option<String>) {
+        let host = lock(&self.target).as_ref().and_then(Target::host_label);
+        (lock(&self.client).is_some(), host, lock(&self.lost).clone())
     }
 }
 
 pub(crate) fn with_client_request<T>(
+    workspace: u32,
     request: Request,
     handle: impl FnOnce(Response) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut dropped: Option<String> = None;
-    let result = {
-        let mut connection = connection()?;
-        if let Some(session) = connection.as_mut() {
-            match session.client.request(request) {
-                Ok(response) => handle(response),
-                Err(error) => {
-                    let (transport, message) = tag_request_error(describe_request_error(error));
-                    if transport {
-                        *connection = None;
-                        dropped = Some(message.trim_start_matches(DISCONNECT_PREFIX).to_owned());
-                    }
-                    Err(message)
-                }
-            }
-        } else if let Ok(reason) = DISCONNECT_REASON.lock()
-            && let Some(message) = reason.as_ref()
-        {
-            Err(format!("{DISCONNECT_PREFIX}{message}"))
-        } else {
-            Err("Open a workspace first".into())
-        }
-    };
-    if let Some(reason) = dropped {
-        clear_background_clients();
-        if let Ok(mut slot) = DISCONNECT_REASON.lock() {
-            *slot = Some(reason);
-        }
-    }
-    result
+    at(workspace).request(request, handle)
 }
 
-pub(crate) fn active_target() -> Result<Target, String> {
-    if let Ok(last) = LAST_TARGET.lock()
-        && let Some(target) = last.clone()
-    {
-        return Ok(target);
+/// Ends the connections of every workspace that is on the computer of `target`.
+pub(crate) fn drop_connections_to(target: &Target, reason: &str) {
+    let workspaces: Vec<_> = lock(&WORKSPACES).values().cloned().collect();
+    for workspace in workspaces {
+        if lock(&workspace.target).as_ref().is_some_and(|other| other.host_label() == target.host_label()) {
+            workspace.drop_connections(Some(reason.to_owned()));
+        }
     }
-    if let Some(target) = TARGET.get().cloned() {
-        return Ok(target);
-    }
-    if let Some(target) = Target::from_env_explicit().map_err(|error| format!("{error:#}"))? {
-        return Ok(target);
-    }
-    if let Some(target) = read_last_target_at(client_state_path().as_deref()) {
-        return Ok(target);
-    }
-    Target::from_env().map_err(|error| format!("{error:#}"))
 }
 
-pub(crate) async fn buffer_request(request: Request) -> Result<String, String> {
-    blocking(move || buffer_exchange(request))
+pub(crate) async fn buffer_request(workspace: u32, request: Request) -> Result<String, String> {
+    blocking(move || buffer_exchange(workspace, request))
         .await
         .map_err(|error| error.to_string())?
 }
 
 const BUFFER_TEXTS: usize = 64;
 
-fn buffer_exchange(request: Request) -> Result<String, String> {
-    let response = with_client_request(request, |response| match response {
+fn buffer_exchange(workspace: u32, request: Request) -> Result<String, String> {
+    let response = with_client_request(workspace, request, |response| match response {
         Response::Buffer { .. } | Response::BufferDrafts { .. } => Ok(response),
         _ => Err("Unexpected editor buffer response".into()),
     })?;
-    remember_buffer(&response);
+    remember_buffer(workspace, &response);
     serde_json::to_string(&response).map_err(|error| error.to_string())
 }
 
-fn remember_buffer(response: &Response) {
+fn remember_buffer(workspace: u32, response: &Response) {
     if let Response::Buffer {
         path,
         text,
@@ -183,7 +204,7 @@ fn remember_buffer(response: &Response) {
         ..
     } = response
     {
-        let _ = with_session(|session| {
+        let _ = at(workspace).with_session(|session| {
             if session.buffer_texts.len() >= BUFFER_TEXTS
                 && !session.buffer_texts.contains_key(path)
             {
@@ -198,8 +219,8 @@ fn remember_buffer(response: &Response) {
 }
 
 /// The daemon's text of `path` at `revision`, where this window knows it.
-pub(crate) fn known_text(path: &str, revision: u64) -> Result<Option<String>, String> {
-    with_session(|session| {
+pub(crate) fn known_text(workspace: u32, path: &str, revision: u64) -> Result<Option<String>, String> {
+    at(workspace).with_session(|session| {
         Ok(session
             .buffer_texts
             .get(path)
@@ -212,17 +233,18 @@ pub(crate) fn known_text(path: &str, revision: u64) -> Result<Option<String>, St
 /// known, and as the whole text otherwise or when the daemon refuses the
 /// delta.
 pub(crate) async fn buffer_edit_request(
+    workspace: u32,
     path: String,
     revision: u64,
     text: String,
 ) -> Result<String, String> {
     blocking(move || {
-        let known = known_text(&path, revision)?;
+        let known = known_text(workspace, &path, revision)?;
         let patches = known.map(|base| {
             let digest = patch::digest(&base);
             (vec![patch::diff(&base, &text)], digest)
         });
-        let response = send_edit(path, revision, text, patches)?;
+        let response = send_edit(workspace, path, revision, text, patches)?;
         serde_json::to_string(&response).map_err(|error| error.to_string())
     })
     .await
@@ -232,6 +254,7 @@ pub(crate) async fn buffer_edit_request(
 /// Sends an edit as `patches` of the text with that digest, or as the whole
 /// text.
 pub(crate) fn send_edit(
+    workspace: u32,
     path: String,
     revision: u64,
     text: String,
@@ -239,7 +262,7 @@ pub(crate) fn send_edit(
 ) -> Result<Response, String> {
     if let Some((patches, digest)) = patches {
         let request = Request::BufferPatch { path: path.clone(), revision, patches, digest };
-        match with_client_request(request, Ok) {
+        match with_client_request(workspace, request, Ok) {
             Ok(Response::BufferPatched {
                 path,
                 revision,
@@ -265,7 +288,7 @@ pub(crate) fn send_edit(
                     read_only,
                     lossy,
                 };
-                remember_buffer(&response);
+                remember_buffer(workspace, &response);
                 return Ok(response);
             }
             Err(error) if error.starts_with(DISCONNECT_PREFIX) => return Err(error),
@@ -273,78 +296,73 @@ pub(crate) fn send_edit(
         }
     }
     let response = with_client_request(
+        workspace,
         Request::BufferEdit { path, revision, text },
         |response| match response {
             Response::Buffer { .. } => Ok(response),
             _ => Err("Unexpected editor buffer response".into()),
         },
     )?;
-    remember_buffer(&response);
+    remember_buffer(workspace, &response);
     Ok(response)
 }
 
-pub(crate) async fn background_request(
-    slot: &'static Mutex<Option<Client>>,
-    request: Request,
-) -> Result<String, String> {
-    blocking(move || request_on(slot, request))
-        .await
-        .map_err(|error| error.to_string())?
+pub(crate) async fn background_request(workspace: u32, lane: Lane, request: Request) -> Result<String, String> {
+    blocking(move || {
+        let workspace = at(workspace);
+        workspace.request_on(&workspace.lanes[lane as usize], request)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Sends a request where a slow one of its kind holds nothing else up.
-pub(crate) async fn ask(request: Request) -> Result<String, String> {
+pub(crate) async fn ask(workspace: u32, request: Request) -> Result<String, String> {
     match request {
         Request::InstallPackage { .. }
         | Request::PackageCatalog
         | Request::PackageUpdates
-        | Request::Document { op: outpost_protocol::DocumentOp::Typeset, .. } => lone_request(request).await,
-        Request::Document { .. } => background_request(&DOCUMENT_CLIENT, request).await,
-        _ => background_request(&LANGUAGE_CLIENT, request).await,
+        | Request::Document { op: outpost_protocol::DocumentOp::Typeset, .. } => lone_request(workspace, request).await,
+        Request::Document { .. } => background_request(workspace, Lane::Document, request).await,
+        _ => background_request(workspace, Lane::Language, request).await,
     }
 }
 
 /// A request on a connection of its own, for one that waits on the network:
 /// nothing else waits for it, not even the window closing the workspace.
-pub(crate) async fn lone_request(request: Request) -> Result<String, String> {
-    blocking(move || request_on(&Mutex::new(None), request))
+pub(crate) async fn lone_request(workspace: u32, request: Request) -> Result<String, String> {
+    blocking(move || at(workspace).request_on(&Mutex::new(None), request))
         .await
         .map_err(|error| error.to_string())?
 }
 
-fn request_on(slot: &Mutex<Option<Client>>, request: Request) -> Result<String, String> {
-    let target = with_session(|session| Ok(session.target.clone()))?;
-    let mut connection = slot
-        .lock()
-        .map_err(|_| "Background connection lock failed")?;
-    if connection.is_none() {
-        match Client::connect(target) {
-            Ok(client) => *connection = Some(client),
+impl Workspace {
+    fn request_on(&self, slot: &Mutex<Option<Client>>, request: Request) -> Result<String, String> {
+        let target = self.connected_target()?;
+        let mut connection = lock(slot);
+        let told = match connection.as_mut() {
+            Some(client) => client.request(request),
+            None => match Client::connect(target) {
+                Ok(client) => connection.insert(client).request(request),
+                Err(error) => Err(outpost::RequestError::Transport(error).into()),
+            },
+        };
+        match told {
+            Ok(response) => background_answer(response),
             Err(error) => {
+                let (transport, message) = describe_request_error(error);
+                if !transport {
+                    return Err(message);
+                }
                 drop(connection);
-                let message = format!("{error:#}");
-                drop_all_connections(Some(message.clone()));
-                return Err(format!("{DISCONNECT_PREFIX}{message}"));
+                self.drop_connections(Some(message.clone()));
+                Err(format!("{DISCONNECT_PREFIX}{message}"))
             }
         }
     }
-    let response = match connection
-        .as_mut()
-        .expect("background connection is open")
-        .request(request)
-    {
-        Ok(response) => response,
-        Err(error) => {
-            let (transport, message) = describe_request_error(error);
-            if transport {
-                *connection = None;
-                drop(connection);
-                drop_all_connections(Some(message.clone()));
-                return Err(format!("{DISCONNECT_PREFIX}{message}"));
-            }
-            return Err(message);
-        }
-    };
+}
+
+fn background_answer(response: Response) -> Result<String, String> {
     match response {
         Response::LspResult { .. }
         | Response::LspPrepareRenameResult { .. }
@@ -386,13 +404,15 @@ fn request_on(slot: &Mutex<Option<Client>>, request: Request) -> Result<String, 
 }
 
 pub(crate) fn open_workspace(
+    workspace: u32,
     approve_upgrade: bool,
     skip_remote_prepare: bool,
 ) -> Result<String, String> {
-    open_workspace_target(active_target()?, approve_upgrade, skip_remote_prepare)
+    open_workspace_target(workspace, at(workspace).target()?, approve_upgrade, skip_remote_prepare)
 }
 
 pub(crate) fn open_workspace_target(
+    workspace: u32,
     target: Target,
     approve_upgrade: bool,
     skip_remote_prepare: bool,
@@ -418,7 +438,8 @@ pub(crate) fn open_workspace_target(
             }
         }
     }
-    let mut connection = connection()?;
+    let here = at(workspace);
+    let mut connection = lock(&here.client);
     let mut client = match Client::connect(target.clone()) {
         // An update leaves the old daemon running, since its terminals end with it.
         Err(error) if matches!(target, Target::Local(_)) && error.is::<OtherProtocol>() => {
@@ -442,26 +463,24 @@ pub(crate) fn open_workspace_target(
     .map_err(|error| format!("{error:#}"))?;
     let root = client.root().to_owned();
     let entries = client.list(".").map_err(|error| format!("{error:#}"))?;
-    let workspace = Workspace {
-        root: root.clone(),
-        host,
-        entries,
-    };
-    let snapshot = serde_json::to_string(&workspace).map_err(|error| error.to_string())?;
-    *connection = Some(Session {
-        client,
-        target: target.clone(),
-        terminal_utf8: HashMap::new(),
-        buffer_texts: HashMap::new(),
-    });
+    let opened = Opened { root: root.clone(), host, entries };
+    let snapshot = serde_json::to_string(&opened).map_err(|error| error.to_string())?;
+    let session = Session { client: Arc::new(client.pipeline()), buffer_texts: HashMap::new() };
+    if let Some(before) = connection.replace(session) {
+        before.client.close();
+    }
     drop(connection);
-    if let Ok(mut last) = LAST_TARGET.lock() {
-        *last = Some(target.clone());
-    }
-    if let Ok(mut reason) = DISCONNECT_REASON.lock() {
-        *reason = None;
-    }
-    clear_background_clients();
+    *lock(&here.target) = Some(target.clone());
+    *lock(&here.lost) = None;
+    here.clear_lanes();
     save_last_target_at(client_state_path().as_deref(), &target, &root);
     Ok(snapshot)
+}
+
+/// Makes a workspace that is open the one that the next window starts with.
+pub(crate) fn remember_target(workspace: u32) -> Result<(), String> {
+    let here = at(workspace);
+    let root = here.with_session(|session| Ok(session.client.root().to_owned()))?;
+    save_last_target_at(client_state_path().as_deref(), &here.connected_target()?, &root);
+    Ok(())
 }

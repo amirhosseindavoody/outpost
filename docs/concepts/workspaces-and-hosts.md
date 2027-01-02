@@ -1,6 +1,6 @@
 # Workspaces and hosts
 
-A **host** is any machine that runs `outpostd`. A **workspace** is one root folder on one host. A window shows one workspace at a time, and almost everything in it (buffers, terminals, Git, language servers, agent sessions, trust) belongs to that workspace.
+A **host** is any machine that runs `outpostd`. A **workspace** is one root folder on one host. A window shows one workspace at a time and keeps the ones you visited [loaded](../behavior/connection-and-restore.md#switching-workspaces). Almost everything in it (buffers, terminals, Git, language servers, agent sessions, trust) belongs to that workspace.
 
 ## Targets
 
@@ -19,7 +19,7 @@ The daemon resolves the target to a canonical root, and two windows on the same 
 
 ## The workspace rail
 
-The project menu at the top left of the window lists saved workspaces, local and SSH, and the Git worktrees of the current repository. Choosing one switches the window to it: the app saves the current workspace's tabs, dock and terminals, closes its connection, opens the new root and restores what it saved for that one. You can add, rename and remove entries that aren't active.
+The project menu at the top left of the window lists saved workspaces, local and SSH, and the Git worktrees of the current repository. Choosing one shows it: at once if you visited it in this window, and else after the app has opened the root and restored the tabs, dock and terminals it saved for it. See [switching workspaces](../behavior/connection-and-restore.md#switching-workspaces). You can add, rename and remove entries that aren't active.
 
 The same list, without the worktrees, is a view of the window that stays in sight: it starts in the second sidebar on the right, and you can [drag it](../ui/sidebar.md#move-a-view) under another view or to the activity bar.
 

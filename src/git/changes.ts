@@ -3,6 +3,7 @@ import { blockId } from "../blocks/registry";
 import type { FileEditorState } from "../FileEditor";
 import { t } from "../i18n";
 import { git, type GitRef } from "./client";
+import { useHost } from "../host";
 
 /**
  * What a tab of changes compares, which is also its key in the dock:
@@ -44,12 +45,13 @@ export function createChanges(host: {
   version: () => unknown;
   reportError: (failure: unknown) => void;
 }) {
+  const workspaceHost = useHost();
   const open = signal<Record<string, Changes | null>>({});
 
   async function load(key: string) {
     const refs = changesRefs(key);
     if (!refs) return;
-    const { patch, omitted } = await git("patch", refs);
+    const { patch, omitted } = await git(workspaceHost, "patch", refs);
     // Closed while Git worked.
     if (!(key in open())) return;
     const known = open()[key];

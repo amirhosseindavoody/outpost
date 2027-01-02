@@ -1,6 +1,7 @@
 // Agent sessions in the whole window, against a stand-in for the daemon's
 // agents (src/testing/agentHost.ts).
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { numbered, open, openFolders } from "./src/testing/open";
 import type { AgentEvent } from "./src/agentTranscript";
 import type { AgentEntry, AgentLive } from "./src/agents/protocol";
 import { fakeAgents, readyAgent } from "./src/testing/agentHost";
@@ -385,24 +386,21 @@ test("finds words in the conversation, and a narrow pane keeps the facts on a pa
 /** Two saved workspaces on one host. `host`'s sessions are in the first; the other has none. */
 async function startWithTwo(host: ReturnType<typeof fakeAgents>, more: Record<string, unknown> = {}) {
   const other = "/home/dev/other";
-  let at = root;
+  const folders = openFolders(root, "dev@lab", []);
   const saved = { json: JSON.stringify({ workspaceRail: [root, other].map((path) => ({ name: path.split("/").at(-1), target: `dev@lab:${path}` })) }) };
   const errors: string[] = [];
   const app = await start(host, {
-    "WorkspaceHost.clientState": () => saved.json,
-    "WorkspaceHost.clientStateUpdate": (json: string) => (saved.json = json),
-    "WorkspaceHost.openTarget": (target: string) => {
-      at = target.slice(target.indexOf(":") + 1);
-      return JSON.stringify({ root: at, host: "dev@lab", entries: [] });
-    },
-    "WorkspaceHost.agentList": () => (at === root ? host.stubs["WorkspaceHost.agentList"]() : "[]"),
-    "WorkspaceHost.agentAttach": (id: string, after: number) => {
-      if (at !== root || !host.sessions.some((one) => one.id === id)) {
+    "WindowHost.clientState": () => saved.json,
+    "WindowHost.clientStateUpdate": (json: string) => (saved.json = json),
+    ...folders.stubs,
+    "WorkspaceHost.agentList": numbered((workspace: number) => (folders.at(workspace) === root ? host.stubs["WorkspaceHost.agentList"]() : "[]")),
+    "WorkspaceHost.agentAttach": numbered((workspace: number, id: string, after: number) => {
+      if (folders.at(workspace) !== root || !host.sessions.some((one) => one.id === id)) {
         errors.push(id);
         throw new Error(`no session ${id}`);
       }
       return host.stubs["WorkspaceHost.agentAttach"](id, after);
-    },
+    }),
     ...more,
   });
   const go = async (name: string) => {
@@ -469,7 +467,7 @@ test("what an agent says while its open session loads again goes after what it s
   const stream = eventStream();
   host.add("s1", { title: "Read the files", status: "running" }, { type: "user_message", text: "Read the files" }, { type: "assistant_text", text: "The first half." });
   let slow = false;
-  const { app, go } = await startWithTwo(host, {
+  const { app } = await startWithTwo(host, {
     "WorkspaceHost.workspaceEventsNext": stream.next,
     "WorkspaceHost.agentAttach": async (id: string, after: number) => {
       const answer = host.stubs["WorkspaceHost.agentAttach"](id, after);
@@ -485,9 +483,9 @@ test("what an agent says while its open session loads again goes after what it s
   });
   await openSession(app, "s1");
   await app.waitFor("text:The first half.");
-  await go("other");
   slow = true;
-  await go("project");
+  stream.send(new Error("Disconnected from outpostd: outpostd closed the event stream"));
+  await app.waitUntil(() => !slow, { timeout: 7000 });
   await app.waitFor("text:The first half.");
   await app.waitFor("text:And then?");
 });

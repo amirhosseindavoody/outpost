@@ -1,5 +1,5 @@
 import { effect, signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "./host";
 import type { PtySession } from "./TerminalPane";
 import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
 
@@ -19,6 +19,7 @@ const agentColumns = 80;
 /// while the list or an agent is showing when the native module has no
 /// event stream.
 export function createAgentSessions(host: AgentHost) {
+  const workspaceHost = useHost();
   const sessions = signal<PtySession[]>([]);
   const selected = signal<PtySession | null>(null);
   const answer = signal("");
@@ -33,7 +34,7 @@ export function createAgentSessions(host: AgentHost) {
   async function load() {
     const current = ++request;
     try {
-      const listed: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
+      const listed: PtySession[] = JSON.parse(await workspaceHost.ptyList());
       if (disposed || current !== request) return;
       const agents = listed.filter((session) => session.agent !== null);
       if (checkLoss) {
@@ -58,10 +59,10 @@ export function createAgentSessions(host: AgentHost) {
     clearTimeout(timer);
     timer = undefined;
     if (!active) return;
-    if (workspaceEventsAvailable()) {
+    if (workspaceEventsAvailable(workspaceHost)) {
       // The daemon announces PTY list changes; load once now and on each change.
       void load();
-      return watchWorkspaceEvents({ ptys: () => { void load(); } });
+      return watchWorkspaceEvents(workspaceHost, { ptys: () => { void load(); } });
     }
     const tick = () => {
       void load();
@@ -108,15 +109,15 @@ export function createAgentSessions(host: AgentHost) {
     },
     start(name: string) {
       return change(async () => {
-        const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(name, agentRows, agentColumns));
+        const session: PtySession = JSON.parse(await workspaceHost.ptySpawn(name, agentRows, agentColumns));
         if (!disposed) added(session);
       });
     },
     /// Starts an agent, sends it one message and shows it.
     ask(name: string, message: string, shown: () => void) {
       return change(async () => {
-        const session: PtySession = JSON.parse(await WorkspaceHost.ptySpawn(name, agentRows, agentColumns));
-        await WorkspaceHost.ptyExchange(session.id, 0, message, agentRows, agentColumns);
+        const session: PtySession = JSON.parse(await workspaceHost.ptySpawn(name, agentRows, agentColumns));
+        await workspaceHost.ptyExchange(session.id, 0, message, agentRows, agentColumns);
         if (!disposed) {
           added(session);
           shown();
@@ -125,7 +126,7 @@ export function createAgentSessions(host: AgentHost) {
     },
     close(id: string) {
       return change(async () => {
-        await WorkspaceHost.ptyClose(id);
+        await workspaceHost.ptyClose(id);
         if (!disposed) {
           known.delete(id);
           sessions.set(sessions().filter((session) => session.id !== id));

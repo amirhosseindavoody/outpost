@@ -16,7 +16,7 @@
 // Terminals, agent sessions and package blocks in the dock keep the
 // daemon's own ids (terminal:3, agent:7), so the window doesn't report them.
 
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 import { VIEWER_PREFIX } from "./openers";
 
 export type BlockMethod = {
@@ -254,8 +254,8 @@ export function windowBlockInstances(tabs: readonly DockTab[]): BlockInstance[] 
 type Native = { windowBlocks?: (report: string) => Promise<void> };
 
 /** Reports the window's kinds and instances; older daemons don't take it. */
-export async function reportWindowBlocks(blocks: BlockInstance[]): Promise<void> {
-  const fn = (WorkspaceHost as unknown as Native).windowBlocks;
+export async function reportWindowBlocks(host: Host, blocks: BlockInstance[]): Promise<void> {
+  const fn = (host as unknown as Native).windowBlocks;
   if (typeof fn === "function") await fn(JSON.stringify({ kinds: WINDOW_KINDS, blocks }));
 }
 

@@ -5,7 +5,7 @@ The words outpost uses, what each one means, and where to read more.
 | Term | Meaning | More |
 | --- | --- | --- |
 | **Host** | A machine that runs `outpostd`: your own Linux machine, an SSH host, a WSL distribution or a dev container. | [Workspaces and hosts](workspaces-and-hosts.md) |
-| **Workspace** | One root folder on one host, opened in a window. A window has one workspace at a time. | [Workspaces and hosts](workspaces-and-hosts.md) |
+| **Workspace** | One root folder on one host, opened in a window. A window shows one workspace at a time and keeps several loaded. | [Workspaces and hosts](workspaces-and-hosts.md) |
 | **Workspace rail** | The saved list of workspaces in the project menu, for switching a window between them. | [Workspaces and hosts](workspaces-and-hosts.md#the-workspace-rail) |
 | **Trust** | Whether a workspace may run its own tools: restricted, trusted or blocked. | [Workspace trust](trust.md) |
 | **Block** | Any unit of the workspace that can be shown and driven: an editor, an explorer, a terminal, an agent session, a viewer, settings, a package's view. | [Blocks and the dock](blocks.md) |

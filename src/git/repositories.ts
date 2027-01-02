@@ -1,5 +1,5 @@
 import { signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import type { GitEntry, GitStatusSnapshot } from "../gitTree";
 import { t } from "../i18n";
 import { git, type Repository } from "./client";
@@ -19,23 +19,24 @@ export function repositoryName(folder: string): string {
 
 /** The repositories in the workspace, and which one Source Control shows. */
 export function createRepositories() {
+  const workspaceHost = useHost();
   const list = signal<Repository[]>([]);
   const shown = signal("");
   const elsewhere = signal<GitEntry[]>([]);
 
   function tellHost() {
-    WorkspaceHost.gitRepositories(list().map((repository) => repository.folder), shown());
+    workspaceHost.gitRepositories(list().map((repository) => repository.folder), shown());
   }
 
   /** Looks for repositories, and at what changed in those not shown. */
   async function load() {
-    const { repositories } = await git("repositories", {});
+    const { repositories } = await git(workspaceHost, "repositories", {});
     list.set(repositories);
     shown.set(pickRepository(repositories, shown()));
     tellHost();
     const others = repositories.filter((repository) => repository.folder !== shown() && repository.changed).slice(0, STATUSES);
     const statuses = await Promise.all(others.map(async ({ folder }) => {
-      const status: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus(folder));
+      const status: GitStatusSnapshot = JSON.parse(await workspaceHost.gitStatus(folder));
       return status.entries;
     }));
     elsewhere.set(statuses.flat());

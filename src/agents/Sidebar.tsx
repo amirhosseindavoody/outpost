@@ -14,6 +14,7 @@ import { colors, fontSize, layout, radius, space } from "../theme";
 import { hint, PanelHeader, StatusDot } from "../ui";
 import { px } from "../uiScale";
 import { ageLabel, agentStatusLabel, sessionTitle, STATUS_COLOR } from "./look";
+import { useHost } from "../host";
 
 export function AgentSidebar(props: {
   store: StructuredAgents;
@@ -30,6 +31,7 @@ export function AgentSidebar(props: {
   /** The terminal agents panel, given the entries that lead back to the sessions. */
   terminal: (menu: MenuItem[]) => JSX.Element;
 }) {
+  const workspaceHost = useHost();
   const mode = signal<"sessions" | "terminal">("sessions");
   function openNew() {
     mode.set("sessions");
@@ -57,7 +59,7 @@ export function AgentSidebar(props: {
   }
   function modeMenu(): MenuItem[] {
     return [
-      ...(allWorkspaceAgentsAvailable() ? [
+      ...(allWorkspaceAgentsAvailable(workspaceHost) ? [
         { label: t("agent.scope.workspace"), checked: mode() === "sessions" && !showAll(), onSelect: () => { mode.set("sessions"); setScope("workspace"); } },
         { label: t("agent.scope.all"), checked: mode() === "sessions" && showAll(), onSelect: () => { mode.set("sessions"); setScope("all"); } },
       ] : [{ label: t("agent.sessions"), checked: mode() === "sessions", onSelect: () => mode.set("sessions") }]),

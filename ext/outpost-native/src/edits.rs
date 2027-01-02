@@ -19,22 +19,22 @@ impl BufferEdits {
     /// list of changes, each a list of edits. They leave a text of `length`
     /// UTF-16 units. Answers with the buffer without its text, or with "" when
     /// the whole text has to be sent.
-    pub async fn send(path: String, revision: u64, changes: String, length: usize) -> Result<String, String> {
-        blocking(move || send(path, revision, &changes, length)).await.map_err(|error| error.to_string())?
+    pub async fn send(workspace: u32, path: String, revision: u64, changes: String, length: usize) -> Result<String, String> {
+        blocking(move || send(workspace, path, revision, &changes, length)).await.map_err(|error| error.to_string())?
     }
 
     /// Whether the buffer's text at `revision` is `text`, as far as this
     /// window knows. It asks nobody.
-    pub async fn matches(path: String, revision: u64, text: String) -> bool {
-        blocking(move || matches!(known_text(&path, revision), Ok(Some(known)) if known == text))
+    pub async fn matches(workspace: u32, path: String, revision: u64, text: String) -> bool {
+        blocking(move || matches!(known_text(workspace, &path, revision), Ok(Some(known)) if known == text))
             .await
             .unwrap_or(false)
     }
 }
 
-fn send(path: String, revision: u64, changes: &str, length: usize) -> Result<String, String> {
+fn send(workspace: u32, path: String, revision: u64, changes: &str, length: usize) -> Result<String, String> {
     let changes: Vec<Vec<EditorEdit>> = serde_json::from_str(changes).map_err(|error| error.to_string())?;
-    let Some(base) = known_text(&path, revision)? else {
+    let Some(base) = known_text(workspace, &path, revision)? else {
         return Ok(String::new());
     };
     let Some((text, patches)) = patch::replay(&base, &changes) else {
@@ -44,7 +44,7 @@ fn send(path: String, revision: u64, changes: &str, length: usize) -> Result<Str
         return Ok(String::new());
     }
     let digest = patch::digest(&base);
-    let mut response = send_edit(path, revision, text, Some((patches, digest)))?;
+    let mut response = send_edit(workspace, path, revision, text, Some((patches, digest)))?;
     if let Response::Buffer { text, .. } = &mut response {
         text.clear();
     }

@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 
 /** Opens the app with a Python file in the workspace; what reaches the terminal lands in `typed`. */
@@ -105,7 +106,7 @@ test("a folder from the command line joins the window's workspaces", async () =>
 
 test("saving runs the project's formatter, and the setting picks another or none", async () => {
   const { app, files } = await scripts({ "a.py": "x=1\n" }, {
-    "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "", json: '{"editor":{"formatOnSave":true,"formatters":{"py":"black"}}}' }),
+    "WindowHost.clientConfig": () => JSON.stringify({ path: "", json: '{"editor":{"formatOnSave":true,"formatters":{"py":"black"}}}' }),
     "WorkspaceHost.ask": (request: string) => {
       const { type, text, choice } = JSON.parse(request);
       if (type === "lsp_select") return JSON.stringify({ selection: { state: "none", choices: [], problems: [] } });
@@ -124,7 +125,7 @@ test("a save by hand runs the chosen code actions, and says what it left out", a
   const files: Record<string, string> = { "a.py": "import b, a\n" };
   const { app } = await scripts(files, {
     "WorkspaceHost.workspaceTrust": () => JSON.stringify({ choice: "trusted", environment: "none", environment_path: null, applied: false }),
-    "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "", json: '{"editor":{"codeActionsOnSave":["source.organizeImports","rm -rf"]}}' }),
+    "WindowHost.clientConfig": () => JSON.stringify({ path: "", json: '{"editor":{"codeActionsOnSave":["source.organizeImports","rm -rf"]}}' }),
     "WorkspaceHost.ask": (request: string) => {
       const { type, ...rest } = JSON.parse(request);
       if (type === "lsp_select") return JSON.stringify({ selection: { state: "none", choices: [], problems: [] } });

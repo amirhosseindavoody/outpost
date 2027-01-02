@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { colors } from "./src/theme";
 import { modules } from "./src/testing/appModules";
 
@@ -39,8 +40,8 @@ async function repository(replies: Record<string, (sent: Sent) => unknown> = {},
       "outpost-native": {
         ...stubs["outpost-native"],
         "WorkspaceHost.gitStatus": () => JSON.stringify({ repo: true, branch: state.branch, entries }),
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: config.json }),
-        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: config.json }),
+        "WindowHost.clientConfigUpdate": (json: string) => {
           config.json = json;
           return JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json });
         },

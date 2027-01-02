@@ -1,6 +1,7 @@
 import { Scroll, Text, View, effect, signal, type JSX } from "nsh";
 import { Button, Editor, Input, ShortcutInput, Tab, Tabs } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
+import { useHost } from "./host";
 import { formatRulerText, parseRulerText } from "./editorView";
 import { Icon, IconButton, type IconName } from "./Icon";
 import {
@@ -177,6 +178,7 @@ export function SettingsView(props: {
   onWorkspaceSaved: (payload: ConfigPayload) => void;
   onClose: () => void;
 }) {
+  const workspaceHost = useHost();
   const initialScope = props.initialScope ?? "local";
   const scope = signal<SettingsScope>(initialScope);
   const validInitialCategory = SCOPE_CATEGORIES[initialScope].some((c) => c.id === props.initialCategory)
@@ -189,13 +191,13 @@ export function SettingsView(props: {
   const agentSetupBusy = signal(false);
   const agentSetupMessage = signal("");
   async function runAgentSetup(action: "status" | "install" | "remove") {
-    if (typeof (WorkspaceHost as { agentSetup?: unknown }).agentSetup !== "function") {
+    if (typeof (workspaceHost as { agentSetup?: unknown }).agentSetup !== "function") {
       agentSetupMessage.set("This outpost cannot set up agents.");
       return;
     }
     agentSetupBusy.set(true);
     try {
-      const setup = parseAgentSetup(await WorkspaceHost.agentSetup(action));
+      const setup = parseAgentSetup(await workspaceHost.agentSetup(action));
       agentSetup.set(setup);
       agentSetupMessage.set(action === "status" ? "" : setup && setup.changed.length > 0 ? setup.changed.join("\n") : "Nothing to change.");
     } catch (failure) {
@@ -516,15 +518,15 @@ export function SettingsView(props: {
       const activeScope = scope();
       const json = rawMode() ? formatJsonObject(parseJsonObject(rawText())) : buildJsonFromForm(activeScope);
       if (activeScope === "local") {
-        const saved: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfigUpdate(json));
+        const saved: ConfigPayload = JSON.parse(await WindowHost.clientConfigUpdate(json));
         props.onClientSaved(saved);
         rawText.set(formatJsonObject(tryParseJsonObject(saved.json)));
       } else if (activeScope === "daemon") {
-        const saved: ConfigPayload = JSON.parse(await WorkspaceHost.daemonConfigUpdate(json));
+        const saved: ConfigPayload = JSON.parse(await workspaceHost.daemonConfigUpdate(json));
         props.onDaemonSaved(saved);
         rawText.set(formatJsonObject(tryParseJsonObject(saved.json)));
       } else {
-        const saved: ConfigPayload = JSON.parse(await WorkspaceHost.workspaceConfigUpdate(json));
+        const saved: ConfigPayload = JSON.parse(await workspaceHost.workspaceConfigUpdate(json));
         props.onWorkspaceSaved(saved);
         rawText.set(formatJsonObject(tryParseJsonObject(saved.json)));
       }
@@ -542,7 +544,7 @@ export function SettingsView(props: {
     localError.set("");
     status.set("");
     try {
-      const reloaded: ConfigPayload = JSON.parse(await WorkspaceHost.daemonReload());
+      const reloaded: ConfigPayload = JSON.parse(await workspaceHost.daemonReload());
       props.onDaemonSaved(reloaded);
       loadDaemonFromDoc(tryParseJsonObject(reloaded.json));
       rawText.set(formatJsonObject(tryParseJsonObject(reloaded.json)));

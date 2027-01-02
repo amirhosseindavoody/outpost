@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules, root } from "./src/testing/appModules";
 
 const release = (extra: object = {}) => JSON.stringify({
@@ -11,7 +12,7 @@ function host(over: Record<string, unknown>, client = "{}") {
     "outpost-native": {
       ...base,
       "WorkspaceHost.open": () => JSON.stringify({ target: "local", root: "/home/dev/project", entries: root }),
-      "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: client }),
+      "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: client }),
       "Releases.justUpdated": false,
       "Releases.latest": () => release(),
       "Releases.notes": () => release({ version: "0.11.0", newer: false, notes: "New here." }),

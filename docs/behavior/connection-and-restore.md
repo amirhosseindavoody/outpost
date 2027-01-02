@@ -2,14 +2,16 @@
 
 ## The connection drops
 
-When either daemon connection fails (end of file, a broken pipe, a socket error), the window:
+When a daemon connection of a workspace fails (end of file, a broken pipe, a socket error), the window:
 
-1. drops both connections and pauses editor and terminal requests and the event stream;
+1. drops that workspace's connections and pauses editor and terminal requests and the event stream;
 2. shows **Reconnecting** in the status bar and retries with exponential backoff from 500 ms up to 15 s (**Reconnect now** retries at once);
 3. on reconnect, pushes unsaved edits back to the daemon for each file whose disk copy hasn't changed. If a file changed on disk meanwhile, the local draft is kept and marked stale, and you choose which to keep (see [files and saving](files-and-saving.md#conflicts));
 4. reattaches terminals from the byte offset it had, so output that arrived meanwhile replays.
 
 Terminals and agent sessions keep running on the daemon the whole time.
+
+Every workspace that is [loaded](#switching-workspaces) from the same machine loses it at once. One of them asks for it, the one on screen if it is there, so that a password or a code is asked once. The others connect when the machine answers.
 
 ## The window closes
 
@@ -27,7 +29,13 @@ Where the views of the sidebars are, which are folded, and the width of the seco
 
 ## Switching workspaces
 
-Switching to another entry on the workspace rail saves the current workspace's layout, closes its connection and restores the other one. Each workspace's terminals keep running on its daemon; switching back reattaches them. Agent sessions go on as well: the ones that had a tab in this window open again with their conversations, including what happened meanwhile.
+The window keeps the workspaces you visit loaded. A workspace out of sight keeps its connections, tabs, caret, scroll places, unsaved text and terminals, and goes on hearing of changed files and of its agents. Going back to it only shows it, and the keyboard is where it was. Nothing connects, and the slowness of the link to its machine doesn't matter.
+
+- **The first visit** connects and restores what was saved for that workspace. The workspace you come from stays on screen, and works, until the new folder is there. If it can't be opened, or its machine has a daemon that has to be replaced first, you stay where you are and the window says so.
+- **Eight workspaces stay loaded.** A ninth unloads the one that was away longest: its edits go to the daemon, its connections close, and its terminals and agents go on there. The next visit restores it as a first visit does. One whose edits conflict stays loaded.
+- **Only the workspace on screen has the keyboard**, and only that one looks for new ports and for what agents touched. A link that a program in another one wants to open is offered on screen, and a file that `outpost open` shows in another one is named in the bar at the top.
+- **Stopping or restarting the server** counts for every loaded workspace on that machine.
+- Closing the window unloads all of them. The next window starts with the one that was last on screen.
 
 ## The daemon restarts
 

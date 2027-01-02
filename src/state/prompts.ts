@@ -1,16 +1,16 @@
 // Questions that agent sessions wait on, such as a permission request, as the
 // daemon lists them for every window of the workspace. Any window or the CLI
 // may answer one; the daemon takes the first answer and refuses the rest.
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 
 type PromptHost = { promptList?: () => Promise<string> };
 
-export function promptsAvailable(): boolean {
-  return typeof (WorkspaceHost as unknown as PromptHost).promptList === "function";
+export function promptsAvailable(host: Host): boolean {
+  return typeof (host as unknown as PromptHost).promptList === "function";
 }
 
-export async function listPrompts(): Promise<PendingPrompt[]> {
-  return parsePrompts(await (WorkspaceHost as unknown as PromptHost).promptList?.() ?? "[]");
+export async function listPrompts(host: Host): Promise<PendingPrompt[]> {
+  return parsePrompts(await (host as unknown as PromptHost).promptList?.() ?? "[]");
 }
 
 export type PromptOption = { id: string; name: string; kind: string };

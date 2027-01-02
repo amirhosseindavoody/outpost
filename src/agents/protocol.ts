@@ -1,7 +1,7 @@
 // Agent sessions as the daemon describes them, and the requests about them
 // (crates/outpost-protocol/src/agents.rs). The first requests have functions
 // of their own in src/agentClient.ts; a newer one is a row of `AgentRequests`.
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 import type { AgentBackend, AgentSessionInfo } from "../agentTranscript";
 
 /** A value of an option. Its group is the heading the agent lists it under. */
@@ -119,8 +119,8 @@ type AgentRequests = {
   restore: { asks: { id: string; seq: number; check?: boolean }; answers: { files: string[]; skipped: string[] } };
 };
 
-export async function askAgents<K extends keyof AgentRequests>(op: K, fields: AgentRequests[K]["asks"]): Promise<AgentRequests[K]["answers"]> {
-  return JSON.parse(await WorkspaceHost.agentRequest(JSON.stringify({ op, ...fields })));
+export async function askAgents<K extends keyof AgentRequests>(host: Host, op: K, fields: AgentRequests[K]["asks"]): Promise<AgentRequests[K]["answers"]> {
+  return JSON.parse(await host.agentRequest(JSON.stringify({ op, ...fields })));
 }
 
 /** The options a message box shows, by what they are for. */

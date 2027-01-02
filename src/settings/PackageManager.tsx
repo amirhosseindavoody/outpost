@@ -10,6 +10,7 @@ import { rtlLabel, t } from "../i18n";
 import { colors, fontSize, layout, radius, space } from "../theme";
 import { Button as TextButton, Switch as UiSwitch, Tick } from "../ui";
 import { px } from "../uiScale";
+import { useHost } from "../host";
 
 const button = () => ({ paddingHorizontal: space.base, paddingVertical: space.snug, borderRadius: radius.base });
 const inputStyle = () => ({
@@ -49,6 +50,7 @@ export function PackageAddCard(props: {
   disabled: boolean;
   onInstalled: (entries: PackageEntry[]) => void;
 }) {
+  const workspaceHost = useHost();
   const source = signal("");
   const gitRef = signal("");
   const busy = signal(false);
@@ -85,7 +87,7 @@ export function PackageAddCard(props: {
     try {
       let done;
       try {
-        done = await installPackage(from, options);
+        done = await installPackage(workspaceHost, from, options);
       } catch (failure) {
         if (!message(failure).includes("update it instead")) throw failure;
         const again = await AlertDialog.show({
@@ -100,7 +102,7 @@ export function PackageAddCard(props: {
           note.set("");
           return;
         }
-        done = await installPackage(from, { ...options, update: true });
+        done = await installPackage(workspaceHost, from, { ...options, update: true });
       }
       if ("offers" in done) {
         offers.set(done.offers);
@@ -155,6 +157,7 @@ export function PackageRowTools(props: {
   disabled: boolean;
   onChanged: (entries: PackageEntry[]) => void;
 }) {
+  const workspaceHost = useHost();
   const open = signal(false);
   const saved = signal<Record<string, string | boolean>>({});
   const secretsSet = signal<string[]>([]);
@@ -172,7 +175,7 @@ export function PackageRowTools(props: {
   const services = () => props.entry.kinds.filter((kind) => kind.autostart).map((kind) => kind.subscribe.length ? `${kind.title} (on ${kind.subscribe.join(", ")})` : kind.title);
 
   async function load() {
-    const state = await packageSettings(id());
+    const state = await packageSettings(workspaceHost, id());
     saved.set(state?.values ?? {});
     secretsSet.set(state?.secretsSet ?? []);
     form.set({ ...(state?.values ?? {}) });
@@ -195,7 +198,7 @@ export function PackageRowTools(props: {
     const kinds = Object.fromEntries(settings().map((setting) => [setting.key, setting.kind])) as Record<string, PackageSetting["kind"]>;
     const changes = settingsChanges(kinds, saved(), form(), cleared());
     try {
-      const state = await savePackageSettings(id(), changes);
+      const state = await savePackageSettings(workspaceHost, id(), changes);
       saved.set(state?.values ?? {});
       secretsSet.set(state?.secretsSet ?? []);
       form.set({ ...(state?.values ?? {}) });
@@ -216,7 +219,7 @@ export function PackageRowTools(props: {
     });
     if (answer.action !== "remove") return;
     try {
-      props.onChanged(await uninstallPackage(id()));
+      props.onChanged(await uninstallPackage(workspaceHost, id()));
     } catch (failure) {
       note.set(message(failure));
     }

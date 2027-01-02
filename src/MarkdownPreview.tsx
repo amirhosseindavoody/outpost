@@ -1,5 +1,5 @@
 import { Clipboard, Image, Scroll, Text, View, cleanup, effect, openUrl, signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
 import { TextView, type MarkdownExtension, type TextViewCustomNode } from "nsh/base";
 import type { FileLocation } from "./terminal/locations";
 import { fsImage, fsStat, type FileStat } from "./blocks/fs";
@@ -11,6 +11,7 @@ import { t } from "./i18n";
 import { KeyScroll } from "./vim/places";
 import { colors, font, fontSize, layout, radius, space } from "./theme";
 import { isDarkColor } from "./themes";
+import { useHost } from "./host";
 
 export type MarkdownViewMode = "source" | "preview" | "split";
 
@@ -164,7 +165,7 @@ function drawMermaid(source: string): Promise<MermaidDiagram> {
       accent: colors.accent,
     });
     drawn = Promise.resolve()
-      .then(() => WorkspaceHost.renderMermaid(source, palette))
+      .then(() => WindowHost.renderMermaid(source, palette))
       .then((json) => JSON.parse(json) as MermaidDiagram);
     mermaidDiagrams.set(source, drawn);
     if (mermaidDiagrams.size > 64) mermaidDiagrams.delete(mermaidDiagrams.keys().next().value!);
@@ -264,16 +265,17 @@ type LoadedImage = { uri: string; width: number; height: number };
  * and read again only when the file has changed.
  */
 function workspaceImages() {
+  const workspaceHost = useHost();
   const kept = new Map<string, { stat: string; image: LoadedImage }>();
   const stamp = (stat: FileStat) => `${stat.size}:${stat.modified_ms ?? ""}`;
   let queue: Promise<unknown> = Promise.resolve();
 
   async function read(path: string): Promise<LoadedImage> {
-    const stat = await fsStat(path);
+    const stat = await fsStat(workspaceHost, path);
     const before = kept.get(path);
     if (before?.stat === stamp(stat)) return before.image;
     if (stat.content !== "image") throw new Error(`${path} is not an image`);
-    const view = await fsImage(path, stat.mime ?? "image/png");
+    const view = await fsImage(workspaceHost, path, stat.mime ?? "image/png");
     const size = view.width && view.height ? { width: view.width, height: view.height } : await Image.getSize(view.uri);
     const image = { uri: view.uri, width: size.width, height: size.height };
     kept.set(path, { stat: stamp(stat), image });

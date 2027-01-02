@@ -1,7 +1,7 @@
 // What the window shows of the views now: their places, which one the first
 // sidebar is on, and the drag that is moving one of them.
 import { signal, untracked } from "nsh";
-import { defaultViewLayout, moveBeside, moveToBar, moveToSecond, stackOf, type View, type ViewLayout, type ViewPlaces } from "./views";
+import { defaultViewLayout, moveBeside, moveToBar, moveToSecond, stackOf, VIEWS, type View, type ViewLayout, type ViewPlaces } from "./views";
 
 /** Where a drop would put the views that are dragged. */
 export type DropPlace =
@@ -25,12 +25,15 @@ export const activeView = signal<View>("explorer");
 /** The first sidebar is shown. */
 export const sidebarVisible = signal(true);
 /** Whether a view has anything to show now: not when its module is off, for example. */
-let offers: (view: View) => boolean = () => true;
-export const setOfferedViews = (next: (view: View) => boolean) => { offers = next; };
+const offers = signal<readonly View[]>(VIEWS);
+/** The workspace on screen says it. Most have the same views, and then nothing draws again. */
+export function setOfferedViews(next: readonly View[]) {
+  if (next.join() !== untracked(offers).join()) offers.set(next);
+}
 export const draggingViews = signal<View[] | null>(null);
 export const dropPlace = signal<DropPlace | null>(null);
 
-export const offered = (views: View[]) => views.filter((view) => offers(view));
+export const offered = (views: View[]) => views.filter((view) => offers().includes(view));
 
 /** The stack that the first sidebar shows: the one with the active view, else the first there is. */
 export function leftStack(): View[] {

@@ -5,6 +5,7 @@
 import { Clipboard, effect, keymap, signal, Text, untracked, View, type KeyEvent, type ViewRef } from "nsh";
 import type { EditorDecoration, EditorPosition, EditorSelection } from "nsh/base";
 import type { FileEditorState } from "../FileEditor";
+import { useHost } from "../host";
 import { colors, font, fontSize, space } from "../theme";
 import { createShared, createVim, difference, type Mode, type Vim, type VimAction, type WindowCommand } from "./engine";
 import { lineOf } from "./text";
@@ -70,6 +71,7 @@ export function createVimMode(options: {
   onError: (failure: unknown) => void;
 }) {
   const { editor } = options;
+  const workspaceHost = useHost();
   const panes = new Map<string, Pane>();
   const shared = createShared();
   let clipboard = "";
@@ -213,7 +215,7 @@ export function createVimMode(options: {
 
   effect(() => {
     const path = typing();
-    if (!path || !options.enabled()) return;
+    if (!path || !options.enabled() || !workspaceHost.shown()) return;
     const leave = () => { void leaveInsert(path).catch(options.onError); };
     return keymap.bind({ escape: leave, "ctrl+[": leave }, { when: "always", overFocused: true });
   });

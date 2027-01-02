@@ -1,4 +1,5 @@
-import { expect, open, test, type App, type TouchAction } from "nsh/test";
+import { expect, test, type App, type TouchAction } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 
 /** Rests a finger on `selector` for `ms`, after moving it down by `by`, and gives the labels of the menu that opened. */

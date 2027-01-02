@@ -4,7 +4,7 @@
 // host is the empty string (`file:///src/main.rs`), so a block can hold a
 // file of either target and a drag between two explorers knows which way a
 // copy goes.
-import { WorkspaceHost } from "outpost-native";
+import type { Host } from "../host";
 import { decodeBase64 } from "../terminalOsc";
 
 /** A file on a host: `host` is a target (`devbox:/srv/app`), "" for the window's own. */
@@ -65,46 +65,46 @@ type Native = {
   copyLocalFile?: (localPath: string, to: string, toPath: string) => Promise<string>;
 };
 
-function native(): Native {
-  return WorkspaceHost as unknown as Native;
+function native(window: Host): Native {
+  return window as unknown as Native;
 }
 
-function need<K extends keyof Native>(name: K): NonNullable<Native[K]> {
-  const fn = native()[name];
+function need<K extends keyof Native>(window: Host, name: K): NonNullable<Native[K]> {
+  const fn = native(window)[name];
   if (typeof fn !== "function") throw new Error("This build of outpost cannot open other hosts");
   return fn as NonNullable<Native[K]>;
 }
 
 export type PeerEntry = { name: string; kind: "file" | "directory" | "other" };
 
-export async function openPeer(target: string): Promise<{ target: string; root: string; host: string | null }> {
-  return JSON.parse(await need("peerOpen")(target));
+export async function openPeer(window: Host, target: string): Promise<{ target: string; root: string; host: string | null }> {
+  return JSON.parse(await need(window, "peerOpen")(target));
 }
 
-export async function closePeer(target: string): Promise<void> {
-  const fn = native().peerClose;
+export async function closePeer(window: Host, target: string): Promise<void> {
+  const fn = native(window).peerClose;
   if (typeof fn === "function") await fn(target);
 }
 
-export async function listOn(host: string, path: string): Promise<PeerEntry[]> {
-  return JSON.parse(await need("peerList")(host, path || "."));
+export async function listOn(window: Host, host: string, path: string): Promise<PeerEntry[]> {
+  return JSON.parse(await need(window, "peerList")(host, path || "."));
 }
 
-export async function statOn(host: string, path: string): Promise<{ kind: string; size: number; content: string }> {
-  return JSON.parse(await need("peerStat")(host, path));
+export async function statOn(window: Host, host: string, path: string): Promise<{ kind: string; size: number; content: string }> {
+  return JSON.parse(await need(window, "peerStat")(host, path));
 }
 
 /** Up to 1 MiB of a text file on `host`. */
-export async function readTextOn(host: string, path: string): Promise<{ text: string; truncated: boolean }> {
-  const page = JSON.parse(await need("peerReadRange")(host, path, 0, 1024 * 1024)) as { data: string; eof: boolean };
+export async function readTextOn(window: Host, host: string, path: string): Promise<{ text: string; truncated: boolean }> {
+  const page = JSON.parse(await need(window, "peerReadRange")(host, path, 0, 1024 * 1024)) as { data: string; eof: boolean };
   const bytes = page.data ? decodeBase64(page.data) ?? new Uint8Array() : new Uint8Array();
   return { text: new TextDecoder().decode(bytes), truncated: !page.eof };
 }
 
-export async function copyBetween(from: HostResource, to: HostResource): Promise<{ files: number; bytes: number }> {
-  return JSON.parse(await need("peerCopy")(from.host, from.path, to.host, to.path));
+export async function copyBetween(window: Host, from: HostResource, to: HostResource): Promise<{ files: number; bytes: number }> {
+  return JSON.parse(await need(window, "peerCopy")(from.host, from.path, to.host, to.path));
 }
 
-export async function copyLocal(localPath: string, to: HostResource): Promise<{ files: number; bytes: number }> {
-  return JSON.parse(await need("copyLocalFile")(localPath, to.host, to.path));
+export async function copyLocal(window: Host, localPath: string, to: HostResource): Promise<{ files: number; bytes: number }> {
+  return JSON.parse(await need(window, "copyLocalFile")(localPath, to.host, to.path));
 }

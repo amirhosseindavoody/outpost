@@ -1,5 +1,5 @@
 import { effect, signal, untracked } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import { blockId, parseBlockId } from "../blocks/registry";
 import type { DiffTabItem } from "../DiffPane";
 import type { FileEditorState } from "../FileEditor";
@@ -29,6 +29,7 @@ export type DiffTabsHost = {
 
 /** The diff tabs: which files are compared, how each is shown, and what its buttons do. */
 export function createDiffTabs(host: DiffTabsHost) {
+  const workspaceHost = useHost();
   const { editor, runGit } = host;
   const tabs = signal<DiffTabItem[]>([]);
   const activeId = signal<string | null>(null);
@@ -41,9 +42,9 @@ export function createDiffTabs(host: DiffTabsHost) {
   }
 
   async function fetchDiff(spec: DiffTabSpec): Promise<GitDiffSnapshot> {
-    if (spec.mode === "head") return normalizeGitDiff(await WorkspaceHost.gitDiff(spec.path));
+    if (spec.mode === "head") return normalizeGitDiff(await workspaceHost.gitDiff(spec.path));
     const refs = gitRefsForMode(spec.mode, spec.rev);
-    return normalizeGitDiff(await WorkspaceHost.gitDiffBetween(
+    return normalizeGitDiff(await workspaceHost.gitDiffBetween(
       spec.path,
       refs.base,
       refs.target,
@@ -154,7 +155,7 @@ export function createDiffTabs(host: DiffTabsHost) {
   async function applyHunk(action: "stage" | "unstage" | "revert", patch: string) {
     const item = active();
     if (!item) return;
-    await WorkspaceHost.gitApplyHunk(item.spec.path, patch, action);
+    await workspaceHost.gitApplyHunk(item.spec.path, patch, action);
     if (openFile(item.spec.path)) await editor.syncExternal([item.spec.path]);
     await host.reload();
   }

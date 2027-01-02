@@ -4,6 +4,7 @@
 
 import { ask } from "./daemon";
 import { t } from "./i18n";
+import { useHost } from "./host";
 
 /** `project`: before the language server is asked. `any`: when it has no formatter. */
 export type FormatPhase = "project" | "any";
@@ -17,6 +18,7 @@ export function createFormatter(host: {
   /** The package formatter for a file, which comes before the rest. */
   packaged: (path: string, text: string) => Promise<string | null>;
 }) {
+  const workspaceHost = useHost();
   return async (path: string, text: string, phase: FormatPhase): Promise<FormatAnswer> => {
     const extension = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
     const choice = Object.hasOwn(host.choices(), extension) ? host.choices()[extension]! : null;
@@ -27,7 +29,7 @@ export function createFormatter(host: {
     }
     if (choice === "server" || !host.trusted()) return null;
     if (choice && phase === "any") return null;
-    const answer = await ask("format_text", { path, text, choice: choice ? { kind: "named", name: choice } : { kind: phase } });
+    const answer = await ask(workspaceHost, "format_text", { path, text, choice: choice ? { kind: "named", name: choice } : { kind: phase } });
     if (choice && !answer.formatter) throw new Error(t("format.doesNotFit", { name: choice, extension }));
     return answer.formatter ? answer.text : null;
   };

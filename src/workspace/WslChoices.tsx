@@ -1,7 +1,7 @@
 // The WSL distributions of a Windows computer, to pick one as a folder's host.
 import { Text, View, signal } from "nsh";
 import { Button } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
 import { t } from "../i18n";
 import { colors, fontSize, radius, space } from "../theme";
 import { px } from "../uiScale";
@@ -13,7 +13,7 @@ export function distributionOf(target: string): string | null {
 
 export function WslChoices(props: { onPick: (target: string) => void }) {
   const names = signal<string[]>([]);
-  void Promise.resolve(WorkspaceHost.wslDistributions?.() ?? []).then((found) => names.set(found)).catch(() => undefined);
+  void Promise.resolve(WindowHost.wslDistributions?.() ?? []).then((found) => names.set(found)).catch(() => undefined);
   return (
     <If when={names().length > 0}>
       <View testID="wsl-choices" style={{ flexDirection: "row", flexWrap: "wrap", gap: space.snug }}>

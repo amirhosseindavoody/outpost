@@ -12,7 +12,9 @@ A window shows one workspace at a time. Each workspace has its own tabs, termina
 
 ![The workspace menu](images/workspace-menu.webp "The menu shows your workspaces and the Git worktrees.")
 
-outpost keeps the tabs and the layout of the first workspace. Its terminals and agents continue to run.
+outpost keeps the first workspace loaded. When you go back to it, it shows immediately. Its tabs, its text and its terminals are as you left them. Its programs and agents continue to run.
+
+One window keeps 8 workspaces loaded. If you open more, outpost closes the workspace that you did not use for the longest time. Its terminals and agents continue to run, and its tabs open again when you go back to it.
 
 You can also press <kbd>Ctrl+Alt+Page Down</kbd> and <kbd>Ctrl+Alt+Page Up</kbd> to go through the list.
 

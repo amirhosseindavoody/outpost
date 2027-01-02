@@ -4,6 +4,7 @@ import { Icon } from "../Icon";
 import { t } from "../i18n";
 import { colors, fontSize, layout, space } from "../theme";
 import { Button } from "../ui";
+import { useHost } from "../host";
 
 export type Selection = {
   state: "none" | "asking" | "allowed" | "refused";
@@ -25,11 +26,12 @@ export function createProjectServers(host: {
   notify: (message: string) => void;
   onError: (error: unknown) => void;
 }) {
+  const workspaceHost = useHost();
   const selection = signal<Selection | null>(null);
   let told = "";
 
   async function ask(answer: boolean | null, cancelled = () => false) {
-    const { selection: reply } = await askDaemon("lsp_select", { answer });
+    const { selection: reply } = await askDaemon(workspaceHost, "lsp_select", { answer });
     if (cancelled()) return;
     selection.set(reply);
     const problems = reply.problems.join(". ");

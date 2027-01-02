@@ -1,6 +1,7 @@
 // The views of the activity bar in the whole window: the list of workspaces,
 // and moving a view by dragging its icon or its header.
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 
 const rail = [
@@ -20,8 +21,8 @@ async function start(state: Record<string, unknown> = {}) {
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientState": () => saved.json,
-        "WorkspaceHost.clientStateUpdate": (json: string) => (saved.json = json),
+        "WindowHost.clientState": () => saved.json,
+        "WindowHost.clientStateUpdate": (json: string) => (saved.json = json),
         "WorkspaceHost.gitStatus": () => JSON.stringify({ repo: true, branch: "main", entries: [{ path: "README.md", index: " ", worktree: "M", untracked: false }] }),
         "WorkspaceHost.openTarget": (target: string) => {
           opened.push(target);

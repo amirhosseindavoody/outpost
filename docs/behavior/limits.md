@@ -22,6 +22,7 @@ Every fixed size, count and timeout in outpost, in one place. The page each row 
 | Image in the Markdown preview or the image viewer | up to 32 MiB | [Editor](../ui/editor-and-viewers.md#markdown) |
 | Archive listing | 10,000 members | [Openers](../concepts/openers.md) |
 | Tar read to find a member | up to 1 GiB | |
+| Workspaces loaded in a window | 8; one more unloads the one that was away longest | [Switching workspaces](connection-and-restore.md#switching-workspaces) |
 | Folders watched for changes | 30,000 per workspace, and the kernel's limit per user | [Files and saving](files-and-saving.md#changes-made-outside-outpost) |
 | Changed paths named at once | 400; past that, "look at everything" | |
 | Time a burst of changes is gathered | 60 ms | |

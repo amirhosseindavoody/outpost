@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 
 /** Opens the app with client and daemon settings that keep what is written. */
@@ -10,8 +11,8 @@ async function configured(client: string, more: Record<string, unknown> = {}) {
     modules: {
       "outpost-native": {
         ...modules()["outpost-native"],
-        "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "", json: saved.client }),
-        "WorkspaceHost.clientConfigUpdate": (json: string) => {
+        "WindowHost.clientConfig": () => JSON.stringify({ path: "", json: saved.client }),
+        "WindowHost.clientConfigUpdate": (json: string) => {
           saved.client = json;
           return JSON.stringify({ path: "", json });
         },
@@ -52,7 +53,7 @@ test("without the terminal nothing offers to run a command", async () => {
 });
 
 test("the first launch asks for a theme, a language and the parts", async () => {
-  const { app, saved } = await configured("{}", { "WorkspaceHost.firstLaunch": true });
+  const { app, saved } = await configured("{}", { "WindowHost.firstLaunch": true });
   await app.waitFor("id:welcome");
   await app.press("id:welcome-theme-dark");
   await app.press("id:welcome-language-de");

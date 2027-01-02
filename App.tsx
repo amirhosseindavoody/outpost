@@ -5,7 +5,9 @@ import { isVirtualBufferPath } from "./src/clientCommands";
 import { createClientCommandRunner } from "./src/clientCommandRunner";
 import { createAgentSessions } from "./src/agentSessions";
 import { createGitHistory } from "./src/gitHistoryState";
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
+import { useHost, WorkspaceContext } from "./src/host";
+import { createWorkspaces, keptView, type DaemonUpgrade, type LoadedWorkspace, type OpenedWorkspace, type Workspaces } from "./src/window/workspaces";
 import type { FileLocation } from "./src/terminal/locations";
 import { TerminalPane, TerminalSession, type PtySession } from "./src/TerminalPane";
 import { AgentsPanel, configuredAgents } from "./src/AgentsPanel";
@@ -126,7 +128,7 @@ import { keepEditorScroll } from "./src/editor/keepScroll";
 import { ViewStack } from "./src/workspace/ViewStack";
 import { WorkspaceList, workspaceListHeight } from "./src/workspace/WorkspaceList";
 import { activeView as sidebar, dragLeft, dragOver, draggedViews, draggingViews, drop, dropPlace, leftStack, resetViews, rightStack, secondSidebarShown, setOfferedViews, setSecondSidebar, showView, sidebarVisible, viewLayout, viewShown } from "./src/state/viewPlaces";
-import { extractViewLayout, updateViewLayoutDoc } from "./src/state/views";
+import { extractViewLayout, updateViewLayoutDoc, VIEWS } from "./src/state/views";
 import { Appear, Button as UiButton, DropHighlight, PanelHeader, popoverStyle, setAnimationStyle, smoothScrolling, StatusDot, StatusItem } from "./src/ui";
 import { detectIndentation, selectedLength } from "./src/indentation";
 import { packageTokens } from "./src/editor/packageTokens";
@@ -197,15 +199,19 @@ import {
 } from "./src/panelSize";
 import { px, textPx, unscaled } from "./src/uiScale";
 import { createZooms } from "./src/state/zoom";
+import { keepKeyboard } from "./src/window/keyboard";
 
 type Entry = ExplorerEntry;
 const EXPLORER_FILTER_DELAY_MS = 150;
 /** Panel resize handles: a hairline that takes the accent color while hovered or dragged. */
 const RESIZE_HANDLE_CLASS = "bg-border group-hover:bg-primary group-active:bg-primary";
-type Workspace = { root: string; host: string | null; entries: Entry[] };
-type RemoteUpgrade = { host: string; pid: number; version: string };
+type Workspace = OpenedWorkspace;
 
-function App() {
+/** A workspace and all it shows. The window keeps several, and `self` is this one (src/window/workspaces.ts). */
+function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWorkspace }) {
+  const workspaceHost = useHost();
+  const { shown } = workspaceHost;
+  const { clientConfig, saved: workspaces, sshQuestions, updates, welcome } = loaded;
   const workspace = signal<Workspace | null>(null);
   const workspaceTrust = signal<WorkspaceTrustState | null>(null);
   /** The packages of the daemon's host and the workspace, with their kinds. */
@@ -303,13 +309,12 @@ function App() {
     return () => clearTimeout(timer);
   });
   const busy = signal(false);
-  const upgrade = signal<RemoteUpgrade | null>(null);
+  const upgrade = signal<DaemonUpgrade | null>(null);
   const palette = signal<PaletteMode | null>(null);
   const settingsOpen = signal<SettingsScope | null>(null);
   const askOpen = signal(false);
   const askSessionId = signal<string | null>(null);
   const settingsCategory = signal<string | undefined>(undefined);
-  const clientConfig = signal<ConfigPayload>({ path: null, json: "{}" });
   const daemonConfig = signal<ConfigPayload>({ path: null, json: "{}" });
   const workspaceConfig = signal<ConfigPayload>({ path: null, json: "{}" });
   const editorFocused = signal(false);
@@ -324,12 +329,10 @@ function App() {
   const terminalScrollback = signal<SavedTerminalScrollback[]>([]);
   const terminalCapture = signal(false);
   let initialTerminalScrollback: SavedTerminalScrollback[] = [];
-  const workspaces = signal<NamedWorkspace[]>([]);
   const workspaceForm = signal(false);
   const workspaceName = signal("");
   const workspaceTargetInput = signal("");
   const editingWorkspace = signal<number | null>(null);
-  const workspaceGeneration = signal(0);
   const switchingWorkspace = signal(false);
   const gitWorktrees = signal<GitWorktree[]>([]);
   const worktreeLoading = signal(false);
@@ -379,8 +382,6 @@ function App() {
   let reconnectTimer: number | undefined;
   let reconnectInFlight = false;
   let restoring = false;
-  let cachedClientState = "{}";
-  let stateSaveChain: Promise<unknown> = Promise.resolve();
 
   cleanup(() => {
     disposed = true;
@@ -450,27 +451,24 @@ function App() {
   async function setModule(name: ModuleName, on: boolean) {
     await saveSetting("modules", name, on ? undefined : false);
     if (DAEMON_MODULES.includes(name) && connectionState() === "connected") {
-      const document = tryParseJsonObject((JSON.parse(await WorkspaceHost.daemonConfig()) as ConfigPayload).json);
+      const document = tryParseJsonObject((JSON.parse(await workspaceHost.daemonConfig()) as ConfigPayload).json);
       const { [name]: _, ...rest } = isPlainObject(document.modules) ? document.modules : {};
       document.modules = on ? rest : { ...rest, [name]: false };
-      daemonConfig.set(JSON.parse(await WorkspaceHost.daemonConfigUpdate(JSON.stringify(document))));
+      daemonConfig.set(JSON.parse(await workspaceHost.daemonConfigUpdate(JSON.stringify(document))));
     }
     if (name === "git" && workspace()) await loadGitStatus();
     if (name === "packages") await reloadPackages();
   }
   effect(() => {
-    if ((sidebar() === "git" && !modules().git) || (sidebar() === "agents" && !modules().agents)) sidebar.set("explorer");
+    if (shown() && ((sidebar() === "git" && !modules().git) || (sidebar() === "agents" && !modules().agents))) sidebar.set("explorer");
   });
   /** Packages that are turned off as a whole are listed, and nothing of them is used. */
   const showPackages = (entries: PackageEntry[]) => packages.set(modules().packages ? entries : entries.map((entry) => ({ ...entry, enabled: false })));
-  const updates = createUpdates({
-    enabled: () => Boolean(clientConfig().path) && effective().checkUpdates,
-    target: () => workspaceTargetString(workspace()?.root ?? "", workspace()?.host ?? null),
-    notify: (message) => serverNotice.set(message),
-    onError: reportError,
-  });
-  const welcome = signal(typeof WorkspaceHost.firstLaunch === "function" && WorkspaceHost.firstLaunch() === true);
   effect(() => {
+    if (shown()) loaded.checkUpdates.set(Boolean(clientConfig().path) && effective().checkUpdates);
+  });
+  effect(() => {
+    if (!shown()) return;
     setAnimationStyle(effective().animation); smoothScrolling.set(effective().smoothScrolling); pageWidth.set(effective().previewWidth);
   });
   effect(() => {
@@ -519,7 +517,7 @@ function App() {
 
   async function loadClientConfig() {
     try {
-      const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
+      const loaded: ConfigPayload = JSON.parse(await WindowHost.clientConfig());
       clientConfig.set(loaded);
       syncExplicitWrap(loaded.json, workspaceConfig().json);
     } catch (failure) {
@@ -530,8 +528,8 @@ function App() {
   async function loadRemoteConfigs() {
     try {
       const [daemonRaw, workspaceRaw] = await Promise.all([
-        WorkspaceHost.daemonConfig(),
-        WorkspaceHost.workspaceConfig(),
+        workspaceHost.daemonConfig(),
+        workspaceHost.workspaceConfig(),
       ]);
       const nextDaemon: ConfigPayload = JSON.parse(daemonRaw);
       const nextWorkspace: ConfigPayload = JSON.parse(workspaceRaw);
@@ -547,7 +545,7 @@ function App() {
 
   async function reloadDaemonConfig() {
     await run(async () => {
-      const reloaded: ConfigPayload = JSON.parse(await WorkspaceHost.daemonReload());
+      const reloaded: ConfigPayload = JSON.parse(await workspaceHost.daemonReload());
       daemonConfig.set(reloaded);
       serverNotice.set(reloaded.path ? `Reloaded daemon config (${reloaded.path})` : "Reloaded daemon config");
     });
@@ -555,27 +553,17 @@ function App() {
 
   function persistWorkspaceState(ws: Workspace, state: PersistedWorkspaceState, rail: NamedWorkspace[]) {
     const key = workspaceStateKey(ws.root, ws.host);
-    stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
-      if (disposed) return;
-      cachedClientState = updateWorkspaceStateDoc(cachedClientState, key, state);
-      cachedClientState = updateWorkspaceRailDoc(cachedClientState, rail);
-      await WorkspaceHost.clientStateUpdate(cachedClientState);
-    }).catch(() => {});
+    void loaded.state.change((json) => (disposed ? json : updateWorkspaceRailDoc(updateWorkspaceStateDoc(json, key, state), rail))).catch(() => {});
   }
 
   async function restoreWorkspaceState(opened: Workspace) {
     restoring = true;
+    const savedState = await loaded.state.read(opened);
     try {
-      cachedClientState = await WorkspaceHost.clientState();
-    } catch {
-      cachedClientState = "{}";
-    }
-    try {
-      structuredAgents.setScope(extractAgentScope(cachedClientState));
-      viewLayout.set(extractViewLayout(cachedClientState));
-      workspaces.set(extractWorkspaceRail(cachedClientState, opened));
+      structuredAgents.setScope(extractAgentScope(savedState));
+      if (self.number === 1) viewLayout.set(extractViewLayout(savedState));
       devcontainers.refreshLink(opened.host);
-      const saved = extractWorkspaceState(cachedClientState, workspaceStateKey(opened.root, opened.host));
+      const saved = extractWorkspaceState(savedState, workspaceStateKey(opened.root, opened.host));
       initialTerminalScrollback = saved?.terminalScrollback ?? [];
       terminalScrollback.set(initialTerminalScrollback);
       savedTerminals.set(saved?.terminals ?? null);
@@ -595,34 +583,26 @@ function App() {
       recentFiles.set((saved.recentFiles?.length ? saved.recentFiles : recentFilesFromTabs(saved.tabs, saved.activeFile)).filter((path) => !transientTab(path)));
       // Open the saved tree, outermost first, so each folder loads below its parent.
       const reopen = [...(saved.expandedFolders ?? [])].sort((a, b) => a.split("/").length - b.split("/").length);
-      // Folders that no longer exist are skipped.
-      const { listed } = await listFolders(reopen);
-      batch(() => {
-        tree.set({ ...tree(), ...listed });
-        expanded.set([...new Set([...expanded(), ...Object.keys(listed)])]);
-      });
-      if (saved.folder) {
-        try {
-          await listFolder(saved.folder);
-        } catch {
-          // Keep root if saved folder no longer exists.
-        }
-      }
+      const folders = async () => {
+        // Folders that no longer exist are skipped.
+        const { listed } = await listFolders(reopen);
+        batch(() => {
+          tree.set({ ...tree(), ...listed });
+          expanded.set([...new Set([...expanded(), ...Object.keys(listed)])]);
+        });
+        // Keep root if saved folder no longer exists.
+        if (saved.folder) await listFolder(saved.folder).catch(() => {});
+      };
       editor.applyPersistedViews(saved.editorViews);
       editor.applyPersistedExtras(saved.editorExtras);
-      for (const path of saved.tabs) {
-        if (transientTab(path)) continue;
-        try {
-          await editor.open(path);
-        } catch {
-          // Skip files that no longer exist or cannot be viewed.
-        }
-      }
+      // All at once: one after another, each would cost its own ways to the
+      // host. Files that no longer exist or cannot be viewed are skipped.
+      await Promise.allSettled([folders(), ...saved.tabs.filter((path) => !transientTab(path)).map((path) => editor.open(path, undefined, false))]);
       // A window with no layout of its own for this workspace starts from
       // the one the daemon keeps (another window's).
       let editorLayout = saved.editorLayout;
       if (!editorLayout) {
-        const shared = await daemonLayout().catch(() => null) as { editor?: PersistedEditorLayout | null } | null;
+        const shared = await daemonLayout(workspaceHost).catch(() => null) as { editor?: PersistedEditorLayout | null } | null;
         if (shared?.editor) editorLayout = shared.editor;
       }
       editor.restoreLayout(editorLayout, saved.pinnedTabs, saved.activeFile);
@@ -630,7 +610,7 @@ function App() {
       if (saved.diffTabs?.length) await diffs.restore(saved.diffTabs, saved.activeDiffId);
       if (saved.tour) tours.active.set(saved.tour);
       else tours.active.set(null);
-      if (saved.sidebar && !viewLayout().right.includes(saved.sidebar)) switchSidebar(saved.sidebar);
+      if (shown() && saved.sidebar && !viewLayout().right.includes(saved.sidebar)) switchSidebar(saved.sidebar);
     } finally {
       restoring = false;
       restored.set(true);
@@ -639,6 +619,7 @@ function App() {
 
   // Tabs that are not files on disk (a virtual buffer, a block, a viewer)
   // are not saved with the layout: nothing could reopen them as they were.
+  let ownSidebar: Sidebar = "explorer";
   const transientTab = (path: string) => isVirtualBufferPath(path) || isBlockPath(path) || isViewerPath(path);
 
   effect(() => {
@@ -649,7 +630,9 @@ function App() {
     const activeFile = selectedFile && tabs.includes(selectedFile) ? selectedFile : null;
     const currentFolder = folder();
     const openFolders = expanded();
-    const activeSidebar = sidebar();
+    // The sidebar is the window's: what another workspace does with it is not this one's.
+    if (shown()) ownSidebar = sidebar();
+    const activeSidebar = ownSidebar;
     const terminals = terminalLayout();
     const scrollback = terminalScrollback();
     const pinnedTabs = editor.pinned().filter((path) => !transientTab(path));
@@ -676,7 +659,7 @@ function App() {
     const storedGraphCollapsed = graphCollapsed() ? true : undefined;
     const rail = workspaces();
     if (!ws || restoring || !restored()) return;
-    if (connectionState() === "connected") saveDaemonLayout({ editor: editorLayout ?? null, pinned: pinnedTabs, active: activeFile });
+    if (connectionState() === "connected") saveDaemonLayout(workspaceHost, { editor: editorLayout ?? null, pinned: pinnedTabs, active: activeFile });
     persistWorkspaceState(ws, {
       tabs,
       activeFile,
@@ -715,13 +698,12 @@ function App() {
   effect(() => {
     // The status bar shows the commits to pull and push, which come with the
     // worktrees, so they follow the Git status too.
-    if (!(projectMenuOpen() || gitStatus()?.repo) || !workspace()) return;
-    workspaceGeneration();
+    if (!shown() || !(projectMenuOpen() || gitStatus()?.repo) || !workspace()) return;
     let cancelled = false;
     worktreeLoading.set(true);
     void (async () => {
       try {
-        const raw = await WorkspaceHost.gitWorktreeList();
+        const raw = await workspaceHost.gitWorktreeList();
         if (cancelled || disposed) return;
         gitWorktrees.set(parseGitWorktrees(raw));
         worktreeListError.set("");
@@ -755,7 +737,8 @@ function App() {
     if (reconnectInFlight) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined;
-      void attemptReconnect(false, attempt + 1);
+      // Else another loaded workspace asks for the machine, and says when it is there.
+      if (loaded.leads(self)) void attemptReconnect(false, attempt + 1);
     }, delay);
   }
 
@@ -789,7 +772,7 @@ function App() {
       if (!disposed && isDisconnectError(failure)) reportError(failure);
     }
   });
-  const stopFileChanges = watchWorkspaceEvents({ files: fileChanges.push });
+  const stopFileChanges = watchWorkspaceEvents(workspaceHost, { files: fileChanges.push });
   cleanup(() => {
     stopFileChanges();
     fileChanges.dispose();
@@ -830,6 +813,7 @@ function App() {
       error.set("");
     });
     editor.setConnected(true);
+    for (const other of loaded.neighbours(self)) other.reconnect();
     void refreshWorkspaceTrust();
     void loadRemoteConfigs();
     if (isReconnect) {
@@ -856,7 +840,7 @@ function App() {
     } else {
       void Promise.resolve().then(async () => {
         try {
-          const snapshot: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus());
+          const snapshot: GitStatusSnapshot = JSON.parse(await workspaceHost.gitStatus());
           if (!disposed) gitStatus.set(snapshot);
         } catch {
           // Optional git prefetch when connected workspace or test mock supports gitStatus.
@@ -867,7 +851,7 @@ function App() {
 
   async function refreshWorkspaceTrust() {
     try {
-      const payload = trustState(JSON.parse(await WorkspaceHost.workspaceTrust()));
+      const payload = trustState(JSON.parse(await workspaceHost.workspaceTrust()));
       if (!disposed && payload) workspaceTrust.set(payload);
     } catch {
       // Keep the previous choice when the daemon does not answer.
@@ -875,7 +859,7 @@ function App() {
   }
 
   async function setWorkspaceTrust(choice: WorkspaceTrustState["choice"]) {
-    const payload = trustState(JSON.parse(await WorkspaceHost.workspaceTrustSet(choice)));
+    const payload = trustState(JSON.parse(await workspaceHost.workspaceTrustSet(choice)));
     if (payload) workspaceTrust.set(payload);
   }
 
@@ -885,7 +869,7 @@ function App() {
     clearReconnectTimer();
     try {
       upgrade.set(null);
-      const opened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.open(approveUpgrade));
+      const opened: Workspace | { upgrade: DaemonUpgrade } = JSON.parse(await workspaceHost.open(approveUpgrade));
       if (disposed) return;
       if ("upgrade" in opened) {
         upgrade.set(opened.upgrade);
@@ -918,7 +902,7 @@ function App() {
 
   async function checkServerStatus() {
     await run(async () => {
-      const status: DaemonStatusPayload = JSON.parse(await WorkspaceHost.daemonStatus());
+      const status: DaemonStatusPayload = JSON.parse(await workspaceHost.daemonStatus());
       serverNotice.set(formatServerStatus(status));
     });
   }
@@ -927,14 +911,20 @@ function App() {
     intentionalStop = true;
     clearReconnectTimer();
     editor.setConnected(false);
+    const others = loaded.neighbours(self);
+    for (const other of others) other.serverStopped();
     await run(async () => {
-      await WorkspaceHost.daemonStop();
-      batch(() => {
-        connectionState.set("stopped");
-        reconnectAttempt.set(0);
-        reconnectDelay.set(0);
-        serverNotice.set(t("message.daemonStopped"));
-      });
+      await workspaceHost.daemonStop();
+      showStopped();
+      serverNotice.set(t("message.daemonStopped"));
+    });
+  }
+
+  function showStopped() {
+    batch(() => {
+      connectionState.set("stopped");
+      reconnectAttempt.set(0);
+      reconnectDelay.set(0);
     });
   }
 
@@ -944,8 +934,9 @@ function App() {
     editor.setConnected(false);
     connectionState.set("reconnecting");
     agents.expectLoss();
+    for (const other of loaded.neighbours(self)) other.serverRestarting();
     await run(async () => {
-      const reopened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.daemonRestart());
+      const reopened: Workspace | { upgrade: DaemonUpgrade } = JSON.parse(await workspaceHost.daemonRestart());
       if ("upgrade" in reopened) {
         upgrade.set(reopened.upgrade);
         connectionState.set("upgrade");
@@ -1046,7 +1037,7 @@ function App() {
       clearGraph();
       return;
     }
-    const next: GitStatusSnapshot = JSON.parse(await WorkspaceHost.gitStatus());
+    const next: GitStatusSnapshot = JSON.parse(await workspaceHost.gitStatus());
     gitStatus.set(next);
     if (!next.repo) clearGraph();
     else if (commits) {
@@ -1062,7 +1053,7 @@ function App() {
     if (!path || !repo || path.startsWith("untitled:")) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      void WorkspaceHost.gitDiff(path).then((raw) => {
+      void workspaceHost.gitDiff(path).then((raw) => {
         if (cancelled) return;
         const diff = normalizeGitDiff(raw);
         if (diff.binary) return;
@@ -1081,7 +1072,7 @@ function App() {
     const entry = gitStatus()?.entries.find((item) => item.path === path);
     if (!path || !entry || !isConflictedGitEntry(entry) || conflictStageMap[path]) return;
     let cancelled = false;
-    void WorkspaceHost.gitConflictStages(path).then((raw) => {
+    void workspaceHost.gitConflictStages(path).then((raw) => {
       if (cancelled) return;
       const parsed = parseGitConflict(raw);
       if (!parsed.conflicted || parsed.binary) return;
@@ -1095,35 +1086,32 @@ function App() {
   });
 
   function switchSidebar(tab: Sidebar) {
-    const shown = viewShown(tab);
+    if (!untracked(shown)) return;
+    const before = viewShown(tab);
     showView(tab);
-    if (tab === "git" && shown) void runGit(() => loadGitStatus());
+    if (tab === "git" && before) void runGit(() => loadGitStatus());
     if (tab === "search") search.focus();
   }
 
-  setOfferedViews((view) => view === "git" ? modules().git
+  const offersView = (view: Sidebar): boolean => view === "git" ? modules().git
     : view === "agents" ? modules().agents
     : view === "tours" ? tours.list().length > 0 || sidebar() === "tours"
     : view === "search" ? effective().searchView !== "dialog"
-    : true);
+    : true;
+  effect(() => { if (shown()) setOfferedViews(VIEWS.filter(offersView)); });
 
   const toggleSecondSidebar = () => setSecondSidebar({ hidden: secondSidebarShown() });
 
   // The layout of the views is the window's: it is saved whenever it changes, and not per workspace.
   effect(() => {
     const layout = viewLayout();
-    if (!restored()) return;
-    stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
-      const next = updateViewLayoutDoc(cachedClientState, layout);
-      if (disposed || next === cachedClientState) return;
-      cachedClientState = next;
-      await WorkspaceHost.clientStateUpdate(cachedClientState);
-    }).catch(() => {});
+    if (!restored() || !shown()) return;
+    void loaded.state.change((json) => (disposed ? json : updateViewLayoutDoc(json, layout))).catch(() => {});
   });
 
   // Also when nobody asked for Source Control, and it comes on screen because another view moved away.
   effect(() => {
-    if (workspace() && viewShown("git")) untracked(() => { void runGit(() => loadGitStatus()); });
+    if (shown() && workspace() && viewShown("git")) untracked(() => { void runGit(() => loadGitStatus()); });
   });
   keepEditorScroll(editor.refs, () => draggingViews() !== null);
 
@@ -1154,6 +1142,7 @@ function App() {
     const item = list[index];
     if (!item || isActiveWorkspaceItem(item)) return;
     workspaces.set(list.filter((_, idx) => idx !== index));
+    void loaded.forget(item.target).catch(reportError);
     if (editingWorkspace() === index) workspaceForm.set(false);
   }
 
@@ -1179,78 +1168,36 @@ function App() {
     error.set("");
     workspaces.set(items);
     workspaceForm.set(false);
+    if (previous && !isActiveWorkspaceItem(previous) && normalizeTargetString(previous.target) !== normalized) void loaded.forget(previous.target).catch(reportError);
     if (editedActiveRoot) {
-      void switchWorkspace(updated);
+      void switchWorkspace(updated).then((shows) => (shows ? loaded.forget(previous!.target) : undefined)).catch(reportError);
     }
   }
 
-  async function switchWorkspace(item: NamedWorkspace, approveUpgrade = false) {
-    if (!approveUpgrade && isActiveWorkspaceItem(item)) return;
+  /** Shows another workspace, at once when it is loaded. True when the window shows it. */
+  async function switchWorkspace(item: NamedWorkspace, approveUpgrade = false): Promise<boolean> {
+    if (!approveUpgrade && isActiveWorkspaceItem(item)) return true;
     if (!modules().ssh && !isAbsolutePath(item.target) && !item.target.startsWith("wsl:")) {
       reportError(new Error(t("module.sshOff")));
-      return;
+      return false;
     }
     projectMenuOpen.set(false);
-    await run(async () => {
-      switchingWorkspace.set(true);
-      editor.setConnected(false);
-      try {
-        await editor.prepareWorkspaceSwitch();
-        await stateSaveChain;
-        const opened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.openTarget(item.target, approveUpgrade));
-        if ("upgrade" in opened) {
-          pendingWorkspace = item;
-          upgrade.set(opened.upgrade);
-          editor.setConnected(true);
-          return;
-        }
-        pendingWorkspace = null;
-        upgrade.set(null);
-        const canonical = workspaceTargetString(opened.root, opened.host);
-        if (normalizeTargetString(canonical) !== normalizeTargetString(item.target)) {
-          workspaces.set(workspaces().map((entry) => (
-            normalizeTargetString(entry.target) === normalizeTargetString(item.target)
-              ? { ...entry, target: canonical }
-              : entry
-          )));
-        }
-        restoring = true;
-        restored.set(false);
-        navigation++;
-        editor.clearWorkspace();
-        terminalLayout.set(undefined);
-        savedTerminals.set(null);
-        initialTerminalScrollback = [];
-        terminalScrollback.set([]);
-        terminalCapture.set(false);
-        terminalFocused.set(false);
-        editorFocused.set(false);
-        explorerSelectMode.set(false);
-        explorerSelection.set([]);
-        selectionAnchor = "";
-        selectionCursor = "";
-        renaming.set(false);
-        cutPaths.set([]);
-        terminalOpen.set(false);
-        tours.active.set(null);
-        recentFiles.set([]);
-        dashboardPinned.set(false);
-        workspaceGeneration.set(workspaceGeneration() + 1);
-        search.reset();
-        searchReplacePreview.set(null);
-        diffs.clear();
-        historyOpen.set(false);
-        sidebar.set("explorer");
-        settingsOpen.set(null);
-        await applyConnectedWorkspace(opened, false);
-        await restoreWorkspaceState(opened);
-      } catch (failure) {
-        editor.setConnected(true);
-        throw failure;
-      } finally {
-        switchingWorkspace.set(false);
-      }
-    });
+    if (loaded.showLoaded(item.target)) return true;
+    if (switchingWorkspace()) return false;
+    switchingWorkspace.set(true);
+    error.set("");
+    try {
+      const answer = await loaded.open(item.target, approveUpgrade);
+      pendingWorkspace = answer ? item : null;
+      upgrade.set(answer?.upgrade ?? null);
+      return !answer;
+    } catch (failure) {
+      // This workspace goes on: the failure is about the other one.
+      error.set(failure instanceof Error ? failure.message : String(failure));
+      return false;
+    } finally {
+      switchingWorkspace.set(false);
+    }
   }
 
   function stepWorkspace(direction: 1 | -1) {
@@ -1268,36 +1215,25 @@ function App() {
     const items = [...workspaces()];
     if (!items.some((entry) => normalizeTargetString(entry.target) === key)) items.push(item);
     workspaces.set(items);
-    const write = stateSaveChain.catch(() => {}).then(async () => {
-      if (disposed) return;
-      cachedClientState = updateWorkspaceRailDoc(cachedClientState, workspaces());
-      await WorkspaceHost.clientStateUpdate(cachedClientState);
-    });
-    stateSaveChain = write.catch(() => {});
-    await write;
+    await loaded.saveList();
   }
 
   /** Lists the open workspace's agent sessions or every workspace's, and keeps the choice. */
   function setAgentScope(scope: AgentListScope) {
     structuredAgents.setScope(scope);
-    const saved = structuredAgents.scope();
-    stateSaveChain = stateSaveChain.catch(() => {}).then(async () => {
-      if (disposed) return;
-      cachedClientState = updateAgentScopeDoc(cachedClientState, saved);
-      await WorkspaceHost.clientStateUpdate(cachedClientState);
-    }).catch(() => {});
+    const chosen = structuredAgents.scope();
+    void loaded.state.change((json) => updateAgentScopeDoc(json, chosen)).catch(() => {});
   }
 
   /** Shows a folder on this host, which joins the workspaces when it isn't one yet. */
   async function showFolder(path: string): Promise<boolean> {
     const current = workspace();
-    if (!current || busy() || switchingWorkspace()) return false;
+    if (!current || switchingWorkspace()) return false;
     const target = workspaceTargetString(path, current.host);
     const known = workspaces().find((entry) => normalizeTargetString(entry.target) === normalizeTargetString(target));
     const item = known ?? { name: workspaceRootName(path), target };
     if (!known) await rememberWorkspace(item);
-    await switchWorkspace(item);
-    return normalizeTargetString(workspace()?.root ?? "") === normalizeTargetString(path);
+    return await switchWorkspace(item);
   }
 
   /**
@@ -1305,13 +1241,9 @@ function App() {
    * the window switches to that workspace, then shows the session.
    */
   async function openAgentInWorkspace(root: string, id: string) {
-    if (busy() || switchingWorkspace()) return;
-    structuredAgents.openAfterSwitch(root, id);
-    if (!await showFolder(root)) {
-      structuredAgents.cancelOpenAfterSwitch();
-      return;
-    }
-    switchSidebar("agents");
+    const current = workspace();
+    if (!current || !await showFolder(root)) return;
+    loaded.find(workspaceTargetString(root, current.host))?.actions?.openAgent(id);
   }
 
   function railEntryForPath(path: string, host: string | null, label: string): NamedWorkspace {
@@ -1360,7 +1292,7 @@ function App() {
     let label = branch;
     let ready = false;
     await run(async () => {
-      const listed = parseGitWorktrees(await WorkspaceHost.gitWorktreeAdd(path, branch, createBranch, base));
+      const listed = parseGitWorktrees(await workspaceHost.gitWorktreeAdd(path, branch, createBranch, base));
       gitWorktrees.set(listed);
       const found = listed.find((item) => item.branch === branch)
         ?? listed.find((item) => normalizeTargetString(item.path) === normalizeTargetString(path));
@@ -1405,7 +1337,7 @@ function App() {
     if (result.action !== "confirm") return;
     const host = workspace()?.host ?? null;
     await run(async () => {
-      const listed = parseGitWorktrees(await WorkspaceHost.gitWorktreeRemove(tree.path));
+      const listed = parseGitWorktrees(await workspaceHost.gitWorktreeRemove(tree.path));
       gitWorktrees.set(listed);
       const key = normalizeTargetString(workspaceTargetString(tree.path, host));
       workspaces.set(workspaces().filter((entry) => normalizeTargetString(entry.target) !== key));
@@ -1414,12 +1346,12 @@ function App() {
 
   const agents = createAgentSessions({
     connected: () => connectionState() === "connected",
-    listVisible: () => viewShown("agents"),
+    listVisible: () => shown() && viewShown("agents"),
     reportError,
   });
   const structuredAgents = createStructuredAgents({
     connected: () => connectionState() === "connected",
-    listVisible: () => viewShown("agents") || askOpen(),
+    listVisible: () => shown() && (viewShown("agents") || askOpen()),
     backgroundSessionId: () => askOpen() ? askSessionId() : null,
     tabSessionIds: () => editor.openBlocks().map(parseBlockId).flatMap((block) => (block?.kind === "agent" && block.key ? [block.key] : [])),
     workspaceRoot: () => {
@@ -1471,7 +1403,7 @@ function App() {
   }
 
   async function askAgent(name: string, question: string) {
-    if (!structuredAgentsAvailable()) return askTerminalAgent(name, question);
+    if (!structuredAgentsAvailable(workspaceHost)) return askTerminalAgent(name, question);
     askSessionId.set(null);
     const id = await structuredAgents.start({ agent: name, message: { text: askMessage(currentAskContext(), question) } }, false);
     if (id) askSessionId.set(id);
@@ -1494,14 +1426,13 @@ function App() {
     connectionState.set("connecting");
     return run(async () => {
       upgrade.set(null);
-      const opened: Workspace | { upgrade: RemoteUpgrade } = JSON.parse(await WorkspaceHost.open(approveUpgrade));
+      const opened: Workspace | { upgrade: DaemonUpgrade } = self.opened ?? JSON.parse(await workspaceHost.open(approveUpgrade));
       if ("upgrade" in opened) {
         upgrade.set(opened.upgrade);
         connectionState.set("upgrade");
         return;
       }
-      await applyConnectedWorkspace(opened, false);
-      await restoreWorkspaceState(opened);
+      await Promise.all([applyConnectedWorkspace(opened, false), restoreWorkspaceState(opened)]);
     });
   }
 
@@ -1511,7 +1442,7 @@ function App() {
 
   /** Lists one folder into the tree cache, without changing the current folder. */
   async function loadFolder(path: string): Promise<Entry[]> {
-    const listed: Entry[] = JSON.parse(await WorkspaceHost.list(path || "."));
+    const listed: Entry[] = JSON.parse(await workspaceHost.list(path || "."));
     tree.set({ ...tree(), [path]: listed });
     return listed;
   }
@@ -1549,7 +1480,7 @@ function App() {
     if (!paths.length) return { listed, failed };
     let listings: { path: string; entries?: Entry[]; error?: string }[] | undefined;
     try {
-      listings = JSON.parse(await WorkspaceHost.listMany(paths.map((path) => path || ".")));
+      listings = JSON.parse(await workspaceHost.listMany(paths.map((path) => path || ".")));
     } catch {
       listings = undefined;
     }
@@ -1563,7 +1494,7 @@ function App() {
     }
     for (const path of paths) {
       try {
-        listed[path] = JSON.parse(await WorkspaceHost.list(path || "."));
+        listed[path] = JSON.parse(await workspaceHost.list(path || "."));
       } catch (error) {
         failed[path] = error;
       }
@@ -1712,7 +1643,7 @@ function App() {
     open: openExplorerSelection,
     find: () => runCommandById("filter-explorer"),
   };
-  bindPlaceKeys({ enabled: () => effective().vim && !editorFocused() && !terminalFocused(), tree: () => (sidebarVisible() && viewShown("explorer") ? treePlace : null) });
+  bindPlaceKeys({ enabled: () => shown() && effective().vim && !editorFocused() && !terminalFocused(), tree: () => (sidebarVisible() && viewShown("explorer") ? treePlace : null) });
 
   function moveExplorerCursor(direction: number) {
     const paths = treeRows().map((row) => row.path);
@@ -1774,7 +1705,7 @@ function App() {
     const path = target.parent ? `${target.parent}/${name}` : name;
     let made = false;
     await run(async () => {
-      await WorkspaceHost.explorerCreate(path, target.directory);
+      await workspaceHost.explorerCreate(path, target.directory);
       made = true;
       creating.set(null);
       const opened = folderAncestors(path).filter(Boolean);
@@ -1809,7 +1740,7 @@ function App() {
       return;
     }
     await run(async () => {
-      await WorkspaceHost.explorerRename(from, to, false);
+      await workspaceHost.explorerRename(from, to, false);
       editor.moveTree(from, to);
       // Keep a renamed folder open under its new name.
       expanded.set(expanded().map((path) => remapMovedPath(path, from, to) ?? path));
@@ -1834,7 +1765,7 @@ function App() {
       try {
         for (const path of paths) {
           const affected = await saveOpenEntries(path);
-          await WorkspaceHost.explorerDelete(path);
+          await workspaceHost.explorerDelete(path);
           explorerSelection.set(explorerSelection().filter((item) => item !== path && !item.startsWith(`${path}/`)));
           for (const file of affected) editor.close(file);
         }
@@ -1892,7 +1823,7 @@ function App() {
         } else if (exists && skipAll) {
           continue;
         }
-        await WorkspaceHost.explorerRename(from, to, overwrite);
+        await workspaceHost.explorerRename(from, to, overwrite);
         editor.moveTree(from, to);
         expanded.set(expanded().map((path) => remapMovedPath(path, from, to) ?? path));
       }
@@ -2013,8 +1944,8 @@ function App() {
     packaged: async (path, text) => {
       const found = packageFormatterFor(packages(), workspaceTrust()?.choice === "trusted", path, effective().roles.formatter);
       if (!found) return null;
-      const id = (await daemonBlocks()).find((item) => item.kind === found.kind)?.id ?? await newBlock(found.kind);
-      const value = await callBlock(id, "format", { path, text }) as { text?: unknown } | null;
+      const id = (await daemonBlocks(workspaceHost)).find((item) => item.kind === found.kind)?.id ?? await newBlock(workspaceHost, found.kind);
+      const value = await callBlock(workspaceHost, id, "format", { path, text }) as { text?: unknown } | null;
       if (typeof value?.text !== "string") throw new Error(`${found.title} returned no text`);
       return value.text;
     },
@@ -2040,8 +1971,8 @@ function App() {
     if (!path || path.startsWith("untitled:")) return;
     const chosen = effective().roles.explorer;
     if (chosen && isPackageKind(chosen)) {
-      const id = (await daemonBlocks()).find((item) => item.kind === chosen)?.id ?? await newBlock(chosen);
-      await callBlock(id, "reveal", { path });
+      const id = (await daemonBlocks(workspaceHost)).find((item) => item.kind === chosen)?.id ?? await newBlock(workspaceHost, chosen);
+      await callBlock(workspaceHost, id, "reveal", { path });
       // A dock kind's block comes to the front; a sidebar one shows in its section.
       const kind = packageKinds().find((item) => item.kind === chosen);
       if (kind) editor.openBlock(blockId("pkg", id), { title: kind.title, icon: "package" });
@@ -2235,7 +2166,7 @@ function App() {
   }
 
   effect(() => {
-    const active = viewShown("explorer") && !editorFocused() && !terminalFocused();
+    const active = shown() && viewShown("explorer") && !editorFocused() && !terminalFocused();
     if (!active) return;
     const disposers: Array<() => void> = [];
     disposers.push(keymap.bind({
@@ -2253,7 +2184,7 @@ function App() {
   });
 
   effect(() => {
-    if (!cutPaths().length || terminalCapture()) return;
+    if (!shown() || !cutPaths().length || terminalCapture()) return;
     return keymap.bind("escape", () => cutPaths.set([]), { when: "always", overFocused: true });
   });
 
@@ -2310,7 +2241,7 @@ function App() {
     }
     let cancelled = false;
     void (async () => {
-      const [commands, found] = await Promise.all([runs.read(), readCodeTourList()]);
+      const [commands, found] = await Promise.all([runs.read(), readCodeTourList(workspaceHost)]);
       if (cancelled || disposed || workspace()?.root !== root) return;
       runs.list.set(commands);
       tours.show(found);
@@ -2333,7 +2264,7 @@ function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const next = await listPackages();
+        const next = await listPackages(workspaceHost);
         if (cancelled || disposed || workspace()?.root !== root) return;
         showPackages(next);
       } catch (failure) {
@@ -2346,7 +2277,7 @@ function App() {
   async function reloadPackages() {
     packagesBusy.set(true);
     try {
-      showPackages(await listPackages());
+      showPackages(await listPackages(workspaceHost));
     } catch (failure) {
       reportError(failure);
     } finally {
@@ -2357,7 +2288,7 @@ function App() {
   async function setPackageEnabled(id: string, enabled: boolean) {
     packagesBusy.set(true);
     try {
-      showPackages(await savePackageEnabled(id, enabled));
+      showPackages(await savePackageEnabled(workspaceHost, id, enabled));
     } catch (failure) {
       reportError(failure);
     } finally {
@@ -2379,14 +2310,14 @@ function App() {
    * Text it returns opens in a buffer.
    */
   async function runPackageCommand(command: PackageCommand) {
-    let id = (await daemonBlocks()).find((item) => item.kind === command.kind)?.id;
+    let id = (await daemonBlocks(workspaceHost)).find((item) => item.kind === command.kind)?.id;
     if (!id) {
-      id = await newBlock(command.kind);
+      id = await newBlock(workspaceHost, command.kind);
       if (command.show === "view" && !command.sidebar) {
         editor.openBlock(blockId("pkg", id), { title: command.kindTitle, icon: "package" });
       }
     }
-    const value = await callBlock(id, command.method);
+    const value = await callBlock(workspaceHost, id, command.method);
     const text = methodResultText(value);
     if (text !== null) {
       revealEditorSurface();
@@ -2410,14 +2341,9 @@ function App() {
   }
 
   const devcontainers = createDevcontainers({
-    editor, workspace, workspaceGeneration, connectionState, switchWorkspace, error, reportError,
-    state: () => cachedClientState,
-    async changeState(change) {
-      await stateSaveChain.catch(() => {});
-      cachedClientState = change(cachedClientState);
-      // What is in memory holds when the state file can't be written.
-      cachedClientState = await WorkspaceHost.clientStateUpdate(cachedClientState).catch(() => cachedClientState);
-    },
+    editor, workspace, connectionState, switchWorkspace, error, reportError,
+    state: loaded.state.json,
+    changeState: (change) => loaded.state.change(change).catch(() => {}),
     leaveDashboard: () => dashboardPinned.set(false),
     disposed: () => disposed,
   });
@@ -2427,11 +2353,11 @@ function App() {
 
   /** Saves one setting of a group in client.json, or drops it for `undefined`. */
   async function saveSetting(group: string, name: string, value: unknown) {
-    const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
+    const loaded: ConfigPayload = JSON.parse(await WindowHost.clientConfig());
     const document = tryParseJsonObject(loaded.json);
     const { [name]: _, ...rest } = isPlainObject(document[group]) ? document[group] : {};
     document[group] = value === undefined ? rest : { ...rest, [name]: value };
-    clientConfig.set(JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document))));
+    clientConfig.set(JSON.parse(await WindowHost.clientConfigUpdate(JSON.stringify(document))));
   }
 
   keepPageWidth((width) => { void saveSetting("appearance", "previewWidth", width).catch(reportError); });
@@ -2454,10 +2380,10 @@ function App() {
   }
 
   async function selectDisplayLanguage(locale: string) {
-    const loaded: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfig());
+    const loaded: ConfigPayload = JSON.parse(await WindowHost.clientConfig());
     const document = tryParseJsonObject(loaded.json);
     document.locale = locale;
-    const saved: ConfigPayload = JSON.parse(await WorkspaceHost.clientConfigUpdate(JSON.stringify(document)));
+    const saved: ConfigPayload = JSON.parse(await WindowHost.clientConfigUpdate(JSON.stringify(document)));
     clientConfig.set(saved);
     error.set("");
     serverNotice.set(t("message.restartLanguage"));
@@ -2630,9 +2556,9 @@ function App() {
   const agentsBusy = computed(() => touchSessions().some((session) => ["running", "starting", "resuming", "waiting_approval"].includes(session.status)));
 
   async function refreshTouches() {
-    if (!agentTouchesAvailable() || connectionState() !== "connected" || !workspace()) return;
+    if (!agentTouchesAvailable(workspaceHost) || connectionState() !== "connected" || !workspace()) return;
     try {
-      const next = await agentTouches();
+      const next = await agentTouches(workspaceHost);
       batch(() => {
         touches.set(next);
         touchesReadAt.set(Date.now());
@@ -2650,6 +2576,7 @@ function App() {
       touches.set({ now_ms: 0, touches: [], sessions: [] });
       return;
     }
+    if (!shown()) return;
     const busy = agentsBusy();
     void refreshTouches();
     const timer = setInterval(() => { void refreshTouches(); }, busy ? 4000 : 30_000);
@@ -2663,7 +2590,7 @@ function App() {
     const active = editor.selected();
     const paths = picked.length ? picked : active && !active.startsWith("block:") && !isVirtualBufferPath(active) ? [active] : [];
     if (connectionState() !== "connected" || !workspace()) return;
-    const timer = setTimeout(() => { void reportSelection(paths).catch(() => {}); }, 300);
+    const timer = setTimeout(() => { void reportSelection(workspaceHost, paths).catch(() => {}); }, 300);
     return () => clearTimeout(timer);
   });
 
@@ -2706,12 +2633,12 @@ function App() {
     if (besideDock && editor.openBlocks().includes(besideDock)) editor.select(besideDock);
     let dockId: string;
     if (isPackageKind(kind)) {
-      const block = (await daemonBlocks()).find((item) => item.id === id);
+      const block = (await daemonBlocks(workspaceHost)).find((item) => item.id === id);
       if (!block) return "no such block";
       dockId = blockId("pkg", id);
       editor.openBlock(dockId, { title: block.title, icon: "package" });
     } else if (kind === "terminal") {
-      const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
+      const sessions: PtySession[] = JSON.parse(await workspaceHost.ptyList());
       const session = sessions.find((item) => item.id === key);
       if (!session) return "no such terminal";
       const title = session.agent ?? (session.command.split("/").pop() || "Terminal");
@@ -2735,6 +2662,9 @@ function App() {
   }
 
   function offerUrl(url: string): Promise<string> {
+    // A program in a workspace out of sight asks in the one on screen.
+    const front = loaded.front();
+    if (!untracked(shown) && front) return front.offerUrl(url);
     urlOffer()?.answer("dismissed");
     return new Promise((resolve) => urlOffer.set({ url, answer: resolve }));
   }
@@ -2851,7 +2781,6 @@ function App() {
   effect(() => {
     const connected = connectionState() === "connected";
     const root = workspace()?.root ?? null;
-    void workspaceGeneration();
     if (!connected || !root) {
       windowBlocksSent = "";
       return;
@@ -2863,7 +2792,7 @@ function App() {
     const json = JSON.stringify(blocks);
     if (json === windowBlocksSent) return;
     windowBlocksSent = json;
-    void reportWindowBlocks(blocks).catch(() => {
+    void reportWindowBlocks(workspaceHost, blocks).catch(() => {
       // An older daemon, or a dropped connection that reconnects and reports again.
       windowBlocksSent = "";
     });
@@ -2871,12 +2800,11 @@ function App() {
 
   const clientCommands = createClientCommandRunner({
     connected: () => connectionState() === "connected",
-    generation: () => workspaceGeneration(),
     root: () => workspace()?.root ?? null,
     openFile: (path, location) => openFile(path, location),
     openFolder: async (path) => {
       // A command can arrive while the window still loads its workspace.
-      for (let wait = 0; wait < 100 && (busy() || switchingWorkspace()); wait++) await new Promise((done) => setTimeout(() => done(null), 50));
+      for (let wait = 0; wait < 100 && (busy() || switchingWorkspace() || !restored()); wait++) await new Promise((done) => setTimeout(() => done(null), 50));
       return await showFolder(path);
     },
     isFileOpen: (path) => editor.files().some((file) => file.path === path),
@@ -2889,6 +2817,10 @@ function App() {
     showBlock: showDaemonBlock,
     callBlock: (id, method, args) => windowCallResult(windowBlockHost, id, method, args),
     focusWindow: () => {
+      if (!untracked(shown)) {
+        loaded.front()?.notify(t("workspaces.openedThere", { name: activeWorkspaceName() }));
+        return;
+      }
       try {
         Window.get("main")?.focus();
       } catch {
@@ -2899,7 +2831,7 @@ function App() {
   });
 
   effect(() => {
-    if (terminalCapture()) return;
+    if (!shown() || terminalCapture()) return;
     const activeBindings = resolveBindingsForContext(effective().keybindings, focusContext());
     const disposers: Array<() => void> = [];
     for (const { key, action } of activeBindings) {
@@ -2931,8 +2863,55 @@ function App() {
     };
   });
 
+  const view = keptView();
+  // Each terminal sees to that itself.
+  keepKeyboard(workspaceHost, editorFocused, () => { const path = editor.selected(); if (path) editor.refs.get(path)?.focus(); });
+  self.actions = {
+    machine: () => { const current = workspace(); return current ? current.host ?? "" : null; },
+    target: () => { const current = workspace(); return current ? workspaceTargetString(current.root, current.host) : null; },
+    state: connectionState,
+    hide() {
+      view.leave();
+      batch(() => {
+        palette.set(null);
+        projectMenuOpen.set(false);
+        askOpen.set(false);
+      });
+    },
+    show() {
+      view.come();
+      if (connectionState() === "reconnecting" && reconnectTimer === undefined) void attemptReconnect(false, reconnectAttempt());
+    },
+    reconnect() {
+      if (connectionState() === "connected" || connectionState() === "connecting") return;
+      intentionalStop = false;
+      void attemptReconnect(false, 0);
+    },
+    serverStopped() {
+      intentionalStop = true;
+      clearReconnectTimer();
+      editor.setConnected(false);
+      showStopped();
+    },
+    serverRestarting() {
+      intentionalStop = false;
+      clearReconnectTimer();
+      editor.setConnected(false);
+      agents.expectLoss();
+      connectionState.set("reconnecting");
+    },
+    prepareToUnload: () => editor.prepareWorkspaceSwitch(),
+    openAgent(id) {
+      switchSidebar("agents");
+      structuredAgents.openListed(id);
+    },
+    offerUrl,
+    notify: (message) => serverNotice.set(message),
+    reportError,
+  };
+  cleanup(() => { self.actions = null; });
+
   void loadClientConfig();
-  const sshQuestions = createSshQuestions(reportError);
   void connect();
 
   const connectionLabel = () => {
@@ -2994,7 +2973,7 @@ function App() {
   // opened from the list or a transcript gets a block of its own
   // (block:agent:<id>), so two sessions can sit side by side.
   effect(() => {
-    const available = structuredAgentsAvailable() && !switchingWorkspace();
+    const available = structuredAgentsAvailable(workspaceHost);
     const screen = structuredAgents.screen();
     const id = structuredAgents.selectedId();
     structuredAgents.openings();
@@ -3078,11 +3057,11 @@ function App() {
       editor.select(shown);
       return;
     }
-    const id = await newBlock(kind, path === undefined ? {} : { params: { path } });
+    const id = await newBlock(workspaceHost, kind, path === undefined ? {} : { params: { path } });
     const label = path === undefined ? title : `${title}: ${path.split("/").pop() ?? path}`;
     if (id.startsWith("terminal:")) {
       const key = id.slice("terminal:".length);
-      const sessions: PtySession[] = JSON.parse(await WorkspaceHost.ptyList());
+      const sessions: PtySession[] = JSON.parse(await workspaceHost.ptyList());
       const session = sessions.find((item) => item.id === key);
       if (!session) throw new Error(`${title} didn't start`);
       moveTerminalToDock(session, label, "", undefined, true);
@@ -3139,12 +3118,12 @@ function App() {
   const tunnels = signal<Map<number, number>>(new Map());
 
   async function refreshPorts() {
-    if (!portsAvailable() || connectionState() !== "connected") return;
+    if (!portsAvailable(workspaceHost) || connectionState() !== "connected") return;
     try {
-      const next = await listeningPorts();
+      const next = await listeningPorts(workspaceHost);
       const added = newPorts(ports(), next);
       ports.set(next);
-      tunnels.set(await portTunnels());
+      tunnels.set(await portTunnels(workspaceHost));
       if (added.length && !editor.blockInfo(PORTS_BLOCK)) {
         const first = added[0]!;
         serverNotice.set(t("ports.listening", { command: first.command || "A program", port: String(first.port) }));
@@ -3158,7 +3137,7 @@ function App() {
   // also one started from the CLI or another window; with none, the daemon
   // answers at once without scanning.
   effect(() => {
-    if (connectionState() !== "connected" || !workspace()) return;
+    if (!shown() || connectionState() !== "connected" || !workspace()) return;
     void refreshPorts();
     const timer = setInterval(() => { void refreshPorts(); }, 3000);
     return () => clearInterval(timer);
@@ -3177,7 +3156,8 @@ function App() {
     place: () => { const shown = workspace(); return shown ? workspaceTargetString(shown.root, shown.host) : null; },
     shownSession: shownAgentSession,
     notifications: () => effective().agentNotifications,
-    openSession: openPromptSession,
+    openSession: (session) => { loaded.show(self); openPromptSession(session); },
+    loaded: (target) => loaded.find(target) !== undefined,
     notify: (message) => serverNotice.set(message),
     onError: reportError,
   });
@@ -3194,8 +3174,8 @@ function App() {
 
   async function openPort(port: number) {
     try {
-      const forwarded = await forwardPort(port);
-      tunnels.set(await portTunnels());
+      const forwarded = await forwardPort(workspaceHost, port);
+      tunnels.set(await portTunnels(workspaceHost));
       const result = await openUrl(forwarded.url);
       if (!result.opened) serverNotice.set(t("ports.noBrowser", { url: forwarded.url }));
     } catch (failure) {
@@ -3205,8 +3185,8 @@ function App() {
 
   async function copyPort(port: number) {
     try {
-      const forwarded = await forwardPort(port);
-      tunnels.set(await portTunnels());
+      const forwarded = await forwardPort(workspaceHost, port);
+      tunnels.set(await portTunnels(workspaceHost));
       await Clipboard.writeText(forwarded.url);
       serverNotice.set(t("ports.copied", { url: forwarded.url }));
     } catch (failure) {
@@ -3248,7 +3228,7 @@ function App() {
     explorerBlockCount += 1;
     const id = blockId("files", String(explorerBlockCount));
     const tree = createFileTree({
-      list: async (folder) => JSON.parse(await WorkspaceHost.list(folder || ".")) as Entry[],
+      list: async (folder) => JSON.parse(await workspaceHost.list(folder || ".")) as Entry[],
       view: explorerOptions,
       hidden: isHiddenEntry,
       root: path,
@@ -3277,12 +3257,12 @@ function App() {
   /** Opens another workspace's files beside this window's own, in an explorer block. */
   async function openHostExplorer(item: NamedWorkspace) {
     if (!modules().ssh) throw new Error(t("module.sshOff"));
-    const opened = await openPeer(item.target);
+    const opened = await openPeer(workspaceHost, item.target);
     explorerBlockCount += 1;
     const id = blockId("files", `host-${explorerBlockCount}`);
     const target = opened.target;
     const tree = createFileTree({
-      list: (folder) => listOn(target, folder) as Promise<Entry[]>,
+      list: (folder) => listOn(workspaceHost, target, folder) as Promise<Entry[]>,
       view: explorerOptions,
       hidden: isHiddenEntry,
       root: "",
@@ -3329,7 +3309,7 @@ function App() {
     if (from.host === host) return;
     const to = { host, path: dropTarget(folder, baseName(from.path)) };
     try {
-      const done = await copyBetween(from, to);
+      const done = await copyBetween(workspaceHost, from, to);
       serverNotice.set(t("hosts.copied", { count: String(done.files), size: formatBytes(done.bytes), path: to.path, name: hostName(host) }));
       refreshHost(host);
     } catch (failure) {
@@ -3344,7 +3324,7 @@ function App() {
     for (const uri of uris) {
       const local = localPathFromUri(uri);
       try {
-        const done = await copyLocal(local, { host, path: dropTarget(folder, baseName(local)) });
+        const done = await copyLocal(workspaceHost, local, { host, path: dropTarget(folder, baseName(local)) });
         files += done.files;
         bytes += done.bytes;
       } catch (failure) {
@@ -3359,12 +3339,12 @@ function App() {
 
   /** Shows a text file of another host in a read-only tab. */
   async function previewHostFile(host: string, path: string) {
-    const stat = await statOn(host, path);
+    const stat = await statOn(workspaceHost, host, path);
     if (stat.content !== "text" && stat.content !== "empty") {
       serverNotice.set(t("hosts.notText", { name: baseName(path) }));
       return;
     }
-    const read = await readTextOn(host, path);
+    const read = await readTextOn(workspaceHost, host, path);
     editor.showVirtual(`${baseName(path)} · ${hostName(host)}`, read.truncated ? `${read.text}\n…` : read.text);
   }
 
@@ -3403,17 +3383,17 @@ function App() {
       if (host) {
         hostExplorers.delete(id);
         syncOpenHosts();
-        if (!openHosts().some((entry) => entry.target === host.target)) void closePeer(host.target).catch(() => {});
+        if (!openHosts().some((entry) => entry.target === host.target)) void closePeer(workspaceHost, host.target).catch(() => {});
       }
     }
     else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]?.ownsShell) {
       const next = { ...terminalBlocks() };
       delete next[parsed.key];
       terminalBlocks.set(next);
-      void WorkspaceHost.ptyClose(parsed.key).catch(() => {});
+      void workspaceHost.ptyClose(parsed.key).catch(() => {});
     } else if (parsed.kind === "terminal" && parsed.key && terminalBlocks()[parsed.key]) moveTerminalToPanel(parsed.key);
     // Closing a package block's tab stops its program.
-    else if (parsed.kind === "pkg" && parsed.key) void callBlock(parsed.key, "close").catch(() => {});
+    else if (parsed.kind === "pkg" && parsed.key) void callBlock(workspaceHost, parsed.key, "close").catch(() => {});
     else if (parsed.kind === "diff" && parsed.key) diffs.close(parsed.key);
     else if (parsed.kind === "changes" && parsed.key) changes.close(parsed.key);
   });
@@ -3481,7 +3461,7 @@ function App() {
           terminalTitle={(pty) => terminalBlocks()[pty]?.title ?? panelTerminals().find((item) => item.id === pty)?.title ?? t("ports.terminal", { id: pty })}
           onOpen={(port) => { void openPort(port); }}
           onCopy={(port) => { void copyPort(port); }}
-          onStop={(port) => { void stopForward(port).then(async () => tunnels.set(await portTunnels())).catch(reportError); }}
+          onStop={(port) => { void stopForward(workspaceHost, port).then(async () => tunnels.set(await portTunnels(workspaceHost))).catch(reportError); }}
           onClose={() => editor.closeBlock(PORTS_BLOCK)}
         />
       );
@@ -3698,7 +3678,7 @@ function App() {
         return { label: count ? t("activity.sourceControlCount", { count }) : t("activity.sourceControl"), count };
       }
       case "agents":
-        return { label: t("activity.agents"), waiting: structuredAgentsAvailable() && Object.values(structuredAgents.views()).some((item) => item.info.status === "waiting_approval") };
+        return { label: t("activity.agents"), waiting: structuredAgentsAvailable(workspaceHost) && Object.values(structuredAgents.views()).some((item) => item.info.status === "waiting_approval") };
       case "search":
         return { label: t("activity.search"), keys: shortcut("search") || "Ctrl+Shift+F" };
       default:
@@ -3915,7 +3895,7 @@ function App() {
       case "agents": return (
             <View style={{ flex: 1, minHeight: 0 }}>
             <If when={viewShown("agents")}>
-              {structuredAgentsAvailable() ? (
+              {structuredAgentsAvailable(workspaceHost) ? (
                 <AgentSidebar
                   store={structuredAgents}
                   root={workspace()?.root ?? ""}
@@ -4303,9 +4283,9 @@ function App() {
         {(context) => (
           <AskOverlay
             context={context()}
-            names={structuredAgentsAvailable() ? structuredAskNames() : configuredAgents(daemonConfig().json)}
+            names={structuredAgentsAvailable(workspaceHost) ? structuredAskNames() : configuredAgents(daemonConfig().json)}
             terminalNames={workspace()?.host ? structuredAskNames() : configuredAgents(daemonConfig().json)}
-            structured={structuredAgentsAvailable()}
+            structured={structuredAgentsAvailable(workspaceHost)}
             busy={agents.busy() || structuredAgents.busy() || connectionState() !== "connected"}
             hasSession={askView() !== undefined}
             answer={askAnswer(askView()?.transcript.items ?? [])}
@@ -4326,7 +4306,7 @@ function App() {
           />
         )}
       </Each>
-      <If when={welcome()}>
+      <If when={shown() && welcome()}>
         <Welcome
           themes={themes.commands().filter((item) => !item.disabled).map((item) => ({ id: item.id.replace(/^theme-/, ""), label: item.label, chosen: (themes.current() || "Light") === item.label, choose: () => { void item.run(); } }))}
           languages={DISPLAY_LANGUAGES.map(([id, key]) => ({ id, label: t(key), chosen: localeChoice() === id, choose: () => { void selectDisplayLanguage(id).catch(reportError); } }))}
@@ -4335,15 +4315,15 @@ function App() {
           onClose={() => welcome.set(false)}
         />
       </If>
-      <Each of={sshQuestions.question() ? [sshQuestions.question()!] : []} key={(question) => String(question.id)}>
+      <Each of={shown() && sshQuestions.question() ? [sshQuestions.question()!] : []} key={(question) => String(question.id)}>
         {(question) => <SshQuestionDialog question={question()} onAnswer={(text) => sshQuestions.answer(question(), text)} />}
       </Each>
-      <Each of={updates.shown() ? [updates.shown()!] : []} key={(shown) => shown.release.version + shown.about}>
+      <Each of={shown() && updates.shown() ? [updates.shown()!] : []} key={(shown) => shown.release.version + shown.about}>
         {(shown) => <UpdatePanel updates={updates} shown={shown()} onError={reportError} />}
       </Each>
-      {search.overlay()}
-      <If when={colorTools.open()}><ColorPanel tools={colorTools} /></If>
-      <Each of={runs.form() ? [runs.form()!] : []} key={(draft) => draft.id ?? ""}>
+      <If when={shown()}>{search.overlay()}</If>
+      <If when={shown() && colorTools.open()}><ColorPanel tools={colorTools} /></If>
+      <Each of={shown() && runs.form() ? [runs.form()!] : []} key={(draft) => draft.id ?? ""}>
         {(draft) => <RunForm draft={draft()} onSave={runs.save} onClose={() => runs.form.set(null)} />}
       </Each>
       <Each of={palette() ? [palette()!] : []} key={(mode) => mode}>
@@ -4490,61 +4470,57 @@ function App() {
                 </Button>
               </View>
             </If>
-            <View style={{ flex: 1, minHeight: 0, display: switchingWorkspace() ? "none" : "flex" }}>
-              <Each of={[workspaceGeneration()]} key={(generation) => generation}>
-                {() => (
-                  <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
-                    onFileAdded={() => { void refreshExplorer().catch(reportError); }}
-                    languageToolsEnabled={() => (!workspaceTrust() || workspaceTrust()!.choice === "trusted") && modules().lsp}
-                    liveBaseText={(path) => {
-                      const bases = liveBases();
-                      return Object.prototype.hasOwnProperty.call(bases, path) ? bases[path] : undefined;
-                    }}
-                    mergeStages={(path) => {
-                      const entry = gitStatus()?.entries.find((item) => item.path === path);
-                      if (!entry || !isConflictedGitEntry(entry)) return null;
-                      return conflictStages()[path] ?? { base: null, current: null, incoming: null };
-                    }}
-                    onRevealFolder={(targetFolder) => {
-                      switchSidebar("explorer");
-                      void navigate(targetFolder);
-                    }}
-                    onFocusChange={(focused) => editorFocused.set(focused)}
-                    onToolsReady={(actions) => { editorToolActions = actions; }}
-                    onWorkspaceFilesMutated={() => {
-                      if (workspace()) void refreshExplorer().catch(reportError);
-                      if (gitStatus() !== null || viewShown("git")) void runGit(() => loadGitStatus());
-                    }}
-                    onOpenPalette={(mode) => showPalette(mode)}
-                    onStatusChange={(next) => editorStatus.set(next)}
-                    clientWaitPaths={clientCommands.waitPaths}
-                    colorTools={colorTools}
-                    vim={vim}
-                    packageDecorations={(path, value) => [...packageColors(path, value), ...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...vim.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
-                    dashboardOpen={() => dashboardPinned() && editor.files().length > 0}
-                    renderBlock={renderCenterBlock}
-                    canRun={(path) => modules().terminal && runs.canRun(path)}
-                    onRun={(path) => { void runs.runFile(path).catch(reportError); }}
-                    onOpenPreview={(path) => { void openMarkdownPreview(path, true).catch(reportError); }}
-                    paneStyle={() => effective().panes}
-                    dashboard={
-                      <Dashboard
-                        name={activeWorkspaceName()}
-                        recent={recentFiles()}
-                        commands={runnable()}
-                        tours={tours.list()}
-                        trusted={workspaceTrust()?.choice === "trusted"}
-                        closable={editor.files().length > 0}
-                        onOpenFile={(path) => { void openFile(path); }}
-                        onRunCommand={(command) => { void runs.run(command).catch(reportError); }}
-                        onStartTour={tours.start}
-                        onShortcut={openDashboardShortcut}
-                        onClose={() => dashboardPinned.set(false)}
-                      />
-                    }
-                    onError={reportError} />
-                )}
-              </Each>
+            <View style={{ flex: 1, minHeight: 0 }}>
+              <FileEditor editor={editor} folder={folder()} fontSize={() => effective().editorFontSize}
+                onFileAdded={() => { void refreshExplorer().catch(reportError); }}
+                languageToolsEnabled={() => (!workspaceTrust() || workspaceTrust()!.choice === "trusted") && modules().lsp}
+                liveBaseText={(path) => {
+                  const bases = liveBases();
+                  return Object.prototype.hasOwnProperty.call(bases, path) ? bases[path] : undefined;
+                }}
+                mergeStages={(path) => {
+                  const entry = gitStatus()?.entries.find((item) => item.path === path);
+                  if (!entry || !isConflictedGitEntry(entry)) return null;
+                  return conflictStages()[path] ?? { base: null, current: null, incoming: null };
+                }}
+                onRevealFolder={(targetFolder) => {
+                  switchSidebar("explorer");
+                  void navigate(targetFolder);
+                }}
+                onFocusChange={(focused) => editorFocused.set(focused)}
+                onToolsReady={(actions) => { editorToolActions = actions; }}
+                onWorkspaceFilesMutated={() => {
+                  if (workspace()) void refreshExplorer().catch(reportError);
+                  if (gitStatus() !== null || viewShown("git")) void runGit(() => loadGitStatus());
+                }}
+                onOpenPalette={(mode) => showPalette(mode)}
+                onStatusChange={(next) => editorStatus.set(next)}
+                clientWaitPaths={clientCommands.waitPaths}
+                colorTools={colorTools}
+                vim={vim}
+                packageDecorations={(path, value) => [...packageColors(path, value), ...blame.decorations(path, value), ...inlayHints.decorations(path, value), ...colorTools.decorations(path, value), ...vim.decorations(path, value), ...highlighterDecorations(path, value, compileHighlighters(packages(), flattenColorTokens(colors)))]}
+                dashboardOpen={() => dashboardPinned() && editor.files().length > 0}
+                renderBlock={renderCenterBlock}
+                canRun={(path) => modules().terminal && runs.canRun(path)}
+                onRun={(path) => { void runs.runFile(path).catch(reportError); }}
+                onOpenPreview={(path) => { void openMarkdownPreview(path, true).catch(reportError); }}
+                paneStyle={() => effective().panes}
+                dashboard={
+                  <Dashboard
+                    name={activeWorkspaceName()}
+                    recent={recentFiles()}
+                    commands={runnable()}
+                    tours={tours.list()}
+                    trusted={workspaceTrust()?.choice === "trusted"}
+                    closable={editor.files().length > 0}
+                    onOpenFile={(path) => { void openFile(path); }}
+                    onRunCommand={(command) => { void runs.run(command).catch(reportError); }}
+                    onStartTour={tours.start}
+                    onShortcut={openDashboardShortcut}
+                    onClose={() => dashboardPinned.set(false)}
+                  />
+                }
+                onError={reportError} />
             </View>
           </View>
                 </ResizablePanel>
@@ -4560,28 +4536,24 @@ function App() {
                     if (size !== null) terminalHeight.set(clampSize(unscaled(size), TERMINAL_MIN, TERMINAL_MAX));
                   }}
                 >
-            <Each of={[workspaceGeneration()]} key={(generation) => generation}>
-              {() => (
-                <TerminalPane fontSize={() => effective().terminalFontSize} theme={() => effective().terminalTheme}
-                  onTheme={(theme) => { void saveSetting("terminal", "theme", theme).catch(reportError); }}
-                  connected={() => connectionState() === "connected"}
-                  restored={restored} savedTerminals={savedTerminals} onLayout={terminalLayout.set}
-                  savedScrollback={() => initialTerminalScrollback}
-                  onScrollback={terminalScrollback.set}
-                  onCaptureChange={terminalCapture.set}
-                  onOpenChange={(open) => terminalOpen.set(open)}
-                  agent={agents.selected()} agentAnswer={agents.answer()}
-                  onAgentTranscript={agents.rememberAnswer} onInsertAnswer={insertAgentAnswer}
-                  runMenu={() => runs.menu(reportError, () => runCommandById("open-run-configurations"))}
-                  onHideAgent={() => agents.selected.set(null)}
-                  onFocusChange={(focused) => terminalFocused.set(focused)}
-                  onActivity={recordActivity}
-                  onSessions={panelTerminals.set}
-                  onMoveToDock={moveTerminalToDock}
-                  onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
-                  onFile={(location) => openFile(location.path, location)} />
-              )}
-            </Each>
+            <TerminalPane fontSize={() => effective().terminalFontSize} theme={() => effective().terminalTheme}
+              onTheme={(theme) => { void saveSetting("terminal", "theme", theme).catch(reportError); }}
+              connected={() => connectionState() === "connected"}
+              restored={restored} savedTerminals={savedTerminals} onLayout={terminalLayout.set}
+              savedScrollback={() => initialTerminalScrollback}
+              onScrollback={terminalScrollback.set}
+              onCaptureChange={terminalCapture.set}
+              onOpenChange={(open) => terminalOpen.set(open)}
+              agent={agents.selected()} agentAnswer={agents.answer()}
+              onAgentTranscript={agents.rememberAnswer} onInsertAnswer={insertAgentAnswer}
+              runMenu={() => runs.menu(reportError, () => runCommandById("open-run-configurations"))}
+              onHideAgent={() => agents.selected.set(null)}
+              onFocusChange={(focused) => terminalFocused.set(focused)}
+              onActivity={recordActivity}
+              onSessions={panelTerminals.set}
+              onMoveToDock={moveTerminalToDock}
+              onDirectory={followDirectory} onError={reportError} onActionsReady={(actions) => { terminalActions = actions; }}
+              onFile={(location) => openFile(location.path, location)} />
                 </ResizablePanel>
               </ResizablePanelGroup>
             </ResizablePanel>
@@ -4751,6 +4723,21 @@ function App() {
         </View>
       </If>
     </View>
+  );
+}
+
+function App() {
+  const loaded = createWorkspaces();
+  return (
+    <Each of={loaded.loaded()} key={(item) => item.number}>
+      {(item) => (
+        <View style={{ flex: 1, display: loaded.shown() === item().number ? "flex" : "none" }}>
+          <WorkspaceContext.Provider value={item().host}>
+            <WorkspaceWindow loaded={loaded} self={item()} />
+          </WorkspaceContext.Provider>
+        </View>
+      )}
+    </Each>
   );
 }
 

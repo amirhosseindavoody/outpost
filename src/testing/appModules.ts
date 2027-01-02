@@ -61,14 +61,14 @@ export function modules() {
       "WorkspaceHost.lspServerStatus": () => JSON.stringify({ servers: [] }),
       "WorkspaceHost.lspServerLogs": (server: string) => JSON.stringify({ server, entries: [] }),
       "WorkspaceHost.lspServerControl": () => JSON.stringify({ servers: [] }),
-      "WorkspaceHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: "{}" }),
+      "WindowHost.clientConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/client.json", json: "{}" }),
       "WorkspaceHost.daemonConfig": () => JSON.stringify({ path: "/home/dev/.config/outpost/config.json", json: "{}" }),
       "WorkspaceHost.workspaceConfig": () => JSON.stringify({ path: "/home/dev/project/.outpost/settings.json", json: "{}" }),
-      "WorkspaceHost.firstLaunch": false,
+      "WindowHost.firstLaunch": false,
       "Releases.justUpdated": false,
       "Releases.latest": () => { throw new Error("no network"); },
-      "WorkspaceHost.clientState": () => "{}",
-      "WorkspaceHost.clientStateUpdate": (json: string) => json,
+      "WindowHost.clientState": () => "{}",
+      "WindowHost.clientStateUpdate": (json: string) => json,
       // One repository, around the workspace, that nobody has written in.
       "WorkspaceHost.ask": (request: string) => JSON.stringify(JSON.parse(request).type === "lsp_select"
         ? { selection: { state: "none", choices: [], problems: [] } }

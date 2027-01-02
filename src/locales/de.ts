@@ -687,6 +687,7 @@ export const de: Catalog = {
   "workspaces.add": "Arbeitsbereich hinzufügen",
   "workspaces.edit": "{name} bearbeiten",
   "workspaces.remove": "{name} entfernen",
+  "workspaces.openedThere": "In {name} geöffnet",
   "view.moveToBar": "In die Aktivitätsleiste verschieben",
   "view.moveToSecond": "In die zweite Seitenleiste verschieben",
   "view.moveUnder": "Verschieben unter",

@@ -1,5 +1,6 @@
 // What SSH asks on the way to a host, in the window.
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules, root } from "./src/testing/appModules";
 
 const HOST = { id: 1, host: "ada@pier", kind: "host", name: "pier (10.0.0.7)", key: "ED25519", fingerprint: "SHA256:hDdQPWtX/BDQS7", again: false };

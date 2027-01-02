@@ -7,11 +7,12 @@ import { Notices } from "outpost-native";
 import { answerAgentPermission } from "../agentClient";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { createPromptNotifications } from "../state/promptNotifications";
+import { createPromptNotifications, placeOf } from "../state/promptNotifications";
 import { answeredElsewhere, barPrompts, listPrompts, promptKey, promptsAvailable, type PendingPrompt } from "../state/prompts";
 import { colors, fontSize } from "../theme";
 import { Button as UiButton } from "../ui";
 import { layout, space } from "../ui/tokens";
+import { useHost } from "../host";
 
 type PromptDeps = {
   connected: () => boolean;
@@ -24,11 +25,14 @@ type PromptDeps = {
   openSession: (session: string) => void;
   notify: (message: string) => void;
   onError: (failure: unknown) => void;
+  /** Whether the window has the workspace with this target loaded. */
+  loaded: (target: string) => boolean;
 };
 
 const NOTICES = typeof Notices?.claim === "function";
 
 export function createPrompts(deps: PromptDeps) {
+  const workspaceHost = useHost();
   const all = signal<PendingPrompt[]>([]);
   const answering = signal<string | null>(null);
   let last: Promise<unknown> = Promise.resolve();
@@ -40,7 +44,7 @@ export function createPrompts(deps: PromptDeps) {
       const key = promptKey(prompt);
       answering.set(key);
       try {
-        await answerAgentPermission(prompt.session, prompt.request_id, optionId ?? undefined);
+        await answerAgentPermission(workspaceHost, prompt.session, prompt.request_id, optionId ?? undefined);
       } catch (failure) {
         if (answeredElsewhere(failure)) deps.notify(t("prompts.answeredElsewhere", { title: prompt.title }));
         else deps.onError(failure);
@@ -59,7 +63,7 @@ export function createPrompts(deps: PromptDeps) {
   const desktop = createPromptNotifications({
     place: () => untracked(place),
     // Not `lifecycle()`, which stays "active" on Linux while another app has the keyboard (nsh 0.12.0).
-    active: () => untracked(focusedWindow) !== null,
+    active: () => untracked(focusedWindow) !== null && untracked(workspaceHost.shown),
     enabled: () => NOTICES && untracked(deps.notifications),
     title: (prompt) => t("prompts.asks", { agent: prompt.agent || t("agent.untitled") }),
     show: async (notification) => await Notifications.requestPermission() === "granted" && Notifications.show(notification),
@@ -68,7 +72,7 @@ export function createPrompts(deps: PromptDeps) {
     release: async (id) => { if (NOTICES) await Notices.release(id); },
     leavePress: async (id, action) => { if (NOTICES) await Notices.leavePress(id, action); },
     takePress: async (id) => (NOTICES ? Notices.takePress(id) : null),
-    list: listPrompts,
+    list: () => listPrompts(workspaceHost),
     answer,
     open: (session) => {
       deps.openSession(session);
@@ -79,10 +83,10 @@ export function createPrompts(deps: PromptDeps) {
   });
 
   async function refresh() {
-    if (!promptsAvailable() || !untracked(deps.connected)) return;
+    if (!promptsAvailable(workspaceHost) || !untracked(deps.connected)) return;
     let next: PendingPrompt[];
     try {
-      next = await listPrompts();
+      next = await listPrompts(workspaceHost);
     } catch {
       // An older daemon has no prompt list; sessions still ask in their own tab.
       return;
@@ -102,8 +106,13 @@ export function createPrompts(deps: PromptDeps) {
     };
   });
 
-  if (promptsAvailable()) {
-    const stop = Notifications.on("press", ({ id, action }) => { void desktop.pressed(id, action ?? null).catch(deps.onError); });
+  if (promptsAvailable(workspaceHost)) {
+    const stop = Notifications.on("press", ({ id, action }) => {
+      // Every loaded workspace hears the press: its own answers, or else the one on screen.
+      const at = placeOf(id);
+      if (untracked(place) !== at && (!untracked(workspaceHost.shown) || (at !== null && deps.loaded(at)))) return;
+      void desktop.pressed(id, action ?? null).catch(deps.onError);
+    });
     cleanup(stop);
     // On Linux a notification does nothing once its window is gone. On Windows and macOS a press opens outpost again.
     if (platform.os === "linux") cleanup(Application.on("quit", desktop.clear));

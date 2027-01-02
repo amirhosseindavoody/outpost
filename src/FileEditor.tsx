@@ -2,7 +2,7 @@ import { Scroll, Storage, Text, View, cleanup, computed, effect, keymap, signal,
 import type { PasteEvent, Point } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { Button, DiffView, DockArea, Editor, Input, type DockAreaLayout, type EditorCommand, type EditorDecoration, type EditorEdit, type EditorRef, type EditorSearchResult, type EditorSelection } from "nsh/base";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "./host";
 import { ask } from "./daemon";
 import { fileDecorations } from "./editor/decorations";
 import { createBufferSender } from "./editor/editLog";
@@ -51,6 +51,7 @@ import {
 } from "./blocks/openers";
 import { fsStat, resourceFromStat, type FileStat } from "./blocks/fs";
 import { isBlockPath, type BlockInfo } from "./blocks/registry";
+import { parseSnapshot, type Snapshot } from "./editor/snapshot";
 import { DropHighlight, paneCard, type PaneStyle } from "./ui";
 import { FileViewer } from "./blocks/viewers";
 import {
@@ -92,44 +93,11 @@ import type { ColorTools } from "./editor/ColorPanel";
 import { isUntitledPath, bufferLabel, tabLabel, type TextEncoding, type LineEnding } from "./editor/labels";
 import { px } from "./uiScale";
 
-type Snapshot = {
-  path: string;
-  text: string;
-  revision: number;
-  dirty: boolean;
-  conflict: boolean;
-  exists: boolean;
-  encoding: TextEncoding;
-  bom: boolean;
-  eol: LineEnding;
-  readOnly: boolean;
-  lossy: boolean;
-};
-
 /** Tabs with no daemon buffer behind them: virtual buffers and viewers. */
 function notBuffer(path: string): boolean {
   return isVirtualBufferPath(path) || isViewerPath(path) || isBlockPath(path);
 }
 
-function parseSnapshot(raw: string): Snapshot {
-  const value: unknown = JSON.parse(raw);
-  const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
-  const encoding = record.encoding;
-  const eol = record.eol;
-  return {
-    path: typeof record.path === "string" ? record.path : "",
-    text: typeof record.text === "string" ? record.text : "",
-    revision: typeof record.revision === "number" ? record.revision : 0,
-    dirty: record.dirty === true,
-    conflict: record.conflict === true,
-    exists: record.exists === true,
-    encoding: encoding === "utf-16le" || encoding === "utf-16be" || encoding === "latin1" ? encoding : "utf-8",
-    bom: record.bom === true,
-    eol: eol === "crlf" || eol === "cr" ? eol : "lf",
-    readOnly: record.read_only === true,
-    lossy: record.lossy === true,
-  };
-}
 export type FileBuffer = Snapshot & { value: string; stale?: boolean };
 export type BufferRevision = { path: string; revision: number };
 export type WorkspaceEditBufferUpdate = {
@@ -165,6 +133,7 @@ export function createFileEditor(
   onSaved: (path: string) => void,
   onClosed?: (path: string) => void,
 ) {
+  const workspaceHost = useHost();
   const files = signal<FileBuffer[]>([]);
   const selected = signal<string | null>(null);
   const pinned = signal<string[]>([]);
@@ -553,7 +522,7 @@ export function createFileEditor(
   async function statOf(path: string): Promise<FileStat | null> {
     if (isUntitledPath(path) || notBuffer(path)) return null;
     try {
-      return await fsStat(path);
+      return await fsStat(workspaceHost, path);
     } catch (failure) {
       if (isDisconnectError(failure)) throw failure;
       const message = failure instanceof Error ? failure.message : String(failure);
@@ -608,7 +577,7 @@ export function createFileEditor(
     if (!targetPath) {
       let openedText: string;
       try {
-        openedText = await WorkspaceHost.bufferOpen(path);
+        openedText = await workspaceHost.bufferOpen(path);
       } catch (failure) {
         const message = failure instanceof Error ? failure.message : String(failure);
         const learned = resourceFromOpenError(path, message);
@@ -658,7 +627,7 @@ export function createFileEditor(
     const used = new Set(files().map((file) => file.path));
     if (connected()) {
       try {
-        const response: { paths: string[] } = JSON.parse(await WorkspaceHost.bufferDrafts());
+        const response: { paths: string[] } = JSON.parse(await workspaceHost.bufferDrafts());
         for (const item of response.paths) {
           if (isUntitledPath(item)) used.add(item);
         }
@@ -687,7 +656,7 @@ export function createFileEditor(
   }
 
   async function refresh(file: FileBuffer, action: "check" | "reload" | "keep") {
-    return parseSnapshot(await WorkspaceHost.bufferRefresh(file.path, action, action === "check" ? null : file.revision));
+    return parseSnapshot(await workspaceHost.bufferRefresh(file.path, action, action === "check" ? null : file.revision));
   }
 
   async function flush(path: string) {
@@ -830,7 +799,7 @@ export function createFileEditor(
         throw new Error(t("lsp.noFormatter"));
       }
       const response: { revision: number; servers: Array<{ result: unknown; error: string | null }> } = JSON.parse(
-        await WorkspaceHost.lspRequest(file.path, id, file.revision, "formatting", null, null),
+        await workspaceHost.lspRequest(file.path, id, file.revision, "formatting", null, null),
       );
       if (response.revision !== file.revision) throw new Error(t("lsp.formatChanged"));
       const formatter = response.servers.find((server) => Array.isArray(server.result));
@@ -961,7 +930,7 @@ export function createFileEditor(
     const id = language(path, languageContext());
     if (!id) return;
     try {
-      const { buffers, result } = await ask("lsp_save_actions", { path, language: id, kinds: codeActionsOnSave });
+      const { buffers, result } = await ask(workspaceHost, "lsp_save_actions", { path, language: id, kinds: codeActionsOnSave });
       applyBufferUpdates(buffers);
       if (result.skipped.length) onError(new Error(result.skipped.join("; ")));
     } catch (failure) {
@@ -997,7 +966,7 @@ export function createFileEditor(
     const current = find(path);
     if (!current || current.stale || !dirty(current)) return;
     try {
-      const snapshot = parseSnapshot(await WorkspaceHost.bufferSave(path, current.revision));
+      const snapshot = parseSnapshot(await workspaceHost.bufferSave(path, current.revision));
       merge(snapshot, current.value, true);
       onSaved(path);
     } catch (failure) {
@@ -1050,26 +1019,26 @@ export function createFileEditor(
     await flush(source.path);
     const syncedSource = find(source.path);
     if (!syncedSource) return;
-    const target = parseSnapshot(await WorkspaceHost.bufferOpen(path));
+    const target = parseSnapshot(await workspaceHost.bufferOpen(path));
     if (target.exists || target.text.length || find(target.path)) throw new Error("Save As requires a new file path");
-    let draft = parseSnapshot(await WorkspaceHost.bufferEdit(target.path, target.revision, syncedSource.value));
+    let draft = parseSnapshot(await workspaceHost.bufferEdit(target.path, target.revision, syncedSource.value));
     if (formatOnSave) {
       const changes = await requestFormatting(draft, true);
       if (changes && changes.value !== draft.text) {
-        draft = parseSnapshot(await WorkspaceHost.bufferEdit(draft.path, draft.revision, changes.value));
+        draft = parseSnapshot(await workspaceHost.bufferEdit(draft.path, draft.revision, changes.value));
       }
     }
-    const withEncoding = parseSnapshot(await WorkspaceHost.bufferSetFormat(
+    const withEncoding = parseSnapshot(await workspaceHost.bufferSetFormat(
       draft.path,
       draft.revision,
       syncedSource.encoding,
       syncedSource.bom,
       syncedSource.eol,
     ));
-    const saved = parseSnapshot(await WorkspaceHost.bufferSave(withEncoding.path, withEncoding.revision));
+    const saved = parseSnapshot(await workspaceHost.bufferSave(withEncoding.path, withEncoding.revision));
     if (isUntitledPath(syncedSource.path)) {
       if (syncedSource.dirty || syncedSource.text.length > 0) {
-        await WorkspaceHost.bufferRefresh(syncedSource.path, "reload", syncedSource.revision);
+        await workspaceHost.bufferRefresh(syncedSource.path, "reload", syncedSource.revision);
       }
       if (closeAfter) {
         remove(syncedSource.path);
@@ -1297,7 +1266,7 @@ export function createFileEditor(
       try { await checkActive(); }
       catch (failure) { if (!disposed) onError(failure); }
       finally { poll(); }
-    }, workspaceFilesWatched() ? 15_000 : 1200);
+    }, workspaceFilesWatched(workspaceHost) ? 15_000 : 1200);
   }
   poll();
 
@@ -1308,13 +1277,13 @@ export function createFileEditor(
       await enqueue(file.path, async () => {
         const latest = find(file.path);
         if (!latest) return;
-        const snapshot = parseSnapshot(await WorkspaceHost.bufferOpen(latest.path));
+        const snapshot = parseSnapshot(await workspaceHost.bufferOpen(latest.path));
         if (!dirty(latest)) {
           store({ ...snapshot, value: snapshot.text });
         } else if (snapshot.text === latest.value) {
           store({ ...snapshot, value: latest.value, stale: false });
         } else if (!snapshot.dirty && snapshot.text === latest.text) {
-          const edited = parseSnapshot(await WorkspaceHost.bufferEdit(latest.path, snapshot.revision, latest.value));
+          const edited = parseSnapshot(await workspaceHost.bufferEdit(latest.path, snapshot.revision, latest.value));
           store({ ...edited, value: latest.value, stale: false });
         } else {
           store({ ...snapshot, value: latest.value, stale: true });
@@ -1631,7 +1600,7 @@ export function createFileEditor(
     if (!path || isUntitledPath(path) || notBuffer(path)) throw new Error("Open a file before changing its encoding");
     const file = find(path);
     if (!file) return;
-    const snapshot = parseSnapshot(await WorkspaceHost.bufferReloadAs(path, file.revision, encoding));
+    const snapshot = parseSnapshot(await workspaceHost.bufferReloadAs(path, file.revision, encoding));
     store({ ...snapshot, value: snapshot.text });
   }
 
@@ -1640,7 +1609,7 @@ export function createFileEditor(
     await flush(path);
     const file = find(path);
     if (!file) return;
-    const snapshot = parseSnapshot(await WorkspaceHost.bufferSetFormat(path, file.revision, encoding, bom, eol));
+    const snapshot = parseSnapshot(await workspaceHost.bufferSetFormat(path, file.revision, encoding, bom, eol));
     store({ ...snapshot, value: file.value });
     await save(path);
   }
@@ -1790,6 +1759,7 @@ export function FileEditor(props: {
   paneStyle?: () => PaneStyle;
   dashboard?: JSX.Element;
 }) {
+  const workspaceHost = useHost();
   const { editor } = props;
   const tools = createLanguageTools(editor, props.onError, {
     onWorkspaceFilesMutated: props.onWorkspaceFilesMutated,
@@ -1835,7 +1805,7 @@ export function FileEditor(props: {
   });
 
   effect(() => {
-    if (!editor.findOpen() || !findBarFocused()) return;
+    if (!editor.findOpen() || !findBarFocused() || !workspaceHost.shown()) return;
     return keymap.bind({
       escape: () => editor.closeFind(),
       f3: () => editor.findNext(),
@@ -1948,7 +1918,7 @@ export function FileEditor(props: {
     }
     let diskText = "";
     try {
-      diskText = await WorkspaceHost.read(file.path);
+      diskText = await workspaceHost.read(file.path);
     } catch (failure) {
       const msg = String(failure);
       if (!msg.includes("No such file") && !msg.includes("not found")) throw failure;
@@ -1965,7 +1935,7 @@ export function FileEditor(props: {
 
   async function showDrafts() {
     if (drafts() !== null) { drafts.set(null); return; }
-    const response: { paths: string[] } = JSON.parse(await WorkspaceHost.bufferDrafts());
+    const response: { paths: string[] } = JSON.parse(await workspaceHost.bufferDrafts());
     drafts.set(response.paths);
   }
 
@@ -2038,7 +2008,7 @@ export function FileEditor(props: {
       for (const file of event.files) {
         const extension = imageExtension(file.type);
         if (!extension) continue;
-        const saved = await WorkspaceHost.fsSaveImage(parentFolder(path), extension, new Uint8Array(await file.arrayBuffer()));
+        const saved = await workspaceHost.fsSaveImage(parentFolder(path), extension, new Uint8Array(await file.arrayBuffer()));
         links.push(imageLink(saved));
         props.onFileAdded?.(saved);
       }

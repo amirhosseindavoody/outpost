@@ -1,4 +1,4 @@
-import { WorkspaceHost } from "outpost-native";
+import { WindowHost } from "outpost-native";
 import { de } from "./locales/de";
 import { en } from "./locales/en";
 import { fa } from "./locales/fa";
@@ -124,8 +124,8 @@ export function createI18n(
 
 function startupLocale(): string {
   try {
-    const saved = WorkspaceHost.clientLocale();
-    const process = WorkspaceHost.processLocale();
+    const saved = WindowHost.clientLocale();
+    const process = WindowHost.processLocale();
     return resolveDisplayLocale(typeof saved === "string" ? saved : "auto", typeof process === "string" ? process : "en");
   } catch {
     return "en";

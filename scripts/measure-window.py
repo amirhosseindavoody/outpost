@@ -32,6 +32,9 @@ BUDGETS = {
     "open_1gb": ("Opening a 1 GB file", "ms", 3000),
     "key": ("Key press to the letter on screen", "ms", 80),
     "wheel": ("Wheel to the moved text on screen", "ms", 80),
+    "visit": ("Another folder, the first visit", "ms", 600),
+    "switch": ("Another folder that was visited before", "ms", 200),
+    "memory_8": ("Memory of the window, eight folders open", "MB", 500),
 }
 
 
@@ -74,10 +77,12 @@ class Screen:
             self.test.XTestFakeButtonEvent(self.display, number, down, ctypes.c_ulong(0))
         self.x.XFlush(self.display)
 
-    def key(self, name):
-        code = self.x.XKeysymToKeycode(self.display, ctypes.c_ulong(self.x.XStringToKeysym(name.encode())))
+    def key(self, *names):
+        """Presses the last of `names` while the others are down."""
+        codes = [self.x.XKeysymToKeycode(self.display, ctypes.c_ulong(self.x.XStringToKeysym(name.encode()))) for name in names]
         for down in (1, 0):
-            self.test.XTestFakeKeyEvent(self.display, code, down, ctypes.c_ulong(0))
+            for code in codes if down else reversed(codes):
+                self.test.XTestFakeKeyEvent(self.display, code, down, ctypes.c_ulong(0))
         self.x.XFlush(self.display)
 
     def changed(self, place, before, timeout=10):
@@ -147,6 +152,15 @@ def main():
     with open(folder / "a1000.log", "wb") as file:
         for _ in range(10):
             file.write(line * (100_000_000 // len(line)))
+    # Seven more folders in the list of workspaces, whose files have names of their own.
+    folders = [folder]
+    for number in range(1, 8):
+        folders.append(home / f"folder{number}")
+        folders[-1].mkdir()
+        for index in range(5 + number):
+            (folders[-1] / f"{'abcdefg'[number - 1] * 12}{index}.rs").write_text("fn main() {}\n" * 40)
+    (home / ".local/state/outpost").mkdir(parents=True)
+    (home / ".local/state/outpost/state.json").write_text(json.dumps({"workspaceRail": [{"name": path.name, "target": str(path)} for path in folders]}))
     (home / ".config/outpost").mkdir(parents=True)
     (home / ".config/outpost/client.json").write_text(json.dumps({"welcomed": True, "updates": {"check": False}}))
     (home / "run").mkdir(mode=0o700)
@@ -234,6 +248,19 @@ def main():
             wheels.append(screen.changed(text, before))
             time.sleep(0.25)
         results["wheel"] = statistics.median(wheels)
+
+        files = (90, 120, 150, 300)
+
+        def next_folder():
+            before = screen.settled(files)
+            screen.key("Control_L", "Alt_L", "Next")
+            return screen.changed(files, before)
+
+        results["visit"] = statistics.median([next_folder() for _ in folders[1:]])
+        next_folder()
+        results["switch"] = statistics.median([next_folder() for _ in range(2 * len(folders))])
+        time.sleep(1)
+        results["memory_8"] = memory(window)
         if given.picture:
             subprocess.run(["import", "-display", name, "-window", "root", given.picture], check=False)
     finally:

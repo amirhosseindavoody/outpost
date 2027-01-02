@@ -50,7 +50,7 @@ export function notificationId(place: string, prompt: PendingPrompt): string {
   return JSON.stringify([place, prompt.session, prompt.request_id, askedMark(prompt)]);
 }
 
-function placeOf(id: string): string | null {
+export function placeOf(id: string): string | null {
   try {
     const parsed: unknown = JSON.parse(id);
     return Array.isArray(parsed) && typeof parsed[0] === "string" ? parsed[0] : null;

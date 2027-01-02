@@ -1,5 +1,5 @@
 import { cleanup, effect, signal } from "nsh";
-import { WorkspaceHost } from "outpost-native";
+import { useHost } from "../host";
 import type { BufferRevision } from "../FileEditor";
 import { groupSearchMatches, parseGlobList, type WorkspaceSearchMatch } from "./matches";
 import type { WorkspaceReplaceFilePreview, WorkspaceReplacePreviewState } from "./ReplacePreview";
@@ -13,6 +13,7 @@ export function createSearch(host: {
   onPreviewReplace: (preview: WorkspaceReplacePreviewState) => void;
   onError: (failure: unknown) => void;
 }) {
+  const workspaceHost = useHost();
   const focus = signal(0);
   const query = signal("");
   const replacement = signal("");
@@ -40,7 +41,7 @@ export function createSearch(host: {
     disposed = true;
     clearTimeout(searchTimer);
     if (activeSearchId) {
-      void WorkspaceHost.workspaceSearchCancel(activeSearchId).catch(() => {});
+      void workspaceHost.workspaceSearchCancel(activeSearchId).catch(() => {});
       activeSearchId = null;
     }
   });
@@ -52,7 +53,7 @@ export function createSearch(host: {
       if (activeSearchId) {
         const prev = activeSearchId;
         activeSearchId = null;
-        void WorkspaceHost.workspaceSearchCancel(prev).catch(() => {});
+        void workspaceHost.workspaceSearchCancel(prev).catch(() => {});
       }
       matches.set([]);
       truncated.set(false);
@@ -64,7 +65,7 @@ export function createSearch(host: {
     if (activeSearchId) {
       const prev = activeSearchId;
       activeSearchId = null;
-      void WorkspaceHost.workspaceSearchCancel(prev).catch(() => {});
+      void workspaceHost.workspaceSearchCancel(prev).catch(() => {});
     }
     const seq = ++searchSeq;
     const id = `ws-search-${seq}`;
@@ -75,7 +76,7 @@ export function createSearch(host: {
     const execute = async () => {
       if (disposed || !host.connected() || seq !== searchSeq) return;
       try {
-        const raw = await WorkspaceHost.workspaceSearchQuery(
+        const raw = await workspaceHost.workspaceSearchQuery(
           id,
           q,
           200,
@@ -133,7 +134,7 @@ export function createSearch(host: {
     canceled.set(true);
     if (id) {
       try {
-        await WorkspaceHost.workspaceSearchCancel(id);
+        await workspaceHost.workspaceSearchCancel(id);
       } catch (failure) {
         host.onError(failure);
       }
@@ -147,7 +148,7 @@ export function createSearch(host: {
     searchError.set("");
     try {
       const known = await host.knownRevisions();
-      const raw = await WorkspaceHost.workspaceReplacePreview(
+      const raw = await workspaceHost.workspaceReplacePreview(
         q,
         replacement(),
         caseSensitive(),

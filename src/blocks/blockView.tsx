@@ -27,6 +27,7 @@ import { callBlock, daemonBlocks } from "./daemon";
 import { fsStat, type FileStat } from "./fs";
 import { ImageViewer } from "./viewers";
 import { px } from "../uiScale";
+import { useHost } from "../host";
 
 export type Action = { method: string; args: Record<string, unknown> };
 export type ListEntry = { label: string; detail?: string; action?: Action };
@@ -178,10 +179,11 @@ function errorText(failure: unknown): string {
 }
 
 function ImageItem(props: { path: string }) {
+  const workspaceHost = useHost();
   const stat = signal<FileStat | null>(null);
   const failure = signal("");
   effect(() => {
-    fsStat(props.path).then((value) => stat.set(value), (error) => failure.set(errorText(error)));
+    fsStat(workspaceHost, props.path).then((value) => stat.set(value), (error) => failure.set(errorText(error)));
   });
   return (
     <View style={{ height: px(240), borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" }}>
@@ -356,6 +358,7 @@ type Answer = { tree?: unknown; title?: string; activity?: string | null; exited
 
 /** A package block in the dock: draws what its program pushes. */
 export function PackageBlockView(props: { blockId: string; title: string; testID: string; compact?: boolean }) {
+  const workspaceHost = useHost();
   const view = signal<BlockViewTree | null>(null);
   const title = signal(props.title);
   const exited = signal(false);
@@ -376,7 +379,7 @@ export function PackageBlockView(props: { blockId: string; title: string; testID
     try {
       do {
         again = false;
-        const answer = await callBlock(props.blockId, "view") as Answer;
+        const answer = await callBlock(workspaceHost, props.blockId, "view") as Answer;
         if (disposed) return;
         const tree = parseBlockView(answer.tree);
         view.set(tree);
@@ -401,7 +404,7 @@ export function PackageBlockView(props: { blockId: string; title: string; testID
     busy.set(true);
     failure.set("");
     try {
-      await callBlock(props.blockId, act.method, actionArgs(act, inputs()));
+      await callBlock(workspaceHost, props.blockId, act.method, actionArgs(act, inputs()));
     } catch (error) {
       failure.set(errorText(error));
     } finally {
@@ -413,7 +416,7 @@ export function PackageBlockView(props: { blockId: string; title: string; testID
     void props.blockId;
     void load();
   });
-  const stop = watchWorkspaceEvents({ blocks: () => void load() });
+  const stop = watchWorkspaceEvents(workspaceHost, { blocks: () => void load() });
   cleanup(() => {
     disposed = true;
     stop();
@@ -476,12 +479,13 @@ export function PackageBlockView(props: { blockId: string; title: string; testID
  * with the workspace.
  */
 export function PackageSidebarSection(props: { kind: string; title: string; testID: string }) {
+  const workspaceHost = useHost();
   const id = signal<string | null>(null);
   const open = signal(true);
   let disposed = false;
   async function find() {
     try {
-      const block = (await daemonBlocks()).find((item) => item.kind === props.kind);
+      const block = (await daemonBlocks(workspaceHost)).find((item) => item.kind === props.kind);
       if (!disposed) id.set(block?.id ?? null);
     } catch {
       if (!disposed) id.set(null);
@@ -491,7 +495,7 @@ export function PackageSidebarSection(props: { kind: string; title: string; test
     void props.kind;
     void find();
   });
-  const stop = watchWorkspaceEvents({ blocks: () => void find() });
+  const stop = watchWorkspaceEvents(workspaceHost, { blocks: () => void find() });
   cleanup(() => {
     disposed = true;
     stop();

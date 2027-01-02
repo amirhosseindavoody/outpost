@@ -1,4 +1,5 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 
 type Asked = { type: string; path?: string; op?: string; page?: number; sheet?: number; first?: number; typeset?: boolean };

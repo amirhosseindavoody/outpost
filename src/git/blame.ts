@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { colors, fontSize } from "../theme";
 import { git, type Blame, type BlameCommit } from "./client";
 import { px } from "../uiScale";
+import { useHost } from "../host";
 
 /** How long after a keystroke the file is blamed again. */
 const TYPING_PAUSE = 600;
@@ -72,6 +73,7 @@ export function blameDecorations(blame: Blame): EditorDecoration[] {
 
 /** Who wrote each line of the file in front, asked again as the file or its history changes. */
 export function createBlame(host: { editor: FileEditorState; repo: () => boolean; commits: () => unknown }) {
+  const workspaceHost = useHost();
   const { editor } = host;
   const shown = signal(false);
   const current = signal<{ path: string; lines: number; blame: Blame } | null>(null);
@@ -91,7 +93,7 @@ export function createBlame(host: { editor: FileEditorState; repo: () => boolean
     // Untracked: the answer must not ask again.
     const known = untracked(current);
     const timer = setTimeout(() => {
-      void git("blame", file.dirty ? { path, revision: file.revision } : { path }).then((blame) => {
+      void git(workspaceHost, "blame", file.dirty ? { path, revision: file.revision } : { path }).then((blame) => {
         if (!cancelled) current.set({ path, lines: text.split("\n").length, blame });
       }).catch(() => {
         // An ignored file, or one too large: there is nothing to show.

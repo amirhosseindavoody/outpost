@@ -3,7 +3,7 @@
 //! brings it to a port on this computer, kept until the window stops it or
 //! closes.
 
-use crate::connection::{active_target, with_client_request};
+use crate::connection::{at, with_client_request};
 use outpost::Target;
 use outpost_protocol::{Request, Response};
 use serde::Serialize;
@@ -13,7 +13,10 @@ use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-static FORWARDS: Mutex<Option<HashMap<u16, (u16, Child)>>> = Mutex::new(None);
+/// The port here and the `ssh` of each tunnel, by its host and the port there.
+type Forwards = HashMap<(String, u16), (u16, Child)>;
+
+static FORWARDS: Mutex<Option<Forwards>> = Mutex::new(None);
 
 #[derive(Serialize)]
 pub(crate) struct Forwarded {
@@ -24,8 +27,8 @@ pub(crate) struct Forwarded {
     pub(crate) tunnel: bool,
 }
 
-pub(crate) fn listening_ports() -> Result<String, String> {
-    with_client_request(Request::ListeningPorts, |response| match response {
+pub(crate) fn listening_ports(workspace: u32) -> Result<String, String> {
+    with_client_request(workspace, Request::ListeningPorts, |response| match response {
         Response::Ports { ports } => {
             serde_json::to_string(&ports).map_err(|error| error.to_string())
         }
@@ -47,8 +50,8 @@ fn local_port_for(port: u16) -> Result<u16, String> {
 
 /// Makes `port` of the workspace's host reachable from this computer and
 /// returns the address to open.
-pub(crate) fn forward(port: u16) -> Result<String, String> {
-    let target = active_target()?;
+pub(crate) fn forward(workspace: u32, port: u16) -> Result<String, String> {
+    let target = at(workspace).target()?;
     let forwarded = match target {
         Target::Local(_) => Forwarded {
             port,
@@ -72,7 +75,7 @@ pub(crate) fn forward(port: u16) -> Result<String, String> {
         Target::Ssh { host, .. } => {
             let mut forwards = FORWARDS.lock().map_err(|_| "Port forwards lock failed")?;
             let map = forwards.get_or_insert_with(HashMap::new);
-            if let Some((local, child)) = map.get_mut(&port)
+            if let Some((local, child)) = map.get_mut(&(host.clone(), port))
                 && matches!(child.try_wait(), Ok(None))
             {
                 let local = *local;
@@ -123,7 +126,7 @@ pub(crate) fn forward(port: u16) -> Result<String, String> {
                 }
                 std::thread::sleep(Duration::from_millis(150));
             }
-            map.insert(port, (local, child));
+            map.insert((host, port), (local, child));
             Forwarded {
                 port,
                 local_port: local,
@@ -135,10 +138,15 @@ pub(crate) fn forward(port: u16) -> Result<String, String> {
     serde_json::to_string(&forwarded).map_err(|error| error.to_string())
 }
 
+fn ssh_host(workspace: u32) -> Option<String> {
+    Some(at(workspace).target().ok()?.ssh_host()?.to_owned())
+}
+
 /// Stops the tunnel for `port`, if there is one.
-pub(crate) fn stop(port: u16) -> Result<(), String> {
+pub(crate) fn stop(workspace: u32, port: u16) -> Result<(), String> {
+    let Some(host) = ssh_host(workspace) else { return Ok(()) };
     let mut forwards = FORWARDS.lock().map_err(|_| "Port forwards lock failed")?;
-    if let Some((_, mut child)) = forwards.as_mut().and_then(|map| map.remove(&port)) {
+    if let Some((_, mut child)) = forwards.as_mut().and_then(|map| map.remove(&(host, port))) {
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -146,13 +154,15 @@ pub(crate) fn stop(port: u16) -> Result<(), String> {
 }
 
 /// The ports with a running tunnel, as `[port, local port]` pairs.
-pub(crate) fn tunnels() -> Result<String, String> {
+pub(crate) fn tunnels(workspace: u32) -> Result<String, String> {
+    let host = ssh_host(workspace);
     let mut forwards = FORWARDS.lock().map_err(|_| "Port forwards lock failed")?;
     let map = forwards.get_or_insert_with(HashMap::new);
     map.retain(|_, (_, child)| matches!(child.try_wait(), Ok(None)));
     let mut pairs: Vec<(u16, u16)> = map
         .iter()
-        .map(|(port, (local, _))| (*port, *local))
+        .filter(|((of, _), _)| Some(of) == host.as_ref())
+        .map(|((_, port), (local, _))| (*port, *local))
         .collect();
     pairs.sort();
     serde_json::to_string(&pairs).map_err(|error| error.to_string())

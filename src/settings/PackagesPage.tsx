@@ -12,6 +12,7 @@ import { colors, fontSize, radius, space } from "../theme";
 import { Segmented, Switch } from "../ui";
 import { message, OfferRow, PackageAddCard, PackageRowTools } from "./PackageManager";
 import { px } from "../uiScale";
+import { useHost } from "../host";
 
 const note = () => ({ color: colors.muted, fontSize: fontSize.sm });
 const card = () => ({ backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" as const });
@@ -28,6 +29,7 @@ export function PackagesPage(props: {
   onReload: () => void;
   onChanged: (entries: PackageEntry[]) => void;
 }) {
+  const workspaceHost = useHost();
   const view = signal<"installed" | "browse">("installed");
   const adding = signal(false);
   const updates = signal<Record<string, string>>({});
@@ -37,7 +39,7 @@ export function PackagesPage(props: {
 
   async function look() {
     try {
-      updates.set(await packageUpdates());
+      updates.set(await packageUpdates(workspaceHost));
     } catch {
       // No network, or an older daemon: nothing to offer.
       updates.set({});
@@ -56,7 +58,7 @@ export function PackagesPage(props: {
     if (offers()) return;
     failure.set("");
     try {
-      offers.set(await officialPackages());
+      offers.set(await officialPackages(workspaceHost));
     } catch (error) {
       failure.set(message(error));
     }
@@ -66,7 +68,7 @@ export function PackagesPage(props: {
     working.set(id);
     failure.set("");
     try {
-      const done = await installPackage(source, { update, only: [id] });
+      const done = await installPackage(workspaceHost, source, { update, only: [id] });
       if ("packages" in done) props.onChanged(done.packages);
       const { [id]: _, ...rest } = updates();
       updates.set(rest);

@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { colors, fontSize, space } from "../ui";
 import { documentPage, documentPages } from "./ask";
 import { drawnWidth, fitWidth, pageRead, pagesInView, stackPages, type PlacedPage } from "./pages";
+import { useHost } from "../host";
 
 /** Pictures kept beyond the ones in view, for scrolling back. */
 const KEPT = 24;
@@ -22,6 +23,7 @@ export function PdfPages(props: {
   onOpenWith?: () => void;
   children?: unknown;
 }) {
+  const workspaceHost = useHost();
   const stack = signal(stackPages([]));
   const ready = signal(false);
   const failure = signal("");
@@ -36,7 +38,7 @@ export function PdfPages(props: {
     const typeset = props.typeset ?? false;
     void props.revision;
     const now = ++generation;
-    documentPages(path, typeset).then((sizes) => {
+    documentPages(workspaceHost, path, typeset).then((sizes) => {
       if (now !== generation) return;
       drawn.set(new Map());
       stack.set(stackPages(sizes));
@@ -62,7 +64,7 @@ export function PdfPages(props: {
         if (!wanted) return;
         const name = untracked(() => key(wanted));
         const now = generation;
-        const uri = await documentPage(props.path, wanted.page, Number(name.split("@")[1]), props.typeset ?? false);
+        const uri = await documentPage(workspaceHost, props.path, wanted.page, Number(name.split("@")[1]), props.typeset ?? false);
         if (now !== generation) continue;
         const next = new Map(untracked(drawn));
         next.set(name, uri);

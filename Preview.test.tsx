@@ -1,4 +1,5 @@
-import { expect, open, test, type App } from "nsh/test";
+import { expect, test, type App } from "nsh/test";
+import { open } from "./src/testing/open";
 import { modules } from "./src/testing/appModules";
 import { linksToPicture, markdownImageSize } from "./src/MarkdownPreview";
 import { draggedWidth, savedPageWidth } from "./src/markdown/pageWidth";
@@ -23,8 +24,8 @@ async function preview(appearance: Record<string, unknown> = {}, content = page)
     modules: {
       "outpost-native": {
         ...stubs["outpost-native"],
-        "WorkspaceHost.clientConfig": payload,
-        "WorkspaceHost.clientConfigUpdate": (json: string) => { saved.json = json; return payload(); },
+        "WindowHost.clientConfig": payload,
+        "WindowHost.clientConfigUpdate": (json: string) => { saved.json = json; return payload(); },
         "WorkspaceHost.bufferOpen": text,
         "WorkspaceHost.bufferRefresh": text,
         "WorkspaceHost.fsStat": (path: string) => JSON.stringify(path.endsWith(".png")
