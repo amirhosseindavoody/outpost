@@ -126,7 +126,7 @@ export function createSavedWorkspaces(deps: {
 
     /** The list as a view of the sidebar. */
     view: () => (
-      <WorkspaceList groups={groups()} isActive={isActive} disabled={deps.disabled()} opening={loaded.opening()} connection={loaded.connection}
+      <WorkspaceList groups={groups()} isActive={isActive} disabled={deps.disabled()} opening={loaded.opening()} connection={loaded.connection} activity={loaded.roster.activity}
         onOpen={open} onAdd={pickFolder} onEdit={edit} onRemove={remove}
         onRemoveMachine={(machine) => { void removeMachine(machine).catch(deps.onError); }} onError={deps.onError}
         form={<If when={editing() && !deps.menuOpen()}>{form()}</If>} />

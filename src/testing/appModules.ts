@@ -67,6 +67,7 @@ export function modules() {
       "WindowHost.firstLaunch": false,
       "Releases.justUpdated": false,
       "Releases.latest": () => { throw new Error("no network"); },
+      "WindowHost.agents": () => null,
       "WindowHost.knownHosts": () => [],
       "WindowHost.wslDistributions": () => [],
       "WindowHost.clientState": () => "{}",

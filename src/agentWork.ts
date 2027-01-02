@@ -319,52 +319,59 @@ export function sessionTree<T extends { info: TreeInfo }>(
   return rows;
 }
 
-/** The sessions of one workspace in the all-workspaces list. */
-export type WorkspaceGroup<T> = {
-  root: string;
-  /** The folder name shown as the group's title. */
-  name: string;
-  /** The workspace that is open in this window. */
-  current: boolean;
-  /** Sessions in the group, side questions not counted. */
-  count: number;
-  rows: TreeRow<T>[];
-};
-
-function sameRoot(left: string, right: string): boolean {
-  const clean = (value: string) => value.replace(/\\/g, "/").replace(/(.)\/+$/, "$1");
-  return clean(left) === clean(right);
-}
-
 /** The last folder of a workspace root, which names its group. */
 export function workspaceRootName(root: string): string {
   const parts = root.replace(/\\/g, "/").split("/").filter(Boolean);
   return parts.pop() || root || "/";
 }
 
+/** A workspace with its sessions, for the list of all of them. */
+export type SessionPlace<T> = {
+  /** Its target, which names its machine too. */
+  target: string;
+  name: string;
+  /** What the window calls its machine, or "" for this computer, which goes without saying. */
+  machine: string;
+  sessions: readonly T[];
+};
+
+/** The sessions of one workspace in the list of all. */
+export type WorkspaceGroup<T> = Omit<SessionPlace<T>, "sessions"> & {
+  /** The workspace that is open in this window. */
+  current: boolean;
+  /** Sessions of the workspace, side questions not counted. */
+  count: number;
+  rows: TreeRow<T>[];
+};
+
+export type WaitingSession<T> = Omit<SessionPlace<T>, "sessions"> & { current: boolean; view: T };
+
 /**
- * The all-workspaces session list: the open workspace first, even with no
- * sessions, then every other workspace that has sessions, by folder name.
- * Each group is its own fork tree. `others` may repeat the open workspace;
- * its sessions come from `current` instead.
+ * The list of all sessions: on top those that wait for the user, the one that
+ * waits longest first, then each workspace that has others, the open one first.
+ * `others` come in the order of their machines.
+ * Each group is its own fork tree; a fork of a session on top is a root.
  */
-export function workspaceGroups<T extends { info: TreeInfo }>(
-  root: string,
-  current: readonly T[],
-  others: readonly { root: string; sessions: readonly T[] }[],
+export function allSessions<T extends { info: TreeInfo & { status: string } }>(
+  current: SessionPlace<T>,
+  others: readonly SessionPlace<T>[],
   folded: ReadonlySet<string> = new Set(),
-): WorkspaceGroup<T>[] {
-  const group = (groupRoot: string, views: readonly T[], isCurrent: boolean): WorkspaceGroup<T> => ({
-    root: groupRoot,
-    name: workspaceRootName(groupRoot),
-    current: isCurrent,
-    count: views.filter((view) => !view.info.side_of).length,
-    rows: sessionTree(views, folded),
-  });
-  const rest = others
-    .filter((other) => !sameRoot(other.root, root))
-    .map((other) => group(other.root, other.sessions, false))
-    .filter((other) => other.count > 0)
-    .sort((left, right) => left.name.localeCompare(right.name) || left.root.localeCompare(right.root));
-  return [group(root, current, true), ...rest];
+): { waiting: WaitingSession<T>[]; groups: WorkspaceGroup<T>[] } {
+  const waits = (view: T) => view.info.status === "waiting_approval" && !view.info.side_of;
+  const machines = [...new Set(others.map((place) => place.machine))];
+  const places = [current, ...[...others].sort((left, right) =>
+    machines.indexOf(left.machine) - machines.indexOf(right.machine) || left.name.localeCompare(right.name) || left.target.localeCompare(right.target))];
+  return {
+    waiting: places
+      .flatMap(({ sessions, ...place }) => sessions.filter(waits).map((view) => ({ ...place, view, current: place.target === current.target })))
+      .sort((left, right) => left.view.info.updated_ms - right.view.info.updated_ms),
+    groups: places
+      .map(({ sessions, ...place }) => ({
+        ...place,
+        current: place.target === current.target,
+        count: sessions.filter((view) => !view.info.side_of).length,
+        rows: sessionTree(sessions.filter((view) => !waits(view)), folded),
+      }))
+      .filter((group) => group.current || group.rows.length > 0),
+  };
 }

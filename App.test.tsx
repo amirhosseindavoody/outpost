@@ -6664,7 +6664,7 @@ test("lists agent sessions from every workspace and opens one in its own workspa
           return stateJson;
         },
         "WorkspaceHost.agentList": () => JSON.stringify(byRoot[currentTarget] ?? []),
-        "WorkspaceHost.agentListAll": () => JSON.stringify(Object.entries(byRoot)
+        "WindowHost.agents": () => JSON.stringify(Object.entries(byRoot)
           .filter(([, sessions]) => sessions.length > 0)
           .map(([root, sessions]) => ({ root, sessions }))),
         "WorkspaceHost.agentAttach": (id: string) => {
@@ -6682,11 +6682,6 @@ test("lists agent sessions from every workspace and opens one in its own workspa
   });
   await app.press("id:tab-agents");
   await app.waitFor("id:agent-row-s1");
-  // "This workspace" lists only the open workspace, with no groups.
-    expect(app.shows("id:agent-row-o1")).toBe(false);
-  expect(app.shows("id:agent-workspace-header-project")).toBe(false);
-
-  await chooseIn(app, "id:agent-more", "All workspaces");
   await app.waitFor("id:agent-workspace-header-other");
   await app.waitFor("id:agent-row-o2");
   // The open workspace comes first and is marked; a workspace with no
@@ -6699,7 +6694,6 @@ test("lists agent sessions from every workspace and opens one in its own workspa
   expect(app.shows("id:agent-delete-o1")).toBe(false);
   expect(app.shows("id:agent-open-elsewhere-o1")).toBe(true);
   expect(app.shows("id:agent-delete-s1")).toBe(true);
-  await app.waitUntil(() => stateJson.includes("\"agentScope\":\"all\""));
 
   await app.press("id:agent-row-o1");
   await app.waitUntil(() => currentTarget === "/home/dev/other");
@@ -6718,9 +6712,14 @@ test("lists agent sessions from every workspace and opens one in its own workspa
   // The workspace it switched to is on the rail.
   expect(stateJson.includes("/home/dev/other")).toBe(true);
 
+  // "This workspace" lists only the open one, with no groups.
   await chooseIn(app, "id:agent-more", "This workspace");
   await app.waitUntil(() => !app.shows("id:agent-row-s1"));
   expect(app.shows("id:agent-row-o1")).toBe(true);
+  expect(app.shows("id:agent-workspace-header-other")).toBe(false);
+  await app.waitUntil(() => stateJson.includes("\"agentScope\":\"workspace\""));
+  await chooseIn(app, "id:agent-more", "All workspaces");
+  await app.waitFor("id:agent-row-s1");
   await app.waitUntil(() => !stateJson.includes("agentScope"));
 });
 

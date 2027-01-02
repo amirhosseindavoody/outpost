@@ -77,7 +77,7 @@ For some steps, the agent must have your permission. Then the session stops and 
 
 ![An agent asks for permission to run a command](images/agent-permission.webp)
 
-If the session is not open, the question shows in a bar at the top of the window. You can answer it there.
+If the session is not open, the question shows in a bar at the top of the window. You can answer it there. The bar also shows questions from other workspaces that are loaded in the window.
 
 ![The question in a bar at the top of the window](images/agent-permission-bar.webp)
 
@@ -147,10 +147,18 @@ The list shows the forks below their session.
 
 ## See the sessions of all workspaces
 
-1. Click **More** (the three dots) at the top of **Agents**.
-2. Select **All workspaces**.
+**Agents** shows the sessions of all your workspaces, on all computers that outpost is connected to. The sessions that wait for your answer are at the top, below **Waiting for you**.
+
+![The sessions of two workspaces](images/agents-all.webp "Each workspace has its own group.")
 
 If you open a session of a different workspace, the window goes to that workspace.
+
+In the list of workspaces, a dot shows that an agent works or waits for you in that workspace.
+
+To see only the sessions of the open workspace:
+
+1. Click **More** (the three dots) at the top of **Agents**.
+2. Select **This workspace**.
 
 ## End a session
 

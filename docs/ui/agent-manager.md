@@ -62,7 +62,7 @@ When the agent asks before a step, a card above the message box shows the comman
 
 ![An agent's question with a text field, choices and a switch](../images/agent-question.png)
 
-A permission request also shows in a bar at the top of every window of the workspace, so you can answer it from anywhere:
+A permission request also shows in a bar at the top of every window of the workspace, and of a window that has the workspace loaded while another one is on screen, so you can answer it from anywhere:
 
 ![The permission bar at the top of the window while a file is open](../images/prompt-bar.png)
 
@@ -70,7 +70,7 @@ While you're in another app, the request shows as a desktop notification with th
 
 ## The Agents view
 
-- **"…"** in the header chooses what to list: this workspace's sessions, every session on the host grouped by workspace, or agent CLIs running in terminals. Opening a session from another workspace switches the window to it.
+- **"…"** in the header chooses what to list: the sessions of every workspace on every connected machine, only this workspace's, or agent CLIs running in terminals. The ones that wait for you are on top. Opening a session from another workspace switches the window to it.
 - Rows show the title, a dot for the state and the age; point at one for the rest and for the button that ends it. Forks nest under their parent and fold with the arrow beside it.
 
 ## Ask agent

@@ -98,20 +98,11 @@ pub fn disconnect(host: &str) {
     forget(&Place::Host(host.to_owned()));
 }
 
-/// The SSH hosts and WSL distributions with a live connection. One that is
-/// being connected is not among them.
-pub fn connected() -> Vec<String> {
-    let slots: Vec<_> = lock(&MACHINES).iter().map(|(place, slot)| (place.clone(), slot.clone())).collect();
-    slots
-        .into_iter()
-        .filter_map(|(place, slot)| {
-            let open = slot.try_lock().is_ok_and(|held| held.as_ref().is_some_and(|machine| machine.mux.is_open()));
-            match place {
-                Place::Host(host) if open => Some(host),
-                _ => None,
-            }
-        })
-        .collect()
+/// Whether there is a live connection to `place`. One that is being made does
+/// not count, and isn't waited for.
+pub(crate) fn is_connected(place: &Place) -> bool {
+    let slot = lock(&MACHINES).get(place).cloned();
+    slot.is_some_and(|slot| slot.try_lock().is_ok_and(|held| held.as_ref().is_some_and(|machine| machine.mux.is_open())))
 }
 
 fn connect(place: &Place) -> Result<Machine> {

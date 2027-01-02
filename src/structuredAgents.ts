@@ -5,10 +5,8 @@ import {
   attachAgentSession,
   cancelAgentSession,
   closeAgentSession,
-  allWorkspaceAgentsAvailable,
   forkAgentSession,
   listAgentSessions,
-  listAllAgentSessions,
   structuredAgentsAvailable,
 } from "./agentClient";
 import { askAgents, type AgentAnswer, type AgentAttachment, type AgentEntry, type AgentMessage, type AgentReviewFile } from "./agents/protocol";
@@ -25,22 +23,8 @@ import {
 import { watchWorkspaceEvents, workspaceEventsAvailable } from "./workspaceEvents";
 import { useHost } from "./host";
 
-export { agentForkAvailable, allWorkspaceAgentsAvailable, structuredAgentsAvailable } from "./agentClient";
+export { agentForkAvailable, structuredAgentsAvailable } from "./agentClient";
 export type { AgentSessionInfo };
-
-/** Which sessions the list shows: the open workspace's, or every workspace's on the host. */
-export type AgentScope = "workspace" | "all";
-
-/** Another workspace's sessions, read-only until the window switches to it. */
-export type OtherWorkspace = {
-  root: string;
-  sessions: AgentView[];
-};
-
-function sameRoot(left: string, right: string): boolean {
-  const clean = (value: string) => value.replace(/\\/g, "/").replace(/(.)\/+$/, "$1");
-  return clean(left) === clean(right);
-}
 
 export type AgentView = {
   info: AgentSessionInfo;
@@ -136,8 +120,6 @@ export function createStructuredAgents(host: StructuredAgentHost) {
   const now = signal(Date.now());
   /** The unsent message per session, so a fork can start with one ready to edit. */
   const drafts = signal<Record<string, Draft>>({});
-  const scope = signal<AgentScope>("workspace");
-  const others = signal<OtherWorkspace[]>([]);
   /** A session to open once the window has switched to its workspace. */
   let disposed = false;
   let listEpoch = 0;
@@ -189,23 +171,9 @@ export function createStructuredAgents(host: StructuredAgentHost) {
     const epoch = listEpoch;
     const root = host.workspaceRoot();
     try {
-      if (scope() === "all" && allWorkspaceAgentsAvailable(workspaceHost)) {
-        const groups = await listAllAgentSessions(workspaceHost);
-        if (disposed || epoch !== listEpoch || root !== host.workspaceRoot() || scope() !== "all") return;
-        const path = host.workspacePath();
-        applyList(groups.find((group) => sameRoot(group.root, path))?.sessions ?? []);
-        others.set(groups
-          .filter((group) => !sameRoot(group.root, path))
-          .map((group) => ({
-            root: group.root,
-            sessions: group.sessions.map((info) => ({ info, transcript: emptyTranscript() })),
-          })));
-        return;
-      }
       const listed = await listAgentSessions(workspaceHost);
       if (disposed || epoch !== listEpoch) return;
       applyList(listed);
-      if (scope() === "workspace") others.set([]);
     } catch (failure) {
       if (!disposed && epoch === listEpoch) host.reportError(failure);
     }
@@ -326,7 +294,6 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       seenRoot = root;
       forgetStream();
       views.set({});
-      others.set([]);
       prepared.set(null);
       wanted = null;
       selectedId.set(null);
@@ -504,16 +471,6 @@ export function createStructuredAgents(host: StructuredAgentHost) {
 
   return {
     views,
-    others,
-    scope,
-    /** Shows the open workspace's sessions or every workspace's, and reloads the list. */
-    setScope(next: AgentScope) {
-      const allowed: AgentScope = next === "all" && allWorkspaceAgentsAvailable(workspaceHost) ? "all" : "workspace";
-      if (scope() === allowed) return;
-      scope.set(allowed);
-      if (allowed === "workspace") others.set([]);
-      void refresh();
-    },
     /** Opens a session that another workspace's list named, which this one may not have read yet. */
     openListed(id: string) {
       // The folder that just opened first empties the lists.
@@ -685,7 +642,6 @@ export function createStructuredAgents(host: StructuredAgentHost) {
       attachTickets.clear();
       forgetStream();
       views.set({});
-      others.set([]);
       prepared.set(null);
       wanted = null;
       selectedId.set(null);

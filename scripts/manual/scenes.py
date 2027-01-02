@@ -269,7 +269,8 @@ def settings(c):
 
 
 def remote(c):
-    """Needs a host that `ssh pier` reaches without a question, with a project in /srv/boats and some folders beside it."""
+    """Needs a host that `ssh pier` reaches without a question, with a project in /srv/boats and some folders
+    beside it, and with an agent in its daemon's settings that asks before it runs a command (`outpostd --agent-mock acp`)."""
     c.do(HIDE_TERMINALS)
     c.do('await app.press("id:workspace-list-add"); await app.waitFor("id:folder-picker-machine-pier"); await app.wait(500);')
     c.shot("machine-picker", "id:folder-picker", pad=12)
@@ -282,6 +283,11 @@ def remote(c):
     c.type("python3 fleet.py")
     c.key("Return")
     c.shot("remote")
+    c.do("""await app.press("id:tab-agents"); await app.press("id:agent-new-session"); await app.type("id:agent-prompt", "Count the sails");
+        await app.wait(600); await app.press("id:agent-start"); await app.waitFor("id:agent-permission-option-allow-once", { timeout: 30_000 });
+        await app.press("id:workspace-list-open-harbour"); await app.waitFor("id:entry-tides.py", { timeout: 30_000 });
+        await app.press("id:tab-agents"); await app.waitFor("id:agent-waiting", { timeout: 10_000 });""")
+    c.shot("agents-all", "id:agent-manager", tall=220)
 
 
 def hosts(c):

@@ -1038,16 +1038,14 @@ fn every_workspace_lists_together_on_request() {
     let empty = first.parent().unwrap().join("empty project");
     fs::create_dir(&empty).unwrap();
 
-    // Listing needs an open workspace, like every agent request.
+    // Listing them all needs no open workspace, as other agent requests do.
     let mut closed = daemon.stdio();
     assert_eq!(
         closed.request(Request::Hello { version: VERSION }),
         Response::Hello { version: VERSION }
     );
-    assert!(matches!(
-        closed.request(Request::AgentListAll),
-        Response::Error { .. }
-    ));
+    assert!(listed_all(&mut closed).is_empty());
+    assert!(matches!(closed.request(Request::AgentList), Response::Error { .. }));
 
     let mut a = daemon.stdio();
     a.open(&first);
@@ -1068,7 +1066,7 @@ fn every_workspace_lists_together_on_request() {
         second.to_str().unwrap().to_owned(),
     ];
     roots.sort();
-    for client in [&mut a, &mut b, &mut c] {
+    for client in [&mut a, &mut b, &mut c, &mut closed] {
         let all = listed_all(client);
         let listed_roots: Vec<&str> = all.iter().map(|group| group.root.as_str()).collect();
         assert_eq!(listed_roots, roots);

@@ -61,6 +61,12 @@ impl WindowHost {
             .map_err(|error| error.to_string())?
     }
 
+    /// The agent sessions of every workspace on a machine as
+    /// `[{root, sessions}]`, or null while nothing is connected to it.
+    pub async fn agents(machine: String) -> Result<Option<String>, String> {
+        blocking(move || crate::machines::agents(&machine)).await.map_err(|error| error.to_string())?
+    }
+
     /// The hosts that the SSH settings of this computer's user name.
     pub async fn known_hosts() -> Result<Vec<String>, String> {
         blocking(crate::machines::known_hosts).await.map_err(|error| error.to_string())

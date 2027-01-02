@@ -63,7 +63,7 @@ export function createPrompts(deps: PromptDeps) {
   const desktop = createPromptNotifications({
     place: () => untracked(place),
     // Not `lifecycle()`, which stays "active" on Linux while another app has the keyboard (nsh 0.12.0).
-    active: () => untracked(focusedWindow) !== null && untracked(workspaceHost.shown),
+    active: () => untracked(focusedWindow) !== null,
     enabled: () => NOTICES && untracked(deps.notifications),
     title: (prompt) => t("prompts.asks", { agent: prompt.agent || t("agent.untitled") }),
     show: async (notification) => await Notifications.requestPermission() === "granted" && Notifications.show(notification),
@@ -123,30 +123,34 @@ export function createPrompts(deps: PromptDeps) {
 
 export type Prompts = ReturnType<typeof createPrompts>;
 
+/** A request in the bar, with the workspace that answers it. `place` names that one when it isn't on screen. */
+export type BarPrompt = { prompt: PendingPrompt; from: Prompts; place?: string; onOpen: () => void };
+
 /** The first request that no session on screen asks, with its options. */
-export function PromptBar(props: { prompts: Prompts; onOpen: (session: string) => void }) {
-  const { prompts } = props;
+export function PromptBar(props: { items: BarPrompt[] }) {
   return (
-    <Each of={prompts.bar().slice(0, 1)} key={(prompt) => promptKey(prompt)}>
-      {(prompt) => (
+    <Each of={props.items.slice(0, 1)} key={(item) => `${item.place ?? ""} ${promptKey(item.prompt)}`}>
+      {(item) => { const prompt = () => item().prompt; return (
         <View testID="prompt-bar" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.group, paddingVertical: space.cozy, gap: space.comfy, backgroundColor: colors.primaryBg, borderBottomWidth: 1, borderColor: colors.border }}>
           <Icon name="bot" size={layout.iconSm} color={colors.muted} />
-          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{t("prompts.asks", { agent: prompt().agent || t("agent.untitled") })}</Text>
+          <Text style={{ color: colors.muted, fontSize: fontSize.sm }}>{item().place
+            ? t("prompts.asksIn", { agent: prompt().agent || t("agent.untitled"), name: item().place! })
+            : t("prompts.asks", { agent: prompt().agent || t("agent.untitled") })}</Text>
           <Text testID="prompt-title" class="truncate" style={{ color: colors.foreground, fontSize: fontSize.sm, flex: 1 }}>{prompt().title}</Text>
-          <If when={prompts.bar().length > 1}>
-            <Text testID="prompt-count" style={{ color: colors.muted, fontSize: fontSize.label }}>{t("prompts.more", { count: String(prompts.bar().length - 1) })}</Text>
+          <If when={props.items.length > 1}>
+            <Text testID="prompt-count" style={{ color: colors.muted, fontSize: fontSize.label }}>{t("prompts.more", { count: String(props.items.length - 1) })}</Text>
           </If>
           <Each of={prompt().options.slice(0, 4)} key={(option) => option.id}>
             {(option) => (
               <UiButton testID={"prompt-option-" + option().id} size="sm"
                 variant={option().kind.startsWith("allow") ? "primary" : "secondary"}
-                label={option().name} disabled={prompts.answering() !== null}
-                onPress={() => { void prompts.answer(prompt(), option().id); }} />
+                label={option().name} disabled={item().from.answering() !== null}
+                onPress={() => { void item().from.answer(prompt(), option().id); }} />
             )}
           </Each>
-          <UiButton testID="prompt-open" size="sm" variant="ghost" label={t("prompts.open")} onPress={() => props.onOpen(prompt().session)} />
+          <UiButton testID="prompt-open" size="sm" variant="ghost" label={t("prompts.open")} onPress={() => item().onOpen()} />
         </View>
-      )}
+      ); }}
     </Each>
   );
 }

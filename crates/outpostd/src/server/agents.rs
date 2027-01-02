@@ -30,8 +30,12 @@ impl Session {
         buffers: &Mutex<Buffers>,
         state: &ServerState,
     ) -> Result<Response> {
-        let workspace = self.workspace()?;
         let agents = &state.agents;
+        if matches!(request, Request::AgentListAll) {
+            // Of every workspace on this daemon, so it needs none of its own.
+            return Ok(Response::AgentListAll { workspaces: agents.list_all() });
+        }
+        let workspace = self.workspace()?;
         let config = || -> Result<_> {
             let config = config
                 .lock()
@@ -41,11 +45,6 @@ impl Session {
         Ok(match request {
             Request::AgentList => Response::AgentList {
                 sessions: agents.list(workspace)?,
-            },
-            // Like every agent request, this needs an open workspace, but
-            // it lists the sessions of every workspace on this daemon.
-            Request::AgentListAll => Response::AgentListAll {
-                workspaces: agents.list_all(),
             },
             Request::AgentCommands { commands } => {
                 ensure!(commands.len() <= 256, "too many agent commands");

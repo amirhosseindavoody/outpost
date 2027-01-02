@@ -32,7 +32,7 @@ The places, the folded views, their heights and the second sidebar's width belon
 
 ## Workspaces
 
-Every saved workspace, one row each; the one on screen is marked. Press a row to switch the window to it. Once a folder of another machine is among them, the rows stand under their machines, each with a dot that says whether it is connected. Pointing at a machine shows `+`, which [opens another folder](../concepts/workspaces-and-hosts.md#opening-a-folder) there, and `×`, which takes the machine and its folders off the list; pointing at a row shows its buttons to edit or remove it. The same acts, and **Copy the path**, are in the menu of the right button. `+` in the header asks for the machine first. A row whose folder is being opened pulses.
+Every saved workspace, one row each; the one on screen is marked. Press a row to switch the window to it. Once a folder of another machine is among them, the rows stand under their machines, each with a dot that says whether it is connected. Pointing at a machine shows `+`, which [opens another folder](../concepts/workspaces-and-hosts.md#opening-a-folder) there, and `×`, which takes the machine and its folders off the list; pointing at a row shows its buttons to edit or remove it. The same acts, and **Copy the path**, are in the menu of the right button. `+` in the header asks for the machine first. A row whose folder is being opened pulses, and one whose agents wait for you or work has a dot.
 
 It is the same list as in the project menu at the top left, which also has the Git worktrees. See [workspaces and hosts](../concepts/workspaces-and-hosts.md#the-workspace-rail).
 
@@ -58,7 +58,8 @@ The workspace's files with Git colors, a filter box, a Markdown contents list fo
 
 ![The Agents view with a session and its fork](../images/agent-fork-tree.png)
 
-- **Header**: **New session** (`+`), and "…", which chooses between this workspace's sessions, every session on the host grouped by workspace, and plain agent CLIs in terminals (**Terminal agents**). It also refreshes the list and opens the agent settings.
+- **Header**: **New session** (`+`), and "…", which chooses between the sessions of all workspaces, only this one's, and plain agent CLIs in terminals (**Terminal agents**). It also refreshes the list and opens the agent settings.
+- The sessions of every workspace on every connected machine are here: those that wait for you on top, then a group for each workspace, the open one first. See [sessions in other workspaces](../behavior/agents.md#sessions-in-other-workspaces).
 - Each row shows the session's title, a dot for its state, and when it last changed; it says so in words when a session waits for you or failed. Point at a row for its state, agent and workspace, and for the button that ends it. Forks sit under their parent with guide lines; the arrow beside a session folds its forks. Click a row to open the session in the dock.
 
 See [Agent Manager](agent-manager.md).

@@ -367,16 +367,7 @@ impl Client {
     /// A connection to the daemon that has `target`. With `open` it asks for
     /// that workspace in the same breath, and the answer to it is still to read.
     fn daemon(target: &Target, user: Option<&str>, open: Option<&str>) -> Result<Self> {
-        let place = match target {
-            Target::Local(_) => None,
-            Target::Ssh { host, .. } => Some(Place::Host(host.clone())),
-            Target::Container { container, .. } => {
-                validate_container_name(container)?;
-                let user = user.filter(|user| !user.is_empty());
-                user.map(validate_container_user).transpose()?;
-                Some(Place::Container { name: container.clone(), user: user.map(str::to_owned) })
-            }
-        };
+        let place = Self::place(target, user)?;
         let mut client = match &place {
             None => Self::local()?,
             Some(place) => Self::channel(machine::channel(place)?),
@@ -389,6 +380,32 @@ impl Client {
             machine::forget(place);
         }
         greeted.map(|()| client)
+    }
+
+    /// The machine of `target`, or `None` for this computer.
+    fn place(target: &Target, user: Option<&str>) -> Result<Option<Place>> {
+        Ok(match target {
+            Target::Local(_) => None,
+            Target::Ssh { host, .. } => Some(Place::Host(host.clone())),
+            Target::Container { container, .. } => {
+                validate_container_name(container)?;
+                let user = user.filter(|user| !user.is_empty());
+                user.map(validate_container_user).transpose()?;
+                Some(Place::Container { name: container.clone(), user: user.map(str::to_owned) })
+            }
+        })
+    }
+
+    /// A connection without a workspace to the machine of `target`, over what
+    /// leads there already. `None` when nothing does: it starts no daemon, asks
+    /// no password and waits for nobody who connects.
+    pub fn connect_if_there(target: &Target) -> Result<Option<Self>> {
+        let user = container_remote_user();
+        match Self::place(target, user.as_deref())? {
+            None => Self::try_connect_existing_local(),
+            Some(place) if machine::is_connected(&place) => Self::daemon(target, user.as_deref(), None).map(Some),
+            Some(_) => Ok(None),
+        }
     }
 
     pub fn try_connect_existing_local() -> Result<Option<Self>> {
