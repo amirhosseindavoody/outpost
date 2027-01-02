@@ -464,12 +464,17 @@ impl Client {
         Self::daemon(&Target::Container { container: container.to_owned(), path: ".".into() }, user, &[])
     }
 
-    /// Greets the daemon and, with `open`, asks for a workspace without waiting
+    /// Greets the daemon and, with `first`, asks for a workspace without waiting
     /// for its answer, which saves a round trip to another computer.
     fn handshake(&mut self, target: &Target, first: &[Request]) -> Result<()> {
+        // On this computer the daemon from before an update may still run. It
+        // hangs up after its answer, and Windows throws that answer away when
+        // requests are left unread. There is no round trip to save here either.
+        let ahead = if matches!(target, Target::Local(_)) { 0 } else { first.len() };
+        let (ahead, after) = first.split_at(ahead);
         let mut greet = || -> Result<Response> {
             self.send(&Request::Hello { version: VERSION })?;
-            for request in first {
+            for request in ahead {
                 // A daemon of another version hangs up after its answer.
                 let _ = self.send(request);
             }
@@ -490,7 +495,7 @@ impl Client {
         if version != VERSION {
             return Err(OtherProtocol(version).into());
         }
-        Ok(())
+        after.iter().try_for_each(|request| self.send(request))
     }
 
     fn new(

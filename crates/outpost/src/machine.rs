@@ -225,4 +225,27 @@ mod tests {
         let error = start(&lab, sh("echo Connection refused >&2; exit 255")).err().unwrap();
         assert!(!error.is::<NoDaemon>() && error.to_string().contains("Connection refused"), "{error}");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn asks_a_daemon_of_this_computer_for_nothing_before_it_answers() {
+        use crate::{Client, OtherProtocol, Target};
+        use outpost_protocol::{Request, Response, VERSION, read_frame, write_frame};
+        use std::time::Duration;
+
+        let other = Target::Ssh { host: "lab".into(), path: "/w".into() };
+        for (target, ahead) in [(Target::Local("/w".into()), false), (other, true)] {
+            let (near, mut far) = std::os::unix::net::UnixStream::pair().unwrap();
+            let open = || Request::Open { path: "/w".into() };
+            let daemon = std::thread::spawn(move || {
+                assert_eq!(read_frame(&mut far).unwrap(), Some(Request::Hello { version: VERSION }));
+                far.set_read_timeout(Some(Duration::from_millis(if ahead { 10_000 } else { 200 }))).unwrap();
+                assert_eq!(read_frame(&mut far).ok().flatten(), ahead.then(open));
+                write_frame(&mut far, &Response::Hello { version: VERSION - 1 }).unwrap();
+            });
+            let error = Client::socket(near).unwrap().handshake(&target, &[open()]).unwrap_err();
+            assert!(error.is::<OtherProtocol>(), "{error:#}");
+            daemon.join().unwrap();
+        }
+    }
 }
