@@ -43,7 +43,7 @@ The first time, outpost installs its daemon on the host. No other steps are nece
 | The passphrase of your SSH key | Type the passphrase of the key file. |
 | A one-time code, or something else | Type what the host wants. |
 
-outpost keeps a password or a passphrase until the window closes. It does not write them to the disk. outpost asks for a one-time code again for each connection, and a window uses some connections at the same time. Thus an SSH key is better for these hosts.
+outpost keeps a password or a passphrase until the window closes. It does not write them to the disk. A window uses one connection for each host, for all the folders on it. Thus outpost asks for a one-time code one time, and again after the connection stops.
 
 If the key of a host changes, outpost does not connect. It shows which line of your `known_hosts` file has the old key.
 

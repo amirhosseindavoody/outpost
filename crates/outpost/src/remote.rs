@@ -1,5 +1,6 @@
 //! Automatic installation of the daemon on a Linux, macOS or Windows computer.
 
+use crate::machine::Place;
 use crate::windows_host;
 use anyhow::{Context, Result, bail, ensure};
 use outpost_protocol::local::background;
@@ -307,7 +308,7 @@ fn finish(host: &str, mut command: Command) -> Result<String> {
 
 /// OpenSSH did not get to the host, or the host did not let it in.
 #[derive(Debug)]
-struct Unreachable(String);
+pub(crate) struct Unreachable(String);
 
 impl std::fmt::Display for Unreachable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -322,7 +323,7 @@ impl std::error::Error for Unreachable {}
 const CANCELED: &str = "the connection was canceled";
 
 /// Why OpenSSH, which `told` this, did not connect to `host`.
-fn unreachable(host: &str, told: &str) -> Unreachable {
+pub(crate) fn unreachable(host: &str, told: &str) -> Unreachable {
     if crate::ask::canceled(host) {
         return Unreachable(CANCELED.into());
     }
@@ -456,6 +457,18 @@ pub fn stop_here(daemon: &RunningDaemon) -> Result<()> {
 pub fn prepare(host: &str, approved: Option<&RunningDaemon>) -> Result<Preparation> {
     // Use the same validation as user-provided SSH targets.
     super::Target::ssh(host, ".".into())?;
+    if approved.is_none() {
+        // Mostly the right daemon is there, and then this connection is all it takes.
+        match crate::machine::greeting(&Place::Host(host.to_owned())) {
+            Ok(greeting) if greeting.installed == expected_version() && greeting.running == expected_version() => {
+                return Ok(Preparation::Ready);
+            }
+            Err(error) if error.is::<Unreachable>() => return Err(error),
+            _ => {}
+        }
+    }
+    // What is installed or stopped below is no longer what it leads to.
+    crate::machine::disconnect(host);
     let probe = look(host)?;
     if probe.installed_version == expected_version()
         && probe

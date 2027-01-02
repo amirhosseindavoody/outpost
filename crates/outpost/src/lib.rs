@@ -4,6 +4,7 @@ pub mod ask;
 pub mod desktop;
 pub mod devcontainer;
 pub mod hosts;
+pub mod machine;
 #[cfg(all(test, unix))]
 #[path = "../../outpostd/tests/support/program.rs"]
 mod program;
@@ -18,6 +19,8 @@ mod windows_host;
 pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 use anyhow::{Context, Result, bail, ensure};
+use machine::Place;
+use outpost_protocol::mux::Channel;
 use outpost_protocol::{
     ClientCommand, Entry, PackageInfo, Request, Response, StreamEvent, VERSION, read_frame,
     write_frame,
@@ -27,7 +30,7 @@ use std::fmt;
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Child, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -340,8 +343,7 @@ pub fn container_remote_user() -> Option<String> {
 pub struct Client {
     input: BufReader<Box<dyn Read + Send>>,
     output: Box<dyn Write + Send>,
-    child: Option<Child>,
-    /// Ends a socket connection whose halves are separate handles.
+    /// Ends the connection, whose halves are separate handles.
     shutdown: Option<Box<dyn FnOnce() + Send>>,
     root: String,
 }
@@ -349,25 +351,43 @@ pub struct Client {
 impl Client {
     pub fn connect(target: Target) -> Result<Self> {
         let target = target.absolute()?;
-        let (mut client, path) = match &target {
-            Target::Local(path) => (
-                Self::local()?,
-                path.to_str().context("workspace path must be UTF-8")?,
-            ),
-            Target::Ssh { host, path } => (Self::connect_daemon_ssh(host)?, path.as_str()),
-            Target::Container { container, path } => {
-                let user = container_remote_user();
-                (Self::container(container, user.as_deref())?, path.as_str())
-            }
+        let path = match &target {
+            Target::Local(path) => path.to_str().context("workspace path must be UTF-8")?,
+            Target::Ssh { path, .. } | Target::Container { path, .. } => path,
         };
-        if target.ssh_host().is_none() {
-            client.handshake(&target)?;
-        }
-        let Response::Opened { root } = client.request(Request::Open { path: path.into() })? else {
+        let mut client = Self::daemon(&target, container_remote_user().as_deref(), Some(path))?;
+        let Response::Opened { root } = client.answer()? else {
             bail!("unexpected workspace response")
         };
         client.root = root;
         Ok(client)
+    }
+
+    /// A connection to the daemon that has `target`. With `open` it asks for
+    /// that workspace in the same breath, and the answer to it is still to read.
+    fn daemon(target: &Target, user: Option<&str>, open: Option<&str>) -> Result<Self> {
+        let place = match target {
+            Target::Local(_) => None,
+            Target::Ssh { host, .. } => Some(Place::Host(host.clone())),
+            Target::Container { container, .. } => {
+                validate_container_name(container)?;
+                let user = user.filter(|user| !user.is_empty());
+                user.map(validate_container_user).transpose()?;
+                Some(Place::Container { name: container.clone(), user: user.map(str::to_owned) })
+            }
+        };
+        let mut client = match &place {
+            None => Self::local()?,
+            Some(place) => Self::channel(machine::channel(place)?),
+        };
+        let greeted = client.handshake(target, open);
+        if greeted.is_err()
+            && let Some(place) = &place
+        {
+            // The next try finds out what runs there now.
+            machine::forget(place);
+        }
+        greeted.map(|()| client)
     }
 
     pub fn try_connect_existing_local() -> Result<Option<Self>> {
@@ -388,7 +408,7 @@ impl Client {
             Err(error) => return Err(error).context("connect to running outpostd"),
         };
         let mut client = Self::socket(stream)?;
-        client.handshake(&Target::Local(PathBuf::from(".")))?;
+        client.handshake(&Target::Local(PathBuf::from(".")), None)?;
         Ok(Some(client))
     }
 
@@ -398,49 +418,37 @@ impl Client {
     }
 
     pub fn connect_daemon_local() -> Result<Self> {
-        let mut client = Self::local()?;
-        client.handshake(&Target::Local(PathBuf::from(".")))?;
-        Ok(client)
+        Self::daemon(&Target::Local(PathBuf::from(".")), None, None)
     }
 
     pub fn connect_daemon_ssh(host: &str) -> Result<Self> {
-        let target = Target::Ssh {
-            host: host.into(),
-            path: ".".into(),
-        };
-        let mut client = Self::ssh(host)?;
-        match client.handshake(&target) {
-            // The host may run Windows, which nothing asked it about yet.
-            Err(_) if !hosts::known_windows(host) && hosts::is_windows(host) => {
-                client = Self::ssh(host)?;
-                client.handshake(&target)?;
-            }
-            told => told?,
-        }
-        Ok(client)
+        Self::daemon(&Target::Ssh { host: host.into(), path: ".".into() }, None, None)
     }
 
     pub fn connect_daemon_container(container: &str, user: Option<&str>) -> Result<Self> {
-        let mut client = Self::container(container, user)?;
-        client.handshake(&Target::Container {
-            container: container.to_owned(),
-            path: ".".into(),
-        })?;
-        Ok(client)
+        Self::daemon(&Target::Container { container: container.to_owned(), path: ".".into() }, user, None)
     }
 
-    fn handshake(&mut self, target: &Target) -> Result<()> {
-        let hello = self
-            .request(Request::Hello { version: VERSION })
-            .with_context(|| match target {
-                Target::Local(_) => "handshake with local outpostd".to_owned(),
-                Target::Ssh { host, .. } => {
-                    format!("handshake with outpostd over SSH to {host}")
-                }
-                Target::Container { container, .. } => {
-                    format!("handshake with outpostd in container {container}")
-                }
-            })?;
+    /// Greets the daemon and, with `open`, asks for a workspace without waiting
+    /// for its answer, which saves a round trip to another computer.
+    fn handshake(&mut self, target: &Target, open: Option<&str>) -> Result<()> {
+        let mut greet = || -> Result<Response> {
+            self.send(&Request::Hello { version: VERSION })?;
+            if let Some(path) = open {
+                // A daemon of another version hangs up after its answer.
+                let _ = self.send(&Request::Open { path: path.into() });
+            }
+            self.answer()
+        };
+        let hello = greet().with_context(|| match target {
+            Target::Local(_) => "handshake with local outpostd".to_owned(),
+            Target::Ssh { host, .. } => {
+                format!("handshake with outpostd over SSH to {host}")
+            }
+            Target::Container { container, .. } => {
+                format!("handshake with outpostd in container {container}")
+            }
+        })?;
         let Response::Hello { version } = hello else {
             bail!("unexpected handshake response")
         };
@@ -453,24 +461,26 @@ impl Client {
     fn new(
         input: impl Read + Send + 'static,
         output: impl Write + Send + 'static,
-        child: Option<Child>,
+        shutdown: impl FnOnce() + Send + 'static,
     ) -> Self {
         Self {
             input: BufReader::new(Box::new(input)),
             output: Box::new(output),
-            child,
-            shutdown: None,
+            shutdown: Some(Box::new(shutdown)),
             root: String::new(),
         }
     }
 
     fn socket(stream: outpost_protocol::local::Stream) -> Result<Self> {
         let closer = stream.try_clone()?;
-        let mut client = Self::new(stream.try_clone()?, stream, None);
-        client.shutdown = Some(Box::new(move || {
+        Ok(Self::new(stream.try_clone()?, stream, move || {
             let _ = closer.shutdown(std::net::Shutdown::Both);
-        }));
-        Ok(client)
+        }))
+    }
+
+    fn channel(channel: Channel) -> Self {
+        let closer = channel.clone();
+        Self::new(channel.clone(), channel, move || closer.close())
     }
 
     fn local() -> Result<Self> {
@@ -481,46 +491,6 @@ impl Client {
             "connect to or start outpostd (build it alongside outpost or set OUTPOST_DAEMON)",
         )?;
         Self::socket(stream)
-    }
-
-    fn ssh(host: &str) -> Result<Self> {
-        let mut command = if hosts::known_windows(host) {
-            hosts::remote(host, windows_host::STDIO)
-        } else {
-            hosts::shell(
-                host,
-                r#"if [ -x "$HOME/.local/share/outpost/bin/outpostd" ]; then exec "$HOME/.local/share/outpost/bin/outpostd" --stdio; else exec outpostd --stdio; fi"#,
-            )
-        };
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .with_context(|| format!("start {}", if hosts::distribution(host).is_some() { "wsl.exe" } else { "the OpenSSH client" }))?;
-        let input = child.stdout.take().unwrap();
-        let output = child.stdin.take().unwrap();
-        Ok(Self::new(input, output, Some(child)))
-    }
-
-    pub fn container(container: &str, user: Option<&str>) -> Result<Self> {
-        validate_container_name(container)?;
-        let user = user.filter(|value| !value.is_empty());
-        if let Some(user) = user {
-            validate_container_user(user)?;
-        }
-        let binary = container_daemon_binary()?;
-        install_container_daemon(container, &binary)?;
-        let args = container_stdio_args(container, user);
-        let mut command = outpost_protocol::local::command(devcontainer::docker_program());
-        let mut child = command
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .with_context(|| format!("launch outpostd in container {container}"))?;
-        let input = child.stdout.take().context("open container stdout")?;
-        let output = child.stdin.take().context("open container stdin")?;
-        Ok(Self::new(input, output, Some(child)))
     }
 
     pub fn root(&self) -> &str {
@@ -631,10 +601,7 @@ impl Client {
         }
         let input = std::mem::replace(&mut self.input, BufReader::new(Box::new(std::io::empty())));
         let output = std::mem::replace(&mut self.output, Box::new(std::io::sink()));
-        let closer = Closer {
-            child: self.child.take(),
-            shutdown: self.shutdown.take(),
-        };
+        let closer = Closer(self.shutdown.take());
         Ok((
             EventSender {
                 output,
@@ -656,13 +623,15 @@ impl Client {
     }
 
     pub fn request(&mut self, request: Request) -> Result<Response> {
-        write_frame(&mut self.output, &request)
-            .map_err(|error| RequestError::Transport(error.into()))?;
-        let response = read_frame(&mut self.input)
-            .map_err(|error| RequestError::Transport(error.into()))?
-            .ok_or_else(|| {
-                RequestError::Transport(anyhow::anyhow!("outpostd closed the connection"))
-            })?;
+        self.send(&request)?;
+        self.answer()
+    }
+
+    /// The daemon's answer to the oldest request without one.
+    fn answer(&mut self) -> Result<Response> {
+        let response = self.next_response()?.ok_or_else(|| {
+            RequestError::Transport(anyhow::anyhow!("outpostd closed the connection"))
+        })?;
         match response {
             Response::Error { message } => Err(RequestError::Daemon(message).into()),
             response => Ok(response),
@@ -725,26 +694,17 @@ pub fn restart_ssh_daemon(host: &str) -> Result<DaemonStatusInfo> {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.child {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        drop(Closer(self.shutdown.take()));
     }
 }
 
-struct Closer {
-    child: Option<Child>,
-    shutdown: Option<Box<dyn FnOnce() + Send>>,
-}
+/// Ends a connection when it goes away.
+struct Closer(Option<Box<dyn FnOnce() + Send>>);
 
 impl Drop for Closer {
     fn drop(&mut self) {
-        if let Some(shutdown) = self.shutdown.take() {
+        if let Some(shutdown) = self.0.take() {
             shutdown();
-        }
-        if let Some(child) = &mut self.child {
-            let _ = child.kill();
-            let _ = child.wait();
         }
     }
 }
@@ -832,8 +792,16 @@ fn container_stdio_args(container: &str, user: Option<&str>) -> Vec<String> {
     }
     args.push(container.to_owned());
     args.push(CONTAINER_DAEMON_PATH.to_owned());
-    args.push("--stdio".to_owned());
+    args.push("--multiplex".to_owned());
     args
+}
+
+/// `docker exec` of the daemon in `container`, which gets it first if it has none.
+fn container_command(container: &str, user: Option<&str>) -> Result<Command> {
+    install_container_daemon(container, &container_daemon_binary()?)?;
+    let mut command = outpost_protocol::local::command(devcontainer::docker_program());
+    command.args(container_stdio_args(container, user));
+    Ok(command)
 }
 
 fn container_mkdir_args(container: &str) -> Vec<String> {
@@ -1126,7 +1094,7 @@ mod tests {
                 "dev".to_owned(),
                 "app".to_owned(),
                 "/tmp/.outpost/bin/outpostd".to_owned(),
-                "--stdio".to_owned(),
+                "--multiplex".to_owned(),
             ]
         );
         assert_eq!(
@@ -1136,7 +1104,7 @@ mod tests {
                 "-i".to_owned(),
                 "app".to_owned(),
                 "/tmp/.outpost/bin/outpostd".to_owned(),
-                "--stdio".to_owned(),
+                "--multiplex".to_owned(),
             ]
         );
         assert_eq!(

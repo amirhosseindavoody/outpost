@@ -6,6 +6,7 @@ mod agent;
 mod agent_setup;
 mod archive;
 mod blocks;
+mod bridge;
 mod buffer;
 mod checkpoint;
 mod bus;
@@ -61,21 +62,18 @@ fn main() -> anyhow::Result<()> {
         [] => listen(),
         [flag] if flag == "--socket" => listen(),
         [flag] if flag == "--stdio" => server::stdio(),
+        [flag] if flag == "--multiplex" => bridge::main(),
         [flag] if flag == "--version" => {
-            println!(
-                "outpostd {} (protocol {})",
-                env!("CARGO_PKG_VERSION"),
-                outpost_protocol::VERSION
-            );
+            println!("{}", bridge::version(env!("CARGO_PKG_VERSION"), outpost_protocol::VERSION));
             Ok(())
         }
         [flag] if flag == "--help" => {
             println!(
-                "Usage: outpostd [--socket | --stdio | --version]\n       outpostd open [--wait] <path[:line[:col]]>\n       outpostd run <action-id>\n       outpostd show [--title T]"
+                "Usage: outpostd [--socket | --stdio | --multiplex | --version]\n       outpostd open [--wait] <path[:line[:col]]>\n       outpostd run <action-id>\n       outpostd show [--title T]"
             );
             Ok(())
         }
-        _ => anyhow::bail!("usage: outpostd [--socket | --stdio | --version]"),
+        _ => anyhow::bail!("usage: outpostd [--socket | --stdio | --multiplex | --version]"),
     }
 }
 

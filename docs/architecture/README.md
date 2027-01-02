@@ -16,7 +16,7 @@ flowchart LR
     App --- Native
   end
   subgraph Host["Workspace host (Linux)"]
-    Gateway["outpostd --stdio<br/>(SSH gateway)"]
+    Gateway["outpostd --multiplex<br/>(SSH gateway)"]
     Daemon["outpostd<br/>(one per user)"]
     Kids["shells, agents,<br/>language servers,<br/>package blocks"]
     CLI["outpost CLI<br/>in a terminal"]
@@ -25,7 +25,7 @@ flowchart LR
     CLI --> Daemon
   end
   Native -- "Unix socket (local)" --> Daemon
-  Native -- "ssh … outpostd --stdio" --> Gateway
+  Native -- "ssh … outpostd --multiplex" --> Gateway
 ```
 
 ## Who owns what
@@ -42,7 +42,7 @@ The app keeps what only a window needs: tab order, splits, the sidebar width, sc
 
 ## One daemon per user
 
-On a host, every client of one user shares one `outpostd`. The first client starts it; the rest attach. A lock file held for the daemon's whole life makes that safe when two clients start at once. The daemon serves many connections at a time, and each connection has one open workspace (a root folder) at a time.
+On a host, every client of one user shares one `outpostd`. The first client starts it; the rest attach. A lock file held for the daemon's whole life makes that safe when two clients start at once. The daemon serves many connections at a time, and each connection has one open workspace (a root folder) at a time. Many connections to one machine [share one `ssh`](connections.md#one-connection-per-machine).
 
 ## Read next
 

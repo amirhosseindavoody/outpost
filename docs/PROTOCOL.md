@@ -1,12 +1,28 @@
-# Protocol v62
+# Protocol v63
 
-The CLI and the desktop bridge speak the same protocol over a Unix socket or over standard input and output. SSH starts the installed `outpostd --stdio`, which relays frames to the private daemon socket. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
+The CLI and the desktop bridge speak the same protocol over a Unix socket or through a program that leads to another computer. SSH starts the installed `outpostd --multiplex`, which carries many connections to the private daemon socket (see [Many connections through one pipe](#many-connections-through-one-pipe)). `outpostd --stdio` carries a single one over standard input and output. SSH also accepts a matching daemon on the remote PATH. The client probes and installs or upgrades the executable before it opens the protocol stream.
 
 SSH does not allocate its own terminal. The client sends the remote workspace path in a frame. The gateway uses stdout for frames and stderr for errors.
 
+## Many connections through one pipe
+
+`outpostd --multiplex` first prints one line: `outpostd-multiplex ` and a JSON object with `installed` (its own version, as `outpostd --version` prints it) and `running` (the daemon's). The client skips what a login shell prints before that line. Then both sides send frames of their own kind, which are not JSON: a kind (one byte), a channel (`u32`) and a size (`u32`), both big endian.
+
+| Kind | Meaning |
+| --- | --- |
+| 1, open | The client opens the channel, which the gateway joins to a new connection to the daemon's socket. There is no answer, so the first bytes may follow at once. |
+| 2, data | That many bytes of the channel follow. |
+| 3, close | The sender sends and reads nothing more on the channel. |
+| 4, credit | The receiver read that many bytes. At most 512 KiB of a channel may be sent and not read. |
+| 5, ping and 6, pong | The client asks after 15 seconds of silence, and ends the pipe when 25 more bring no answer. |
+
+Each side sends the channels' data in turns of at most 16 KiB. What a channel carries is the protocol below, byte for byte.
+
+## Frames and requests
+
 A frame starts with a four-byte unsigned big-endian length, followed by that many bytes of UTF-8 JSON. Frame lengths are 1 byte through 8 MiB. EOF between frames closes the stream. An incomplete header or body is an error. Bytes, such as terminal input and output, travel as a standard base64 string.
 
-The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":62}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
+The client sends one request at a time and receives one reply before it sends the next request. A connection that subscribes to events stops following this rule. See [Event stream](#event-stream). The first request must be `{"type":"hello","version":63}`. The daemon replies with its own version and closes the stream on a mismatch. Later operation errors return `{"type":"error","message":"…"}` and leave the stream open.
 
 | Request type | Fields | Response type and fields |
 | --- | --- | --- |

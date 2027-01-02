@@ -26,6 +26,14 @@ Why outpost is built the way it is. Each entry gives the choice, the reason, and
 
 **Cost:** two code paths (the app still falls back to polling for an older native module). See [the protocol](protocol.md#the-event-stream).
 
+## One SSH connection per machine
+
+**Choice:** one `ssh` per machine carries all connections of the window to the daemon there, as channels with their own flow control. Requests don't name a workspace; each connection still has one.
+
+**Why:** a login costs several round trips and sometimes a code from a phone, and every switch of the workspace needed three. Channels keep what separate connections gave: a slow request holds up no other. OpenSSH can share a connection too (`ControlMaster`), but not on Windows, and not for WSL or Docker.
+
+**Cost:** outpost has its own flow control, and when the one connection breaks, every workspace of that machine reconnects.
+
 ## The host watches its own folders
 
 **Choice:** the daemon watches the workspace where it is stored and pushes what changed; the window reads again only that. Nothing in the window asks on a timer whether files changed.

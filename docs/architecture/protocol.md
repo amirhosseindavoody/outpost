@@ -6,13 +6,13 @@ The CLI, the desktop app and the SSH gateway all speak one protocol. This page e
 
 A frame is a 4-byte big-endian length followed by that many bytes of UTF-8 JSON, from 1 byte to 8 MiB. Binary data, such as terminal bytes, travels as base64. End of file between frames closes the stream; a short header or body is an error.
 
-The same frames travel over the Unix socket and over `ssh … outpostd --stdio`.
+The same frames travel over the Unix socket and to another computer, where [one connection carries many](connections.md#one-connection-per-machine).
 
 ## Handshake
 
 The first frame must be `{"type":"hello","version":N}`. The daemon answers with its own version and closes the stream if they differ. That strict check is why the app installs a matching daemon on SSH hosts before it connects (see [connections](connections.md#ssh)).
 
-Next comes `open` with a path, which sets the connection's workspace. Most requests need an open workspace; daemon configuration and agent setup requests don't.
+Next comes `open` with a path, which sets the connection's workspace. The client library sends both frames at once, so that a connection to another computer costs one round trip. Most requests need an open workspace; daemon configuration and agent setup requests don't.
 
 ## Requests
 
