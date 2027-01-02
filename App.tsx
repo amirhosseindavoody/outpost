@@ -1138,10 +1138,9 @@ function WorkspaceWindow({ loaded, self }: { loaded: Workspaces; self: LoadedWor
   }
 
   function removeWorkspace(index: number) {
-    const list = workspaces();
-    const item = list[index];
+    const item = workspaces()[index];
     if (!item || isActiveWorkspaceItem(item)) return;
-    workspaces.set(list.filter((_, idx) => idx !== index));
+    workspaces.set(workspaces().filter((_, idx) => idx !== index));
     void loaded.forget(item.target).catch(reportError);
     if (editingWorkspace() === index) workspaceForm.set(false);
   }
