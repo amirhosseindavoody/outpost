@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use outpost_protocol::{
-    BufferRefreshAction, BufferRevision, ClientCommand, EntryKind, GitDiffRef,
+    BufferRefreshAction, BufferRevision, ClientCommand, EntryKind, Folder, GitDiffRef,
     GitHunkAction, LargeOp, LspFeature, LspPosition, LspServerAction, LspServerState, PtyStatus,
     Request, Response, TerminalSize, TrustChoice, VERSION, WorkspaceEditKind, read_frame,
     write_frame,
@@ -355,6 +355,25 @@ fn terminals_reach_the_window_with_the_outpost_command() {
         .unwrap();
     assert!(!wrong.status.success());
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("outpost open"));
+}
+
+#[test]
+fn folders_are_browsed_before_a_workspace_is_open() {
+    let daemon = Daemon::start(None);
+    let workspace = daemon.workspace();
+    fs::create_dir_all(workspace.join("boats/.git")).unwrap();
+    fs::write(workspace.join("secret.txt"), "").unwrap();
+    let mut client = daemon.stdio();
+    client.request(Request::Hello { version: VERSION });
+    let found = match client.request(Request::Browse { path: workspace.to_str().unwrap().into() }) {
+        Response::Folders(found) => found,
+        other => panic!("expected folders, not {other:?}"),
+    };
+    assert_eq!(found.folders, [Folder { name: "boats".into(), repository: true }]);
+    let missing = client.request(Request::Browse { path: workspace.join("none").to_str().unwrap().into() });
+    assert!(matches!(missing, Response::Error { .. }));
+    // It opened nothing.
+    assert!(matches!(client.request(Request::List { path: ".".into() }), Response::Error { .. }));
 }
 
 #[test]

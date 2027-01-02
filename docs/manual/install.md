@@ -69,12 +69,11 @@ To open the folder that you used last, start outpost from the menu of your syste
 
 To open a different folder from the window:
 
-1. Click the name of the folder at the top left of the window.
-2. Click **Add workspace** (the plus symbol).
-3. Type a name for the workspace.
-4. Type the path of the folder.
-5. Click **Save**.
-6. Click the new workspace in the list.
+1. Press <kbd>Ctrl+O</kbd>.
+2. Type a part of the name of a folder, or click a folder to go into it.
+3. When you are in the correct folder, press <kbd>Enter</kbd>.
+
+See [Open a folder from the window](workspaces.md#open-a-folder-from-the-window).
 
 ## Set up outpost
 

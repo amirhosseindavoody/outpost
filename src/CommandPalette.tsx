@@ -8,6 +8,7 @@ import { rtlLabel, t } from "./i18n";
 import { colors, fontSize, layout, space } from "./theme";
 import { Kbd, PanelFrame, PanelRow, Scrim } from "./ui";
 import { px } from "./uiScale";
+import { fuzzy } from "./fuzzy";
 
 export type PaletteMode = "commands" | "themes" | "languages" | "displayLanguages" | "branches" | "files" | "search" | "documentSymbols" | "workspaceSymbols";
 export type Command = {
@@ -72,17 +73,6 @@ const modeIcon: Record<PaletteMode, IconName> = {
   documentSymbols: "code",
   workspaceSymbols: "search",
 };
-
-function fuzzy(value: string, query: string) {
-  const text = value.toLowerCase();
-  let offset = 0;
-  for (const character of query.toLowerCase()) {
-    const found = text.indexOf(character, offset);
-    if (found === -1) return false;
-    offset = found + character.length;
-  }
-  return true;
-}
 
 /** Match the visible title or the English title so translated palettes keep English search. */
 export function commandMatchesQuery(command: { label: string; english?: string }, query: string): boolean {

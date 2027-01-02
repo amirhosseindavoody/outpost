@@ -2863,11 +2863,8 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.press("id:project-switcher");
   await app.waitFor("id:workspace-add");
   await app.press("id:workspace-add");
-  await app.type("id:workspace-name", "Other");
-  await app.type("id:workspace-target", "/home/dev/other");
-  await app.press("id:workspace-save");
-  await app.waitFor("id:workspace-select-Other");
-  await app.press("id:workspace-select-Other");
+  await app.type("id:folder-picker-input", "/home/dev/other");
+  await app.press("id:folder-picker-target");
   await app.waitUntil(() => folders.opened.at(-1) === "/home/dev/other");
   await app.waitFor("id:dashboard");
   await app.press("id:entry-README.md");
@@ -2904,8 +2901,8 @@ test("switches named workspaces, edits names and roots, and scopes state per tar
   await app.press("id:project-switcher");
   await app.waitFor("id:workspace-rail");
   expect(app.shows("id:workspace-remove-Main")).toBe(false);
-  await app.press("id:workspace-remove-Other");
-  await app.waitUntil(() => !app.shows("id:workspace-select-Other"));
+  await app.press("id:workspace-remove-other");
+  await app.waitUntil(() => !app.shows("id:workspace-select-other"));
 });
 
 test("shows Athas status bar metrics, toggles sidebar, and colors git-changed explorer entries", async () => {
@@ -6018,11 +6015,8 @@ test("the dashboard drops the previous workspace's git info after a switch", asy
 
   await app.waitFor("id:workspace-add");
   await app.press("id:workspace-add");
-  await app.type("id:workspace-name", "Plain");
-  await app.type("id:workspace-target", "/home/dev/plain");
-  await app.press("id:workspace-save");
-  await app.waitFor("id:workspace-select-Plain");
-  await app.press("id:workspace-select-Plain");
+  await app.type("id:folder-picker-input", "/home/dev/plain");
+  await app.press("id:folder-picker-target");
   await app.waitUntil(() => currentTarget === "/home/dev/plain");
   await app.waitUntil(() => !app.shows("id:status-branch"));
   expect(app.texts()).not.toContain("topic");

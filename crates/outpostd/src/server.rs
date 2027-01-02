@@ -844,9 +844,8 @@ impl Session {
                 self.workspace = Some(workspace);
                 Response::Opened { root }
             }
-            Request::List { path } => Response::Listed {
-                entries: self.workspace()?.list(&path)?,
-            },
+            Request::Browse { path } => Response::Folders(crate::browse::browse(&path)?),
+            Request::List { path } => Response::Listed { entries: self.workspace()?.list(&path)? },
             Request::ListMany { paths } => {
                 let workspace = self.workspace()?;
                 Response::ListedMany {

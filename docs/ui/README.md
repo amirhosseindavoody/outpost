@@ -41,7 +41,7 @@ A blocked workspace also shows a banner above the dock with **Trust**, **Restric
 
 ## Before a workspace opens
 
-While the window connects, it shows **Opening workspace…**; if the connection fails it shows **Retry connection**. With nothing open in the dock, the **dashboard** shows the workspace's name, recent files, [run configurations](terminal.md#run-configurations), code tours and shortcuts.
+While the window connects, it shows **Opening workspace…**; if the connection fails it shows **Retry connection** and **Open another folder**. With nothing open in the dock, the **dashboard** shows the workspace's name, recent files, [run configurations](terminal.md#run-configurations), code tours and shortcuts.
 
 ![The dashboard of a restricted workspace](../images/ui-trust-restricted.png)
 

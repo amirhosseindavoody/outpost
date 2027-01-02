@@ -49,10 +49,10 @@ A number on **Source Control** is the number of changed files. A dot on **Agents
 
 ## Go to a different workspace
 
-The second sidebar is at the right edge of the window. It shows all your workspaces. The name of the host is at the right of a remote workspace.
+The second sidebar is at the right edge of the window. It shows all your workspaces. If some are on a different computer, they are in groups, one for each computer.
 
 - Click a workspace to open it in this window.
-- Click **Add workspace** (the plus sign) to add a workspace.
+- Click **Add workspace** (the plus sign) to [open a folder](workspaces.md#open-a-folder-from-the-window) on your computer or on a different one.
 - Point at a workspace to see the buttons that edit it or remove it from the list.
 
 Press <kbd>Ctrl+Alt+B</kbd> to show or hide the second sidebar.

@@ -32,7 +32,9 @@ The places, the folded views, their heights and the second sidebar's width belon
 
 ## Workspaces
 
-Every saved workspace, one row each, with the name of its host beside it when that is not this computer; the open one is marked. Press a row to switch the window to it. `+` adds a workspace, and pointing at a row shows its buttons to edit or remove it. It is the same list as in the project menu at the top left, which also has the Git worktrees. See [workspaces and hosts](../concepts/workspaces-and-hosts.md#the-workspace-rail).
+Every saved workspace, one row each; the one on screen is marked. Press a row to switch the window to it. Once a folder of another machine is among them, the rows stand under their machines, each with a dot that says whether it is connected. Pointing at a machine shows `+`, which [opens another folder](../concepts/workspaces-and-hosts.md#opening-a-folder) there, and `×`, which takes the machine and its folders off the list; pointing at a row shows its buttons to edit or remove it. The same acts, and **Copy the path**, are in the menu of the right button. `+` in the header asks for the machine first. A row whose folder is being opened pulses.
+
+It is the same list as in the project menu at the top left, which also has the Git worktrees. See [workspaces and hosts](../concepts/workspaces-and-hosts.md#the-workspace-rail).
 
 ## Explorer
 

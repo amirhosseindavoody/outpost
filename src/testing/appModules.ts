@@ -67,6 +67,8 @@ export function modules() {
       "WindowHost.firstLaunch": false,
       "Releases.justUpdated": false,
       "Releases.latest": () => { throw new Error("no network"); },
+      "WindowHost.knownHosts": () => [],
+      "WindowHost.wslDistributions": () => [],
       "WindowHost.clientState": () => "{}",
       "WindowHost.clientStateUpdate": (json: string) => json,
       // One repository, around the workspace, that nobody has written in.

@@ -258,6 +258,8 @@ The palette also shows your [saved commands](terminal.md#save-a-command), the co
 
 | Command | Shortcut | ID |
 | --- | --- | --- |
+| Workspace: Open a folder | <kbd>Ctrl+O</kbd> | `open-folder` |
+| Workspace: Add a machine | | `add-machine` |
 | Workspace: Next | <kbd>Ctrl+Alt+Page Down</kbd> | `workspace-next` |
 | Workspace: Previous | <kbd>Ctrl+Alt+Page Up</kbd> | `workspace-previous` |
 

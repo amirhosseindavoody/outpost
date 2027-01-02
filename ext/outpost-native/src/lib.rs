@@ -4,6 +4,7 @@
 //! - `host`: the `WorkspaceHost` methods the UI calls,
 //! - `window`: the `WindowHost` methods, for what belongs to no workspace,
 //! - `connection`: the request connections to outpostd and opening a workspace,
+//! - `machines`: the machines to open folders on, and a look at their folders,
 //! - `edits`: the changes an editor reports, sent as they are,
 //! - `stream`: the pushed event stream for terminals and workspace events,
 //! - `config`: client-side state, configuration, theme and locale files,
@@ -24,6 +25,7 @@ mod edits;
 mod forward;
 mod host;
 mod keys;
+mod machines;
 mod mermaid;
 mod notices;
 mod paste;

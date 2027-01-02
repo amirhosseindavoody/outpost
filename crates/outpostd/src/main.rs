@@ -7,6 +7,7 @@ mod agent_setup;
 mod archive;
 mod blocks;
 mod bridge;
+mod browse;
 mod buffer;
 mod checkpoint;
 mod bus;

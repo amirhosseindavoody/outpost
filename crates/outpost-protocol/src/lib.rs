@@ -9,6 +9,8 @@ pub mod base64;
 pub mod blockcli;
 pub mod digest;
 mod documents;
+mod files;
+pub use files::*;
 mod large;
 pub use documents::*;
 pub use large::{LargeInfo, LargeOp, LargeText};
@@ -46,6 +48,11 @@ pub enum Request {
         version: u32,
     },
     Open {
+        path: String,
+    },
+    /// The folders in `path`, which is absolute or relative to the home
+    /// folder. It needs no open workspace.
+    Browse {
         path: String,
     },
     List {
@@ -919,56 +926,6 @@ pub struct WorkspaceEditBufferUpdate {
     pub lossy: bool,
 }
 
-/// The most `FsReadRange` returns in one reply.
-pub const FS_RANGE_LIMIT: u64 = 1024 * 1024;
-
-/// How far `FsStat` reads into a file to tell what it holds.
-pub const FS_SNIFF_BYTES: usize = 4096;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FsKind {
-    File,
-    Directory,
-    /// A symlink whose target is missing.
-    BrokenLink,
-    Other,
-}
-
-/// What a file's first bytes hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContentKind {
-    Empty,
-    Text,
-    Image,
-    Archive,
-    Binary,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FsStat {
-    pub path: String,
-    pub kind: FsKind,
-    pub size: u64,
-    /// Milliseconds since the Unix epoch.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modified_ms: Option<u64>,
-    /// Where the path points, when it is a symlink.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub symlink_target: Option<String>,
-    pub content: ContentKind,
-    /// The MIME type the magic bytes name (`image/png`, `application/zip`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mime: Option<String>,
-    /// For text: `utf-8`, `utf-16le` or `utf-16be`, from a BOM or the bytes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub encoding: Option<String>,
-    /// For text: whether it holds terminal escape codes (ESC bytes).
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub escapes: bool,
-}
-
 /// A kind of block the daemon serves, as `block_kinds` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockKindInfo {
@@ -1234,6 +1191,7 @@ pub enum Response {
     File {
         text: String,
     },
+    Folders(Folders),
     FsStat(FsStat),
     BlockKinds {
         kinds: Vec<BlockKindInfo>,
