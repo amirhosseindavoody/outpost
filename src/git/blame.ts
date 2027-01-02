@@ -1,3 +1,4 @@
+import { isAbsolutePath } from "../absolutePath";
 import { effect, signal, untracked } from "nsh";
 import type { EditorDecoration } from "nsh/base";
 import { isBlockPath } from "../blocks/registry";
@@ -82,7 +83,7 @@ export function createBlame(host: { editor: FileEditorState; repo: () => boolean
     const path = editor.selected();
     const file = path ? editor.files().find((entry) => entry.path === path) : null;
     host.commits();
-    if (!host.repo() || !path || !file || !file.exists || isBlockPath(path) || isVirtualBufferPath(path) || path.startsWith("untitled:")) {
+    if (!host.repo() || !path || !file || !file.exists || isBlockPath(path) || isVirtualBufferPath(path) || isAbsolutePath(path) || path.startsWith("untitled:")) {
       current.set(null);
       return;
     }

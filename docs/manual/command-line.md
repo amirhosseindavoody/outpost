@@ -28,6 +28,8 @@ outpost open report.py:12
 outpost open report.py:12:5
 ```
 
+The file can also be [outside the workspace](open.md#open-a-file-outside-the-workspace).
+
 The numbers are the line and the column. You can also write them as separate words: `outpost open report.py 12 5`.
 
 With `--wait`, the command stops until you close the tab. Thus you can use outpost as the editor of Git:

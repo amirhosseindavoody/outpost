@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions, Permissions},
@@ -55,6 +55,8 @@ pub fn ignore_matcher(root: &Path, dir: &Path) -> Result<ignore::gitignore::Giti
 pub struct Workspace {
     path: PathBuf,
     dir: Dir,
+    /// Files outside the folder may be named too, by their full path.
+    outside: bool,
 }
 
 impl Workspace {
@@ -71,7 +73,37 @@ impl Workspace {
             .with_context(|| format!("open workspace {}", path.display()))?;
         let dir = Dir::open_ambient_dir(&path, ambient_authority())
             .with_context(|| format!("open workspace directory {}", path.display()))?;
-        Ok(Self { path, dir })
+        Ok(Self { path, dir, outside: false })
+    }
+
+    /// Lets the requests that come through this hold of the workspace name any
+    /// file of the computer by its full path, to read and edit it. That is for
+    /// the window of a person: agents, packages and edits of many files at once
+    /// stay in the folder. Returns what held before.
+    pub fn allow_outside(&mut self, allow: bool) -> bool {
+        std::mem::replace(&mut self.outside, allow)
+    }
+
+    /// For a full path: the folder it is in, held like a workspace, and its name there.
+    fn elsewhere(&self, path: &str) -> Result<Option<(Self, String)>> {
+        let full = Path::new(path);
+        if !self.outside || !full.is_absolute() {
+            return Ok(None);
+        }
+        let name = full.file_name().and_then(|name| name.to_str()).context("the path must name a file")?;
+        let parent = full.parent().context("the path must name a file")?;
+        let parent = Self::open(parent.to_str().context("the path must be UTF-8")?)?;
+        Ok(Some((parent, name.to_owned())))
+    }
+
+    /// A file by what the workspace calls it: relative to its folder, and by
+    /// the full path outside of it. `full` has its links followed.
+    fn name_of(&self, full: &Path) -> Result<String> {
+        match full.strip_prefix(&self.path) {
+            Ok(relative) => crate::host::text(relative),
+            Err(_) if self.outside => crate::host::text(full),
+            Err(_) => bail!("{} is outside the workspace", full.display()),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -102,6 +134,13 @@ impl Workspace {
         Ok((String::from_utf8(bytes).ok(), count, false))
     }
 
+    /// A file or folder with its links followed, if this hold may read it.
+    pub fn real_path(&self, path: &str) -> Result<PathBuf> {
+        let full = crate::host::canonicalize(self.path.join(path)).with_context(|| format!("no file {path}"))?;
+        self.name_of(&full)?;
+        Ok(full)
+    }
+
     pub fn resolve_terminal_path(&self, cwd: &Path, path: &str) -> Result<String> {
         ensure!(!path.is_empty(), "terminal path cannot be empty");
         let path = Path::new(path);
@@ -112,14 +151,31 @@ impl Workspace {
         };
         let resolved = crate::host::canonicalize(&candidate)
             .with_context(|| format!("resolve {}", candidate.display()))?;
-        let relative = resolved
-            .strip_prefix(&self.path)
-            .context("terminal path is outside the workspace")?;
+        let name = self.name_of(&resolved)?;
         ensure!(resolved.is_file(), "terminal path is not a regular file");
-        crate::host::text(relative)
+        Ok(name)
     }
 
     pub fn buffer_path(&self, path: &str) -> Result<String> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            let full = folder.path.join(name);
+            let full = match crate::host::canonicalize(&full) {
+                Ok(existing) => existing,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => full,
+                Err(error) => return Err(error).context("resolve buffer path"),
+            };
+            if let Ok(metadata) = fs::metadata(&full) {
+                ensure!(metadata.is_file(), "only regular files can be edited");
+            }
+            return self.name_of(&full);
+        }
+        // A link in the workspace may lead out of it.
+        if self.outside
+            && let Ok(full) = self.real_path(file_path(path)?.to_str().context("the path must be UTF-8")?)
+            && !full.starts_with(&self.path)
+        {
+            return self.buffer_path(&crate::host::text(&full)?);
+        }
         let path = file_path(path)?;
         let name = path.file_name().context("buffer path must name a file")?;
         let parent = path
@@ -157,6 +213,9 @@ impl Workspace {
         path: &str,
         encoding: Option<&str>,
     ) -> Result<Option<crate::textfile::DiskText>> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            return folder.buffer_read_encoding(&name, encoding);
+        }
         match self.dir.metadata(path) {
             Ok(metadata) => {
                 ensure!(metadata.is_file(), "only regular files can be edited");
@@ -195,6 +254,9 @@ impl Workspace {
     /// Opens a regular file of any size to read by range: the handle, its size and
     /// modification time, and whether it is read-only.
     pub fn open_large(&self, path: &str) -> Result<(std::fs::File, PageStamp, bool)> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            return folder.open_large(&name);
+        }
         let file = self
             .dir
             .open_with(
@@ -216,6 +278,9 @@ impl Workspace {
 
     /// The size and modification time of a regular file of any size.
     pub fn large_stamp(&self, path: &str) -> Result<PageStamp> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            return folder.large_stamp(&name);
+        }
         let metadata = self
             .dir
             .symlink_metadata(file_path(path)?)
@@ -239,6 +304,9 @@ impl Workspace {
         path: &str,
         write: impl FnOnce(&mut std::fs::File) -> Result<()>,
     ) -> Result<()> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            return folder.rewrite_file(&name, write);
+        }
         let rel = file_path(path)?;
         let metadata = self
             .dir
@@ -283,6 +351,9 @@ impl Workspace {
         create_only: bool,
         permissions: Option<Permissions>,
     ) -> Result<()> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            return folder.write_file_bytes(&name, bytes, create_only, permissions);
+        }
         ensure!(bytes.len() <= FILE_LIMIT, "file is larger than 1 MiB");
         self.write_atomic(file_path(path)?, bytes, create_only, permissions)
             .with_context(|| format!("write file {path}"))
@@ -413,6 +484,9 @@ impl Workspace {
     /// the workspace, and reports one whose target is missing or outside it
     /// as a broken link instead of failing.
     pub fn stat(&self, path: &str) -> Result<FsStat> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            return Ok(FsStat { path: path.to_owned(), ..folder.stat(&name)? });
+        }
         let rel = file_path(path)?;
         let link = self
             .dir
@@ -429,6 +503,12 @@ impl Workspace {
         let metadata = match self.dir.metadata(rel) {
             Ok(metadata) => metadata,
             Err(_) if symlink_target.is_some() => {
+                if self.outside
+                    && let Ok(full) = self.real_path(path)
+                    && let Some((folder, name)) = self.elsewhere(&crate::host::text(&full)?)?
+                {
+                    return Ok(FsStat { path: path.to_owned(), symlink_target, ..folder.stat(&name)? });
+                }
                 return Ok(FsStat {
                     path: path.to_owned(),
                     kind: FsKind::BrokenLink,
@@ -481,6 +561,9 @@ impl Workspace {
     /// file from `offset`; returns them, the file's size, and whether the read
     /// reached its end.
     pub fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<(Vec<u8>, u64, bool)> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            return folder.read_range(&name, offset, len);
+        }
         use std::io::{Seek, SeekFrom};
         let rel = file_path(path)?;
         ensure!(
@@ -511,6 +594,9 @@ impl Workspace {
     /// Opens a regular workspace file for reading, as a plain `File` for a
     /// reader that needs one (an archive).
     pub fn open_regular(&self, path: &str) -> Result<std::fs::File> {
+        if let Some((folder, name)) = self.elsewhere(path)? {
+            return folder.open_regular(&name);
+        }
         let rel = file_path(path)?;
         ensure!(
             rel != Path::new("."),

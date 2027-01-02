@@ -39,8 +39,10 @@ export function pathBreadcrumbSegments(path: string): Array<{ label: string; fol
     return [{ label: isVirtualBufferPath(path) ? path : bufferLabel(path), folderPath: null }];
   }
   const parts = path.split("/").filter(Boolean);
+  // Outside the workspace the folders are named from the root on.
+  const root = path.startsWith("/") ? "/" : "";
   return parts.map((label, index) => ({
-    label,
-    folderPath: index < parts.length - 1 ? parts.slice(0, index + 1).join("/") : null,
+    label: index === 0 && parts.length > 1 ? root + label : label,
+    folderPath: index < parts.length - 1 ? root + parts.slice(0, index + 1).join("/") : null,
   }));
 }

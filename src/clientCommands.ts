@@ -115,6 +115,12 @@ function parseCommand(value: unknown): ClientCommand {
   throw new Error("Invalid client commands");
 }
 
+/** What the workspace at `root` calls a file: relative to it, and by the full path when it is outside. `path` may start with `..`. */
+export function fileOfWorkspace(root: string, path: string): string {
+  const full = path.startsWith("../") ? normalizeAbsolutePath(`${root}/${path}`) ?? path : path;
+  return pathInsideWorkspace(root, full) ?? full;
+}
+
 /** Workspace-relative path when `absolutePath` is a file inside `root`; otherwise null. */
 export function pathInsideWorkspace(root: string, absolutePath: string): string | null {
   const base = normalizeAbsolutePath(root);

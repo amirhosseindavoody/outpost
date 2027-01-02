@@ -41,7 +41,7 @@ fn connect(target: &Target) -> Result<Client, String> {
 
 /// The folders in `path` on `machine` as JSON, or the question whether to
 /// replace the daemon that runs there.
-pub fn browse(machine: &str, path: &str, approve_upgrade: bool) -> Result<String, String> {
+pub fn browse(machine: &str, path: &str, files: bool, approve_upgrade: bool) -> Result<String, String> {
     let target = target(machine)?;
     if let Target::Ssh { .. } = target
         && let Some(prompt) = prepare(machine, approve_upgrade)?
@@ -50,7 +50,7 @@ pub fn browse(machine: &str, path: &str, approve_upgrade: bool) -> Result<String
     }
     let slot = lock(&LOOKING).entry(machine.to_owned()).or_default().clone();
     let mut client = lock(&slot);
-    let ask = |client: &mut Client| client.request(Request::Browse { path: path.to_owned() });
+    let ask = |client: &mut Client| client.request(Request::Browse { path: path.to_owned(), files });
     let mut told = match client.as_mut() {
         Some(known) => ask(known),
         None => ask(client.insert(connect(&target)?)),

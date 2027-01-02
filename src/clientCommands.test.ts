@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { isVirtualBufferPath, isWebUrl, lookupCommand, parseClientCommands, pathInsideWorkspace, virtualBufferPath, isShowableBlockId } from "./clientCommands";
+import { fileOfWorkspace, isVirtualBufferPath, isWebUrl, lookupCommand, parseClientCommands, pathInsideWorkspace, virtualBufferPath, isShowableBlockId } from "./clientCommands";
 
 test("parses queued open, run, and show commands", () => {
   const commands = parseClientCommands(JSON.stringify({
@@ -35,6 +35,14 @@ test("looks up a palette action by id", () => {
   ];
   expect(lookupCommand(commands, "zoom-reset")?.label).toBe("Reset zoom");
   expect(lookupCommand(commands, "missing")).toBe(undefined);
+});
+
+test("names a file as the workspace does, and by its full path outside", () => {
+  expect(fileOfWorkspace("/home/dev/project", "/home/dev/project/src/main.rs")).toBe("src/main.rs");
+  expect(fileOfWorkspace("/home/dev/project", "src/main.rs")).toBe("src/main.rs");
+  expect(fileOfWorkspace("/home/dev/project", "/etc/hosts")).toBe("/etc/hosts");
+  expect(fileOfWorkspace("/home/dev/project", "../other/notes.md")).toBe("/home/dev/other/notes.md");
+  expect(fileOfWorkspace("C:\\work\\app", "c:\\temp\\log.txt")).toBe("c:\\temp\\log.txt");
 });
 
 test("names virtual buffers with an outpost prefix", () => {

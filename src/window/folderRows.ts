@@ -4,7 +4,7 @@ import { fuzzy } from "../fuzzy";
 import { isHostName, machineLabel, splitTarget, targetOn } from "./machines";
 
 /** The folders in `path` as the daemon of a machine names them. */
-export type Listing = { path: string; parent?: string; home?: string; folders: Array<{ name: string; repository?: boolean }>; truncated?: boolean };
+export type Listing = { path: string; parent?: string; home?: string; folders: Array<{ name: string; repository?: boolean }>; files?: string[]; truncated?: boolean };
 
 export type FolderRow =
   | { kind: "recent"; target: string; name: string; path: string }
@@ -12,6 +12,8 @@ export type FolderRow =
   | { kind: "open"; target: string; path: string }
   | { kind: "up"; path: string }
   | { kind: "folder"; path: string; name: string; repository: boolean }
+  /** A file, which opens in the workspace on screen. */
+  | { kind: "file"; path: string; name: string }
   | { kind: "machine"; machine: string; label: string; added: boolean }
   | { kind: "connect"; machine: string }
   /** A whole target that was typed or pasted. */
@@ -76,12 +78,16 @@ export function folderRows(given: { machine: string; text: string; listing: List
     const lower = candidate.toLowerCase();
     return lower.startsWith(needle) ? 0 : lower.includes(needle) ? 1 : fuzzy(candidate, name) ? 2 : 3;
   };
-  const inside = listing.folders
-    .filter((item) => (item.name.startsWith(".") ? name.startsWith(".") : true))
+  type Inside = Extract<FolderRow, { kind: "folder" | "file" }>;
+  const inside = [
+    ...listing.folders.map((item): Inside => ({ kind: "folder", path: joinPath(listing.path, item.name), name: item.name, repository: item.repository === true })),
+    ...(listing.files ?? []).map((file): Inside => ({ kind: "file", path: joinPath(listing.path, file), name: file })),
+  ]
+    .filter((item) => item.name.startsWith(".") === name.startsWith("."))
     .map((item) => ({ item, rank: name ? fits(item.name) : 0 }))
     .filter(({ rank }) => rank < 3)
     .sort((one, other) => one.rank - other.rank)
-    .map(({ item }): FolderRow => ({ kind: "folder", path: joinPath(listing.path, item.name), name: item.name, repository: item.repository === true }));
+    .map(({ item }) => item);
   if (!name) {
     rows.push({ kind: "open", target: targetOn(machine, listing.path), path: listing.path });
     if (listing.parent) rows.push({ kind: "up", path: listing.parent });

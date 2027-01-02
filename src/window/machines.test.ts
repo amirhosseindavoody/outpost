@@ -56,6 +56,9 @@ test("a typed name narrows the list, and a dot shows hidden folders", () => {
   expect(rows("~/boat")).toEqual(["recent lab:/srv/boats", "folder /home/dev/boats", "folder /home/dev/sailboat"]);
   expect(rows("~/NO")).toEqual(["folder /home/dev/Notes"]);
   expect(rows("~/.")).toEqual(["folder /home/dev/.cache"]);
+  const files = { listing: { ...listing, files: [".profile", "boat.md", "todo.txt"] } };
+  expect(rows("~/boat", files).slice(1)).toEqual(["folder /home/dev/boats", "file /home/dev/boat.md", "folder /home/dev/sailboat"]);
+  expect(rows("~/.", files)).toEqual(["folder /home/dev/.cache", "file /home/dev/.profile"]);
   expect(rows("build:/srv/x")).toEqual(["target build:/srv/x"]);
 });
 

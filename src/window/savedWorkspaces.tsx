@@ -27,6 +27,8 @@ export function createSavedWorkspaces(deps: {
   remote: () => boolean;
   /** Shows a workspace. "asks" is a question first, such as whether to replace a daemon. */
   open: (item: NamedWorkspace) => Promise<"shown" | "asks" | "failed">;
+  /** Opens a file of this machine, in the workspace or outside of it. */
+  openFile: (path: string) => void;
   onEdit: () => void;
   onPick: () => void;
   setError: (message: string) => void;
@@ -72,11 +74,11 @@ export function createSavedWorkspaces(deps: {
     else void loaded.forget(previous.target).catch(deps.onError);
   }
 
-  /** Asks for a folder to open: on `machine`, or first for the machine. */
-  function pickFolder(machine: string | null) {
+  /** Asks for a folder to open: on `machine`, or first for the machine. With `files`, a file of this machine will do, and `at` is the folder to begin in. */
+  function pickFolder(machine: string | null, files = false, at?: string) {
     deps.menuOpen.set(false);
     deps.onPick();
-    loaded.picker.set({ machine });
+    loaded.picker.set({ machine, files, at });
   }
 
   /** Opens a picked folder. It joins the list, and leaves it again when it can't be opened. */
@@ -127,7 +129,7 @@ export function createSavedWorkspaces(deps: {
     /** The list as a view of the sidebar. */
     view: () => (
       <WorkspaceList groups={groups()} isActive={isActive} disabled={deps.disabled()} opening={loaded.opening()} connection={loaded.connection} activity={loaded.roster.activity}
-        onOpen={open} onAdd={pickFolder} onEdit={edit} onRemove={remove}
+        onOpen={open} onAdd={(machine) => pickFolder(machine)} onEdit={edit} onRemove={remove}
         onRemoveMachine={(machine) => { void removeMachine(machine).catch(deps.onError); }} onError={deps.onError}
         form={<If when={editing() && !deps.menuOpen()}>{form()}</If>} />
     ),
@@ -170,10 +172,12 @@ export function createSavedWorkspaces(deps: {
 
     picker: () => (
       <If when={deps.shown() && loaded.picker()}>
-        <FolderPicker machine={loaded.picker()!.machine} recent={loaded.recent()} current={deps.target()} remote={deps.remote()}
+        <FolderPicker machine={loaded.picker()!.machine} at={loaded.picker()!.at} recent={loaded.recent()} current={deps.target()} remote={deps.remote()}
           machines={machinesOf(loaded.machines(), saved()).filter((machine) => deps.remote() || !machine || machine.startsWith("wsl:"))}
           onReached={(machine) => { void loaded.addMachine(machine).catch(() => {}); }}
           onOpen={(picked) => { void openPicked(picked).catch(deps.onError); }}
+          filesOn={loaded.picker()!.files ? machineOf(deps.target() ?? "") : null}
+          onOpenFile={(path) => { loaded.picker.set(null); deps.openFile(path); }}
           onClose={() => loaded.picker.set(null)} />
       </If>
     ),

@@ -23,7 +23,25 @@ To keep the tab, click the file two times, press <kbd>Enter</kbd>, or edit the f
 
 The list does not show files that `.gitignore` excludes. It can hold 1,000,000 files.
 
-To open a file by its full path, click **More** (the three dots) at the right end of the tabs. Then select **Open file by path…**.
+## Open a file outside the workspace
+
+You can open all files that you can read on the computer of the workspace.
+
+1. Press <kbd>Ctrl+O</kbd>.
+2. Type the path, such as `/etc/hosts`.
+3. Press <kbd>Enter</kbd> when the file is the first in the list.
+
+![The dialog with the files of a folder](images/open-file.webp "The dialog shows the folders first, and then the files.")
+
+The file opens in a tab. The line above the text shows its full path. To see the other files in a folder of this path, click the folder.
+
+These also open files outside the workspace:
+
+- <kbd>F12</kbd> (go to the definition), for example in the library of your language
+- A path in the output of a terminal
+- The command `outpost open` with a full path
+
+The search, Git and the agents do not use these files. They use only the folder of the workspace.
 
 ## Go to a line or a symbol
 

@@ -351,28 +351,45 @@ pub struct Client {
 
 impl Client {
     pub fn connect(target: Target) -> Result<Self> {
+        Self::open(target, false)
+    }
+
+    /// A connection for the window of a person, who may also read and edit
+    /// files outside the workspace by their full path.
+    pub fn connect_window(target: Target) -> Result<Self> {
+        Self::open(target, true)
+    }
+
+    fn open(target: Target, outside: bool) -> Result<Self> {
         let target = target.absolute()?;
         let path = match &target {
             Target::Local(path) => path.to_str().context("workspace path must be UTF-8")?,
             Target::Ssh { path, .. } | Target::Container { path, .. } => path,
         };
-        let mut client = Self::daemon(&target, container_remote_user().as_deref(), Some(path))?;
+        let mut first = vec![Request::Open { path: path.into() }];
+        if outside {
+            first.push(Request::AllowOutside);
+        }
+        let mut client = Self::daemon(&target, container_remote_user().as_deref(), &first)?;
         let Response::Opened { root } = client.answer()? else {
             bail!("unexpected workspace response")
         };
         client.root = root;
+        if outside {
+            client.answer()?;
+        }
         Ok(client)
     }
 
     /// A connection to the daemon that has `target`. With `open` it asks for
     /// that workspace in the same breath, and the answer to it is still to read.
-    fn daemon(target: &Target, user: Option<&str>, open: Option<&str>) -> Result<Self> {
+    fn daemon(target: &Target, user: Option<&str>, first: &[Request]) -> Result<Self> {
         let place = Self::place(target, user)?;
         let mut client = match &place {
             None => Self::local()?,
             Some(place) => Self::channel(machine::channel(place)?),
         };
-        let greeted = client.handshake(target, open);
+        let greeted = client.handshake(target, first);
         if greeted.is_err()
             && let Some(place) = &place
         {
@@ -403,7 +420,7 @@ impl Client {
         let user = container_remote_user();
         match Self::place(target, user.as_deref())? {
             None => Self::try_connect_existing_local(),
-            Some(place) if machine::is_connected(&place) => Self::daemon(target, user.as_deref(), None).map(Some),
+            Some(place) if machine::is_connected(&place) => Self::daemon(target, user.as_deref(), &[]).map(Some),
             Some(_) => Ok(None),
         }
     }
@@ -426,7 +443,7 @@ impl Client {
             Err(error) => return Err(error).context("connect to running outpostd"),
         };
         let mut client = Self::socket(stream)?;
-        client.handshake(&Target::Local(PathBuf::from(".")), None)?;
+        client.handshake(&Target::Local(PathBuf::from(".")), &[])?;
         Ok(Some(client))
     }
 
@@ -436,25 +453,25 @@ impl Client {
     }
 
     pub fn connect_daemon_local() -> Result<Self> {
-        Self::daemon(&Target::Local(PathBuf::from(".")), None, None)
+        Self::daemon(&Target::Local(PathBuf::from(".")), None, &[])
     }
 
     pub fn connect_daemon_ssh(host: &str) -> Result<Self> {
-        Self::daemon(&Target::Ssh { host: host.into(), path: ".".into() }, None, None)
+        Self::daemon(&Target::Ssh { host: host.into(), path: ".".into() }, None, &[])
     }
 
     pub fn connect_daemon_container(container: &str, user: Option<&str>) -> Result<Self> {
-        Self::daemon(&Target::Container { container: container.to_owned(), path: ".".into() }, user, None)
+        Self::daemon(&Target::Container { container: container.to_owned(), path: ".".into() }, user, &[])
     }
 
     /// Greets the daemon and, with `open`, asks for a workspace without waiting
     /// for its answer, which saves a round trip to another computer.
-    fn handshake(&mut self, target: &Target, open: Option<&str>) -> Result<()> {
+    fn handshake(&mut self, target: &Target, first: &[Request]) -> Result<()> {
         let mut greet = || -> Result<Response> {
             self.send(&Request::Hello { version: VERSION })?;
-            if let Some(path) = open {
+            for request in first {
                 // A daemon of another version hangs up after its answer.
-                let _ = self.send(&Request::Open { path: path.into() });
+                let _ = self.send(request);
             }
             self.answer()
         };

@@ -7,22 +7,21 @@ mod pdf;
 mod sheet;
 mod word;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
+use crate::workspace::Workspace;
 use outpost_protocol::{DocumentOp, DocumentReply, Response};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 /// Larger files are refused: their readers hold them in memory.
 const LARGEST: u64 = 200 * 1024 * 1024;
 
-/// `path` of the workspace at `root` as a real file, links followed, which
-/// must stay inside it.
-fn real_file(root: &Path, path: &str) -> Result<PathBuf> {
-    let file = crate::host::canonicalize(root.join(path))
-        .with_context(|| format!("no file {path}"))?;
-    ensure!(file.starts_with(crate::host::canonicalize(root)?), "{path} leads outside the workspace");
+/// `path` as a real file, links followed, which must be one that the
+/// workspace lets this connection read.
+fn real_file(workspace: &Workspace, path: &str) -> Result<PathBuf> {
+    let file = workspace.real_path(path)?;
     let meta = fs::metadata(&file)?;
     ensure!(meta.is_file(), "{path} is not a file");
     ensure!(
@@ -33,12 +32,13 @@ fn real_file(root: &Path, path: &str) -> Result<PathBuf> {
     Ok(file)
 }
 
-pub fn serve(root: &Path, path: &str, op: DocumentOp) -> Result<Response> {
-    Ok(Response::Document { reply: read(root, path, op)? })
+pub fn serve(workspace: &Workspace, path: &str, op: DocumentOp) -> Result<Response> {
+    Ok(Response::Document { reply: read(workspace, path, op)? })
 }
 
-fn read(root: &Path, path: &str, op: DocumentOp) -> Result<DocumentReply> {
-    let file = real_file(root, path)?;
+fn read(workspace: &Workspace, path: &str, op: DocumentOp) -> Result<DocumentReply> {
+    let root = workspace.path();
+    let file = real_file(workspace, path)?;
     let pdf = |typeset: bool| if typeset { latex::output(root, &file) } else { Ok(file.clone()) };
     match op {
         DocumentOp::Pages { typeset } => Ok(DocumentReply::Pages { pages: pdf::pages(&pdf(typeset)?)? }),
@@ -50,6 +50,7 @@ fn read(root: &Path, path: &str, op: DocumentOp) -> Result<DocumentReply> {
                 crate::trust::is_trusted(root),
                 "Trust this workspace to typeset its LaTeX files: that runs programs on them"
             );
+            ensure!(file.starts_with(root), "outpost typesets only the LaTeX files of the workspace");
             latex::typeset(root, &file)
         }
         DocumentOp::Word => word::read(&file),

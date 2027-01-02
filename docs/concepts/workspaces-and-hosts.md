@@ -27,14 +27,26 @@ The same list, without the worktrees, is a view of the window that stays in sigh
 
 ## Opening a folder
 
-**Workspace: Open a folder** (`Ctrl+O`, except in a terminal, whose programs use that key) and the `+` of the list open any folder of any machine you can reach. It is one dialog with two steps:
+**Open a file or folder** (`Ctrl+O`, except in a terminal, whose programs use that key) and the `+` of the list open any folder of any machine you can reach. It is one dialog with two steps:
 
 1. **The machine**: this computer, those of the list, the hosts that `~/.ssh/config` and `remotes.json` name, and WSL distributions. A name that isn't listed, such as `dev@build-box`, connects as soon as you press Enter, and the machine stays in the list from then on. `Ctrl+O` and the `+` of a machine skip this step.
 2. **The folder**: a path, with the folders there under it. The list starts beside the folder that is open, with the ones you opened last on that machine on top. Typing narrows it, Enter goes into a folder, and Enter on the first row opens the folder you are in; `Ctrl+Enter` opens a folder without going in. Git repositories have a branch for an icon, and folders whose name starts with a dot show once you type one.
 
-A whole target (`dev@build-box:/srv/app`) works in both steps. The machine's daemon lists the folders and needs no workspace for it; it names folders only, and no files.
+A whole target (`dev@build-box:/srv/app`) works in both steps. The machine's daemon lists the folders and needs no workspace for it.
 
 If the machine runs another version of the daemon, the dialog asks whether to replace it. What SSH asks, such as a password, comes up over the dialog.
+
+## Files outside the workspace
+
+A workspace is where search, Git, agents and packages work, not a wall around what you can open. Any file that you can read on the machine opens in the workspace on screen and can be edited and saved there:
+
+- **Go to Definition** and the other jumps of the language servers lead into the standard library or an installed package.
+- `Ctrl+O` lists the files of a folder too, and takes a full path, such as `/etc/hosts`. A folder that you press above the text of such a file shows what is beside it.
+- `outpost open /etc/hosts`, a path in a terminal's output, and a link in Markdown or in an agent's answer.
+
+The tab has the file's name, and the line above the text its full path. Git marks, blame and the Explorer leave such a file out. Nobody watches its folder, so a change by another program shows after a second or so while you look at the file.
+
+This is for you, not for agents: an agent that edits through outpost, and every package, stays in the folder of its workspace.
 
 ## Worktrees
 

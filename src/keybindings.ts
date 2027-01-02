@@ -90,7 +90,7 @@ export const ACTION_META: Array<{ id: KeyAction; label: string }> = [
   { id: "splitTerminalDown", label: "Split terminal down" },
   { id: "refreshExplorer", label: "Refresh explorer" },
   { id: "gitRefresh", label: "Refresh Source Control" },
-  { id: "openFolder", label: "Workspace: Open a folder" },
+  { id: "openFolder", label: "Open a file or folder" },
   { id: "workspaceNext", label: "Workspace: Next" },
   { id: "workspacePrevious", label: "Workspace: Previous" },
   { id: "zoomIn", label: "Zoom in: editor and preview" },

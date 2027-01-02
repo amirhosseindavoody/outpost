@@ -107,7 +107,7 @@ test("a folder that can't be listed says so, and Escape leaves the window as it 
 test("a machine with another version of the daemon is asked about in the dialog", async () => {
   const answers: boolean[] = [];
   const { app } = await start({ machines: ["pier"] }, {
-    "WindowHost.browse": (_machine: string, path: string, approved: boolean) => {
+    "WindowHost.browse": (_machine: string, path: string, _files: boolean, approved: boolean) => {
       answers.push(approved);
       return approved ? listing(path) : JSON.stringify({ upgrade: { host: "pier", pid: 7, version: "0.1.0" } });
     },

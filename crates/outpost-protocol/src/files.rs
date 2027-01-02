@@ -63,6 +63,9 @@ pub struct Folders {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
     pub folders: Vec<Folder>,
+    /// The names of the files, where they were asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
     /// There are more.
     #[serde(default, skip_serializing_if = "is_false")]
     pub truncated: bool,
@@ -74,4 +77,31 @@ pub struct Folder {
     /// It is a Git repository.
     #[serde(default, skip_serializing_if = "is_false")]
     pub repository: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub name: String,
+    pub kind: EntryKind,
+    /// True when a gitignore rule matches this entry.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ignored: bool,
+}
+
+/// One folder of a `list_many` reply: its entries, or why it could not be listed.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listing {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<Entry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    Directory,
+    File,
+    Other,
 }

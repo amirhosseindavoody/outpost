@@ -78,8 +78,8 @@ export function createWorkspaces() {
   const machines = signal<string[]>([]);
   /** The folders that were opened, the newest first, as targets. */
   const recent = signal<string[]>([]);
-  /** The dialog that opens a folder, and the machine it starts on: null to choose one. */
-  const picker = signal<{ machine: string | null } | null>(null);
+  /** The dialog that opens a folder, and the machine it starts on: null to choose one. With `files` it opens files too. */
+  const picker = signal<{ machine: string | null; files: boolean; /** The folder that it lists first. */ at?: string } | null>(null);
   /** Whether the list of agents has those of the workspace on screen or of all. */
   const agentScope = signal<AgentListScope>("all");
   const roster = createRoster(() => machinesOf(machines(), saved()));

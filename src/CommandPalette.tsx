@@ -111,7 +111,7 @@ export function CommandPalette(props: {
       detail: item.detail,
       run: () => {
         if (!item.location) {
-          throw new Error("Symbol is outside the open workspace");
+          throw new Error("This symbol has no file to open");
         }
         return props.onOpen(item.location);
       },
