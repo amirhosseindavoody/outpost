@@ -41,6 +41,8 @@ A window keeps several connections to its daemon, so a slow request never holds 
 | Side connections | Language, search and Git requests, which can take a while. |
 | Peers | One connection per extra host opened beside the workspace. See [connections](connections.md#several-hosts-in-one-window). |
 
+On another computer all of them are channels of one `ssh`, so a further one costs a round trip and no login. See [one connection per machine](connections.md#one-connection-per-machine).
+
 The native module reads the event connection on its own thread into an inbox. Terminal panes long-poll that inbox for their PTY, and one loop in `src/workspaceEvents.ts` hands PTY, language and command events to the panes that need them. If the native module lacks the stream methods, the app falls back to polling requests.
 
 A transport failure on either connection drops both and starts the reconnect described in [connection and restore](../behavior/connection-and-restore.md).

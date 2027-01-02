@@ -6,9 +6,9 @@ use crate::remote::RunningDaemon;
 use anyhow::{Result, ensure};
 use outpost_protocol::base64;
 
-/// Starts the installed daemon's `--stdio` with nothing between it and SSH.
+/// Starts the installed daemon's `--multiplex` with nothing between it and SSH.
 /// `cd` takes a folder with spaces as it is, whichever shell runs this.
-pub(crate) const STDIO: &str = r#"cmd /d /c "cd /d %LOCALAPPDATA%\outpost\bin && outpostd.exe --stdio""#;
+pub(crate) const MULTIPLEX: &str = r#"cmd /d /c "cd /d %LOCALAPPDATA%\outpost\bin && outpostd.exe --multiplex""#;
 
 /// Prints `Windows_NT` on Windows alone: `%OS%` is cmd's, `$env:OS` PowerShell's.
 pub(crate) const NAME: &str = "echo %OS% $env:OS";

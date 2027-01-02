@@ -899,6 +899,7 @@ dependencies = [
  "libc",
  "memchr",
  "notify",
+ "outpost",
  "outpost-protocol",
  "portable-pty",
  "regex",

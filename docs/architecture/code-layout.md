@@ -33,13 +33,14 @@
 
 ## Protocol crate: `crates/outpost-protocol`
 
-Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Response`, stream frames and events, and the protocol `VERSION`. `git.rs` holds what Git requests and answers carry; a new Git request is a variant of its `GitRequest`. `lsp.rs` and `format.rs` do the same for language servers and formatters. `local.rs` finds the runtime folder and does attach-or-start. `blockcli.rs` implements `outpost block` and `outpost api`, so the CLI and `outpostd` print the same thing. `agentguide.rs` holds the guide that `outpost __skill` prints. `window.rs` holds the client-command shapes.
+Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Response`, stream frames and events, and the protocol `VERSION`. `frame.rs` reads and writes frames. `git.rs` holds what Git requests and answers carry; a new Git request is a variant of its `GitRequest`. `lsp.rs` and `format.rs` do the same for language servers and formatters. `mux.rs` carries many connections over one pipe. `local.rs` finds the runtime folder and does attach-or-start. `blockcli.rs` implements `outpost block` and `outpost api`, so the CLI and `outpostd` print the same thing. `agentguide.rs` holds the guide that `outpost __skill` prints. `window.rs` holds the client-command shapes.
 
 ## Daemon: `crates/outpostd/src`
 
 | Module | Owns |
 | --- | --- |
 | `server.rs` | The socket, `--stdio`, and the request loop for each connection. |
+| `bridge.rs` | `--multiplex`: the far end of a window's one connection to this computer. |
 | `stream.rs`, `events.rs` | Subscribed connections and the shared pulse that wakes them. |
 | `workspace.rs` | The open root and path checks (a directory handle keeps paths inside it). |
 | `buffer.rs`, `checkpoint.rs`, `textfile.rs` | Shared buffers, draft checkpoints, encodings and line endings. |
@@ -69,7 +70,7 @@ Shared by everything that speaks the protocol. `lib.rs` defines `Request`, `Resp
 
 ## CLI: `crates/outpost/src`
 
-`main.rs` parses the command line and starts the app. `remote.rs` probes and installs the daemon on SSH hosts, `hosts.rs` runs commands there, `ask.rs` hands what OpenSSH asks to the window, `remotes.rs` reads saved names, `devcontainer.rs` runs dev containers, and `update.rs` implements `outpost update`. `lib.rs` is the client library, including `Client::subscribe`, which splits a connection into an event sender and receiver.
+`main.rs` parses the command line and starts the app. `machine.rs` keeps one connection to each other computer, `remote.rs` probes and installs the daemon on SSH hosts, `hosts.rs` runs commands there, `ask.rs` hands what OpenSSH asks to the window, `remotes.rs` reads saved names, `devcontainer.rs` runs dev containers, and `update.rs` implements `outpost update`. `lib.rs` is the client library, including `Client::subscribe`, which splits a connection into an event sender and receiver.
 
 ## Native module: `ext/outpost-native/src`
 

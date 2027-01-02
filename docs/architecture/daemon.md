@@ -7,7 +7,8 @@
 | Mode | What it does |
 | --- | --- |
 | `outpostd` or `outpostd --socket` | Listens on `outpostd.sock` in the runtime folder. |
-| `outpostd --stdio` | The SSH gateway: relays frames between standard input and output and the socket, starting the daemon if it isn't running. |
+| `outpostd --multiplex` | The SSH gateway: joins each channel of a window's one connection to the socket, starting the daemon if it isn't running (`bridge.rs`). |
+| `outpostd --stdio` | One connection over standard input and output, for scripts and tests. |
 | `outpostd open`, `run`, `show`, `block`, `events` | The same client commands as the `outpost` CLI, for hosts that only have the daemon. |
 | `outpostd --version` | Prints the version and the protocol number. |
 

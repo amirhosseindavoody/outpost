@@ -1,7 +1,6 @@
 //! Wire types and bounded framing for the outpost client and daemon.
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::io::{self, Read, Write};
+use serde::{Deserialize, Serialize};
 
 pub mod agentguide;
 mod agents;
@@ -16,19 +15,21 @@ pub use large::{LargeInfo, LargeOp, LargeText};
 mod packages;
 pub use packages::*;
 pub mod format;
+mod frame;
+pub use frame::*;
 pub mod git;
 pub mod lsp;
 pub mod local;
+pub mod mux;
 pub mod patch;
 pub mod window;
 
 pub use git::*;
 pub use lsp::*;
 
-pub const VERSION: u32 = 62;
+pub const VERSION: u32 = 63;
 /// Maximum `show_buffer` text, in bytes.
 pub const MAX_CLIENT_SHOW_TEXT: usize = 1024 * 1024;
-pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 fn default_true() -> bool {
     true
@@ -1572,40 +1573,6 @@ pub enum Response {
     },
 }
 
-/// Returns None only for EOF at a frame boundary.
-pub fn read_frame<T: DeserializeOwned>(mut reader: impl Read) -> io::Result<Option<T>> {
-    let mut header = [0; 4];
-    if reader.read(&mut header[..1])? == 0 {
-        return Ok(None);
-    }
-    reader.read_exact(&mut header[1..])?;
-    let len = u32::from_be_bytes(header) as usize;
-    if len == 0 || len > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid frame length",
-        ));
-    }
-    let mut data = vec![0; len];
-    reader.read_exact(&mut data)?;
-    serde_json::from_slice(&data)
-        .map(Some)
-        .map_err(io::Error::other)
-}
-
-pub fn write_frame<T: Serialize>(mut writer: impl Write, message: &T) -> io::Result<()> {
-    let data = serde_json::to_vec(message).map_err(io::Error::other)?;
-    if data.len() > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "frame is too large",
-        ));
-    }
-    writer.write_all(&(data.len() as u32).to_be_bytes())?;
-    writer.write_all(&data)?;
-    writer.flush()
-}
-
 /// What an `AgentSetup` request does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -2543,13 +2510,13 @@ mod tests {
         for bytes in [[0; 4], ((MAX_FRAME + 1) as u32).to_be_bytes()] {
             assert_eq!(
                 read_frame::<Request>(&bytes[..]).unwrap_err().kind(),
-                io::ErrorKind::InvalidData
+                std::io::ErrorKind::InvalidData
             );
         }
         for bytes in [&[0, 0][..], &[0, 0, 0, 2, b'{']] {
             assert_eq!(
                 read_frame::<Request>(bytes).unwrap_err().kind(),
-                io::ErrorKind::UnexpectedEof
+                std::io::ErrorKind::UnexpectedEof
             );
         }
     }

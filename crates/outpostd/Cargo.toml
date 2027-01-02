@@ -27,6 +27,9 @@ tar = { version = "0.4", default-features = false }
 tempfile = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+[dev-dependencies]
+outpost = { path = "../outpost" }
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "process"] }
 signal-hook = "0.3"

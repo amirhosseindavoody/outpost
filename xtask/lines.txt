@@ -1,5 +1,5 @@
 4757 App.tsx
-2634 crates/outpost-protocol/src/lib.rs
+2601 crates/outpost-protocol/src/lib.rs
 1770 crates/outpost/src/devcontainer.rs
 1835 crates/outpostd/src/lsp.rs
 1860 crates/outpostd/src/server.rs
